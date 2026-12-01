@@ -28,7 +28,7 @@ it("serializes new owner seats under the restaurant lock before counting", () =>
   expect(schema.includes("create trigger staff_owner_cap before insert or update of role, restaurant_id on public.staff\n"
     + "  for each row execute function public.enforce_staff_owner_cap_v1();")).toBe(true);
   expect(definition("enforce_staff_owner_cap_v1")).toMatch(
-    /new\.role <> 'owner'[\s\S]*old\.role = 'owner' and old\.restaurant_id = new\.restaurant_id[\s\S]*from public\.restaurants[\s\S]*for no key update[\s\S]*count\(\*\) from public\.staff where restaurant_id = new\.restaurant_id and role = 'owner'[\s\S]*v_founder is null then 0 else 1 end >= 3/,
+    /new\.role <> 'owner'[\s\S]*old\.role = 'owner' and old\.restaurant_id = new\.restaurant_id[\s\S]*from public\.restaurants[\s\S]*for no key update[\s\S]*count\(\*\) from public\.staff where restaurant_id = new\.restaurant_id and role = 'owner'[\s\S]*\(v_founder is not null\)::int >= 3/,
   );
 });
 
