@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 const invite = vi.fn(async () => ({ data: { user: { id: "u1" } }, error: null }));
-const discard = vi.fn(async (_params: unknown) => ({ data: true }));
+const discard = vi.fn<(params: unknown) => Promise<{ data: boolean }>>(async () => ({ data: true }));
 vi.mock("@/lib/api-guard", () => ({ actingOwner: async () => ({ restaurantId: "r1", email: "owner@test.com", userId: "actor" }) }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number, vars: object) => NextResponse.json({ error, vars }, { status }) }));
 vi.mock("@/lib/plan-guard", () => ({ frozenBlocks: async () => null, seatBlocks: async () => null }));
