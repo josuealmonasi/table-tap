@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { schema, sources, read } from "./helpers";
 import {
-  apiRoutes, dynamicOrderWrites, importClosure, orderCreatingSql, orderWriterFiles, sqlBody, sqlFunctions,
+  apiRoutes, dynamicOrderWrites, importClosure, orderCreatingSql, orderWriterFiles, runtimeImports, sqlBody, sqlFunctions,
 } from "./order-inventory";
-import { ORDER_PATHS, ORDER_SQL, PRECONDITIONS } from "./order-paths";
+import { GUARD, GUARD_PROBES, INTAKE, OPENS, ORDER_PATHS, ORDER_SQL, PRECONDITIONS } from "./order-paths";
+import { ORDER_CHANNELS } from "@/lib/order-channels";
 
 /**
- * Every order-creating route and RPC is on the list in `order-paths.ts`, and
- * every listed path still references what enforces each of its preconditions.
- * To add a path: add it there, decide every precondition, and add a line to
- * docs/regressions.md ("Order paths are inventoried").
+ * Every order-creating route and RPC is on the list in `order-paths.ts`; every
+ * file that writes an order is reached only through `guardOrder`; the guard
+ * still implements each precondition; and every channel decides all of them
+ * in `ORDER_CHANNELS`. To add a path: add it there with its channel, and add a
+ * line to docs/regressions.md ("One guard for every new order").
  */
 const fns = sqlFunctions();
 const creating = orderCreatingSql(fns);
@@ -72,30 +74,71 @@ describe("order creation inventory", () => {
   });
 });
 
-describe("each order path enforces its preconditions", () => {
-  it("decides every precondition on every path", () => {
-    for (const path of ORDER_PATHS) {
-      expect(Object.keys(path.rules).sort(), path.id).toEqual([...PRECONDITIONS].sort());
-      for (const [key, rule] of Object.entries(path.rules)) {
-        if (rule.status === "exempt") expect(rule.why.length, `${path.id}/${key}: say why`).toBeGreaterThan(10);
-        else expect(rule.probes.length, `${path.id}/${key}: no probes`).toBeGreaterThan(0);
+describe("every new order goes through one guard", () => {
+  const steps = (file: string) => [...read(file).matchAll(/\bguard\.(access|method|state|lines|intake|prices)\(/g)].map(m => m[1]);
+  const importersOf = (file: string) => sources.filter(f => f !== file && runtimeImports(f).includes(file));
+
+  it("decides every precondition on every channel, with a reason for each exemption", () => {
+    for (const [channel, policy] of Object.entries(ORDER_CHANNELS)) {
+      expect(Object.keys(policy.rules).sort(), channel).toEqual([...PRECONDITIONS].sort());
+      for (const [key, rule] of Object.entries(policy.rules)) {
+        if ("exempt" in rule) expect(rule.exempt.length, `${channel}/${key}: say why`).toBeGreaterThan(10);
+        if ("by" in rule) for (const step of rule.by) expect(policy.steps, `${channel}/${key}: ${step} is not one of its steps`).toContain(step);
+      }
+    }
+    expect(Object.keys(ORDER_CHANNELS).sort()).toEqual([...new Set(ORDER_PATHS.map(p => p.channel))].sort());
+  });
+
+  it("calls guardOrder in every file that writes an order, or in every file that calls one that does", () => {
+    for (const writer of writers.keys()) {
+      if (/\bguardOrder\(/.test(read(writer))) continue;
+      const callers = importersOf(writer);
+      expect(callers.length, `${writer} writes orders, calls no guardOrder and nothing imports it`).toBeGreaterThan(0);
+      for (const caller of callers) {
+        expect(/\bguardOrder\(/.test(read(caller)), `${caller} reaches the order writer ${writer} without guardOrder`).toBe(true);
       }
     }
   });
 
+  it("opens each path's own channel and walks every one of its steps", () => {
+    for (const path of ORDER_PATHS) {
+      const policy = ORDER_CHANNELS[path.channel];
+      const closure = closures.get(path.route)!;
+      for (const file of path.guardedIn) expect(closure.has(file), `${path.route} does not reach ${file}`).toBe(true);
+      expect(path.guardedIn.some(f => OPENS[path.channel].test(read(f))), `${path.id}: no file opens the ${path.channel} guard`).toBe(true);
+      const walked = new Set(path.guardedIn.flatMap(steps));
+      for (const step of policy.steps) expect(walked.has(step), `${path.id}: ${step} is never called`).toBe(true);
+    }
+  });
+
+  it("rings nothing on a channel that only queues", () => {
+    expect(ORDER_CHANNELS.upload.rings).toBe(false);
+    expect(read(INTAKE)).toMatch(/if \(guard\.rings && !queued/);
+    expect(read("src/app/api/pos/upload/route.ts")).toMatch(/receiveOffline\(actor, body, true\)/);
+  });
+
+  it("rings an offline receipt without a manager only after the intake step", () => {
+    // ringOffline opens its own guard; the offline channel's intake (plan,
+    // suspension) ran in receiveOffline, so nothing else may ring one directly.
+    const callers = sources.filter(f => /\bringOffline\(/.test(read(f)) && f !== "src/lib/pos-offline.ts");
+    expect(callers.sort()).toEqual(["src/app/api/pos/recover/route.ts", INTAKE]);
+    expect(read("src/app/api/pos/recover/route.ts")).toMatch(/ringOffline\([^)]*\{\s*reason:/);
+  });
+
+  for (const [key, probes] of Object.entries(GUARD_PROBES)) {
+    it(`the guard enforces ${key}`, () => {
+      expect(probes.filter(p => !p.test()).map(p => p.what), `${GUARD} lost a ${key} check`).toEqual([]);
+    });
+  }
+
   for (const path of ORDER_PATHS) {
     for (const key of PRECONDITIONS) {
-      const rule = path.rules[key];
-      if (rule.status === "exempt") continue;
-      it(`${path.id}: ${key} is ${rule.status}`, () => {
-        const ctx = { closure: closures.get(path.route)! };
-        const results = rule.probes.map(p => ({ what: p.what, ok: p.test(ctx) }));
-        if (rule.status === "enforced") {
-          expect(results.filter(r => !r.ok).map(r => r.what), `${path.route} lost a ${key} check`).toEqual([]);
-        } else {
-          expect(results.every(r => r.ok),
-            `expected-gap ${key} on "${path.id}" now looks fixed (${rule.fixedIn}): change it to enforced`).toBe(false);
-        }
+      const rule = ORDER_CHANNELS[path.channel].rules[key];
+      if (!("sql" in rule)) continue;
+      it(`${path.id}: ${key} is held by ${rule.sql}`, () => {
+        const probes = path.sql[key] ?? [];
+        expect(probes.length, `${path.id}/${key}: the channel leaves it to SQL but the path has no probes`).toBeGreaterThan(0);
+        expect(probes.filter(p => !p.test()).map(p => p.what), `${path.route} lost its ${key}`).toEqual([]);
       });
     }
   }

@@ -3,7 +3,6 @@ import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { getPlan } from "@/lib/plan-server";
 import { can } from "@/lib/plan";
 import { stationsOf } from "@/lib/stations";
-import { MANAGES } from "@/lib/membership";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import type { Actor } from "@/lib/api-guard";
@@ -14,14 +13,9 @@ import { orderCode } from "@/lib/types";
 import { existingTicket, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
 import { heldApprovalCharge, offlineCharge, offlineDrift, offlineLines } from "@/lib/offline-sale";
 import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority";
-import { currentOfflinePrice, sameOfflinePrice, offlineRevenueLines } from "@/lib/offline-pricing";
+import { offlineRevenueLines } from "@/lib/offline-pricing";
 import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
-
-/** The menu's pricing revision (offline_pricing_revision_v1); undefined when unreadable. */
-async function pricingRevision(db: ReturnType<typeof createAdminClient>, restaurantId: string): Promise<string | undefined> {
-  const { data, error } = await db.rpc("offline_pricing_revision_v1", { p_restaurant: restaurantId });
-  return error || typeof data !== "string" ? undefined : data;
-}
+import { guardOrder } from "@/lib/order-guard";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface OfflineApproval { reason: string; collector?: string; at?: string; currency?: string; cashShiftId?: string }
@@ -57,7 +51,13 @@ function cashShiftOf(body: PosSaleBody, approval?: OfflineApproval): string | nu
  * is the code the sale has, and a sale sent twice is rung once.
  */
 export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: unknown }, approval?: OfflineApproval): Promise<NextResponse> {
-  if (approval && !MANAGES(actor.role)) return await apiError("apiErr.forbidden", 403);
+  // A receipt from the till is the offline channel; a held one approved by a
+  // manager is recover (ORDER_CHANNELS decides what each skips).
+  const guard = guardOrder({ channel: approval ? "recover" : "offline", restaurantId: actor.restaurantId });
+  if (approval) {
+    const denied = await guard.access(actor.role);
+    if (denied) return denied;
+  }
   const originalAt = (body.offline as { at?: unknown } | null)?.at;
   // A manager approving a stored receipt may accept its legacy text amounts;
   // a receipt arriving from the till must carry numbers.
@@ -101,16 +101,11 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   // parts, so stock came off the deal instead of the burger and the fries.
   const savedLines = offlineLines(body.items);
   if (!savedLines.length || savedLines.length !== body.items.length) return await apiError("apiErr.invalidRequest", 400);
-  // The menu's pricing as of before the comparison below. The writer checks it
-  // again under the money lock: a price changed in between sends the receipt
-  // to a manager instead of posting it with zero drift (bl39 finding 3).
-  const revision = approval ? null : await pricingRevision(db, actor.restaurantId);
-  if (revision === undefined) return await apiError("apiErr.verifyOrders", 503, undefined, { held: true });
-  const current =await currentOfflinePrice(db, actor.restaurantId, body, restaurant).catch(() => undefined);
-  if (current === undefined && !approval) return await apiError("apiErr.verifyOrders", 503, undefined, { held: true });
-  if (!approval && !sameOfflinePrice(charge, savedLines, current ?? null)) {
-    return await apiError("apiErr.offlineApproval", 409, undefined, { held: true, reviewReason: "apiErr.offlineApproval" });
-  }
+  // Repriced on today's menu (the guard's prices step): a changed price, or a
+  // menu that cannot be read, sends the receipt to a manager.
+  const priced = await guard.prices(db, { body, restaurant, charge, savedLines });
+  if (priced.refused) return priced.refused;
+  const { revision, current } = priced;
   const lines = approval ? savedLines : offlineRevenueLines(savedLines, current!.lines);
   const interrupted = (body.offline as { preparationPending?: unknown })?.preparationPending === true;
   const plan = interrupted ? await getPlan(actor.restaurantId) : null;
@@ -138,9 +133,7 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   // sends racing meet on its lock and the second gets the first one's ticket.
   // An error may be a lost response after commit: deleting would orphan its
   // money, so the device simply sends again.
-  if (error?.code === RESTAURANT_CLOSING_CODE) {
-    return await apiError("apiErr.restaurantClosing", 409, undefined, { held: true, reviewReason: "apiErr.restaurantClosing" });
-  }
+  if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503, undefined, { held: true });
   // Never moved into the next shift's window: a manager confirms where it goes.
   if (ticket.outcome === "shift_closed" || ticket.outcome === "shift_mismatch") {
