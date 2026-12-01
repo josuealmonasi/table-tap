@@ -7,11 +7,11 @@ import { cleanRestaurantName, RESTAURANT_NAME_MAX } from "@/lib/restaurant-name"
 import { getPlatformAdmin } from "@/lib/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logUserChange } from "@/lib/user-log";
+import { isStaffOwnerCap, MAX_STAFF_OWNERS, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
 
 export const runtime = "nodejs";
 
 const ROLES: readonly string[] = ["admin", "owner", "manager", "waiter", "cashier", "kitchen"];
-const MAX_OWNERS = 3;
 
 // POST /api/admin/users — a platform admin creates any kind of login:
 // another admin, a founding owner (with a new restaurant), or a team member
@@ -67,8 +67,8 @@ async function createUser(req: NextRequest, audit: AdminAuditContext<{
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", restaurantId)
       .eq("role", "owner");
-    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_OWNERS) {
-      return await apiError("apiErr.ownerCap", 409, { n: MAX_OWNERS });
+    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_STAFF_OWNERS) {
+      return await staffOwnerCapResponse();
     }
   }
 
@@ -118,6 +118,10 @@ async function createUser(req: NextRequest, audit: AdminAuditContext<{
         email,
         role,
       });
+      if (isStaffOwnerCap(error)) {
+        await db.auth.admin.deleteUser(created.user.id);
+        return await staffOwnerCapResponse();
+      }
       if (error) throw error;
       await logUserChange(restaurantId ?? "", admin.email, "created", role ?? "", email);
     }
@@ -178,8 +182,8 @@ async function updateUser(_req: NextRequest, { body }: AdminAuditContext<{
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", member.restaurant_id)
       .eq("role", "owner");
-    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_OWNERS) {
-      return await apiError("apiErr.ownerCap", 409, { n: MAX_OWNERS });
+    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_STAFF_OWNERS) {
+      return await staffOwnerCapResponse();
     }
   }
 
@@ -211,6 +215,7 @@ async function updateUser(_req: NextRequest, { body }: AdminAuditContext<{
     if (role !== undefined && role !== member.role) changes.role = role;
     if (Object.keys(changes).length > 0) {
       const { error } = await db.from("staff").update(changes).eq("id", member.id);
+      if (isStaffOwnerCap(error)) return await staffOwnerCapResponse();
       if (error) return await apiError("apiErr.staffRow", 500);
     }
     await logUserChange(

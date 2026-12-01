@@ -12,29 +12,11 @@ import { assignableRoles, cheapestWith, planLabel, type TeamRole } from "@/lib/p
 import { siteOrigin } from "@/lib/site-origin";
 import { normalizeEmail } from "@/lib/email";
 import { accountsOpenedBy, rotateAccountCodes, rotatePrintToken } from "@/lib/staff-removal";
+import { isStaffOwnerCap, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
 
 export const runtime = "nodejs";
 
 const ROLES: readonly string[] = ["owner", "manager", "waiter", "cashier", "kitchen"];
-
-/** Owners a restaurant may have, counting the founding owner. */
-const MAX_OWNERS = 3;
-
-/** True when adding one more owner login would pass the cap. */
-async function ownerSlotFree(restaurantId: string): Promise<boolean> {
-  const admin = createAdminClient();
-  const { data: r } = await admin
-    .from("restaurants")
-    .select("owner_id")
-    .eq("id", restaurantId)
-    .single();
-  const { count } = await admin
-    .from("staff")
-    .select("id", { count: "exact", head: true })
-    .eq("restaurant_id", restaurantId)
-    .eq("role", "owner");
-  return (r?.owner_id ? 1 : 0) + (count ?? 0) < MAX_OWNERS;
-}
 
 // POST /api/staff — an owner invites a team member (owner / manager / waiter /
 // kitchen). We email them an invite link to set their own password, so the
@@ -84,11 +66,7 @@ export async function POST(req: NextRequest) {
   const noSeat = await seatBlocks(actor.restaurantId, seatsUsed ?? 0);
   if (noSeat) return noSeat;
 
-  if (role === "owner" && !(await ownerSlotFree(actor.restaurantId))) {
-    return await apiError("apiErr.ownerCap", 409, { n: MAX_OWNERS });
-  }
-
-  const refused = await inviteStaff(actor.restaurantId, email, role, siteOrigin(req), requestLocale(req));
+  const refused = await inviteStaff(actor, email, role, siteOrigin(req), requestLocale(req));
   if (refused) return refused;
 
   await logUserChange(actor.restaurantId, actor.email, "created", role, email);
@@ -110,7 +88,7 @@ export async function PATCH(req: NextRequest) {
   const admin = createAdminClient();
   const { data: member } = await admin
     .from("staff")
-    .select("id, email, role, restaurant_id")
+    .select("id, role, restaurant_id")
     .eq("id", id)
     .single();
   if (!member || member.restaurant_id !== actor.restaurantId) {
@@ -124,14 +102,15 @@ export async function PATCH(req: NextRequest) {
   const roleRefused = await roleBlocks(actor.restaurantId, role);
   if (roleRefused) return roleRefused;
 
-  if (role === "owner" && !(await ownerSlotFree(actor.restaurantId))) {
-    return await apiError("apiErr.ownerCap", 409, { n: MAX_OWNERS });
-  }
+  const { data: change, error } = await admin.rpc("change_staff_role_v1", {
+    p_restaurant: actor.restaurantId, p_actor: actor.userId, p_member: member.id, p_role: role,
+  });
+  if (isStaffOwnerCap(error)) return await staffOwnerCapResponse();
+  if (change?.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
+  if (change?.outcome === "not_found") return await apiError("apiErr.notFound", 404);
+  if (error || change?.outcome !== "updated") return await apiError("apiErr.staffRole", 500);
 
-  const { error } = await admin.from("staff").update({ role }).eq("id", id);
-  if (error) return await apiError("apiErr.staffRole", 500);
-
-  await logUserChange(actor.restaurantId, actor.email, "updated", role, member.email);
+  await logUserChange(actor.restaurantId, actor.email, "updated", role, change.email);
   return NextResponse.json({ ok: true });
 }
 
@@ -144,10 +123,11 @@ export async function GET(req: NextRequest) {
   const actor = await actingOwner();
   if (!actor) return await apiError("apiErr.forbidden", 403);
   const admin = createAdminClient();
-  const [{ data: member }, { data: restaurant }] = await Promise.all([
+  const [{ data: member, error: memberError }, { data: restaurant, error: restaurantError }] = await Promise.all([
     admin.from("staff").select("email, role, restaurant_id").eq("id", id).maybeSingle(),
     admin.from("restaurants").select("print_token").eq("id", actor.restaurantId).maybeSingle(),
   ]);
+  if (memberError || restaurantError || !restaurant) return await apiError("apiErr.generic", 503);
   if (!member || member.restaurant_id !== actor.restaurantId) return await apiError("apiErr.notFound", 404);
   try {
     const opened = await accountsOpenedBy(actor.restaurantId, member.email as string);
@@ -177,7 +157,7 @@ export async function DELETE(req: NextRequest) {
   const admin = createAdminClient();
   const { data: member } = await admin
     .from("staff")
-    .select("id, user_id, email, role, restaurant_id")
+    .select("id, email, restaurant_id")
     .eq("id", id)
     .single();
   if (!member || member.restaurant_id !== actor.restaurantId) {
@@ -192,10 +172,14 @@ export async function DELETE(req: NextRequest) {
     catch { return await apiError("apiErr.generic", 503); }
   }
 
-  const { error } = await admin.auth.admin.deleteUser(member.user_id);
-  if (error) return await apiError("apiErr.loginRemove", 500);
+  const { data: removal, error } = await admin.rpc("remove_staff_login_v1", {
+    p_restaurant: actor.restaurantId, p_actor: actor.userId, p_member: member.id,
+  });
+  if (removal?.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
+  if (removal?.outcome === "not_found") return await apiError("apiErr.notFound", 404);
+  if (error || removal?.outcome !== "removed") return await apiError("apiErr.loginRemove", 500);
 
-  await logUserChange(actor.restaurantId, actor.email, "deleted", member.role, member.email);
+  await logUserChange(actor.restaurantId, actor.email, "deleted", removal.role, removal.email);
   // The login is gone either way; a reset that fails is reported, not undone.
   const printerToken = body.resetPrinter === true ? await rotatePrintToken(actor.restaurantId, actor.email) : null;
   const accounts = opened.length ? await rotateAccountCodes(actor.restaurantId, opened, actor.email).catch(() => null) : [];

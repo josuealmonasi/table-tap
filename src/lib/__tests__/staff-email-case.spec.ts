@@ -12,17 +12,20 @@ const state = vi.hoisted(() => ({
   created: "", inserted: {} as Record<string, unknown>, invited: "",
   logs: [] as { actor_email: string; detail: string }[], pattern: "", ranges: [] as number[][],
 }));
+vi.mock("@/lib/mail", () => ({
+  sendMail: async ({ to }: { to: string }) => { state.invited = to; return { sent: true }; },
+}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   auth: { admin: {
     createUser: async ({ email }: { email: string }) => { state.created = email; return { data: { user: { id: "u" } }, error: null }; },
-    inviteUserByEmail: async (email: string) => { state.invited = email; return { data: { user: { id: "u" } }, error: null }; },
-    deleteUser: async () => ({ error: null }),
+    generateLink: async () => ({ data: { user: { id: "u" }, properties: { hashed_token: "fixture-hash" } }, error: null }),
   } },
+  rpc: async (_name: string, args: Record<string, unknown>) => { state.inserted = args; return { data: "reserved" }; },
   from: () => {
     let from = 0, to = 0;
     const q: Record<string, unknown> = {};
     for (const key of ["select", "eq", "order"]) q[key] = () => q;
-    q.insert = async (row: Record<string, unknown>) => { state.inserted = row; return { error: null }; };
+    q.maybeSingle = async () => ({ data: { restaurant_id: "r" } });
     q.ilike = (_: string, pattern: string) => { state.pattern = pattern; return q; };
     q.range = (a: number, b: number) => { from = a; to = b; state.ranges.push([a, b]); return q; };
     // ILIKE as PostgreSQL reads it: case-insensitive, with \ escaping.
@@ -38,9 +41,9 @@ const { accountsOpenedBy } = await import("@/lib/staff-removal");
 beforeEach(() => { state.logs = []; state.pattern = ""; state.ranges = []; });
 
 it("stores an invited address the way the login stores it: trimmed and lowercase", async () => {
-  expect(await inviteStaff("r", "  Ana.Lopez@Example.COM ", "waiter", "https://test")).toBeNull();
+  expect(await inviteStaff({ restaurantId: "r", userId: "owner" }, "  Ana.Lopez@Example.COM ", "waiter", "https://test")).toBeNull();
   expect(state.created).toBe("ana.lopez@example.com");
-  expect(state.inserted.email).toBe("ana.lopez@example.com");
+  expect(state.inserted.p_email).toBe("ana.lopez@example.com");
   expect(state.invited).toBe("ana.lopez@example.com");
   expect(readFileSync("src/app/api/staff/route.ts", "utf8")).toContain("normalizeEmail(body.email)");
 });

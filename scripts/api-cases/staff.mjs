@@ -3,15 +3,13 @@ import { MARK } from "../api-fixtures.mjs";
 export function staffCases() {
   return [
     // ── the team ─────────────────────────────────────────────────────────
-    // Inviting sends mail through Supabase's own service, which without SMTP
-    // configured refuses valid addresses or caps at a few per hour. Today an owner
-    // CANNOT add their team: the demo team exists because the seed creates it
-    // directly, not by invitation.
+    // Inviting uses the shared Resend sender. The demo seed can still create
+    // staff directly in environments that have no mail configuration.
     { name: "POST /api/staff (invite)", as: "owner", method: "POST", path: "/api/staff",
       body: { email: `${MARK}@tabletap.shop`, role: "waiter" }, expect: [200],
-      known: "Supabase has no SMTP: inviting by email does not work" },
+      known: "Shared Resend mail is unavailable in some gate environments" },
     // These two decide who may do what, and neither had ever run: both looked
-    // the member up by the email the INVITE case uses, inviting needs SMTP
+    // the member up by the email the INVITE case uses, inviting needs mail
     // development does not have, so the id was always empty and both routes
     // refused on the missing field. `expect: [200, 400, 404]` took it.
     //

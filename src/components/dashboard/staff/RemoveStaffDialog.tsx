@@ -12,6 +12,14 @@ interface RemovalImpact {
   role: string;
 }
 
+function isRemovalImpact(value: unknown): value is RemovalImpact {
+  return value !== null && typeof value === "object"
+    && "printer" in value && typeof value.printer === "boolean"
+    && "accountsOpened" in value && typeof value.accountsOpened === "number"
+    && Number.isSafeInteger(value.accountsOpened) && value.accountsOpened >= 0
+    && "role" in value && typeof value.role === "string" && value.role.length > 0;
+}
+
 interface RemoveStaffDialogProps {
   /** The member being removed, or null when closed. */
   member: { id: string; name: string } | null;
@@ -28,36 +36,49 @@ interface RemoveStaffDialogProps {
  */
 export default function RemoveStaffDialog({ member, busy, onRemove, onClose }: RemoveStaffDialogProps) {
   const t = useT();
-  const [impact, setImpact] = useState<RemovalImpact | null>(null);
+  const [preview, setPreview] = useState<{ memberId: string; impact: RemovalImpact | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [resetPrinter, setResetPrinter] = useState(false);
   const [resetAccounts, setResetAccounts] = useState(false);
   const [result, setResult] = useState<RemovalResult | null>(null);
+  const memberId = member?.id;
+  const currentPreview = preview?.memberId === memberId ? preview : null;
+  const impact = currentPreview?.impact;
 
   useEffect(() => {
-    if (!member) return;
+    if (!memberId) return;
     let live = true;
-    setImpact(null);
+    setPreview(null);
     setResult(null);
     setResetAccounts(false);
-    fetch(`/api/staff?removal=${encodeURIComponent(member.id)}`)
-      .then(async r => (r.ok ? ((await r.json()) as RemovalImpact) : { printer: false, accountsOpened: 0, role: "" }))
-      .catch(() => ({ printer: false, accountsOpened: 0, role: "" }))
+    fetch(`/api/staff?removal=${encodeURIComponent(memberId)}`)
+      .then(async r => r.ok ? await r.json() as unknown : null)
+      .catch(() => null)
       .then(found => {
         if (!live) return;
-        setImpact(found);
+        if (!isRemovalImpact(found)) {
+          setPreview({ memberId, impact: null });
+          return;
+        }
+        setPreview({ memberId, impact: found });
         // Managers and owners could open the printer settings: reset by default.
         setResetPrinter(found.printer && (found.role === "manager" || found.role === "owner"));
       });
     return () => {
       live = false;
     };
-  }, [member]);
+  }, [memberId, attempt]);
+
+  function retryPreview(): void {
+    setPreview(null);
+    setAttempt(count => count + 1);
+  }
 
   async function remove(): Promise<void> {
-    if (!member) return;
+    if (!member || !impact || busy) return;
     const done = await onRemove(member.id, {
-      resetPrinter: Boolean(impact?.printer && resetPrinter),
-      resetAccounts: Boolean(impact?.accountsOpened && resetAccounts),
+      resetPrinter: impact.printer && resetPrinter,
+      resetAccounts: Boolean(impact.accountsOpened && resetAccounts),
     });
     if (!done) return;
     if (done.printerReset === undefined && done.accountsReset === undefined) onClose();
@@ -91,7 +112,13 @@ export default function RemoveStaffDialog({ member, busy, onRemove, onClose }: R
       ) : (
         <>
           <p className="tt-muted">{t("dash.removeConfirmMsg")}</p>
-          {!impact && <p className="tt-muted" role="status">{t("dash.removeChecking")}</p>}
+          {!currentPreview && <p className="tt-muted" role="status">{t("dash.removeChecking")}</p>}
+          {currentPreview && !impact && (
+            <>
+              <p className="tt-field-error" role="alert">{t("dash.removePreviewFailed")}</p>
+              <button type="button" className="tt-btn tt-btn-ghost" onClick={retryPreview}>{t("dash.removeRetry")}</button>
+            </>
+          )}
           {impact?.printer && (
             <label className="tt-check" style={{ alignItems: "flex-start", marginTop: 12 }}>
               <input type="checkbox" checked={resetPrinter} onChange={e => setResetPrinter(e.target.checked)} />

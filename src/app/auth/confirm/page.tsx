@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n/context";
 
-const KINDS = ["signup", "invite", "recovery", "email_change", "magiclink"] as const;
+const KINDS = ["signup", "invite", "recovery", "email_change", "magiclink", "staff_invite"] as const;
 
 interface ConfirmationLink {
   tokenHash: string | null;
@@ -36,7 +36,7 @@ export default function ConfirmPage() {
 
   // Supabase sends signup confirmations with type `email`.
   const type = KINDS.find(kind => kind === link.type) ?? "email";
-  const kind = type === "email" ? "signup" : type;
+  const kind = type === "email" ? "signup" : type === "staff_invite" ? "invite" : type;
   const usable = link.tokenHash !== null && /^[A-Za-z0-9_-]{8,}$/.test(link.tokenHash);
   return (
     <div className="tt-login"><div className="container"><div className="tt-login-card">

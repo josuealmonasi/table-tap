@@ -2377,6 +2377,8 @@ badgesHint: "Muestra cuántas cosas esperan acción en cada sección. Aplica a t
     removeResetAccounts: "Restablecer los enlaces de {n} cuentas que abrió",
     removeResetAccountsHelp: "Sus códigos QR anteriores dejan de funcionar. Dales a esos clientes su código nuevo.",
     removeChecking: "Revisando qué enlaces vio…",
+    removePreviewFailed: "No pudimos revisar qué enlaces vio. Intenta de nuevo antes de quitar su acceso.",
+    removeRetry: "Intentar de nuevo",
     removeDoneTitle: "Acceso quitado",
     removeNewPrinterLink: "Enlace nuevo de la impresora: pégalo en su configuración.",
     removePrinterResetFailed: "No se pudo restablecer el enlace de la impresora. Hazlo desde Ajustes → Impresión.",

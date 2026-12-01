@@ -33,11 +33,12 @@ async function renderLink(url: string) {
   ));
 }
 
-it("clears the fragment and sends the token only when the person confirms", async () => {
+it.each([["recovery", "recovery"], ["staff_invite", "invite"]])(
+  "clears the %s fragment and sends the token only when the person confirms", async (type, copy) => {
   const submit = vi.fn((event: SubmitEvent) => event.preventDefault());
   host.addEventListener("submit", submit);
   const path = "/auth/confirm?next=%2Freset-password&lang=en";
-  await renderLink(`${path}#token_hash=fixture-token&type=recovery`);
+  await renderLink(`${path}#token_hash=fixture-token&type=${type}`);
 
   expect(window.location.pathname + window.location.search).toBe(path);
   expect(window.location.hash).toBe("");
@@ -47,12 +48,12 @@ it("clears the fragment and sends the token only when the person confirms", asyn
   expect(form.getAttribute("action")).toBe("/auth/callback");
   expect(form.method).toBe("post");
   const button = form.querySelector("button")!;
-  expect(button.textContent).toBe(translate(messagesFor("en"), "authConfirm.button.recovery"));
+  expect(button.textContent).toBe(translate(messagesFor("en"), `authConfirm.button.${copy}`));
   button.click();
 
   expect(submit).toHaveBeenCalledOnce();
   expect(Object.fromEntries(new FormData(form))).toEqual({
-    token_hash: "fixture-token", type: "recovery", next: "/reset-password",
+    token_hash: "fixture-token", type, next: "/reset-password",
   });
 });
 

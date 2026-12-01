@@ -536,3 +536,10 @@ drop function if exists public.diner_pay_later_refusal_v1(uuid, uuid, uuid);
 drop function if exists public.decide_table_member_v2(uuid, uuid, uuid, boolean, text, text);
 drop function if exists public.request_table_member_v4(uuid, uuid, text, boolean, boolean);
 alter table if exists table_session_members drop column if exists auto_approved;
+-- Transactional staff changes and the owner ceiling.
+drop function if exists public.discard_staff_invite_v1(uuid, uuid);
+drop function if exists public.remove_staff_login_v1(uuid, uuid, uuid);
+drop function if exists public.change_staff_role_v1(uuid, uuid, uuid, text);
+drop function if exists public.reserve_staff_invite_v1(uuid, uuid, uuid, text, text);
+drop function if exists public.lock_staff_owner_v1(uuid, uuid);
+drop function if exists public.enforce_staff_owner_cap_v1();
