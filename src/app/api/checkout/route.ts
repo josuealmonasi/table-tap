@@ -1,4 +1,4 @@
-import { RESTAURANT_CLOSING_CODE, suspensionRefusal } from "@/lib/restaurant-suspension";
+import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
 import { orderRequestScope } from "@/lib/order-request";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
@@ -8,24 +8,18 @@ import { requestTableMember } from "@/lib/table-membership";
 import { memberHash } from "@/lib/table-member-cookie";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { can } from "@/lib/plan";
-import { getPlan } from "@/lib/plan-server";
 import { priceCart, type AppliedCoupon } from "@/lib/pricing";
+import { guardOrder } from "@/lib/order-guard";
 import { couponQuote, releaseCoupon, toAppliedCoupon } from "@/lib/coupon-service";
 import { isRoomLimited, isTableLimited } from "@/lib/rate-limit";
-import { promotionsOnSale } from "@/lib/promotions-on-sale";
 import { toCartPromos } from "@/lib/promotions";
-import { MAX_CARD_CART_LINES } from "@/lib/stripe-limits";
-import { raiseStockNotifications, releaseStock, reserveStock } from "@/lib/stock-service";
-import { refuseCart, refuseShortStock } from "@/lib/checkout/cart-error";
-import { orderableNow } from "@/lib/checkout/orderable-now";
+import { raiseStockNotifications, releaseStock } from "@/lib/stock-service";
 import { claimCheckoutCoupon, logCheckoutCoupon } from "@/lib/checkout/claim-coupon";
 import { checkoutLineItems } from "@/lib/checkout/line-items";
 import { openCardSession } from "@/lib/checkout/card-session";
 import { resumePayNowCheckout } from "@/lib/checkout/paynow-retry";
 import { checkoutTip, type CheckoutBody } from "@/lib/checkout/checkout-body";
-import { verifiedLines } from "@/lib/checkout/verified-lines";
 import { checkoutOrderRow } from "@/lib/checkout/order-row";
-import { payLaterAllowed } from "@/lib/checkout/pay-later";
 import { checkoutFee } from "@/lib/checkout/app-fee";
 import { NO_FEE, releaseFee, stripeRefusedOutright, type FeeHold } from "@/lib/platform-fee";
 import { checkoutStockAlerts } from "@/lib/checkout/stock-alerts";
@@ -102,34 +96,15 @@ export async function POST(req: NextRequest) {
       if (previous) return previous;
     }
 
-    // A pause or suspension may have started after the diner opened the menu.
-    if (restaurant.closing_at) return await apiError("apiErr.restaurantClosing", 409);
-    const suspended = await suspensionRefusal(restaurant.suspended_at);
-    if (suspended) return suspended;
-    if (!restaurant.accepting_orders) {
-      return await apiError("apiErr.notAccepting", 409);
-    }
-
-    // Caja takes the order at the register, never from the diner's phone. The
-    // menu offers no way to check out there; this refuses a request that
-    // asks anyway, with the same sentence the menu shows.
-    const plan = await getPlan(restaurantId);
-    if (plan && !can(plan.limits, "onlineOrdering")) {
-      return await apiError("apiErr.orderAtRegister", 409);
-    }
-
-    // A retained table after a downgrade does not grant new table orders.
-    // Existing bills use separate settlement routes and stay payable.
-    if (tableId && (!plan || !can(plan.limits, "dineIn"))) {
-      return await apiError("plan.needs.dineIn", 403, { plan: "Servicio" });
-    }
-
-    // A menu switched off — or outside its opening hours — stops being
-    // orderable, not just invisible (`orderableNow`).
-    const { closedNow, onOpenMenu } = await orderableNow(supabase, restaurantId);
-    if (closedNow) {
-      return await apiError("apiErr.closedNow", 409);
-    }
+    // Every precondition of a new order, in the diner's order (ORDER_CHANNELS).
+    // A pause or suspension may have started after the diner opened the menu;
+    // Caja takes the order at the register; a retained table after a
+    // downgrade grants no new table orders; a menu switched off, or outside
+    // its hours, stops being orderable. Existing bills stay payable elsewhere.
+    const guard = guardOrder({ channel: "diner", restaurantId });
+    const closed = await guard.state(supabase, restaurant, { tableId });
+    if (closed) return closed;
+    const plan = guard.plan;
 
     // The table must belong to this restaurant, or the sitting it opens blocks
     // another venue's diners. Asked before anything is reserved: after the
@@ -150,40 +125,19 @@ export async function POST(req: NextRequest) {
       return await apiError("apiErr.tableJoin", 403);
     }
 
-    // Pay later is decided from the database and the plan (`payLaterAllowed`).
-    const allowDeferred = payLaterAllowed(restaurant.allow_pay_later, plan?.limits);
-    const deferred = Boolean(payLater) && allowDeferred;
-    if (payLater && !deferred) {
-      return await apiError("apiErr.payLaterNotAllowed", 403);
-    }
+    // Pay later is decided from the database and the plan; a card needs a
+    // connected Stripe account to send the money to. The owner completes
+    // onboarding in Settings → Payments; a deferred order takes no card here.
+    const payable = await guard.method({ payLater, restaurant });
+    if (payable.refused) return payable.refused;
+    const { deferred } = payable;
 
-    // No payouts without a connected Stripe account: refuse to charge a card
-    // when we'd have nowhere to send the money. The owner completes onboarding
-    // in Settings → Payments before customers can check out. A deferred order
-    // takes no card here, so it is exempt — the waiter settles it later.
-    if (!deferred && (!restaurant.stripe_account_id || !restaurant.stripe_charges_enabled)) {
-      return await apiError("apiErr.noCardPayments", 409);
-    }
-
-    // Promotions come from the DB too, so a combo's price and a quantity deal's
-    // terms are never the client's to decide.
-    const promotions = await promotionsOnSale(supabase, restaurantId, {
-      activeOnly: true,
-    });
-    const cartPromos = toCartPromos(promotions);
-
-    // Stripe Checkout takes 100 line items and this builds one per line, plus
-    // the service charge and the tip.
-    const result = await verifiedLines(supabase, restaurantId, {
-      items,
-      promotions,
-      onOpenMenu,
-      maxLines: MAX_CARD_CART_LINES,
-    });
-    if (!result.ok) {
-      if (!result.rejection) return await apiError("apiErr.verifyItems", 400);
-      return await refuseCart(result.rejection);
-    }
+    // The cart from the database: promotions too, so a combo's price and a
+    // quantity deal's terms are never the client's to decide, and the
+    // card path's lower line ceiling (Stripe takes 100 line items).
+    const result = await guard.lines(items);
+    if (result.refused) return result.refused;
+    const cartPromos = toCartPromos(result.promotions);
     const verified = result.lines;
 
     // THE authoritative price. Same function the customer's cart ran, but fed
@@ -216,11 +170,10 @@ export async function POST(req: NextRequest) {
     // rise showed MX$80 and a pay-later order went to the kitchen at MX$100
     // (A2, end-to-end review). Refused with today's prices, so the cart can
     // show them; nothing is reserved yet but the coupon, which goes back.
-    if (typeof body.reviewedTotal === "number" && pricing.total > body.reviewedTotal + 0.005) {
+    const changed = await guard.reviewedTotal(pricing.total, body.reviewedTotal, async () => {
       if (coupon && !intent) await releaseCoupon(coupon.id);
-      const prices = Object.fromEntries(verified.filter(l => !l.comboId).map(l => [l.itemId, l.price]));
-      return await apiError("apiErr.pricesChanged", 409, undefined, { code: "prices_changed", prices });
-    }
+    });
+    if (changed) return changed;
 
     /** Set once the stock is ours, so the undo below knows to hand it back. */
     let stockReservationId: string | null = null;
@@ -282,7 +235,7 @@ export async function POST(req: NextRequest) {
       });
       if ("closing" in result) {
         await held.giveBack();
-        return await apiError("apiErr.restaurantClosing", 409);
+        return await guard.refuseClosing();
       }
       const refused = dinerOrderRefusal(result);
       if (refused) {
@@ -296,7 +249,7 @@ export async function POST(req: NextRequest) {
       }
       if (result.couponChanged) return NextResponse.json({ couponReason: "changed" }, { status: 409 });
       if (result.couponReason) return NextResponse.json({ couponReason: result.couponReason }, { status: 409 });
-      if (result.short) return await refuseShortStock(result.short);
+      if (result.short) return await guard.refuseShortStock(result.short);
       held.handOver();
       if (!result.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(restaurantId, result.low ?? []);
       return NextResponse.json({ orderId: result.orderId, sessionId: result.sessionId, deferred: true });
@@ -308,14 +261,10 @@ export async function POST(req: NextRequest) {
     // sold the last portion while both sit on a Stripe page — so the count
     // moves here, and the webhook's abandon handler gives it back when the
     // payment never happens.
-    const reservation = await reserveStock(
-      restaurantId,
-      verified,
-      Number(restaurant.low_stock_threshold) || 0,
-    );
+    const reservation = await guard.reserveStock(Number(restaurant.low_stock_threshold) || 0);
     if (!reservation.ok) {
       await held.giveBack();
-      return await refuseShortStock(reservation.short);
+      return await guard.refuseShortStock(reservation.short);
     }
     stockReservationId = reservation.reservationId;
 
@@ -370,7 +319,7 @@ export async function POST(req: NextRequest) {
 
     if (oErr || !order) {
       await held.giveBack();
-      if (oErr?.code === RESTAURANT_CLOSING_CODE) return await apiError("apiErr.restaurantClosing", 409);
+      if (oErr?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
       // Both requests can see no order. The unique reference picks one; give
       // back only this loser's claims before returning the winner's page.
       if (cardRetry && oErr?.code === "23505" && oErr.message.includes("orders_request_once")) {

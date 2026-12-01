@@ -1,4 +1,4 @@
-import { RESTAURANT_CLOSING_CODE, posSuspensionAnswer, queuedBeforeSuspension } from "@/lib/restaurant-suspension";
+import { RESTAURANT_CLOSING_CODE, queuedBeforeSuspension } from "@/lib/restaurant-suspension";
 import { after } from "next/server";
 import { drainTicketEmails } from "@/lib/ticket-email";
 import { saleCard } from "@/lib/loyalty/sale-card";
@@ -8,17 +8,15 @@ import { orderRequestScope } from "@/lib/order-request";
 import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { rejectionMessage } from "@/lib/cart-rejection";
 import { jsonBody } from "@/lib/json-body";
 import { actingStaff } from "@/lib/api-guard";
 import { TAKES_COUNTER_ORDERS } from "@/lib/membership";
-import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
+import { guardOrder } from "@/lib/order-guard";
 import { getPlan } from "@/lib/plan-server";
 import { can } from "@/lib/plan";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { capName, capNote } from "@/lib/notes";
 import { priceCart } from "@/lib/pricing";
-import { promotionsOnSale } from "@/lib/promotions-on-sale";
 import { toCartPromos } from "@/lib/promotions";
 import { raiseStockNotifications } from "@/lib/stock-service";
 import { logEvent } from "@/lib/activity-log";
@@ -30,8 +28,6 @@ import { stockDemand, toDemandPayload, parseReserveResult } from "@/lib/stock";
 import { saleReceipt } from "@/lib/pos-receipt";
 import { existingTicket, otherRestaurant, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
 import { receiveOffline } from "@/lib/offline-intake";
-import { orderableNow } from "@/lib/checkout/orderable-now";
-import { verifiedLines } from "@/lib/checkout/verified-lines";
 import { collectingShiftId } from "@/lib/collecting-shift";
 
 export const runtime = "nodejs";
@@ -78,9 +74,10 @@ export async function POST(req: NextRequest) {
   // Receiving its money may queue a manager review after a freeze or downgrade;
   // the checks below still refuse new sales on that same plan.
   if (body.offline !== undefined) return await receiveOffline(actor, body);
-  const frozen = await frozenBlocks(actor.restaurantId);
-  if (frozen) return frozen;
-  const blocked = await planBlocks(actor.restaurantId, "pos");
+  // Every precondition of a new sale, in the till's order (ORDER_CHANNELS):
+  // a frozen subscription and the till tier, before the body is read.
+  const guard = guardOrder({ channel: "till", restaurantId: actor.restaurantId });
+  const blocked = await guard.access();
   if (blocked) return blocked;
   const { posRef, items, method } = body;
 
@@ -96,11 +93,10 @@ export async function POST(req: NextRequest) {
   // cashier ringing it is the approval; the account's ceiling is checked
   // under its lock, in the same transaction that creates the sale.
   const onAccount = method === "account";
-  if (onAccount) {
-    if (typeof body.accountId !== "string") return await apiError("apiErr.invalidRequest", 400);
-    const noAccounts = await planBlocks(actor.restaurantId, "openAccounts");
-    if (noAccounts) return noAccounts;
-  }
+  if (onAccount && typeof body.accountId !== "string") return await apiError("apiErr.invalidRequest", 400);
+  // An open account needs its tier; cash and card need nothing more here.
+  const payable = await guard.method({ pay: method });
+  if (payable.refused) return payable.refused;
 
   const db = createAdminClient();
   // The drawer this cash goes into, captured as the sale starts.
@@ -122,28 +118,20 @@ export async function POST(req: NextRequest) {
     .eq("id", actor.restaurantId)
     .single();
   if (!restaurant) return await apiError("apiErr.forbidden", 403);
-  if (restaurant.closing_at) return await apiError("apiErr.restaurantClosing", 409, undefined, { held: body.collected !== undefined });
-  // Suspended: no new sale; money already collected is kept (posSuspensionAnswer).
-  const suspendedAnswer = await posSuspensionAnswer(restaurant.suspended_at,
-    body.collected === undefined ? null : offlineCharge(body.collected)?.at ?? null,
-    await queuedBeforeSuspension(db, actor.restaurantId, posRef, restaurant.suspended_at));
-  if (suspendedAnswer) return suspendedAnswer;
+  // Closing; suspended (no new sale, but money already collected is kept:
+  // posSuspensionAnswer); and only a menu serving now, as on a diner's phone.
+  const closed = await guard.state(db, restaurant, {
+    held: body.collected !== undefined,
+    collectedAt: body.collected === undefined ? null : offlineCharge(body.collected)?.at ?? null,
+    queuedBefore: () => queuedBeforeSuspension(db, actor.restaurantId, posRef, restaurant.suspended_at),
+  });
+  if (closed) return closed;
 
-  // Only what the restaurant is actually serving right now: a cashier should
-  // not be able to ring a dish from a menu that closed at lunch. The same
-  // decision the diner's own menu makes, from the same function.
-  const { closedNow, onOpenMenu } = await orderableNow(db, actor.restaurantId);
-  if (closedNow) return await apiError("apiErr.closedNow", 409);
-
-  // Priced from the database by the same function checkout uses, so a dish
+  // Priced from the database by the same guard checkout uses, so a dish
   // cannot be one price at the counter and another on a phone.
-  const promotions = await promotionsOnSale(db, actor.restaurantId);
-  const result = await verifiedLines(db, actor.restaurantId, { items, promotions, onOpenMenu });
-  if (!result.ok) {
-    if (!result.rejection) return await apiError("apiErr.verifyItems", 400);
-    const { key, vars } = rejectionMessage(result.rejection);
-    return await apiError(key, 400, vars);
-  }
+  const result = await guard.lines(items);
+  if (result.refused) return result.refused;
+  const { promotions } = result;
   const verified = result.lines;
 
   // No coupon: a code is the diner's to spend, not the till's to apply. The
@@ -220,12 +208,10 @@ export async function POST(req: NextRequest) {
         p_terminal: method === "card" ? terminalRef(body.terminalRef) : null,
       });
   // The transaction owns cleanup: a lost response may already have committed.
-  if (error?.code === RESTAURANT_CLOSING_CODE) {
-    return await apiError("apiErr.restaurantClosing", 409, undefined, { held: body.collected !== undefined });
-  }
+  if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503);
   if (ticket.outcome === "stock") {
-    return NextResponse.json({ short: parseReserveResult(ticket).short, code: "outOfStock" }, { status: 409 });
+    return await guard.refuseShortStock(parseReserveResult(ticket).short);
   }
   if (ticket.outcome !== "settled") {
     // Every account refusal is final, including the currency one: answered
