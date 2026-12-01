@@ -9311,6 +9311,36 @@ and the diner's bill must agree on the minimum and the amount),
 `staff-discount-tip.spec.ts`, `bill-discount-schema.spec.ts`,
 `verify-cart.spec.ts`, `offline-comparison.spec.ts`.
 
+### One guard for every new order (2026-12-01)
+
+Step 2 of the structural hardening after the 2026-11-26 reviews. Each order
+route used to enforce its preconditions with its own sequence of calls, and the
+inventory checked each route separately for each helper; a new route had to
+remember all nine. Now every app-side precondition of a new order lives in one
+guard, `guardOrder` (`src/lib/order-guard.ts`, offline steps in
+`order-guard-offline.ts`), and every exemption lives in one table,
+`ORDER_CHANNELS` (`src/lib/order-channels.ts`): six channels (diner, waiter,
+till, offline, upload, recover), each deciding all nine preconditions as a
+guard step, as SQL (the closing trigger, stock and the sitting lock inside the
+writer's transaction) or as exempt with the reason. A channel walks its steps
+in its own listed order (`access`, `method`, `state`, `lines`, `intake`,
+`prices`); a step run before the ones listed ahead of it throws, so no path
+gets verified lines with a check skipped. The answers are unchanged, including
+each route's own order: the diner's plan is asked after closing and suspension,
+the waiter's and the till's before the body is read, the till's open-accounts
+tier right after the body names the method. Closing and short-stock answers
+from the SQL writers go through `guard.refuseClosing` / `guard.refuseShortStock`
+too, so each channel's shape is in one place.
+
+The inventory (`invariants/order-creation.spec.ts`, `order-paths.ts`) now
+probes the guard once per precondition (`GUARD_PROBES`), checks every channel
+decides all nine, that each path opens its own channel's guard and calls every
+step it lists, that every file writing an order calls `guardOrder` (or is only
+imported by files that do), and that only `receiveOffline` and the manager's
+recover ring an offline receipt. `order-guard.spec.ts` covers every refusal and
+exemption, and the step order. A new route that writes an order without
+`guardOrder` fails the writer check; a precondition removed from the guard
+fails both its probe and its behavioural test.
 ## A diner who paid online was told "No encontrado" and shown a pay QR (2026-12-01)
 
 On production a diner paid ORD-F4CF (MX$115.50) by card. Stripe completed the
@@ -9353,3 +9383,22 @@ offers a retry. Staff invitation emails use an existing Auth login and the
 callback checks that the reserved user still belongs to the team before saving
 their session. The staff write, removal dialog, invite ordering, Auth callback
 and schema tests cover these boundaries.
+
+### Restaurant deletion, digest ownership and missing support notes (2026-12-01)
+
+- A ready MX$500 table order still showed a balance, but the deletion guard
+  counted only completed orders. `admin_close_restaurant_v2` checks collectible
+  table and counter orders under the money and restaurant row locks before
+  entering Closing and again before final deletion. Both checks use the bill
+  reader's unpaid, unwritten-off predicate and exclude cancelled and
+  pending-payment orders. Checks: `admin-safety-schema.spec.ts`,
+  `admin-safety.spec.ts`, `restaurant-delete-refund-window.spec.ts`.
+- A digest add started by the outgoing owner could save a recipient after an
+  ownership transfer cleared the list. `add_digest_recipient_v2` rechecks the
+  verified caller's owner or co-owner role under the same restaurant lock as
+  the transfer. A refused add sends no confirmation email. Checks:
+  `digest-recipients.spec.ts` and `digest-recipients/__tests__/route.spec.ts`.
+- Support notes returned an empty success after the restaurant was deleted.
+  One query now reads the restaurant and its notes together. A missing
+  restaurant returns 404 and records `refused`. An existing restaurant with no
+  notes still returns an empty list. Check: `notes/__tests__/route.spec.ts`.

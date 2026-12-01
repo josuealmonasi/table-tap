@@ -76,7 +76,8 @@ it("reuses one verified user for every guard while keeping role, tenant, failure
       return { index, scenario, authReads: 1,
         scopes: scenario === "signed-out" ? [] : [["restaurants", "owner_id", "u1"], ["staff", "user_id", "u1"]],
         actor: scenario === "lookup-error" ? "membership lookup failed: unavailable" : allowed[index].includes(role)
-          ? { restaurantId: "r1", role, email: scenario === "no-email" ? "staff" : "k@tabletap.shop", ...(index === 3 && { userId: "u1" }) } : null,
+          ? { restaurantId: "r1", role, email: scenario === "no-email" ? "staff" : "k@tabletap.shop",
+            ...(guards[index] === actingOwner ? { userId: "u1" } : {}) } : null,
       };
     })),
   });

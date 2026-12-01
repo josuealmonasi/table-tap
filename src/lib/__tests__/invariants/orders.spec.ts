@@ -35,7 +35,8 @@ describe("an order stores only verified choices and a validated destination", ()
     for (const file of writers.filter(file => file !== "src/lib/pos-offline.ts")) {
       const code = read(file);
       expect(code, file).toMatch(/const verified = result\.lines;/);
-      expect(code, file).toMatch(/(?:verifyCart|verifiedLines)\(/);
+      // Verified by the order guard's lines step, which prices through verifiedLines.
+      expect(code, file).toMatch(/const result = await guard\.lines\(items\);/);
       expect(code, file).not.toMatch(/\b(?:mods|extras|table_label):\s*(?:body\.|line\.|chosen\.|tableLabel\b)/);
       if (file.includes("/checkout/")) {
         expect(code).toMatch(/const table = tableId \? await tableOf\(restaurantId, tableId\) : null;/);
@@ -47,6 +48,7 @@ describe("an order stores only verified choices and a validated destination", ()
         else expect(code).not.toMatch(/table_label:|tableLabel/);
       }
     }
+    expect(read("src/lib/order-guard.ts")).toMatch(/await verifiedLines\(/);
     // A recovered sale already happened: only verified current lines, or the
     // bounded historical snapshot after manager approval, may record it.
     const offline = read("src/lib/pos-offline.ts");
