@@ -62,3 +62,23 @@ it("shows how to restart from an invalid link without offering a password field"
   expect(host.querySelector('a[href="/signup"]')?.textContent).toBe(copy.startSignupAgain);
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it("asks for a corrected name only when the verified signup needs it, then retries the same link", async () => {
+  await renderLink(token);
+  const password = "Restaurant password";
+  host.querySelector<HTMLInputElement>('input[name="password"]')!.value = password;
+  expect(host.querySelector('input[name="restaurantName"]')).toBeNull();
+  fetchMock.mockResolvedValueOnce({
+    ok: false, json: async () => ({ needsRestaurantName: true, error: "Choose a shorter name." }),
+  });
+  await act(async () => host.querySelector("button")!.click());
+
+  const name = host.querySelector<HTMLInputElement>('input[name="restaurantName"]')!;
+  expect(name.getAttribute("aria-label")).toBe(copy.restaurantNamePlaceholder);
+  name.value = "Cafe";
+  fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ error: copy.signupLinkInvalid }) });
+  await act(async () => host.querySelector("button")!.click());
+  expect(fetchMock).toHaveBeenLastCalledWith("/api/signup/confirm", expect.objectContaining({
+    body: JSON.stringify({ token, password, restaurantName: "Cafe" }),
+  }));
+});

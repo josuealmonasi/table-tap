@@ -14,8 +14,8 @@ const fn = (name: string): string => {
   return schema.slice(start, schema.indexOf("$$;", schema.indexOf("$$", start) + 2));
 };
 
-describe("release_stale_signup_login_v1", () => {
-  const body = fn("release_stale_signup_login_v1");
+describe("release_stale_signup_login_v2", () => {
+  const body = fn("release_stale_signup_login_v2");
 
   it("releases only a login nothing vouches for", () => {
     for (const guard of [
@@ -28,6 +28,11 @@ describe("release_stale_signup_login_v1", () => {
     ]) expect(body).toContain(guard);
   });
 
+  it("preserves the server's staff reservation while the seat is in flight", () => {
+    expect(body).toMatch(/u\.raw_app_meta_data->>'staff_invite_reserved' is distinct from 'true'\s+or u\.created_at < clock_timestamp\(\) - interval '24 hours'/);
+    expect(fn("release_stale_signup_login_v1")).toContain("return public.release_stale_signup_login_v2(p_email);");
+  });
+
   it("locks the address and the row before deleting", () => {
     expect(body).toMatch(/pg_advisory_xact_lock\(hashtextextended\('signup-email:' \|\| p_email, 0\)\)/);
     expect(body).toMatch(/for v_id in select u\.id from auth\.users u where u\.email = p_email for update loop/);
@@ -35,9 +40,9 @@ describe("release_stale_signup_login_v1", () => {
   });
 
   it("is callable by the server alone and dropped by drop.sql", () => {
-    expect(schema).toContain("revoke all on function public.release_stale_signup_login_v1(text) from public, anon, authenticated;");
-    expect(schema).toContain("grant execute on function public.release_stale_signup_login_v1(text) to service_role;");
-    expect(drop).toContain("drop function if exists public.release_stale_signup_login_v1(text);");
+    expect(schema).toContain("revoke all on function public.release_stale_signup_login_v2(text) from public, anon, authenticated;");
+    expect(schema).toContain("grant execute on function public.release_stale_signup_login_v2(text) to service_role;");
+    expect(drop).toContain("drop function if exists public.release_stale_signup_login_v2(text);");
   });
 });
 
@@ -69,15 +74,17 @@ describe("/api/signup/confirm", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock.calls.length = 0;
-    mock.maybeSingle.mockResolvedValue({ data: { id: "pending", payload: { email: "owner@example.com", locale: "es" } }, error: null });
+    mock.maybeSingle.mockResolvedValue({
+      data: { id: "pending", payload: { email: "owner@example.com", locale: "es", restaurantName: "Cafe" } }, error: null,
+    });
     mock.rpc.mockImplementation(async (name: string) => { mock.calls.push(name); return { data: true, error: null }; });
     mock.create.mockImplementation(async () => { mock.calls.push("createUser"); return { data: { user: { id: "u" } }, error: null }; });
   });
 
   it("releases a squatted login before Auth creates the owner's", async () => {
     expect((await confirm(confirmRequest())).status).toBe(200);
-    expect(mock.rpc).toHaveBeenCalledWith("release_stale_signup_login_v1", { p_email: "owner@example.com" });
-    expect(mock.calls).toEqual(["release_stale_signup_login_v1", "createUser"]);
+    expect(mock.rpc).toHaveBeenCalledWith("release_stale_signup_login_v2", { p_email: "owner@example.com" });
+    expect(mock.calls).toEqual(["release_stale_signup_login_v2", "createUser"]);
   });
 
   it("does not create a login when the release cannot run", async () => {

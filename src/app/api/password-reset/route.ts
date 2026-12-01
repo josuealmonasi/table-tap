@@ -29,12 +29,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const body = await jsonBody<{ email?: unknown }>(req);
   if (typeof body?.email !== "string" || !isValidEmail(body.email)) return await apiError("apiErr.email", 400);
   const email = normalizeEmail(body.email);
-  if (await isInboxMailCapped("password-reset", email)) return NextResponse.json(SAME_ANSWER);
-
-  const redirectTo = `${siteOrigin(req)}/auth/callback?next=/reset-password`;
   after(async () => {
     try {
-      const { error } = await createAdminClient().auth.resetPasswordForEmail(email, { redirectTo });
+      const admin = createAdminClient();
+      const { data: eligible, error: lookupError } = await admin.rpc("auth_mail_destination_v1", {
+        p_email: email, p_kind: "password-reset",
+      });
+      if (lookupError) console.error("password reset lookup failed", lookupError.code);
+      if (lookupError || eligible !== true || await isInboxMailCapped("password-reset", email)) return;
+
+      const redirectTo = `${siteOrigin(req)}/auth/callback?next=/reset-password`;
+      const { error } = await admin.auth.resetPasswordForEmail(email, { redirectTo });
       if (error) console.error("password reset send failed", error.code ?? error.status);
     } catch {
       console.error("password reset send failed");
