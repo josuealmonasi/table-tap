@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Actor } from "@/lib/api-guard";
 import { apiError } from "@/lib/api-error";
-import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
+import { guardOrder } from "@/lib/order-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readOfflineContext } from "@/lib/offline-authority";
 import { offlineCharge, offlineLines } from "@/lib/offline-sale";
@@ -25,24 +25,22 @@ export async function receiveOffline(actor: Actor, body: PosSaleBody & { offline
     || offlineLines(body.items).length !== body.items.length) {
     return await apiError("apiErr.offlineSale", 400, undefined, { held: true });
   }
+  // Upload only ever queues; the till's own send may ring (ORDER_CHANNELS).
+  const guard = guardOrder({ channel: queueOnly ? "upload" : "offline", restaurantId: actor.restaurantId });
   const db = createAdminClient();
   // A queued receipt is immutable. Always revisit it before attempting the
   // ordinary writer, even if the plan or menu has since changed back.
   const { data: queued, error } = await db.from("offline_sale_queue").select("pos_ref")
     .eq("restaurant_id", actor.restaurantId).eq("pos_ref", body.posRef!).maybeSingle();
   if (error) return await apiError("apiErr.orderCreate", 503, undefined, { held: true });
-  const blocked = await frozenBlocks(actor.restaurantId) ?? await planBlocks(actor.restaurantId, "pos");
-  // A suspended restaurant rings no sale straight from the device: it waits in
-  // the review queue for a manager, like any sale the server cannot settle
-  // (security sweep 2026-11-24). Unreadable means suspended: nothing is rung.
-  const { data: state, error: stateError } = await db.from("restaurants").select("suspended_at").eq("id", actor.restaurantId).maybeSingle();
-  const suspended = Boolean(stateError || !state || state.suspended_at);
+  // A frozen or downgraded plan, or a suspension, queues it for a manager.
+  const { blocked, suspended } = await guard.intake(db);
   // More lines than a till sale may carry: held before the till capped its
   // cart. Never rung on its own; queued whole so a manager approves or
   // resolves it, instead of refused and stranded on the tablet (bl39 #4).
   const oversized = body.items!.length > MAX_TILL_LINES;
   let reason = "";
-  if (!queueOnly && !queued && !oversized && !blocked && !suspended && offlineCharge(body.offline)) {
+  if (guard.rings && !queued && !oversized && !blocked && !suspended && offlineCharge(body.offline)) {
     const res = await ringOffline(actor, body);
     if (res.ok || res.status !== 409) return res;
     const data = await res.clone().json();

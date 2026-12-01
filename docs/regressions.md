@@ -9319,3 +9319,64 @@ the back of its restaurant's queue. It stays pending and can print after
 the other tickets. Repeated failure confirmations before another fetch
 count once. A successful confirmation or a manual reprint clears the streak.
 Checks: `cloudprnt-delivery.spec.ts`, `allocation-review.spec.ts`.
+### One guard for every new order (2026-12-01)
+
+Step 2 of the structural hardening after the 2026-11-26 reviews. Each order
+route used to enforce its preconditions with its own sequence of calls, and the
+inventory checked each route separately for each helper; a new route had to
+remember all nine. Now every app-side precondition of a new order lives in one
+guard, `guardOrder` (`src/lib/order-guard.ts`, offline steps in
+`order-guard-offline.ts`), and every exemption lives in one table,
+`ORDER_CHANNELS` (`src/lib/order-channels.ts`): six channels (diner, waiter,
+till, offline, upload, recover), each deciding all nine preconditions as a
+guard step, as SQL (the closing trigger, stock and the sitting lock inside the
+writer's transaction) or as exempt with the reason. A channel walks its steps
+in its own listed order (`access`, `method`, `state`, `lines`, `intake`,
+`prices`); a step run before the ones listed ahead of it throws, so no path
+gets verified lines with a check skipped. The answers are unchanged, including
+each route's own order: the diner's plan is asked after closing and suspension,
+the waiter's and the till's before the body is read, the till's open-accounts
+tier right after the body names the method. Closing and short-stock answers
+from the SQL writers go through `guard.refuseClosing` / `guard.refuseShortStock`
+too, so each channel's shape is in one place.
+
+The inventory (`invariants/order-creation.spec.ts`, `order-paths.ts`) now
+probes the guard once per precondition (`GUARD_PROBES`), checks every channel
+decides all nine, that each path opens its own channel's guard and calls every
+step it lists, that every file writing an order calls `guardOrder` (or is only
+imported by files that do), and that only `receiveOffline` and the manager's
+recover ring an offline receipt. `order-guard.spec.ts` covers every refusal and
+exemption, and the step order. A new route that writes an order without
+`guardOrder` fails the writer check; a precondition removed from the guard
+fails both its probe and its behavioural test.
+## A diner who paid online was told "No encontrado" and shown a pay QR (2026-12-01)
+
+On production a diner paid ORD-F4CF (MX$115.50) by card. Stripe completed the
+session, but production had received no Connect webhook at all, so the order
+stayed `pending_payment` and unpaid. Three places then disagreed with what had
+happened:
+
+- `POST /api/receipt` read the order through `readOrderReceipt`, which refuses
+  any unpaid order with 404. The "¿Quieres tu recibo?" dialog showed that
+  answer, "No encontrado", for email and for print alike. A card checkout that
+  is still `pending_payment` now answers 409 `settling` ("Estamos confirmando
+  tu pago…"), only after the caller passes the receipt's access check. The
+  dialog and the print button ask again every two seconds for a minute, then
+  say the payment is still being confirmed. Any other unpaid order is still 404.
+- The tracker showed "Muestra este código para pagar", a pay QR and "Total a
+  pagar" for every `paid === false` order, including one Stripe was still
+  confirming. A pending card checkout now says "Confirmando tu pago…" and has
+  no QR. A paid order says "Pagado" and "Total pagado", and its "Ver ticket"
+  opens the same receipt dialog. Pay-later orders and divided bills with parts
+  still owed keep the QR.
+- Nothing finished a checkout without its webhook. The recovery cron now has a
+  `checkouts` job. It reads each diner checkout still `open` two minutes after
+  creation from Stripe on its saved connected account, then calls the webhook's
+  own `settleCheckout` or `abandonCheckout`. Both paths are verified and safe to
+  run twice.
+
+The Connect webhook still has to be configured on production. This job is a
+backstop: without the webhook, a payment waits for the next recovery run.
+Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
+`recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
+order" and "a card payment Stripe has not confirmed yet" cases.

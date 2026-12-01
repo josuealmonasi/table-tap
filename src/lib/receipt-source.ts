@@ -13,7 +13,7 @@ import type { ReceiptOrderOwner } from "@/lib/receipt-access";
 type Database = ReturnType<typeof createAdminClient>;
 /** One receipt's orders: a long sitting, not a whole day. Above it the receipt is refused, never cut short. */
 export const MAX_RECEIPT_ORDERS = 100;
-interface StoredOrder extends ReceiptOrder, ReceiptOrderOwner { restaurant_id: string; paid: boolean }
+interface StoredOrder extends ReceiptOrder, ReceiptOrderOwner { restaurant_id: string; paid: boolean; status?: string }
 interface Adjustment extends ReceiptForgiveness { restaurant_id: string; order_id: string; currency: string }
 export interface ReceiptSource {
   orders: ReceiptOrder[];
@@ -25,6 +25,12 @@ export interface ReceiptSource {
 export class ReceiptReadError extends Error {
   constructor(public status: number) { super("Could not read the receipt"); }
 }
+/**
+ * The 409 a receipt read answers while a card payment is still being
+ * confirmed: Stripe sends the diner back before its webhook marks the order
+ * paid, so the receipt is not missing, it is a few seconds early.
+ */
+export const RECEIPT_SETTLING = 409;
 
 /** Select only a known version of the bill; never take financial values from the phone. */
 async function orderVersion(db: Database, orders: StoredOrder[], version: ReceiptVersion | undefined): Promise<ReceiptSource> {
@@ -86,7 +92,7 @@ export async function readOrderReceipt(db: Database, ids: string[], complete: bo
   const { data: found, error: readError } = await db
     .from("orders")
     .select(
-      "id, restaurant_id, table_id, items, subtotal, discount, service_fee, tip, total, tax_pct, currency, table_label, created_at, pay_method, paid, loyalty_card_id, session_id, diner",
+      "id, restaurant_id, table_id, items, subtotal, discount, service_fee, tip, total, tax_pct, currency, table_label, created_at, pay_method, paid, status, loyalty_card_id, session_id, diner",
     )
     .in("id", ids)
     .order("created_at", { ascending: true });
@@ -106,11 +112,18 @@ export async function readOrderReceipt(db: Database, ids: string[], complete: bo
   // partial read or mixed currency cannot become a plausible-looking total on a
   // saved receipt, and an unpaid order emailed as one read as money taken
   // (journey A, finding 3). Staff printing a table's bill passes false.
+  // An order paid by card whose webhook has not landed yet is `pending_payment`
+  // and unpaid: the diner is back from Stripe before the payment is recorded.
+  // That is "a moment early", not "not found" — it answered 404, and the diner
+  // who had just paid online read "No encontrado" (2026-12-01).
+  const settling = (o: StoredOrder) => !o.paid && o.status === "pending_payment";
   if (complete && (orders.length !== new Set(ids).size || (Array.isArray(orderIds) && orderIds.length > MAX_RECEIPT_ORDERS)
-    || orders.some(o => !o.paid || o.currency !== order.currency || o.table_id !== order.table_id))) {
+    || orders.some(o => (!o.paid && !settling(o)) || o.currency !== order.currency || o.table_id !== order.table_id))) {
     throw new ReceiptReadError(404);
   }
   if (authorize && !await authorize(order.restaurant_id, orders)) throw new ReceiptReadError(403);
+  // Only after the caller is allowed to read these orders at all.
+  if (complete && orders.some(settling)) throw new ReceiptReadError(RECEIPT_SETTLING);
   const source = await orderVersion(db, orders, version);
   const decorated = await withReceiptCards(db, orders);
   source.orders = source.orders.map(order => ({ ...order, loyalty: decorated.find(row => row.id === order.id)?.loyalty }));
