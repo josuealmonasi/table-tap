@@ -9310,3 +9310,17 @@ Checks: `coupon-base-parity.spec.ts` (the same bill through the staff route
 and the diner's bill must agree on the minimum and the amount),
 `staff-discount-tip.spec.ts`, `bill-discount-schema.spec.ts`,
 `verify-cart.spec.ts`, `offline-comparison.spec.ts`.
+
+## One scan button, everywhere
+
+The till drew "Escanear" as a ghost button — loose text beside "Sellar
+tarjeta" and "Registrar retiro" — while Lealtad drew the same act as a
+bordered button with a camera. Two looks for one action. Every scan entry
+point (till, Cuentas por cobrar, Cuentas abiertas, the waiter's table, the
+loyalty card at a sale and on a bill, card lookup, the diner's menu header)
+now renders `ScanButton` (`src/components/ui/ScanButton.tsx`): an outlined
+button with the camera icon, or the round header control on the diner's
+menu. The till's sibling actions and the stamp button moved from ghost to
+outline so the row reads as one set of buttons. `invariants/browser.spec.ts`
+("every scan starts from ScanButton") fails any camera opened without
+`ScanButton` and any `t()` of an "Escanear…" string drawn outside it.
