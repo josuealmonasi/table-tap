@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { EMAIL_MAX, isValidEmail } from "@/lib/email";
 import ReceiptPrint from "./ReceiptPrint";
 import PrivacyHint from "./PrivacyHint";
+import { requestReceipt } from "@/lib/receipt-request";
 
 /**
  * Offers a receipt by email or print/save, once, after paying.
@@ -41,6 +42,8 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  // Back from Stripe before its webhook: the payment is being confirmed.
+  const [confirming, setConfirming] = useState(false);
   // Only complain once they have stopped typing something plausible: a red
   // line appearing on the first keystroke reads as being told off for typing.
   const [touched, setTouched] = useState(false);
@@ -53,21 +56,22 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
     setError("");
     const issuedCopy = issued.current;
     try {
-      const res = await fetch("/api/receipt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderIds, paymentId, email, version: issuedCopy.version }),
-      });
-      const data = await res.json().catch(() => ({}));
+      const answer = await requestReceipt(
+        { orderIds, paymentId, email, version: issuedCopy.version },
+        { onSettling: () => { if (issued.current === issuedCopy) setConfirming(true); } },
+      );
+      const data = answer.data;
       if (issued.current !== issuedCopy) return;
-      if (!res.ok) {
-        setError(data.error ?? t("notice.generic"));
+      setConfirming(false);
+      if (!answer.ok) {
+        setError(answer.stillSettling ? t("receipt.stillConfirming") : data.error ?? t("notice.generic"));
         setBusy(false);
         return;
       }
-      if (data.version) issuedCopy.version = data.version;
+      if (data.version) issuedCopy.version = data.version as ReceiptVersion;
       setSent(true);
     } catch {
+      setConfirming(false);
       setError(t("notice.network"));
       setBusy(false);
     }
@@ -143,6 +147,11 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
 
           <p className="tt-receipt-promise">{t("receipt.promise")}</p>
 
+          {confirming && (
+            <p className="tt-muted" role="status" style={{ fontSize: 13 }}>
+              {t("receipt.confirmingHint")}
+            </p>
+          )}
           {error && (
             <p className="tt-receipt-error" role="alert">
               {error}
@@ -155,7 +164,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
             type="submit"
             disabled={busy || !valid}
           >
-            {busy ? t("receipt.sending") : t("receipt.send")}
+            {confirming ? t("receipt.confirming") : busy ? t("receipt.sending") : t("receipt.send")}
           </button>
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={busy} />
           <button

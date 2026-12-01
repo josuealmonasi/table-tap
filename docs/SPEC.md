@@ -387,9 +387,17 @@ the member that actually ordered; counter tracker capabilities stay as before.
      connected account** with our `application_fee_amount`
 4. Stripe → `POST /api/webhooks/stripe`, signature-verified → the order becomes
    `paid` + `received`. An expired session hands back the stock and the coupon.
+   If the webhook never arrives, the `checkouts` recovery job reads the session
+   from Stripe after two minutes and settles or abandons it the same way.
 5. The diner watches `/order/<orderId>` — the id is the capability; no login.
    Public status replies and server-rendered tracker data exclude the diner's
    name. The device keeps no name per order, so the tracker shows none.
+   Until the payment is recorded the tracker says "Confirmando tu pago…" and
+   never shows the pay QR; the receipt dialog waits (`/api/receipt` answers
+   409 `settling`, never 404) and asks again every two seconds for a minute.
+   A paid order shows "Pagado", "Total pagado" and "Ver ticket", which opens
+   the receipt dialog. Only an order still owed (pay later, at the till, or a
+   divided bill with parts outstanding) shows the code to collect.
 6. The board advances it; each change reaches the diner's tracker.
 
 Where the plan allows it, food can leave **before** it is paid for: at a table
@@ -3407,6 +3415,14 @@ Six isolated jobs use the admin client and the existing locked writers:
   was deleted more than ten years ago and no longer exists. The archive records
   when the accounting copy was made in the deletion transaction. This job runs
   alongside the other jobs within its own time budget.
+- Checkouts read every diner checkout still `open` more than two minutes
+  after it was made from Stripe, on the connected account it was saved under.
+  A complete, paid session settles through the webhook's own `settleCheckout`
+  (provenance, fee, orders, coupon); an expired one is given back through
+  `abandonCheckout`. Both are safe beside a late webhook. A session still open
+  or complete-but-unpaid waits for the next run. This runs alongside the other
+  jobs: production once received no Connect webhook at all, and a diner who
+  had paid online was shown "No encontrado" and a pay QR (2026-12-01).
 - Stock calls `recover_stock_reservations` across restaurants. SQL keeps its
   one-hour grace period, checks that no order owns the reservation, and releases
   at most one orphan per call, at most ten calls per invocation.

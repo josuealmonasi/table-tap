@@ -180,7 +180,11 @@ export default function OrderingApp({
   } = useReceiptOffer(trackOrder?.id ?? null, bill, table && receiptSessionId ? {
     restaurantId: restaurant.id, tableId: table.id, sessionId: receiptSessionId, dividing,
   } : undefined);
-  const receiptOpen = Boolean(offering || receiptPaymentId);
+  // "Ver ticket" on a paid order's tracker: the same receipt flow, on request.
+  const [ticketFor, setTicketFor] = useState<string | null>(null);
+  const receiptOrderIds = offering ?? (ticketFor ? [ticketFor] : null);
+  const receiptOpen = Boolean(receiptOrderIds || receiptPaymentId);
+  const closeReceipt = (): void => { if (!offering && ticketFor) setTicketFor(null); else dismissReceipt(); };
 
   // "Anything else?" — asked on the way to ordering, and asked once.
   const offered = useUpsell(screen === "cart", restaurant.id, cart.items, items, ratings);
@@ -305,6 +309,7 @@ export default function OrderingApp({
             initialOrder={trackOrder?.id === tracking ? trackOrder : null}
             onClose={closeTracker}
             loyalty={tableLoyalty}
+            onTicket={setTicketFor}
           />
         )}
         {table && bill && !bill.settled && (
@@ -324,7 +329,7 @@ export default function OrderingApp({
           />
         )}
         <OwingElsewhereModal owing={owingElsewhere} currency={restaurant.currency} restaurantId={restaurant.id} />
-        {receiptOpen && <ReceiptPrompt key={offering?.join(",") ?? receiptPaymentId} orderIds={offering ?? undefined} paymentId={offering ? undefined : receiptPaymentId ?? undefined} email={receipts} open onClose={dismissReceipt} />}
+        {receiptOpen && <ReceiptPrompt key={receiptOrderIds?.join(",") ?? receiptPaymentId} orderIds={receiptOrderIds ?? undefined} paymentId={receiptOrderIds ? undefined : receiptPaymentId ?? undefined} email={receipts} open onClose={closeReceipt} />}
         <DishOverlays
           screens={screens}
           currency={restaurant.currency}

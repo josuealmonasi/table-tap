@@ -11,6 +11,7 @@ export default function TrackedItemsCard({
   total,
   currency,
   paid = true,
+  confirming = false,
   cancelled = false,
   returnSummary,
 }: {
@@ -19,6 +20,8 @@ export default function TrackedItemsCard({
   currency: string;
   /** False on a bill paid at the end or at the till. */
   paid?: boolean;
+  /** Paid by card, not yet confirmed by Stripe: neither "paid" nor "due". */
+  confirming?: boolean;
   /** A cancelled bill has no amount due; keep its ordered total as history. */
   cancelled?: boolean;
   returnSummary?: TrackedReturnSummary;
@@ -50,7 +53,7 @@ export default function TrackedItemsCard({
         {/* An order settled at the table or at the till is not paid yet, and
             calling it "Total paid" tells the diner they have already settled
             something they are still going to have to settle. */}
-        <span>{t(cancelled ? "totals.total" : paid ? "tracker.totalPaid" : "tracker.totalDue")}</span>
+        <span>{t(cancelled || confirming ? "totals.total" : paid ? "tracker.totalPaid" : "tracker.totalDue")}</span>
         <span className="tt-price">{formatMoney(returnSummary?.paid ?? total, currency)}</span>
       </div>
       {returnSummary && <>

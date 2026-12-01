@@ -247,7 +247,9 @@ describe("a tier without the feature takes nothing off a sale", () => {
     expect(bare, "a sale path that reads promotions without asking the plan").toEqual([]);
 
     const onSale = sources.filter(f => /\bpromotionsOnSale\(/.test(read(f)) && f !== "src/lib/promotions-on-sale.ts");
-    expect(onSale.length, "the scan found no sale path").toBeGreaterThanOrEqual(4);
+    // Checkout, the waiter round and the till read them through the one order guard.
+    expect(onSale, "the order guard no longer reads promotions through promotionsOnSale").toContain("src/lib/order-guard.ts");
+    expect(onSale.length, "the scan found no sale path").toBeGreaterThanOrEqual(3);
 
     // A coupon read straight from the table is one findCoupon never saw.
     const direct = sources.filter(f =>
