@@ -48,7 +48,7 @@ async function printerFor(token: string) {
   return (await isRateLimited(`cloudprnt:printer:${printer.restaurantId}`, 120, 60)) ? null : printer;
 }
 
-/** The oldest ticket this restaurant has not printed yet. */
+/** The next ticket in queue order. Repeated failures send a job to the back. */
 async function pendingJob(restaurantId: string) {
   const db = createAdminClient();
   const { data } = await db
@@ -62,6 +62,7 @@ async function pendingJob(restaurantId: string) {
     .neq("orders.status", "cancelled")
     .is("printed_at", null)
     .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   return data ?? null;
@@ -94,9 +95,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
   return NextResponse.json({ ...IDLE, jobReady: true, jobToken: job.delivery_token as string });
 }
 
-// GET — hand over the ticket. Repeatable on purpose: the protocol says a GET
-// has no side effects, so a printer that jams and asks again gets the same
-// paper rather than the next order's.
+// GET — hand over the same ticket each time the printer names this delivery.
 export async function GET(req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
   const printer = await printerFor((await ctx.params).token);
   if (!printer) return new NextResponse(null, { status: 404 });
@@ -125,11 +124,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   // Cancelled between the heartbeat and this fetch: no paper.
   if (!order || order.status === "cancelled") return new NextResponse(null, { status: 404 });
 
-  // A reprint can replace this copy while the order is being read. Claim only
-  // the generation we looked up, or do not hand out any paper.
+  // A reprint can replace this copy while the order is being read.
   const { data: claimed, error: claimError } = await db
     .from("print_jobs")
-    .update({ claimed_at: new Date().toISOString() })
+    .update({ claimed_at: new Date().toISOString(), claim_failure_recorded: false })
     .eq("id", job.id as string)
     .eq("restaurant_id", printer.restaurantId)
     .eq("delivery_token", delivery)
@@ -178,24 +176,24 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ token: s
   const delivery = echoed && UUID.test(echoed) ? echoed : null;
   if (!delivery) return new NextResponse(null, { status: 200 });
 
-  // The printer says how it went in `code`: OK (or a 2xx) when the ticket came
-  // out, anything else when it could not print it. Every confirmation used to
-  // close the job, so a printer out of paper reported 520 and the order left
-  // the queue unprinted. A failure leaves it queued for the printer to try
-  // again; a printer that sends no code at all is read as it always was.
+  // OK, 2xx and absent codes confirm printing. A failure keeps the copy queued.
   const code = req.nextUrl.searchParams.get("code");
-  if (code !== null && !/^\s*(ok|2\d\d)\b/i.test(code)) return new NextResponse(null, { status: 200 });
+  const db = createAdminClient();
+  if (code !== null && !/^\s*(ok|2\d\d)\b/i.test(code)) {
+    const { error } = await db.rpc("record_print_failure_v1", {
+      p_restaurant: printer.restaurantId, p_delivery: delivery,
+    });
+    return new NextResponse(null, { status: error ? 500 : 200 });
+  }
 
-  const { error } = await createAdminClient()
+  const { error } = await db
     .from("print_jobs")
-    .update({ printed_at: new Date().toISOString() })
+    .update({ printed_at: new Date().toISOString(), consecutive_failures: 0 })
     .eq("delivery_token", delivery)
     // Scoped by the restaurant the TOKEN resolved to, so an echoed id from
     // somewhere else closes nothing.
     .eq("restaurant_id", printer.restaurantId)
     .is("printed_at", null)
     .not("claimed_at", "is", null);
-  // Not closed is not printed: answered 500, the printer confirms again.
-  if (error) return new NextResponse(null, { status: 500 });
-  return new NextResponse(null, { status: 200 });
+  return new NextResponse(null, { status: error ? 500 : 200 });
 }

@@ -9310,3 +9310,12 @@ Checks: `coupon-base-parity.spec.ts` (the same bill through the staff route
 and the diner's bill must agree on the minimum and the amount),
 `staff-discount-tip.spec.ts`, `bill-discount-schema.spec.ts`,
 `verify-cart.spec.ts`, `offline-comparison.spec.ts`.
+
+### A failing kitchen ticket blocked newer tickets (2026-12-01)
+
+CloudPRNT kept serving the same pending job when its printer repeatedly
+reported a failure. Every third recorded failure now moves that ticket to
+the back of its restaurant's queue. It stays pending and can print after
+the other tickets. Repeated failure confirmations before another fetch
+count once. A successful confirmation or a manual reprint clears the streak.
+Checks: `cloudprnt-delivery.spec.ts`, `allocation-review.spec.ts`.

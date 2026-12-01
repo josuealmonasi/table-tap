@@ -3355,6 +3355,8 @@ create table if not exists print_jobs (
 -- The row stays the same on a reprint, but each requested copy has its own
 -- token. A late confirmation of the old paper must not close the new copy.
 alter table print_jobs add column if not exists delivery_token uuid not null default gen_random_uuid();
+alter table print_jobs add column if not exists consecutive_failures integer not null default 0;
+alter table print_jobs add column if not exists claim_failure_recorded boolean not null default false;
 create unique index if not exists print_jobs_delivery_token_once
   on print_jobs (delivery_token);
 
@@ -3394,6 +3396,37 @@ end;
 $$;
 revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.rearm_kitchen_print_v1(uuid, uuid) to service_role;
+
+-- Keep the deployed reprint RPC while using its order lock and fresh token.
+create or replace function public.rearm_kitchen_print_v2(p_restaurant uuid, p_order uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare
+  v_queued boolean := public.rearm_kitchen_print_v1(p_restaurant, p_order);
+begin
+  if v_queued then
+    update public.print_jobs set consecutive_failures = 0, claim_failure_recorded = false
+    where restaurant_id = p_restaurant and order_id = p_order and kind = 'kitchen';
+  end if;
+  return v_queued;
+end;
+$$;
+revoke all on function public.rearm_kitchen_print_v2(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.rearm_kitchen_print_v2(uuid, uuid) to service_role;
+
+-- Count a failed fetch once. Keep the claim so a success from another printer
+-- that fetched this same copy can still close it.
+create or replace function public.record_print_failure_v1(p_restaurant uuid, p_delivery uuid)
+returns void language sql security invoker set search_path = '' as $$
+  update public.print_jobs
+  set consecutive_failures = consecutive_failures + 1,
+      claim_failure_recorded = true,
+      created_at = case when (consecutive_failures + 1) % 3 = 0
+        then clock_timestamp() else created_at end
+  where restaurant_id = p_restaurant and delivery_token = p_delivery
+    and printed_at is null and claimed_at is not null and not claim_failure_recorded;
+$$;
+revoke all on function public.record_print_failure_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.record_print_failure_v1(uuid, uuid) to service_role;
 
 -- An order reaches the pass from several directions — a diner paying online, a
 -- table ordering to settle later, a cashier ringing a sale — and every one of

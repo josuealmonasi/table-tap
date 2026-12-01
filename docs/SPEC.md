@@ -2065,6 +2065,11 @@ the next ticket. A successful DELETE closes only that token after it was
 fetched, so a late confirmation cannot close a reprint. Printers must support
 echoing the advertised job token on GET and DELETE.
 
+A failed DELETE keeps the ticket pending. After every three consecutive
+failures the ticket goes to the back of its restaurant's queue, allowing
+newer tickets to print first. A successful confirmation or a manual reprint
+clears the failure count.
+
 A restaurant with no printer address is told so rather than having a job queued
 for a machine that will never ask for it.
 
