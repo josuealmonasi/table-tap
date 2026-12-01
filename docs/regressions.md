@@ -9372,3 +9372,22 @@ backstop: without the webhook, a payment waits for the next recovery run.
 Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
 `recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
 order" and "a card payment Stripe has not confirmed yet" cases.
+
+### Restaurant deletion, digest ownership and missing support notes (2026-12-01)
+
+- A ready MX$500 table order still showed a balance, but the deletion guard
+  counted only completed orders. `admin_close_restaurant_v2` checks collectible
+  table and counter orders under the money and restaurant row locks before
+  entering Closing and again before final deletion. Both checks use the bill
+  reader's unpaid, unwritten-off predicate and exclude cancelled and
+  pending-payment orders. Checks: `admin-safety-schema.spec.ts`,
+  `admin-safety.spec.ts`, `restaurant-delete-refund-window.spec.ts`.
+- A digest add started by the outgoing owner could save a recipient after an
+  ownership transfer cleared the list. `add_digest_recipient_v2` rechecks the
+  verified caller's owner or co-owner role under the same restaurant lock as
+  the transfer. A refused add sends no confirmation email. Checks:
+  `digest-recipients.spec.ts` and `digest-recipients/__tests__/route.spec.ts`.
+- Support notes returned an empty success after the restaurant was deleted.
+  One query now reads the restaurant and its notes together. A missing
+  restaurant returns 404 and records `refused`. An existing restaurant with no
+  notes still returns an empty list. Check: `notes/__tests__/route.spec.ts`.

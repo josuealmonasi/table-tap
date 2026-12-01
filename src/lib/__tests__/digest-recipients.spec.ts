@@ -22,6 +22,16 @@ it("at most five per restaurant, counted under the restaurant's lock, one row pe
   expect(sql).toContain("create unique index if not exists digest_recipients_address on digest_recipients (restaurant_id, lower(email));");
 });
 
+it("rechecks founding or staff ownership under the same restaurant lock used by transfer", () => {
+  const fn = sql.split("function public.add_digest_recipient_v2(")[1]?.split("$$;")[0] ?? "";
+  expect(fn).toMatch(/p_actor_id uuid\s*\)/);
+  expect(fn).toMatch(/select owner_id into v_owner from public\.restaurants where id = p_restaurant for update;[\s\S]+if v_owner is null or v_owner is distinct from p_actor_id then[\s\S]+from public\.staff\s+where restaurant_id = p_restaurant and user_id = p_actor_id and role = 'owner' for share;\s+if not found then return 'forbidden'; end if;[\s\S]+return public\.add_digest_recipient_v1\(/);
+  const signature = "public.add_digest_recipient_v2(uuid, text, text, text, text, uuid)";
+  expect(sql).toContain(`revoke all on function ${signature} from public, anon, authenticated;`);
+  expect(sql).toContain(`grant execute on function ${signature} to service_role;`);
+  expect(readFileSync("supabase/drop.sql", "utf8")).toContain(`drop function if exists ${signature};`);
+});
+
 it("nothing but the server touches the table, and unconfirmed addresses expire after the promised days", () => {
   expect(sql).toContain("revoke all on digest_recipients from anon, authenticated, public;");
   expect(CONFIRM_DAYS).toBe(7);

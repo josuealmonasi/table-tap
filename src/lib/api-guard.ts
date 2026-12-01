@@ -18,13 +18,18 @@ export interface Actor {
   email: string;
 }
 
+interface OwnerActor extends Actor {
+  userId: string;
+}
+
 /** One auth round trip: a route handler gets no `cache` memo, so asking twice paid twice. */
-async function member(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
+async function member(): Promise<{ actor: Actor; restaurant: Restaurant; userId: string } | null> {
   const { user, membership } = await getMember();
-  if (!membership) return null;
+  if (!user || !membership) return null;
   return {
-    actor: { restaurantId: membership.restaurant.id, role: membership.role, email: user?.email ?? "staff" },
+    actor: { restaurantId: membership.restaurant.id, role: membership.role, email: user.email ?? "staff" },
     restaurant: membership.restaurant,
+    userId: user.id,
   };
 }
 
@@ -59,7 +64,7 @@ export async function actingManager(): Promise<Actor | null> {
 /** A manager and their own restaurant's row, from the same single lookup. */
 export async function actingManagerWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
   const found = await member();
-  return found && MANAGES(found.actor.role) ? found : null;
+  return found && MANAGES(found.actor.role) ? { actor: found.actor, restaurant: found.restaurant } : null;
 }
 
 /**
@@ -67,7 +72,7 @@ export async function actingManagerWithRestaurant(): Promise<{ actor: Actor; res
  * collapses into the same role. Used where the decision is the owner's alone:
  * staff logins and connecting a bank account.
  */
-export async function actingOwner(): Promise<Actor | null> {
-  const actor = await resolve();
-  return actor?.role === "owner" ? actor : null;
+export async function actingOwner(): Promise<OwnerActor | null> {
+  const found = await member();
+  return found?.actor.role === "owner" ? { ...found.actor, userId: found.userId } : null;
 }

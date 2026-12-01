@@ -29,7 +29,7 @@ async function deleteRestaurant(_req: NextRequest, { body }: AdminAuditContext) 
   try {
     return await withRestaurantBilling(db, id, async operation => {
       const close = async (finalize: boolean) => {
-        const { data, error } = await db.rpc("admin_close_restaurant_v1", {
+        const { data, error } = await db.rpc("admin_close_restaurant_v2", {
           p_restaurant: id, p_token: operation.token, p_finalize: finalize,
         });
         if (error || !data) return await apiError("apiErr.restaurantDelete", 500);
