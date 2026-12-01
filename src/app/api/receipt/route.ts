@@ -7,7 +7,7 @@ import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { getLocale } from "@/lib/i18n/server";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { buildReceipt, type ReceiptVersion } from "@/lib/receipt";
-import { MAX_RECEIPT_ORDERS, readOrderReceipt, readSlotReceipt, ReceiptReadError, type ReceiptSource } from "@/lib/receipt-source";
+import { MAX_RECEIPT_ORDERS, readOrderReceipt, readSlotReceipt, RECEIPT_SETTLING, ReceiptReadError, type ReceiptSource } from "@/lib/receipt-source";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
 import { dateLocale } from "@/lib/format";
@@ -88,6 +88,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         (restaurantId, orders) => canReadOrderReceipt(req, db, restaurantId, orders));
   } catch (error) {
     const status = error instanceof ReceiptReadError ? error.status : 503;
+    // Paid by card a moment ago, not yet confirmed by Stripe: the phone waits and asks again.
+    if (status === RECEIPT_SETTLING) return await apiError("receipt.confirming", 409, undefined, { settling: true });
     return await apiError(status === 403 ? "apiErr.forbidden" : status === 404 ? "apiErr.notFound" : "apiErr.generic", status);
   }
   // The table is known only now; the room was counted before anything was read.

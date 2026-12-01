@@ -18,6 +18,7 @@ import { recoverDailyDigests } from "@/lib/recovery/daily-digest";
 import { signedRecoveryAuthorized } from "@/lib/recovery/signed-auth";
 import { schedulerHealth } from "@/lib/recovery/health.mjs";
 import { purgeAccounting } from "@/lib/recovery/accounting-purge";
+import { recoverCheckouts } from "@/lib/recovery/checkouts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,6 +65,9 @@ async function recover(request: Request) {
   const priceMoves = priceNotices.then(() => isolateJob("price_moves", () => recoverPriceMoves(recoveryContext())));
   const priceCatalogue = isolateJob("price_catalogue", () => recoverPriceCatalogue(recoveryContext()));
   const accounting = isolateJob("accounting", () => purgeAccounting(recoveryContext()));
+  // Diner payments whose webhook never came: alongside, not after — another
+  // sequential budget would pass the route's 60 s.
+  const checkouts = isolateJob("checkouts", () => recoverCheckouts(recoveryContext()));
   const digest = isolateJob("daily_digest", () => recoverDailyDigests(recoveryContext()));
   const jobs: Record<string, RecoveryJob> = { stock: recoverStock, refunds: recoverRefunds, fees: recoverFees, subscriptions: recoverSubscriptions, disputes: recoverDisputes,
     trial_reminders: recoverTrialReminders };
@@ -86,6 +90,8 @@ async function recover(request: Request) {
   console.info("Scheduled recovery", { job: "accounting", ...results.accounting });
   results.daily_digest = await digest;
   console.info("Scheduled recovery", { job: "daily_digest", ...results.daily_digest });
+  results.checkouts = await checkouts;
+  console.info("Scheduled recovery", { job: "checkouts", ...results.checkouts });
   const drained = await tickets;
   console.info("Scheduled recovery", { job: "tickets", ...drained });
   const ok = Object.values(results).every(r => r.failed === 0 && !r.observation_failed && r.pending !== null) &&
