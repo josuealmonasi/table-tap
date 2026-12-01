@@ -8,7 +8,9 @@ const mock = vi.hoisted(() => ({
   order: vi.fn(), limit: vi.fn(), maybeSingle: vi.fn(), isRateLimited: vi.fn(),
 }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: mock.after }));
-vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
+vi.mock("@/lib/api-error", () => ({
+  apiError: async (error: string, status: number, _vars: unknown, extra?: object) => Response.json({ ...extra, error }, { status }),
+}));
 vi.mock("@/lib/rate-limit", () => ({ clientKey: () => "ip", isRateLimited: mock.isRateLimited }));
 vi.mock("@/lib/mail", () => ({ sendMail: mock.mail }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
@@ -103,13 +105,32 @@ it("requires the signup terms checkbox and preserves the signup rate limit", asy
 
 it("only creates a confirmed user using the email and locale from the pending row", async () => {
   mock.maybeSingle.mockResolvedValueOnce({ data: { id: "pending", payload }, error: null });
-  const res = await confirm(request("/confirm", { token, password, email: "another@example.com" }));
+  const res = await confirm(request("/confirm", { token, password, email: "another@example.com", restaurantName: "Different" }));
   expect(res.status).toBe(200);
   expect(mock.eq).toHaveBeenCalledWith("token_hash", signupHash(token));
   expect(mock.gt).toHaveBeenCalledWith("expires_at", expect.any(String));
   expect(mock.create).toHaveBeenCalledExactlyOnceWith({
     email: payload.email, password, email_confirm: true,
     user_metadata: { locale: payload.locale }, app_metadata: { pending_signup_id: "pending" },
+  });
+});
+
+it("lets a legacy pending signup correct its overlong name on the same link", async () => {
+  const pending = { id: "pending", payload: { ...payload, restaurantName: "x".repeat(81) } };
+  mock.maybeSingle.mockResolvedValue({ data: pending, error: null });
+  for (const restaurantName of [undefined, "y".repeat(81)]) {
+    const res = await confirm(request("/confirm", { token, password, restaurantName }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "apiErr.restaurantNameLength", needsRestaurantName: true });
+  }
+  expect(mock.create).not.toHaveBeenCalled();
+  expect(mock.rpc).not.toHaveBeenCalled();
+
+  const res = await confirm(request("/confirm", { token, password, restaurantName: "  Cafe  " }));
+  expect(res.status).toBe(200);
+  expect(mock.create).toHaveBeenCalledExactlyOnceWith({
+    email: payload.email, password, email_confirm: true, user_metadata: { locale: payload.locale },
+    app_metadata: { pending_signup_id: pending.id, pending_signup_restaurant_name: "Cafe" },
   });
 });
 
@@ -136,17 +157,29 @@ it("resends a new token in the signup language with the original expiry", async 
   mock.maybeSingle.mockResolvedValueOnce({ data: { payload, expires_at }, error: null });
   const res = await resend(request("/resend", { email: signupBody.email }));
   expect(await res.json()).toEqual({ ok: true });
+  expect(mock.maybeSingle).not.toHaveBeenCalled();
+  await deliverMail();
   expect(mock.eq).toHaveBeenCalledWith("email_hash", signupHash(payload.email));
   expect(mock.insert).toHaveBeenCalledExactlyOnceWith({
     email_hash: signupHash(payload.email), token_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
     payload, expires_at,
   });
-  await deliverMail();
   expect(mock.mail).toHaveBeenCalledWith(expect.objectContaining({ subject: "Confirma tu registro en TableTap" }));
   expect(mock.resend).not.toHaveBeenCalled();
 });
 
-it("still resends legacy Auth links and preserves the resend rate limit", async () => {
+it("preserves the generic response and skips Auth resend for an Auth-only login", async () => {
+  const res = await resend(request("/resend", { email: payload.email }));
+  expect(await res.json()).toEqual({ ok: true });
+  await deliverMail();
+  expect(mock.rpc).toHaveBeenCalledWith("auth_mail_destination_v1", {
+    p_email: payload.email, p_kind: "legacy-signup",
+  });
+  expect(mock.resend).not.toHaveBeenCalled();
+});
+
+it("still resends legacy Auth links for pending owners and preserves the resend rate limit", async () => {
+  mock.rpc.mockResolvedValueOnce({ data: true, error: null });
   const res = await resend(request("/resend", { email: payload.email }));
   expect(await res.json()).toEqual({ ok: true });
   await deliverMail();
@@ -156,14 +189,33 @@ it("still resends legacy Auth links and preserves the resend rate limit", async 
   mock.isRateLimited.mockResolvedValueOnce(true);
   expect((await resend(request("/resend", { email: payload.email }))).status).toBe(429);
 });
-it("the signup trigger provisions once: an already-confirmed user's later update returns before anything runs", async () => {
+it("the active signup trigger provisions once and uses the correction within token consumption", async () => {
   const { readFileSync } = await import("node:fs");
   const schema = readFileSync("supabase/schema.sql", "utf8");
-  const start = schema.indexOf("create or replace function public.provision_pending_signup_v1()");
-  const body = schema.slice(start, schema.indexOf("$$;", start));
-  const guard = body.indexOf("if tg_op = 'UPDATE' and old.email_confirmed_at is not null then return new; end if;");
-  expect(start).toBeGreaterThan(-1);
-  expect(guard).toBeGreaterThan(-1);
-  expect(guard).toBeLessThan(body.indexOf("delete from public.pending_signups"));
-  expect(guard).toBeLessThan(body.indexOf("signup_restaurant_with_terms_v1"));
+  expect(schema).toContain("create or replace function public.provision_pending_signup_v1()");
+  expect(schema).toContain("execute function public.provision_pending_signup_v2();");
+  const body = schema.split("create or replace function public.provision_pending_signup_v2()")[1]?.split("$$;")[0] ?? "";
+  expect(body).toMatch(/old\.email_confirmed_at is not null then return new; end if;[\s\S]*delete from public.pending_signups/);
+  expect(body).toMatch(/expires_at > clock_timestamp\(\)[\s\S]*returning \* into v_signup/);
+  expect(body).toMatch(/if v_name is null or char_length\(btrim\(v_name\)\) not between 1 and 80 then\s+v_name := new\.raw_app_meta_data->>'pending_signup_restaurant_name';/);
+  expect(body).toContain("v_name, new.id, new.email");
+  expect(body).toContain("raw_app_meta_data - 'pending_signup_id' - 'pending_signup_restaurant_name'");
+});
+
+it("makes the exact-address mail lookup service-only and ties legacy resend to the pending owner", async () => {
+  const { readFileSync } = await import("node:fs");
+  const schema = readFileSync("supabase/schema.sql", "utf8");
+  const body = schema.split("create or replace function public.auth_mail_destination_v1(")[1]?.split("$$;")[0] ?? "";
+  expect(body).toContain("where lower(u.email) = p_email");
+  expect(body).toContain("u.email_confirmed_at is null");
+  expect(body).toContain("where r.owner_id = u.id");
+  expect(body).toContain("and r.owner_signup_pending and lower(r.terms_accepted_email) = p_email");
+  expect(schema).toContain("revoke all on function public.auth_mail_destination_v1(text, text) from public, anon, authenticated;");
+  expect(schema).toContain("grant execute on function public.auth_mail_destination_v1(text, text) to service_role;");
+});
+
+it("disables public provider signup in the CI Auth configuration", async () => {
+  const { readFileSync } = await import("node:fs");
+  const config = readFileSync("ci/supabase/config.toml", "utf8");
+  expect(config.split("\n[auth]\n")[1]?.split("\n[")[0]).toContain("enable_signup = false");
 });

@@ -9342,3 +9342,27 @@ backstop: without the webhook, a payment waits for the next recovery run.
 Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
 `recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
 order" and "a card payment Stripe has not confirmed yet" cases.
+
+## Signup mail, staff reservations, old names and recovery sessions (bl63)
+
+- Legacy signup resend requires an unconfirmed Auth user linked to a pending
+  restaurant owner signup at that address. Hosted Auth must disable public
+  signup. Review any already confirmed Auth-only login individually before
+  clearing an address. `signup-verification.spec.ts` checks the owner lookup,
+  the generic response and the CI signup setting.
+- Staff creation sets a server-owned reservation on the Auth login before the
+  separate seat insert. Stale cleanup respects it for 24 hours, including when
+  older callers use the original function signature. `staff-invite-order.spec.ts`
+  and `stale-signup-login.spec.ts` check the marker and deletion guards.
+- Resend and recovery establish mail eligibility at the exact address before
+  spending the canonical inbox budget. Their responses stay generic while
+  the lookup and mail run after the response. `signup-mail-ceiling.spec.ts`
+  and the password-reset request spec check that no-op requests leave quota.
+- A verified signup with a legacy long name can submit a correction on the
+  same link. Existing restaurants can keep a long name through unrelated
+  updates. The signup verification, signup confirmation form and restaurant
+  name length specs cover the correction and the write guard.
+- A recovery or staff invite link binds the password form and write to its
+  user and Auth session. The callback and password-reset confirmation specs
+  cover verified links, a different user, another session for the same user
+  and a refreshed access token in the original session.

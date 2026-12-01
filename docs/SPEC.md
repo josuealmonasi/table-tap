@@ -3500,31 +3500,40 @@ restaurant and terms provisioning, trial activation, and consumption of the
 pending signup commit together. The email is confirmed, and the 30-day
 Servicio trial begins when the restaurant opens. The owner can then sign in.
 Existing in-flight Supabase confirmation links and `/signup/complete` still
-work for signups from before this flow.
+work for signups from before this flow. Auth resends a legacy signup link
+only for an unconfirmed login linked to a pending owner signup with the
+same address. Disable **Allow new users to sign up** in hosted Supabase Auth.
+TableTap creates owners and staff through the server's Auth admin API.
 
 The restaurant name is 1 to 80 characters after trimming, at signup, on the
 settings rename and on admin-created founding owners (`RESTAURANT_NAME_MAX`);
-the database holds the same limit as `restaurants_name_length` (NOT VALID, so
-older rows are not rescanned, but any write to a row must satisfy it).
+the database's `restaurants_name_length` trigger enforces it on inserts and
+name changes. Existing longer names remain usable on other updates. If a
+pending signup already has a longer name, the verified link accepts a
+corrected name along with the new password in the same provisioning transaction.
 An unconfirmed login that nothing vouches for (never confirmed or invited, no
 staff seat, no owned restaurant, not a platform admin, older than a minute) is
-what a direct call to Auth's public signup leaves behind. It does not count as
-an account: `request_pending_signup_v2` and `/api/signup/confirm` release it
-through `release_stale_signup_login_v1` under a lock on the address, so it
-cannot squat the address. A pending staff invite is never released.
+what public signup used to leave behind. Signup request and confirmation
+release it through `release_stale_signup_login_v2` under a lock on the address.
+Staff creation marks the login in Auth app metadata immediately. The
+reservation protects it for 24 hours while the seat commits, and the seat
+and Auth invitation then protect it independently.
 Signup and resend share one mail ceiling per inbox (one per 10 minutes, three
 a day). The inbox is the canonical form of the address (`canonicalInbox`:
 lowercased, `+tag` removed, Gmail dots removed and googlemail mapped to gmail,
-domain in punycode); mail is stored and sent to the address as typed.
+domain in punycode). Resend checks eligibility for the exact address before
+charging the shared inbox. Mail is stored and sent to the address as typed.
 
 Password recovery goes through `POST /api/password-reset { email }`, never the
 browser's Supabase client: Supabase rate-limits and mails only existing
 addresses, so its answers told a script which addresses have accounts. The
-route allows five requests per IP per minute, applies its own per-inbox mail
-ceiling (same canonical key and limits as signup, separate budget), and
-answers every well-formed request with the same `200 { ok: true }`. It sends
-the standard Auth reset email (token in the link fragment) with the secret-key
-client after the response.
+route allows five requests per IP per minute. Each well-formed request within
+that limit receives the same `200 { ok: true }`. After the response, it finds
+the exact address before charging its separate canonical inbox budget and
+uses the server client to send the standard Auth reset email. When a recovery
+or invite link is verified, the callback binds the reset page to the user and
+session from that link. `POST /api/password-reset/confirm` compares that
+binding with the authenticated request session before updating the password.
 
 Mixed-station combos keep one priced line and one bill. Each component stores its
 verified preparation facts; the board, detail, paper and station-ready writer use
