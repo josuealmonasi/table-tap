@@ -11487,6 +11487,47 @@ $$;
 revoke all on function public.admin_close_restaurant_v1(uuid, uuid, boolean) from public, anon, authenticated;
 grant execute on function public.admin_close_restaurant_v1(uuid, uuid, boolean) to service_role;
 
+-- Preserve collectible bills at every kitchen stage, including when resuming
+-- an existing closure. Keep the original refund, provider and archive checks.
+create or replace function public.admin_close_restaurant_v2(p_restaurant uuid, p_token uuid, p_finalize boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_closing_at timestamptz;
+  v_result jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurant_billing_operations
+    where restaurant_id = p_restaurant and token = p_token
+      and started_at > now() - interval '15 minutes' for update;
+  if not found then return jsonb_build_object('outcome', 'billingBusy'); end if;
+
+  select closing_at into v_closing_at from public.restaurants where id = p_restaurant for update;
+  if not found then return jsonb_build_object('outcome', 'gone'); end if;
+  if p_finalize is true and v_closing_at is null then
+    return jsonb_build_object('outcome', 'notClosing');
+  end if;
+
+  -- Match the table and counter bill readers' unpaid order predicate.
+  if exists (select 1 from public.orders where restaurant_id = p_restaurant and account_id is null
+      and not paid and not written_off and status not in ('cancelled', 'pending_payment')) then
+    return jsonb_build_object('outcome', 'ordersOwed');
+  end if;
+
+  if p_finalize is true then
+    return public.admin_delete_restaurant(p_restaurant, false);
+  end if;
+
+  v_result := public.admin_delete_restaurant(p_restaurant, true);
+  if v_result->>'outcome' = 'ready' then
+    update public.restaurants set closing_at = coalesce(closing_at, clock_timestamp())
+      where id = p_restaurant;
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.admin_close_restaurant_v2(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.admin_close_restaurant_v2(uuid, uuid, boolean) to service_role;
+
 create or replace function public.admin_cleanup_restaurant_logins_v1(p_restaurant uuid, p_token uuid)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_staff jsonb;
@@ -16713,6 +16754,25 @@ begin
 end; $$;
 revoke all on function public.add_digest_recipient_v1(uuid, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.add_digest_recipient_v1(uuid, text, text, text, text) to service_role;
+
+-- Ownership transfer and recipient creation must agree on who owns the
+-- restaurant under the same row lock before an outside address can be added.
+create or replace function public.add_digest_recipient_v2(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text, p_actor_id uuid
+) returns text language plpgsql security definer set search_path = '' as $$
+declare v_owner uuid;
+begin
+  select owner_id into v_owner from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if v_owner is null or v_owner is distinct from p_actor_id then
+    perform 1 from public.staff
+      where restaurant_id = p_restaurant and user_id = p_actor_id and role = 'owner' for share;
+    if not found then return 'forbidden'; end if;
+  end if;
+  return public.add_digest_recipient_v1(p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
+end; $$;
+revoke all on function public.add_digest_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.add_digest_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
 
 -- admin_transfer_ownership plus the restaurant's extra digest addresses. Those
 -- were added and confirmed by the former owner, so after a transfer they kept

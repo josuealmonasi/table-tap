@@ -42,12 +42,12 @@ export async function listRecipients(restaurantId: string): Promise<DigestRecipi
   return (data ?? []) as DigestRecipient[];
 }
 
-export type AddOutcome = "added" | "exists" | "full" | "not_found";
+export type AddOutcome = "added" | "exists" | "full" | "not_found" | "forbidden";
 
-export async function addRecipient(restaurantId: string, email: string, actor: string): Promise<{ outcome: AddOutcome; token?: string }> {
+export async function addRecipient(restaurantId: string, email: string, actor: string, actorId: string): Promise<{ outcome: AddOutcome; token?: string }> {
   const token = newToken();
-  const { data, error } = await createAdminClient().rpc("add_digest_recipient_v1", {
-    p_restaurant: restaurantId, p_email: email, p_confirm_hash: tokenHash(token), p_stop_token: newToken(), p_actor: actor,
+  const { data, error } = await createAdminClient().rpc("add_digest_recipient_v2", {
+    p_restaurant: restaurantId, p_email: email, p_confirm_hash: tokenHash(token), p_stop_token: newToken(), p_actor: actor, p_actor_id: actorId,
   });
   if (error) throw new Error(`Could not add the digest recipient: ${error.message}`);
   const outcome = data as AddOutcome;

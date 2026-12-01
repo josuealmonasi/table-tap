@@ -105,8 +105,10 @@ the admin saw; a newer one answers 409 and asks to reload.
 
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the
-restaurant; `GET/POST /api/admin/restaurants/notes`, each POST audited first as
-`restaurant.note` with the restaurant id, never the text), and a button that emails
+restaurant; `GET/POST /api/admin/restaurants/notes`). Reads are audited as
+`restaurant.view` and return 404 with a refused audit outcome if the restaurant
+is missing. Writes are audited as `restaurant.note`. Both record the restaurant
+ID without the note text. The dialog also has a button that emails
 the owner the standard password-reset link (`POST
 /api/admin/restaurants/owner-reset`, audited `restaurant.owner_reset`). The admin
 never sees or sets a password.
@@ -155,7 +157,9 @@ admin audit events after removing disposable business fixtures.
 
 **Restaurant deletion.** The platform admin starts deletion under the
 restaurant's money lock. Outstanding refunds, provider work, account debt,
-or completed unpaid orders that have not been written off block deletion.
+or collectible bills block deletion. An unpaid table or counter order still
+counts while it is received, preparing, ready, or completed. Cancelled,
+written-off, and pending-payment orders are excluded from that bill check.
 When the checks pass, the restaurant enters Closing before Stripe
 cancellation. New orders and subscriptions are refused, and existing bills,
 refunds and held receipts can still be resolved. If the final locked check
@@ -3921,7 +3925,9 @@ Every digest carries that address's own stop link (`/digest/stop`, a button,
 so mail scanners change nothing). Unconfirmed addresses are deleted after 7
 days by an hourly pg_cron job. Stored in `digest_recipients` (server only; the
 confirm token is kept hashed; the limit is counted under the restaurant's row
-lock in `add_digest_recipient_v1`). Confirmed addresses receive the digest in the
-owner's saved language under the same daily claim, even when the owner has
-opted out. A mail client can also submit the one-click unsubscribe form for
-that address. Privacy notice version 2026-11-25.
+lock in `add_digest_recipient_v2`, which also rechecks the caller's owner or
+co-owner role under the same lock used for ownership transfers). Confirmed
+addresses receive the digest in the owner's saved language under the same
+daily claim, even when the owner has opted out. A mail client can also submit
+the one-click unsubscribe form for that address. Privacy notice version
+2026-11-25.

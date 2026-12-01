@@ -12,6 +12,22 @@ it("checks this restaurant's completed, unpaid and unwritten-off non-account ord
   expect(body.search(debt)).toBeLessThan(body.indexOf("if p_check_only"));
 });
 
+it("protects collectible non-account bills at both stages of restaurant closure", () => {
+  const close = sql.split("create or replace function public.admin_close_restaurant_v2(")[1]?.split("$$;")[0] ?? "";
+  expect(close).toMatch(/lock_restaurant_money\(p_restaurant\)[\s\S]+token = p_token[\s\S]+for update;[\s\S]+from public\.restaurants where id = p_restaurant for update;/);
+  const debt = /from public\.orders where restaurant_id = p_restaurant and account_id is null\s+and not paid and not written_off and status not in \('cancelled', 'pending_payment'\)\) then\s+return jsonb_build_object\('outcome', 'ordersOwed'\)/;
+  expect(close).toMatch(debt);
+  expect(close.search(debt)).toBeGreaterThan(close.lastIndexOf("for update;"));
+  for (const checkOnly of [true, false]) {
+    const call = close.indexOf(`public.admin_delete_restaurant(p_restaurant, ${checkOnly})`);
+    expect(call).toBeGreaterThan(close.search(debt));
+  }
+  const signature = "public.admin_close_restaurant_v2(uuid, uuid, boolean)";
+  expect(sql).toContain(`revoke all on function ${signature} from public, anon, authenticated;`);
+  expect(sql).toContain(`grant execute on function ${signature} to service_role;`);
+  expect(drop).toContain(`drop function if exists ${signature};`);
+});
+
 it("saves final locked staff outside the cascade and hard-deletes only logins still orphaned at cleanup", () => {
   const capture = body.slice(body.indexOf("update restaurant_billing_operations set state"));
   expect(capture).toMatch(/'deleted_staff_ids'[\s\S]+s\.restaurant_id = p_restaurant and s\.role <> 'owner'/);

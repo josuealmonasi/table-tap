@@ -67,12 +67,12 @@ it.each(["MXN", "USD"])("maps a 29-day %s refund refusal before touching billing
 
 it.each(["MXN", "USD"])("accepts a 31-day %s refund clearance when nothing else blocks", async currency => {
   rpc.mockImplementation(async (name: string, args: { p_finalize: boolean }) => ({
-    data: name === "admin_close_restaurant_v1" ? { outcome: args.p_finalize ? "deleted" : "ready", currency } : true,
+    data: name === "admin_close_restaurant_v2" ? { outcome: args.p_finalize ? "deleted" : "ready", currency } : true,
     error: null,
   }));
   expect((await run()).status).toBe(200);
   expect(billing).toHaveBeenCalledOnce();
-  expect(rpc).toHaveBeenNthCalledWith(2, "admin_close_restaurant_v1", { p_restaurant: "r1", p_token: "claim", p_finalize: true });
+  expect(rpc).toHaveBeenNthCalledWith(2, "admin_close_restaurant_v2", { p_restaurant: "r1", p_token: "claim", p_finalize: true });
   expect(rpc).toHaveBeenLastCalledWith("admin_cleanup_restaurant_logins_v1", { p_restaurant: "r1", p_token: "claim" });
 });
 
@@ -102,8 +102,8 @@ it.each(["en", "es"] as const)("shows the collectible order refusal in %s before
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({
     error: language === "en"
-      ? "Customers still owe money on completed orders. Have the restaurant collect or write off those bills before deleting it."
-      : "Hay clientes que todavía deben por pedidos completados. Que el restaurante cobre o cancele esas cuentas antes de eliminarlo.",
+      ? "Customers still owe money on orders. Have the restaurant collect or write off those bills before deleting it."
+      : "Hay clientes que todavía deben por pedidos. Que el restaurante cobre o cancele esas cuentas antes de eliminarlo.",
   });
   expect(billing).not.toHaveBeenCalled();
 });
