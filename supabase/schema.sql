@@ -18018,7 +18018,7 @@ begin
   select owner_id into v_founder from public.restaurants
     where id = new.restaurant_id for no key update;
   if (select count(*) from public.staff where restaurant_id = new.restaurant_id and role = 'owner')
-      + case when v_founder is null then 0 else 1 end >= 3 then
+      + (v_founder is not null)::int >= 3 then
     raise exception 'tt_staff_owner_cap' using errcode = 'check_violation';
   end if;
   return new;
