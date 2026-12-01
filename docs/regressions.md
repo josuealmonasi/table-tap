@@ -9341,3 +9341,34 @@ recover ring an offline receipt. `order-guard.spec.ts` covers every refusal and
 exemption, and the step order. A new route that writes an order without
 `guardOrder` fails the writer check; a precondition removed from the guard
 fails both its probe and its behavioural test.
+## A diner who paid online was told "No encontrado" and shown a pay QR (2026-12-01)
+
+On production a diner paid ORD-F4CF (MX$115.50) by card. Stripe completed the
+session, but production had received no Connect webhook at all, so the order
+stayed `pending_payment` and unpaid. Three places then disagreed with what had
+happened:
+
+- `POST /api/receipt` read the order through `readOrderReceipt`, which refuses
+  any unpaid order with 404. The "¿Quieres tu recibo?" dialog showed that
+  answer, "No encontrado", for email and for print alike. A card checkout that
+  is still `pending_payment` now answers 409 `settling` ("Estamos confirmando
+  tu pago…"), only after the caller passes the receipt's access check. The
+  dialog and the print button ask again every two seconds for a minute, then
+  say the payment is still being confirmed. Any other unpaid order is still 404.
+- The tracker showed "Muestra este código para pagar", a pay QR and "Total a
+  pagar" for every `paid === false` order, including one Stripe was still
+  confirming. A pending card checkout now says "Confirmando tu pago…" and has
+  no QR. A paid order says "Pagado" and "Total pagado", and its "Ver ticket"
+  opens the same receipt dialog. Pay-later orders and divided bills with parts
+  still owed keep the QR.
+- Nothing finished a checkout without its webhook. The recovery cron now has a
+  `checkouts` job. It reads each diner checkout still `open` two minutes after
+  creation from Stripe on its saved connected account, then calls the webhook's
+  own `settleCheckout` or `abandonCheckout`. Both paths are verified and safe to
+  run twice.
+
+The Connect webhook still has to be configured on production. This job is a
+backstop: without the webhook, a payment waits for the next recovery run.
+Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
+`recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
+order" and "a card payment Stripe has not confirmed yet" cases.

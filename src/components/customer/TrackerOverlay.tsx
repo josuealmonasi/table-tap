@@ -46,6 +46,7 @@ export default function TrackerOverlay({
   initialOrder = null,
   onClose,
   loyalty = null,
+  onTicket,
 }: {
   orderId: string;
   /** Present when the server already loaded it — the post-payment landing. */
@@ -53,6 +54,8 @@ export default function TrackerOverlay({
   onClose: () => void;
   /** The visit card, offered on the tracker once the order is paid. */
   loyalty?: LoyaltyOfferInfo | null;
+  /** Opens the receipt and ticket flow for this order once it is paid. */
+  onTicket?: (orderId: string) => void;
 }) {
   const t = useT();
   const isDesktop = useIsDesktop();
@@ -130,7 +133,8 @@ export default function TrackerOverlay({
   const content = (
     <div className="tt-track-shell">
       {order ? (
-        <TrackerBody order={order} onBack={onClose} loyalty={loyalty} />
+        <TrackerBody order={order} onBack={onClose} loyalty={loyalty}
+          onTicket={onTicket ? () => onTicket(order.id) : undefined} />
       ) : (
         <TrackerSkeleton />
       )}
