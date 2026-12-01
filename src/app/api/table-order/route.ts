@@ -1,24 +1,20 @@
 import { staffWriteLimited } from "@/lib/staff-request-guard";
 import { orderItemsWithRevenue } from "@/lib/order-line-revenue";
-import { RESTAURANT_CLOSING_CODE, suspensionRefusal } from "@/lib/restaurant-suspension";
+import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { orderRequestScope } from "@/lib/order-request";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { rejectionMessage } from "@/lib/cart-rejection";
 import { jsonBody } from "@/lib/json-body";
 import { actingStaff } from "@/lib/api-guard";
 import { TAKES_TABLE_ORDERS } from "@/lib/membership";
-import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
+import { guardOrder } from "@/lib/order-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { capNote } from "@/lib/notes";
 import { priceCart } from "@/lib/pricing";
-import { verifiedLines } from "@/lib/checkout/verified-lines";
-import { orderableNow } from "@/lib/checkout/orderable-now";
-import { promotionsOnSale } from "@/lib/promotions-on-sale";
 import { getPlan } from "@/lib/plan-server";
 import { toCartPromos } from "@/lib/promotions";
-import { raiseStockNotifications, releaseStock, reserveStock } from "@/lib/stock-service";
+import { raiseStockNotifications, releaseStock } from "@/lib/stock-service";
 import { openSession } from "@/lib/table-session";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
@@ -50,13 +46,10 @@ export async function POST(req: NextRequest) {
   if (!actor) return await apiError("apiErr.forbidden", 403);
   if (!TAKES_TABLE_ORDERS(actor.role)) return await apiError("apiErr.forbidden", 403);
 
-  const frozen = await frozenBlocks(actor.restaurantId);
-  if (frozen) return frozen;
-
-  const dineInBlocked = await planBlocks(actor.restaurantId, "dineIn");
-  if (dineInBlocked) return dineInBlocked;
-
-  const blocked = await planBlocks(actor.restaurantId, "waiterService");
+  // Every precondition of a new order, in the waiter's order (ORDER_CHANNELS):
+  // a frozen subscription, then the dine-in and waiter tiers, before the body.
+  const guard = guardOrder({ channel: "waiter", restaurantId: actor.restaurantId });
+  const blocked = await guard.access();
   if (blocked) return blocked;
 
   const body = await jsonBody<{
@@ -110,25 +103,16 @@ export async function POST(req: NextRequest) {
     .eq("id", actor.restaurantId)
     .maybeSingle();
   if (!restaurant) return await apiError("apiErr.restaurantNotFound", 404);
-  // A suspended restaurant takes no new orders; bills already open stay payable.
-  if (restaurant.closing_at) return await apiError("apiErr.restaurantClosing", 409);
-  const suspended = await suspensionRefusal(restaurant.suspended_at);
-  if (suspended) return suspended;
+  // Closing or suspended takes no new orders (bills already open stay
+  // payable), and only a menu serving now can be ordered from: the same
+  // decisions a diner's checkout makes, from the same guard.
+  const closed = await guard.state(db, restaurant);
+  if (closed) return closed;
 
-  // Only what the restaurant is actually serving. A waiter should no more be
-  // able to write down a dish from a menu that closed at lunch than a diner can
-  // order one — the same decision, from the same function.
-  const { closedNow, onOpenMenu } = await orderableNow(db, actor.restaurantId);
-  if (closedNow) return await apiError("apiErr.closedNow", 409);
-
-  const promotions = await promotionsOnSale(db, actor.restaurantId);
-  // Extras have their own menu; a section is only where a dish is shown.
-  const result = await verifiedLines(db, actor.restaurantId, { items, promotions, onOpenMenu });
-  if (!result.ok) {
-    if (!result.rejection) return await apiError("apiErr.verifyItems", 400);
-    const { key, vars } = rejectionMessage(result.rejection);
-    return await apiError(key, 400, vars);
-  }
+  // Priced and checked from the rows; extras have their own menu.
+  const result = await guard.lines(items);
+  if (result.refused) return result.refused;
+  const { promotions } = result;
   const verified = result.lines;
 
   // Prices come from the rows, never from the request — the same rule the
@@ -141,14 +125,9 @@ export async function POST(req: NextRequest) {
     promos: toCartPromos(promotions),
   });
 
-  const reservation = intent ? { ok: true, low: [], reservationId: null, short: [] } : await reserveStock(
-    actor.restaurantId,
-    verified,
-    Number(restaurant.low_stock_threshold) || 0,
-  );
-  if (!reservation.ok) {
-    return await NextResponse.json({ short: reservation.short, code: "outOfStock" }, { status: 409 });
-  }
+  const reservation = intent ? { ok: true, low: [], reservationId: null, short: [] }
+    : await guard.reserveStock(Number(restaurant.low_stock_threshold) || 0);
+  if (!reservation.ok) return await guard.refuseShortStock(reservation.short);
 
   // Joins the sitting already open at this table, or opens one. Two waiters
   // adding to the same table land on the same bill, which is what the diners
@@ -203,10 +182,10 @@ export async function POST(req: NextRequest) {
       order: orderRow, lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
       threshold: Number(restaurant.low_stock_threshold) || 0, openSitting: true,
     });
-    if ("closing" in result) return await apiError("apiErr.restaurantClosing", 409);
+    if ("closing" in result) return await guard.refuseClosing();
     if (result.conflict) return await apiError("apiErr.retryConflict", 409);
     if (result.sittingClosed) return await apiError("apiErr.tableBillClosed", 409);
-    if (result.short) return NextResponse.json({ short: result.short, code: "outOfStock" }, { status: 409 });
+    if (result.short) return await guard.refuseShortStock(result.short);
     if ((result.low ?? []).some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
     if (!result.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(actor.restaurantId, result.low ?? []);
     if (!result.repeat) await logEvent({ restaurantId: actor.restaurantId, actor: actor.email, entity: "order", action: "created",
@@ -224,7 +203,7 @@ export async function POST(req: NextRequest) {
   if (error || !orderId) {
     // The food was never ordered, so it goes back on the shelf.
     await releaseStock(actor.restaurantId, reservation.reservationId);
-    if (error?.code === RESTAURANT_CLOSING_CODE) return await apiError("apiErr.restaurantClosing", 409);
+    if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
     return error ? await apiError("apiErr.orderCreate", 500) : await apiError("apiErr.tableBillClosed", 409);
   }
   const order = { id: orderId as string };
