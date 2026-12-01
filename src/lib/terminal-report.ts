@@ -10,8 +10,7 @@ export interface TerminalReport {
 }
 
 /** Keep past currencies visible without adding their amounts together. */
-export async function readTerminalReport(restaurantId: string, timeZone: string, currency: string): Promise<TerminalReport> {
-  const now = new Date();
+export async function readTerminalReport(restaurantId: string, timeZone: string, currency: string, now = new Date()): Promise<TerminalReport> {
   const [views, unverified] = await Promise.all([
     Promise.all(["MXN", "USD"].map(async c => ({ currency: c, view: await readTerminal(restaurantId, timeZone, now, c) }))),
     everyRow<UnverifiedDeposit>((a, b) => createAdminClient().from("terminal_deposits")

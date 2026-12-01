@@ -78,5 +78,5 @@ it.each([
   const viaStaff = await staff(rows);
   expect(viaStaff).toEqual(diner(rows));
   expect(viaStaff).toEqual(expected);
-  if (expected.ok) expect(f.calls[0]).toMatchObject({ name: "apply_bill_discount_v2", args: { p_amount: expected.amount } });
+  if (expected.ok) expect(f.calls[0]).toMatchObject({ name: "apply_bill_discount_v3", args: { p_amount: expected.amount } });
 });

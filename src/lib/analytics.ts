@@ -21,6 +21,7 @@ export const PERIODS: { key: Period; label: string }[] = [
 /** The minimal order shape analytics needs (paid, non-cancelled rows). */
 export interface AnalyticsOrder extends RevenueOrder {
   created_at: string;
+  sale_at?: string;
 }
 
 export interface DayBar {
@@ -109,7 +110,7 @@ export function computeAnalytics(
   const products = new Map<string, ProductStat>();
 
   for (const o of orders) {
-    const when = new Date(o.created_at);
+    const when = new Date(o.sale_at ?? o.created_at);
     const di = dayIndex.get(localDayKey(when, timeZone));
     if (di !== undefined) days[di].revenue += salesRevenue(o);
     byHour[localHour(when, timeZone)].count += 1;

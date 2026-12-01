@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { computeAnalytics } from "@/lib/analytics";
+import { readAnalyticsOrders } from "@/lib/analytics-read";
 import { corteFrom, type CortePayment } from "@/lib/corte";
 import { readCorteAdjustments } from "@/lib/corte-adjustments";
 import { logDetail } from "@/lib/log-detail";
@@ -32,7 +34,8 @@ const orderRows = [
   { ...debt, id: "debt-4", account_id: "closed", total: 500 },
   { ...debt, id: "debt-5", account_id: "open", total: 400, written_off: true },
 ];
-const event = { ...common, succeeded_at: start, kind: "return", operation_id: "refund-1", amount_cents: 200 };
+const event = { ...common, succeeded_at: start, kind: "return", operation_id: "refund-1", amount_cents: 200,
+  historical_log_id: null, source: "stripe", payout_actor: null };
 const tables = {
   payments: [
     { ...common, ...date, actor_email: null, amount: 50, method: "card" },
@@ -90,8 +93,23 @@ function fixture(orders = orderRows, overrides: Record<string, Record<string, un
     let page: [number, number?] = [0];
     return q;
   }
-  const db = { from: query, rpc: (name: string, filters: { p_restaurant: string; p_currency: string }) =>
-    query(name).eq("restaurant_id", filters.p_restaurant).eq("currency", filters.p_currency) } as unknown as RecoveryContext["db"];
+  function rpc(name: string, args: { p_restaurant: string; p_currency: string | null; p_from: string; p_to: string }) {
+    if (name === "analytics_sales_v1") {
+      const sales = orders.map(order => {
+        const accountId = "account_id" in order ? order.account_id : null;
+        const linked = (data.payment_allocations ?? []).filter(a => a.order_id === order.id && a.restaurant_id === order.restaurant_id);
+        const receipts = data.payments.filter(p => accountId && p.account_id === accountId && p.restaurant_id === order.restaurant_id
+          && p.currency === order.currency && linked.some(a => a.payment_id === p.id));
+        const sale_at = receipts.map(p => String(p.created_at)).sort()[0] ?? order.created_at;
+        return { ...order, sale_at };
+      });
+      return query(name, sales).eq("restaurant_id", args.p_restaurant).eq("currency", args.p_currency)
+        .eq("paid", true).neq("status", "cancelled").gte("sale_at", args.p_from).lt("sale_at", args.p_to);
+    }
+    const q = query(name).eq("restaurant_id", args.p_restaurant);
+    return args.p_currency ? q.eq("currency", args.p_currency) : q;
+  }
+  const db = { from: query, rpc } as unknown as RecoveryContext["db"];
   return { db, reads };
 }
 
@@ -100,7 +118,7 @@ it("uses Analytics and Accounts figures within a 25-hour local day and keeps cur
   const figures = await readDigestFigures(db, restaurant, now);
   expect(figures).toMatchObject({
     day: new Date(start), sales: 125, salesChange: 25, count: 2, avgTicket: 62.50, dineIn: 1, toGo: 1,
-    card: 65, cash: 50, tips: 5, discounts: 20, refunds: { count: 2, amount: 15 },
+    card: 50, cash: 50, tips: 5, discounts: 20, refunds: { count: 2, amount: 15 },
     attention: { discounts: 1, writeOffs: 2, offline: 1, due: 1,
       accounts: { count: 1, balances: [{ amount: 23, currency: "MXN" }, { amount: 3, currency: "USD" }] },
       stockouts: ["Mezcal <joven>", "Pan"] },
@@ -111,7 +129,7 @@ it("uses Analytics and Accounts figures within a 25-hour local day and keeps cur
 it("skips zero revenue without reading the register or attention queues", async () => {
   const { db, reads } = fixture([{ ...sale, id: "comp", total: 0 }]);
   await expect(readDigestFigures(db, restaurant, now)).resolves.toBeNull();
-  expect(new Set(reads)).toEqual(new Set(["orders", "order_adjustments"]));
+  expect(new Set(reads)).toEqual(new Set(["analytics_sales_v1", "order_adjustments"]));
 });
 
 it.each([
@@ -156,4 +174,38 @@ it("nets a logged cash refund from the drawer too, as the corte reads the activi
   const adjustments = await readCorteAdjustments(db, "r", "MXN", start, end);
   expect(adjustments.verified).toHaveLength(1);
   expect((await readDigestFigures(db, restaurant, now))?.cash).toBe(corteFrom(payments as CortePayment[], adjustments.verified).totals.cash);
+});
+
+it.each([undefined, "MXN", "USD"])("uses a verified historical cash refund once when the log currency is %s", async logCurrency => {
+  const payments = [{ ...common, ...date, actor_email: "till", amount: 100, method: "cash" }];
+  const refundLog = { id: "old-log", ...common, ...date, entity: "order", action: "refunded",
+    detail: logDetail({ amount: "30.00", method: "cash", collector: "till", currency: logCurrency }) };
+  const imported = { ...event, id: "imported", kind: "cancel", amount_cents: 3000,
+    source: "cash", payout_actor: "till", historical_log_id: refundLog.id };
+  const { db } = fixture(orderRows, { payments, user_logs: [refundLog], order_return_events_v1: [imported] });
+  const adjustments = await readCorteAdjustments(db, "r", "MXN", start, end);
+  expect(adjustments.unverified).toBe(0);
+  expect(corteFrom(payments as CortePayment[], adjustments.verified)).toMatchObject({ totals: { cash: 70 }, refunded: 30 });
+  expect((await readDigestFigures(db, restaurant, now))?.cash).toBe(70);
+  expect(await readCorteAdjustments(db, "r", "USD", start, end)).toEqual({ verified: [], unverified: 0 });
+});
+
+it("only counts a paid tab in Analytics and the digest on its collection day", async () => {
+  const placed = "2026-10-30T06:55:00.000Z";
+  const tab = { ...sale, id: "tab-order", account_id: "open", created_at: placed, charged_at: "2026-10-30T08:00:00.000Z",
+    total: 120, tip: 20, items: [line("Tacos", 50, 2)] };
+  const { db } = fixture([tab], {
+    payments: [{ ...common, id: "collection", account_id: "open", ...date, actor_email: "till", amount: 120, method: "cash" }],
+    payment_allocations: [{ ...common, payment_id: "collection", order_id: tab.id, amount: 120, tip: 20 }],
+    order_return_events_v1: [],
+  });
+  await expect(readDigestFigures(db, restaurant, now)).resolves.toMatchObject({
+    sales: 100, tips: 20, cash: 120, count: 1, dishes: [{ name: "Tacos", qty: 2 }],
+  });
+  const orders = await readAnalyticsOrders(db, "r", "MXN", start, end);
+  const chart = computeAnalytics(orders, "today", restaurant.timezone, new Date(start));
+  expect(chart.byDay).toEqual([{ label: expect.any(String), revenue: 100 }]);
+  expect(chart.byHour.filter(hour => hour.count > 0)).toEqual([{ hour: 0, count: 1 }]);
+  await expect(readDigestFigures(db, { ...restaurant, digest_day: "2026-10-29" }, new Date("2026-10-30T14:00:00Z"))).resolves.toBeNull();
+  await expect(readDigestFigures(db, { ...restaurant, digest_day: "2026-10-30" }, new Date("2026-10-31T14:00:00Z"))).resolves.toBeNull();
 });

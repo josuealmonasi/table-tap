@@ -35,7 +35,7 @@ type Db = RecoveryContext["db"];
 
 export async function recoverDailyDigests(context: RecoveryContext) {
   const { db } = context;
-  return runBatch<Due>("daily digest", context, (limit, offset = 0) => db.from("daily_digests_due_v2")
+  return runBatch<Due>("daily digest", context, (limit, offset = 0) => db.from("daily_digests_due_v3")
     .select("restaurant_id, owner_id, name, currency, timezone, digest_day, created_at, retry", { count: "exact" })
     .order("created_at").order("restaurant_id").order("digest_day").range(offset, offset + limit - 1).returns<Due[]>(),
   row => recoverReport(context, row), "restaurant local 07:00");

@@ -38,6 +38,24 @@ it("records positive-to-zero stock changes even when dashboard notifications are
 const drop = readFileSync("supabase/drop.sql", "utf8");
 const statement = (marker: string, end: string) => schema.split(marker)[1]?.split(end)[0];
 
+it("uses the same allocated collection date for digest eligibility and Analytics sales", () => {
+  const sales = statement("function public.analytics_sales_v1(", "$$;");
+  expect(sales).toContain("a.restaurant_id = p.restaurant_id and a.payment_id = p.id");
+  expect(sales).toContain("a.restaurant_id = o.restaurant_id and a.order_id = o.id");
+  expect(sales).toContain("p.account_id = o.account_id and p.currency = o.currency");
+  expect(sales).toContain("min(p.created_at) as collected_at");
+  expect(sales).toContain("and o.paid and o.status <> 'cancelled'");
+  expect(sales).toContain("coalesce(c.collected_at, o.created_at) >= p_from");
+  expect(sales).toContain("coalesce(c.collected_at, o.created_at) < p_to");
+  const due = statement("create or replace view daily_digests_due_v3", ";");
+  expect(due).toContain("daily_digest_mailboxes m where m.restaurant_id = r.id");
+  expect(due).toContain("clock.local_now::time >= time '07:00'");
+  expect(due).toContain("r.digest_sent_for < clock.local_now::date - 1");
+  expect(due).toMatch(/public\.analytics_sales_v1\(r\.id, r\.currency,\s*\(clock\.local_now::date - 1\)::timestamp at time zone r\.timezone,\s*clock\.local_now::date::timestamp at time zone r\.timezone\)/);
+  expect(due?.split("union all")[1]).toContain("where b.status = 'pending'");
+  expect(readFileSync("src/lib/analytics-read.ts", "utf8")).toContain('db.rpc("analytics_sales_v1"');
+});
+
 it("deduplicates current staff and confirmed outside recipients by restaurant and normalized mailbox", () => {
   const address = statement("function public.digest_address_key(", "$$;");
   expect(address).toContain("lower(btrim(p_email))");
@@ -85,12 +103,12 @@ it("keeps new digest state private and removes its objects on reset", () => {
     expect(schema).toContain(`revoke all on ${table} from anon, authenticated, public, service_role;`);
     expect(drop).toContain(`drop table if exists ${table} cascade;`);
   }
-  for (const view of ["daily_digest_mailboxes", "daily_digests_due_v2"]) {
+  for (const view of ["daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3"]) {
     expect(schema).toContain(`revoke all on ${view} from public, anon, authenticated, service_role;`);
     expect(schema).toContain(`grant select on ${view} to service_role;`);
     expect(drop).toContain(`drop view if exists ${view};`);
   }
-  for (const fn of ["digest_address_key(text)", "digest_staff_stopped_v1(uuid, uuid)",
+  for (const fn of ["analytics_sales_v1(uuid, text, timestamptz, timestamptz)", "digest_address_key(text)", "digest_staff_stopped_v1(uuid, uuid)",
     "set_digest_preference_v1(uuid, uuid, boolean)", "stop_digest_staff_v2(uuid, uuid, text, text)",
     "stop_digest_outside_v2(text)", "claim_daily_digest_v2(uuid, date, uuid, text, text, timestamptz, int)"]) {
     expect(schema).toContain(`revoke all on function public.${fn} from public, anon, authenticated;`);

@@ -1,7 +1,8 @@
 import type { CorteAdjustment } from "@/lib/corte";
 import { corteLogs, type CorteLog } from "@/lib/corte-log";
 import { everyRow } from "@/lib/paged";
-import { returnAdjustmentsFrom } from "@/lib/refunds/adjustments";
+import { returnAdjustment } from "@/lib/refunds/adjustments";
+import { readReturnEvents } from "@/lib/refunds/events";
 import type { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -16,19 +17,22 @@ import type { createAdminClient } from "@/lib/supabase/admin";
  */
 export async function readCorteAdjustments(db: ReturnType<typeof createAdminClient>, restaurantId: string,
   currency: string, from: string, to?: string): Promise<{ verified: CorteAdjustment[]; unverified: number }> {
-  const [logs, returns] = await Promise.all([
-    everyRow<CorteLog>((a, b) => {
-      const query = db.from("user_logs").select("entity, action, detail")
-        .eq("restaurant_id", restaurantId)
-        // "refunded" is money handed back after it arrived. It comes out of the
-        // drawer of whoever took it, which is why the corte needs to see it.
-        .in("action", ["written_off", "refunded"])
-        .gte("created_at", from)
-        .order("id").range(a, b);
-      return to ? query.lt("created_at", to) : query;
-    }, "the period's write-offs and refunds"),
-    returnAdjustmentsFrom(db, restaurantId, from, to, currency),
-  ]);
-  const log = corteLogs(logs, currency);
-  return { verified: [...log.verified, ...returns], unverified: log.unverified };
+  const logs = await everyRow<CorteLog & { id: string }>((a, b) => {
+    const query = db.from("user_logs").select("id, entity, action, detail")
+      .eq("restaurant_id", restaurantId)
+      .in("action", ["written_off", "refunded"])
+      .gte("created_at", from)
+      .order("id").range(a, b);
+    return to ? query.lt("created_at", to) : query;
+  }, "the period's write-offs and refunds");
+  // An import keeps its original log time. Read events after the logs so an
+  // import committed during the read also replaces its log. The verified
+  // currency wins even if the old log was filed under another currency.
+  const returns = await readReturnEvents(db, restaurantId, from, to);
+  const imported = new Set(returns.map(r => r.historical_log_id));
+  const log = corteLogs(logs.filter(r => !imported.has(r.id)), currency);
+  return {
+    verified: [...log.verified, ...returns.filter(r => r.currency === currency).map(returnAdjustment)],
+    unverified: log.unverified,
+  };
 }

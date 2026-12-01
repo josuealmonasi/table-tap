@@ -9310,3 +9310,28 @@ Checks: `coupon-base-parity.spec.ts` (the same bill through the staff route
 and the diner's bill must agree on the minimum and the amount),
 `staff-discount-tip.spec.ts`, `bill-discount-schema.spec.ts`,
 `verify-cart.spec.ts`, `offline-comparison.spec.ts`.
+
+### One local day for sales, refunds and staff discounts (backlog 55)
+
+- A tab is debt until somebody collects it. The old Analytics and digest
+  readers put a MX$100 tab and its MX$20 tip on the order's first day even
+  when it was collected two days later. Analytics and digest discovery share
+  `analytics_sales_v1`, which uses the collection allocated to the order.
+  A paid legacy tab with no verifiable allocation keeps its original date.
+- A verified historical refund replaces its original activity log by ID,
+  even if the log had no currency or named a different one. The signed shift
+  and corte then both net a verified MX$30 cash refund against MX$100 taken.
+  The digest and orders board use the corte's adjustment reader.
+- Disputes use the restaurant's half-open local window and compare instants.
+  A Stripe movement at 06:00 UTC in Mexico City in November belongs to the
+  new local day regardless of timestamp format. Analytics captures one clock
+  for the request, so a read spanning midnight keeps the charts, register
+  and label on the same day.
+- Both staff discount writers now stamp the coupon redemption after the money
+  lock and successful bill changes. Approval uses that same timestamp for its
+  decision. A MX$20 grant that waits past midnight is reported once on the new
+  local day.
+
+Checks: `digest-figures.spec.ts`, `digest-schema.spec.ts`,
+`collected-today.spec.ts`, `disputes/__tests__/report.spec.ts`,
+`report-currency.spec.ts` and `report-discounts.spec.ts`.

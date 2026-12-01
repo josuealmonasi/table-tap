@@ -17,7 +17,7 @@ export interface DishesSource {
  * the till (`bill/discount`, its approval and its list of options). They once
  * disagreed — staff judged MX$90 of food plus MX$15 of service as MX$105 and
  * passed a MX$100 minimum the diner's own screen refused (2026-11-26). The SQL
- * writers (`apply_bill_discount_v2`, `approve_discount_request_v3`) spell the
+ * writers (`apply_bill_discount_v3`, `approve_discount_request_v4`) spell the
  * same rule as `greatest(total - tip - service_fee, 0)`.
  */
 export function dishesOf(order: DishesSource): number {
