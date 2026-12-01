@@ -49,7 +49,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // Each address costs one email from our domain: bounded per owner.
   if (await isRateLimited(`digest-recipient:${actor.restaurantId}`, 10, 3600)) return await apiError("apiErr.tooManyWait", 429);
   try {
-    const added = await addRecipient(actor.restaurantId, email, actor.email);
+    const added = await addRecipient(actor.restaurantId, email, actor.email, actor.userId);
+    if (added.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
     if (added.outcome === "exists") return await apiError("digestRecipients.alreadyListed", 409);
     if (added.outcome === "full") return await apiError("digestRecipients.full", 409, { max: MAX_DIGEST_RECIPIENTS });
     if (added.outcome !== "added" || !added.token) return await apiError("apiErr.generic", 500);

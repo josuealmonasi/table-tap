@@ -105,8 +105,10 @@ the admin saw; a newer one answers 409 and asks to reload.
 
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the
-restaurant; `GET/POST /api/admin/restaurants/notes`, each POST audited first as
-`restaurant.note` with the restaurant id, never the text), and a button that emails
+restaurant; `GET/POST /api/admin/restaurants/notes`). Reads are audited as
+`restaurant.view` and return 404 with a refused audit outcome if the restaurant
+is missing. Writes are audited as `restaurant.note`. Both record the restaurant
+ID without the note text. The dialog also has a button that emails
 the owner the standard password-reset link (`POST
 /api/admin/restaurants/owner-reset`, audited `restaurant.owner_reset`). The admin
 never sees or sets a password.
@@ -155,7 +157,9 @@ admin audit events after removing disposable business fixtures.
 
 **Restaurant deletion.** The platform admin starts deletion under the
 restaurant's money lock. Outstanding refunds, provider work, account debt,
-or completed unpaid orders that have not been written off block deletion.
+or collectible bills block deletion. An unpaid table or counter order still
+counts while it is received, preparing, ready, or completed. Cancelled,
+written-off, and pending-payment orders are excluded from that bill check.
 When the checks pass, the restaurant enters Closing before Stripe
 cancellation. New orders and subscriptions are refused, and existing bills,
 refunds and held receipts can still be resolved. If the final locked check
@@ -384,9 +388,17 @@ the member that actually ordered; counter tracker capabilities stay as before.
      connected account** with our `application_fee_amount`
 4. Stripe → `POST /api/webhooks/stripe`, signature-verified → the order becomes
    `paid` + `received`. An expired session hands back the stock and the coupon.
+   If the webhook never arrives, the `checkouts` recovery job reads the session
+   from Stripe after two minutes and settles or abandons it the same way.
 5. The diner watches `/order/<orderId>` — the id is the capability; no login.
    Public status replies and server-rendered tracker data exclude the diner's
    name. The device keeps no name per order, so the tracker shows none.
+   Until the payment is recorded the tracker says "Confirmando tu pago…" and
+   never shows the pay QR; the receipt dialog waits (`/api/receipt` answers
+   409 `settling`, never 404) and asks again every two seconds for a minute.
+   A paid order shows "Pagado", "Total pagado" and "Ver ticket", which opens
+   the receipt dialog. Only an order still owed (pay later, at the till, or a
+   divided bill with parts outstanding) shows the code to collect.
 6. The board advances it; each change reaches the diner's tracker.
 
 Where the plan allows it, food can leave **before** it is paid for: at a table
@@ -3404,6 +3416,14 @@ Six isolated jobs use the admin client and the existing locked writers:
   was deleted more than ten years ago and no longer exists. The archive records
   when the accounting copy was made in the deletion transaction. This job runs
   alongside the other jobs within its own time budget.
+- Checkouts read every diner checkout still `open` more than two minutes
+  after it was made from Stripe, on the connected account it was saved under.
+  A complete, paid session settles through the webhook's own `settleCheckout`
+  (provenance, fee, orders, coupon); an expired one is given back through
+  `abandonCheckout`. Both are safe beside a late webhook. A session still open
+  or complete-but-unpaid waits for the next run. This runs alongside the other
+  jobs: production once received no Connect webhook at all, and a diner who
+  had paid online was shown "No encontrado" and a pay QR (2026-12-01).
 - Stock calls `recover_stock_reservations` across restaurants. SQL keeps its
   one-hour grace period, checks that no order owns the reservation, and releases
   at most one orphan per call, at most ten calls per invocation.
@@ -3905,7 +3925,9 @@ Every digest carries that address's own stop link (`/digest/stop`, a button,
 so mail scanners change nothing). Unconfirmed addresses are deleted after 7
 days by an hourly pg_cron job. Stored in `digest_recipients` (server only; the
 confirm token is kept hashed; the limit is counted under the restaurant's row
-lock in `add_digest_recipient_v1`). Confirmed addresses receive the digest in the
-owner's saved language under the same daily claim, even when the owner has
-opted out. A mail client can also submit the one-click unsubscribe form for
-that address. Privacy notice version 2026-11-25.
+lock in `add_digest_recipient_v2`, which also rechecks the caller's owner or
+co-owner role under the same lock used for ownership transfers). Confirmed
+addresses receive the digest in the owner's saved language under the same
+daily claim, even when the owner has opted out. A mail client can also submit
+the one-click unsubscribe form for that address. Privacy notice version
+2026-11-25.
