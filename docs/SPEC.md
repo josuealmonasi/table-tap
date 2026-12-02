@@ -179,6 +179,20 @@ code and every admin API answers 403; the page offers sign-out, never a dead
 end. Until enrolled nothing changes except a banner on the console. `pnpm roles`
 accepts "asked for the code" as the console's guard and checks the API refuses.
 
+**Requiring two-step for every admin (`ADMIN_MFA_REQUIRED`).** A server-only
+switch, off by default. Off, an admin who never enrolled keeps full access with
+the password alone (the nudge banner asks them to enrol). With
+`ADMIN_MFA_REQUIRED=1`, `getPlatformAdmin()` treats "not enrolled" like "code
+not entered": every admin API answers 403 with `apiErr.adminMfaRequired` (ES/EN,
+naming `/dashboard/admin/mfa`; non-admins still get the plain "forbidden"), and
+every admin page redirects to `/dashboard/admin/mfa`, which stays open in enrol
+mode. A verified (aal2) admin is unaffected. `POST /api/admin/users` still
+creates admins; the new admin enrols on first sign-in before anything else
+opens. The console shows the switch's state ("Dos pasos: obligatorio /
+opcional"). To turn it on: once the owner's factor is enrolled and verified
+(they can sign in with the code), set `ADMIN_MFA_REQUIRED=1` in Vercel
+production and redeploy. Check: `admin-mfa-required.spec.ts`.
+
 **Owner transfer.** From a team member's edit dialog, a platform admin can make
 that login the restaurant's owner (`POST /api/admin/restaurants/owner`,
 `admin_transfer_ownership`). Only someone already on that restaurant's team

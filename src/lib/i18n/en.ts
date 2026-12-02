@@ -1801,6 +1801,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     schedBadTime: "Enter a valid start and end time.",
     schedSameTime: "The start and end can't be the same.",
     forbidden: "Forbidden",
+    adminMfaRequired: "This admin account needs two-step verification. Open /dashboard/admin/mfa to turn it on or enter your code.",
     badRequest: "Bad request",
     invalidRequest: "Invalid request",
     notFound: "Not found",
@@ -3380,6 +3381,8 @@ votes: "Votes",
     wrongCode: "That code is wrong or has expired. Type the one your app shows now.",
     noFactor: "We couldn't find your authenticator app. Write to us to reset it.",
     unavailable: "We couldn't reach the verification service. Try again in a moment.",
+    policyRequired: "Two-step: required. Every admin account must turn it on to get in.",
+    policyOptional: "Two-step: optional. An admin without an authenticator app gets in with the password alone.",
   },
 };
 
