@@ -60,7 +60,8 @@ export function fixture() {
   });
   const rpc = vi.fn<(name: string, args?: unknown) => Promise<{ data: unknown; error: { message: string } | null }>>(
     async () => ({ data: { outcome: "completed" }, error: null }));
-  const client = { refunds: { retrieve: vi.fn(), create: vi.fn() }, subscriptions: { retrieve: vi.fn() } };
+  const client = { refunds: { retrieve: vi.fn(), create: vi.fn() }, subscriptions: { retrieve: vi.fn() },
+    checkout: { sessions: { list: vi.fn() } } };
   return { tables, errors, calls, from, rpc, client,
     context: { db: { from, rpc } as unknown as ReturnType<typeof createAdminClient>,
       client: client as unknown as Stripe, deadline: Date.now() + 10_000 } };

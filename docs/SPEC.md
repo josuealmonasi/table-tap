@@ -3471,6 +3471,12 @@ Six isolated jobs use the admin client and the existing locked writers:
   same way the webhook would. A failed Stripe read changes nothing. Paid
   tiers with no stored period end (synced before the column existed) are read
   once, a page per run, to store it.
+  Paid access follows settled invoice lines for the current tier and service
+  period. Subscription and invoice events refresh that evidence. Stripe trials
+  and renewal grace remain available. A bounded pass also checks completed
+  subscription Checkouts for known customers with no linked subscription. It
+  verifies the customer, restaurant, payment and any tier assignment before
+  linking the contract through the same transition.
   Recovery cannot relink a subscription that an admin has since replaced.
 - Dispute events still pending or in error are refreshed; after ten failed
   attempts an event moves to `review`, which recovery no longer polls and
@@ -3908,14 +3914,21 @@ A platform admin can schedule a positive plan price at least 30 full days ahead.
 
 **Price changes, end to end.** The recovery job `price_notices` emails each
 queued owner (Spanish; current price, new price, the date), saving the exact
-message before sending so a retry sends the same one. `price_moves` then moves
+message and claiming it against the current owner before sending. A definite
+refusal allows a new message for a new owner. An uncertain delivery retains
+the same recipient and key for retries within the provider's deduplication
+window. Ownership changes and older uncertain sends require reconciliation.
+`price_moves` then moves
 each notified subscriber through a Stripe **subscription schedule**: today's
 price until the first renewal on or after the later of the effective date and
 30 days after the notice was sent, then the new price with no proration.
 Stripe bills it at that renewal, whenever the job runs; nobody pays a new
 price without a month's notice. Subscriptions set to end, non-monthly, or
-already on a schedule are skipped with the reason recorded; overdue ones are
-retried later. Founding-price restaurants are never queued, so never moved.
+already on another schedule are skipped with the reason recorded. The worker
+rechecks the live tier and founding eligibility under the billing claim and
+resumes an interrupted TableTap schedule. An owner who changes tier confirms
+the displayed price and supersedes the previous tier's pending move. Overdue
+subscriptions are retried later.
 `price_catalogue` changes the plan's catalogue price for new subscriptions
 once, at the effective date. The admin panel's "Precios de los planes" section lists each paid plan's
 price and any scheduled change (with owners told of queued), and schedules a

@@ -5,6 +5,7 @@ import { FOUNDING_SLOTS } from "@/lib/founding";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { subscriptionOutcome, type BillingOutcome } from "@/lib/billing";
 import type Stripe from "stripe";
+import { PERIOD_GRACE_MS, stripeObjectId, subscriptionCoverage } from "@/lib/subscription-coverage";
 import type { PlanName } from "@/lib/plan";
 
 /**
@@ -30,7 +31,7 @@ import type { PlanName } from "@/lib/plan";
  */
 export async function applySubscription(
   sub: Stripe.Subscription, database?: ReturnType<typeof createAdminClient>, client = stripe,
-  expectedSubscriptionId?: string,
+  expectedSubscriptionId?: string | null,
 ): Promise<void> {
   const restaurantId = sub.metadata?.restaurant_id;
   if (!restaurantId) {
@@ -43,18 +44,18 @@ export async function applySubscription(
   // local revision, and only store it while that revision still matches.
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: current, error: readError } = await db.from("restaurants")
-      .select("stripe_subscription_id, stripe_customer_id, subscription_sync_revision, tier_assignment_id")
+      .select("stripe_subscription_id, stripe_customer_id, subscription_sync_revision, tier_assignment_id, plan, plan_status, closing_at")
       .eq("id", restaurantId).maybeSingle();
     if (readError) throw new Error(`Subscription lookup failed: ${readError.message}`);
     if (!current) return;
     // A scheduled snapshot is not a new checkout. If an admin unlinked or
     // replaced it, recovering that old snapshot must not undo their move.
-    if (expectedSubscriptionId && current.stripe_subscription_id !== expectedSubscriptionId) return;
+    if (expectedSubscriptionId !== undefined && current.stripe_subscription_id !== expectedSubscriptionId) return;
     const latest = await client.subscriptions.retrieve(sub.id);
     if (latest.metadata?.restaurant_id !== restaurantId) {
       throw new Error(`Subscription ${latest.id} has inconsistent metadata`);
     }
-    const customer = typeof latest.customer === "string" ? latest.customer : latest.customer?.id;
+    const customer = stripeObjectId(latest.customer);
     if (!customer || customer !== current.stripe_customer_id) {
       console.error("Subscription billing customer mismatch", latest.id, restaurantId);
       return;
@@ -82,11 +83,29 @@ export async function applySubscription(
     const assignment = latest.metadata?.tier_assignment_id;
     const staleAssignment = !linked && typeof assignment === "string" && assignment !== "" && assignment !== current.tier_assignment_id;
     if (staleAssignment) console.error("Subscription from an ended tier assignment left unlinked", latest.id, restaurantId);
-    const outcome = !staleAssignment && (linked || latest.status === "active" || latest.status === "trialing")
-      ? await resolveOutcome(latest, db)
-      : null;
-    if (outcome?.status === "active" && !ended) await claimFounder(db, latest, outcome.plan);
     const item = latest.items?.data?.[0];
+    const canSync = !staleAssignment && (linked || (!current.closing_at
+      && (latest.status === "active" || latest.status === "trialing")));
+    let outcome = canSync ? await resolveOutcome(latest, db) : null;
+    let periodEnd: number | undefined = latest.status === "trialing" && latest.trial_end
+      ? latest.trial_end : item?.current_period_end;
+    if (outcome && (outcome.status !== "locked" || !linked) && (latest.status === "active" || latest.status === "past_due")) {
+      const now = Date.now();
+      const { paidThrough, recurringThrough } = await subscriptionCoverage(client, latest, now / 1000);
+      periodEnd = paidThrough || undefined;
+      if (paidThrough * 1000 <= now) {
+        const sameTier = linked && current.plan === outcome.plan && current.plan_status !== "locked";
+        const inGrace = recurringThrough > 0 && (latest.status === "past_due"
+          || recurringThrough * 1000 + PERIOD_GRACE_MS > now);
+        if (sameTier && inGrace && outcome.status !== "locked") {
+          outcome.status = "past_due";
+          periodEnd = recurringThrough;
+        } else {
+          outcome = linked ? { plan: current.plan, status: "locked" } : null;
+        }
+      }
+    }
+    if (outcome?.status === "active" && !ended) await claimFounder(db, latest, outcome.plan);
     const endsAt = latest.cancel_at ?? (latest.cancel_at_period_end ? item?.current_period_end : null);
     const charged = item?.price?.unit_amount;
     const { data: updated, error } = await db.from("restaurants").update({
@@ -99,7 +118,7 @@ export async function applySubscription(
         plan_ends_at: !ended && endsAt ? new Date(endsAt * 1000).toISOString() : null,
         // The paid period, renewing or not: recovery re-reads Stripe once it
         // has passed, in case the renewal or the cancellation never arrived.
-        plan_period_ends_at: !ended && item?.current_period_end ? new Date(item.current_period_end * 1000).toISOString() : null,
+        plan_period_ends_at: !ended && periodEnd ? new Date(periodEnd * 1000).toISOString() : null,
         trial_ends_at: null,
       } : {}),
     }).eq("id", restaurantId)

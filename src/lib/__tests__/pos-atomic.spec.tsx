@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   suspended: false,
   suspendedAt: "2026-11-17T00:00:00Z",
   queued: false,
+  suspendAtWrite: false,
   lost: false,
   reply: null as Record<string, unknown> | null,
 }));
@@ -35,6 +36,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
       ...(state.ticket.account_id ? { onAccount: { name: "Guest" } } : {}),
     } };
     state.calls.push({ name, args });
+    if (state.suspendAtWrite) return { data: null, error: { code: "PT424" } };
     if (state.reply) return { data: state.reply, error: null };
     state.ticket = { id: args.p_ref, total: 100, currency: "MXN", pay_method: args.p_method, paid: name !== "ring_pos_account_v3", status: "completed",
       ...(name === "ring_pos_account_v3" ? { account_id: args.p_account, request_scope: (args.p_order as Record<string, unknown>)?.request_scope, charged_at: "now", customer_accounts: { name: "Guest" } } : {}) };
@@ -69,7 +71,7 @@ const { ringOffline } = await import("@/lib/pos-offline");
 const { POST } = await import("@/app/api/pos/order/route");
 const actor = { restaurantId: "r1", email: "cashier", role: "owner" } as Parameters<typeof ringOffline>[0];
 const body = () => ({ collectorContext: issueOfflineContext("r1", "cashier", "MXN", Date.now() - 60_000), posRef: id, method: "cash" as const, items: [{ itemId: "x", name: "Dish", price: 100, qty: 1, mods: {}, emoji: "" }], offline: { at: new Date().toISOString(), subtotal: 100, serviceFee: 0, tip: 0, discount: 0, total: 100 } });
-beforeEach(() => { process.env.SUPABASE_SECRET_KEY = "test-offline-secret"; state.ops = []; state.calls = []; state.ticket = null; state.suspended = false; state.suspendedAt = "2026-11-17T00:00:00Z"; state.lost = false; state.reply = null; state.queued = false; });
+beforeEach(() => { process.env.SUPABASE_SECRET_KEY = "test-offline-secret"; state.ops = []; state.calls = []; state.ticket = null; state.suspended = false; state.suspendedAt = "2026-11-17T00:00:00Z"; state.lost = false; state.reply = null; state.queued = false; state.suspendAtWrite = false; });
 
 it("W1.1 keeps a committed offline sale when its response is lost", async () => {
   state.lost = true;
@@ -206,6 +208,18 @@ it("refuses a new POS sale while the restaurant is suspended", async () => {
   expect(res.status).toBe(409);
   expect(await res.json()).toEqual({ error: "apiErr.restaurantSuspended" });
   expect(state.calls).toEqual([]);
+});
+
+it("preserves a counter receipt for review when suspension wins the write race", async () => {
+  state.suspendAtWrite = true;
+  const { offline: collected, ...online } = body();
+  const res = await POST(new NextRequest("http://localhost/api/pos/order", {
+    method: "POST", body: JSON.stringify({ ...online, collected }),
+  }));
+  expect(res.status).toBe(409);
+  expect(await res.json()).toMatchObject({ error: "apiErr.restaurantSuspended", held: true });
+  expect(state.calls.map(call => call.name)).toEqual(["ring_pos_sale_v3"]);
+  expect(state.ticket).toBeNull();
 });
 
 it("records a sale the till collected before the suspension started, when the server queued it before", async () => {

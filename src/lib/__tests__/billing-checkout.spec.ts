@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   state, customerCreate, customerList, sessionCreate, sessionList, sessionExpire, sessionLineItems,
-  subscriptionList, subscriptionUpdate, priceCreate, invoiceRetrieve, sync, get,
+  subscriptionList, subscriptionUpdate, priceCreate, invoiceRetrieve, sync, rpc, scheduleRelease, get,
   post, openCheckout, lineItem, assignFor, subscription, ID,
 } from "./billing-checkout-fixture";
 
@@ -196,4 +196,22 @@ it("offers the billing portal when an unsettled contract has no invoice link", a
   invoiceRetrieve.mockResolvedValue({ hosted_invoice_url: null });
   expect(await (await post()).json()).toEqual({ url: "https://portal/pay" });
   expect(sessionCreate).not.toHaveBeenCalled();
+});
+
+it("rechecks the amount under the billing lock before a live upgrade (bl61 finding 4)", async () => {
+  state.casaPrice = 2499;
+  subscriptionList.mockResolvedValue({ data: [subscription()], has_more: false });
+  const response = await post("casa", true, 149900);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "apiErr.billingPriceChanged" });
+  expect(subscriptionUpdate).not.toHaveBeenCalled();
+});
+
+it("releases an attached TableTap price move before applying an owner tier change (bl61 finding 2)", async () => {
+  state.attachedNotice = { change_id: "change" };
+  subscriptionList.mockResolvedValue({ data: [{ ...subscription(), schedule: "sub_sched_owned" }], has_more: false });
+  expect((await post()).status).toBe(200);
+  expect(scheduleRelease).toHaveBeenCalledWith("sub_sched_owned");
+  expect(scheduleRelease.mock.invocationCallOrder[0]).toBeLessThan(subscriptionUpdate.mock.invocationCallOrder[0]);
+  expect(rpc).toHaveBeenCalledWith("supersede_plan_price_moves_v1", { p_restaurant: "r1", p_plan: "servicio" });
 });
