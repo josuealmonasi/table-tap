@@ -1,6 +1,6 @@
 import { staffWriteLimited } from "@/lib/staff-request-guard";
 import { orderItemsWithRevenue } from "@/lib/order-line-revenue";
-import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
+import { randomUUID } from "node:crypto";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { orderRequestScope } from "@/lib/order-request";
 import { NextRequest, NextResponse } from "next/server";
@@ -14,7 +14,7 @@ import { capNote } from "@/lib/notes";
 import { priceCart } from "@/lib/pricing";
 import { getPlan } from "@/lib/plan-server";
 import { toCartPromos } from "@/lib/promotions";
-import { raiseStockNotifications, releaseStock } from "@/lib/stock-service";
+import { raiseStockNotifications } from "@/lib/stock-service";
 import { openSession } from "@/lib/table-session";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
@@ -125,29 +125,10 @@ export async function POST(req: NextRequest) {
     promos: toCartPromos(promotions),
   });
 
-  const reservation = intent ? { ok: true, low: [], reservationId: null, short: [] }
-    : await guard.reserveStock(Number(restaurant.low_stock_threshold) || 0);
-  if (!reservation.ok) return await guard.refuseShortStock(reservation.short);
-
-  // Joins the sitting already open at this table, or opens one. Two waiters
-  // adding to the same table land on the same bill, which is what the diners
-  // sitting there would expect.
-  // Named, because opening the bill is what makes it the waiter's to settle:
-  // the diners can watch it and add to it, and pay the person in front of them
-  // rather than a card field on their phone.
-  let sessionId: string | null;
-  try {
-    sessionId = await openSession(actor.restaurantId, table.id as string, actor.email);
-  } catch (error) {
-    await releaseStock(actor.restaurantId, reservation.reservationId);
-    throw error;
-  }
-  // No sitting, no order: a round saved without one is on nobody's bill, and
-  // the table would eat it for free (bl33 #1).
-  if (!sessionId) {
-    await releaseStock(actor.restaurantId, reservation.reservationId);
-    return await apiError("apiErr.tableBillUnavailable", 503);
-  }
+  // A round goes onto the sitting the waiter opened or joined. The order
+  // writer holds that sitting open while it saves the round and its stock.
+  const sessionId = await openSession(actor.restaurantId, table.id as string, actor.email);
+  if (!sessionId) return await apiError("apiErr.tableBillUnavailable", 503);
 
   const orderRow = {
     restaurant_id: actor.restaurantId,
@@ -176,58 +157,20 @@ export async function POST(req: NextRequest) {
     items: orderItemsWithRevenue(verified, pricing),
     note: capNote(body.note) ?? null,
   };
-  if (intent) {
-    const plan = await getPlan(actor.restaurantId);
-    const result = await writeOrderIntent(intent, {
-      order: orderRow, lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
-      threshold: Number(restaurant.low_stock_threshold) || 0, openSitting: true,
-    });
-    if ("closing" in result) return await guard.refuseClosing();
-    if (result.conflict) return await apiError("apiErr.retryConflict", 409);
-    if (result.sittingClosed) return await apiError("apiErr.tableBillClosed", 409);
-    if (result.short) return await guard.refuseShortStock(result.short);
-    if ((result.low ?? []).some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
-    if (!result.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(actor.restaurantId, result.low ?? []);
-    if (!result.repeat) await logEvent({ restaurantId: actor.restaurantId, actor: actor.email, entity: "order", action: "created",
-      detail: logDetail({ code: orderCode(result.orderId), table: String(result.table), amount: result.total.toFixed(2) }) });
-    return NextResponse.json({ ...result, code: orderCode(result.orderId) });
-  }
-
-  // Saved under the sitting's lock, so a cashier closing the bill cannot slip
-  // between opening it above and this insert (bl33 #1).
-  const { data: orderId, error } = await db.rpc("create_table_order_v2", {
-    p_restaurant: actor.restaurantId,
-    p_order: { ...orderRow, stock_reservation_id: reservation.reservationId },
+  const plan = await getPlan(actor.restaurantId);
+  const saved = await writeOrderIntent(intent ?? { restaurantId: actor.restaurantId, ref: randomUUID(), scope: surface }, {
+    order: orderRow, lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
+    threshold: Number(restaurant.low_stock_threshold) || 0, catalogRevision: result.catalogRevision,
   });
-
-  if (error || !orderId) {
-    // The food was never ordered, so it goes back on the shelf.
-    await releaseStock(actor.restaurantId, reservation.reservationId);
-    if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
-    return error ? await apiError("apiErr.orderCreate", 500) : await apiError("apiErr.tableBillClosed", 409);
-  }
-  const order = { id: orderId as string };
-
-  if (restaurant.low_stock_alerts_enabled) {
-    await raiseStockNotifications(actor.restaurantId, reservation.low);
-  }
-
-  await logEvent({
-    restaurantId: actor.restaurantId,
-    actor: actor.email,
-    entity: "order",
-    action: "created",
-    detail: logDetail({
-      code: orderCode(order.id as string),
-      table: String(table.label),
-      amount: pricing.total.toFixed(2),
-    }),
-  });
-
-  return NextResponse.json({
-    orderId: order.id,
-    code: orderCode(order.id as string),
-    total: pricing.total,
-    table: table.label,
-  });
+  if ("closing" in saved) return await guard.refuseClosing();
+  if ("catalogChanged" in saved) return await guard.refuseCatalogChanged();
+  if (saved.conflict) return await apiError("apiErr.retryConflict", 409);
+  if (saved.sittingClosed) return await apiError("apiErr.tableBillClosed", 409);
+  if (saved.short) return await guard.refuseShortStock(saved.short);
+  if (saved.low?.some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
+  if (!saved.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(actor.restaurantId, saved.low ?? []);
+  const code = orderCode(saved.orderId);
+  if (!saved.repeat) await logEvent({ restaurantId: actor.restaurantId, actor: actor.email, entity: "order", action: "created",
+    detail: logDetail({ code, table: String(saved.table), amount: saved.total.toFixed(2) }) });
+  return NextResponse.json(intent ? { ...saved, code } : { orderId: saved.orderId, code, total: saved.total, table: saved.table });
 }

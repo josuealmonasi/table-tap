@@ -15,9 +15,8 @@ describe("an order stores only verified choices and a validated destination", ()
           node.expression.name.text === "insert" && /\.from\("orders"\)/.test(node.expression.expression.getText(source))) {
           writesOrder = true;
         }
-        // The waiter's round is inserted in SQL, under its sitting's lock.
-        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === "rpc" && node.arguments[0]?.getText(source) === '"create_table_order_v2"') {
+        // Checkout and waiter build order rows passed to their typed writers.
+        if (ts.isCallExpression(node) && /^(writeOrderIntent|insertDinerCardOrder)$/.test(node.expression.getText(source))) {
           writesOrder = true;
         }
         if (ts.isPropertyAssignment(node) && node.name.getText(source) === "p_order" &&

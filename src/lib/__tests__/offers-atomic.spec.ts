@@ -42,7 +42,7 @@ describe("J2 promotion replacement", () => {
   it("saves terms and components with one scoped transaction", async () => {
     expect((await promos.PATCH(request("PATCH", offer))).status).toBe(200);
     expect(state.writes).toHaveLength(1);
-    expect(JSON.parse(state.writes[0])).toMatchObject({ name: "save_promotion_v1", args: { p_restaurant: "r1", p_id: "p1" } });
+    expect(JSON.parse(state.writes[0])).toMatchObject({ name: "save_promotion_v2", args: { p_restaurant: "r1", p_id: "p1" } });
   });
   it("does not attempt a partial restore when a component fails", async () => {
     state.rpcError = { message: "foreign key refusal" };
@@ -94,5 +94,24 @@ describe("J14 menu copy route", () => {
     state.rpcError = { message: "item insert failed" };
     expect((await menu.POST(request("POST", { sourceId }))).status).toBe(500);
     expect(state.writes).toHaveLength(1);
+  });
+});
+
+describe("promotion prices at the API boundary", () => {
+  it.each([
+    { ...offer, comboPrice: 0.004 },
+    { ...offer, kind: "tiered", tiers: [{ qty: 2, price: 0.004 }] },
+    { ...offer, kind: "tiered", tiers: [{ qty: 2, price: 10.004 }] },
+    { ...offer, kind: "bogo", buyQty: 2, payQty: 1.5 },
+  ])("refuses a price or quantity that cannot be saved: %j", async body => {
+    for (const method of ["POST", "PATCH"] as const) {
+      expect((await promos[method](request(method, body))).status).toBe(400);
+    }
+    expect(state.writes).toEqual([]);
+  });
+
+  it("accepts a reviewed positive whole-cent price", async () => {
+    expect((await promos.PATCH(request("PATCH", { ...offer, comboPrice: 10.29 }))).status).toBe(200);
+    expect(JSON.parse(state.writes[0]).args.p_fields.combo_price).toBe(10.29);
   });
 });
