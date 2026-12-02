@@ -7,7 +7,12 @@ export function stripeObjectId(value: string | { id: string } | null | undefined
 }
 
 /** Paid access follows the billed service dates, which can differ from the
- * subscription's current dates after a failed or voided renewal. */
+ * subscription's current dates after a failed or voided renewal.
+ *
+ * Only PAID invoices are read, so an open, void or uncollectible renewal never
+ * grants access. A paid recurring line still running counts whatever its
+ * price: an admin tier move with no proration bills the new price only from
+ * the next invoice, and the period already paid stays paid. */
 export async function subscriptionCoverage(client: Stripe, sub: Stripe.Subscription, now = Date.now() / 1000) {
   const [item] = sub.items.data;
   if (!item || sub.items.data.length !== 1) return { paidThrough: 0, recurringThrough: 0 };
@@ -33,7 +38,7 @@ export async function subscriptionCoverage(client: Stripe, sub: Stripe.Subscript
       const samePrice = line.pricing?.price_details?.price === item.price.id;
       if (matchesItem && !details.proration) {
         recurringThrough = Math.max(recurringThrough, line.period.end);
-        if (samePrice) paidThrough = Math.max(paidThrough, line.period.end);
+        if (samePrice || line.period.end > now) paidThrough = Math.max(paidThrough, line.period.end);
       }
       if (samePrice && matchingProration) prorationThrough = Math.max(prorationThrough, line.period.end);
     }

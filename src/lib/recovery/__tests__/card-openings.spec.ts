@@ -70,3 +70,11 @@ it("preserves stock if Stripe's listing fails before proving there is no payable
   expect(await recoverCardOpenings(f.context, new Date().toISOString(), false)).toMatchObject({ failed: 1, pending: 1 });
   expect(retire).not.toHaveBeenCalled();
 });
+
+it("waits for the frozen expiry when a late replay is refused for expiring in under 30 minutes", async () => {
+  const { f } = setup(nowSeconds() + 10 * 60, 0.5);
+  open.mockRejectedValue(new Error("expires_at must be at least 30 minutes ahead"));
+  expect(await recoverCardOpenings(f.context, new Date().toISOString(), false)).toMatchObject({ failed: 0, pending: 1, done: 0 });
+  expect(list).not.toHaveBeenCalled();
+  expect(retire).not.toHaveBeenCalled();
+});
