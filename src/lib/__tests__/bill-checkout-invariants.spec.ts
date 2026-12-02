@@ -28,6 +28,14 @@ it("E8 all pooled payment paths use the same fee-independent checkout exclusion"
   expect(sql).toContain("idempotency_key text");
   expect(fn("diner_checkout_open")).toContain("payable_order_ids <@ v_new.order_ids");
 });
+it("a whole-bill checkout checks the locked split with the money lock held before claiming its coupon", () => {
+  const bill = read("src/app/api/bill/pay/route.ts");
+  expect(bill).toContain("wholeBillSessionId: member.sessionId");
+  expect(read("src/lib/diner-attempt.ts")).toContain('checkoutPageRpc("diner_bill_checkout_open_v1"');
+  const opener = fn("diner_bill_checkout_open_v1");
+  expect(opener).toMatch(/lock_restaurant_money[\s\S]*s.status = 'locked'[\s\S]*s.order_ids &&[\s\S]*raise exception 'checkout_split_locked'[\s\S]*return public.diner_checkout_open/);
+  expect(fn("diner_checkout_open")).toContain("public.redeem_coupon(");
+});
 it("E9 freezes the split's food principal separately from tips", () => {
   expect(fn("join_bill_split_v2")).toContain("food_principal");
   expect(read("src/app/api/split/pay/route.ts")).toContain("split.food_principal");

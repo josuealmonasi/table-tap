@@ -13,7 +13,6 @@ import { promotionsOnSale } from "@/lib/promotions-on-sale";
 import type { PromotionWithItems } from "@/lib/promotions";
 import { posSuspensionAnswer, suspensionRefusal } from "@/lib/restaurant-suspension";
 import type { StockShortfall } from "@/lib/stock";
-import { reserveStock, type StockReservation } from "@/lib/stock-service";
 import { MAX_CARD_CART_LINES } from "@/lib/stripe-limits";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import type { OrderLineItem } from "@/lib/types";
@@ -67,6 +66,7 @@ export class OrderGuard {
   private readonly ran = new Set<GuardStep>();
   private db: Db | null = null;
   private onOpenMenu: (menuId: string | null) => boolean = () => false;
+  private catalogRevision = "";
   private held = false;
   private verified: OrderLineItem[] = [];
   /** The diner's plan, read by the state step. */
@@ -138,14 +138,17 @@ export class OrderGuard {
       }
     }
     // A menu switched off, or outside its hours, stops being orderable (`orderableNow`).
-    const { closedNow, onOpenMenu } = await orderableNow(db, this.restaurantId);
+    const { closedNow, onOpenMenu, catalogRevision } = await orderableNow(db, this.restaurantId);
     if (closedNow) return await apiError("apiErr.closedNow", 409);
     this.onOpenMenu = onOpenMenu;
+    this.catalogRevision = catalogRevision;
     return null;
   }
 
   /** The cart from the database: available, on an open menu, no extra alone, DB prices. */
-  async lines(items: OrderLineItem[]): Promise<Checked<{ lines: OrderLineItem[]; promotions: PromotionWithItems[] }>> {
+  async lines(items: OrderLineItem[]): Promise<Checked<{
+    lines: OrderLineItem[]; promotions: PromotionWithItems[]; catalogRevision: string;
+  }>> {
     this.enter("lines");
     const db = this.db!;
     const diner = this.channel === "diner";
@@ -163,7 +166,7 @@ export class OrderGuard {
       return { refused: await apiError(key, 400, vars) };
     }
     this.verified = result.lines;
-    return { lines: result.lines, promotions };
+    return { lines: result.lines, promotions, catalogRevision: this.catalogRevision };
   }
 
   /**
@@ -177,10 +180,10 @@ export class OrderGuard {
     return await apiError("apiErr.pricesChanged", 409, undefined, { code: "prices_changed", prices });
   }
 
-  /** Takes the verified lines' stock before the order is written. */
-  async reserveStock(threshold: number): Promise<StockReservation> {
-    if (!this.ran.has("lines")) throw new Error(`order guard: ${this.channel} reserved stock before lines`);
-    return await reserveStock(this.restaurantId, this.verified, threshold);
+  /** The register retains money that was already collected. */
+  async refuseCatalogChanged(): Promise<NextResponse> {
+    return await apiError("apiErr.orderCatalogChanged", 409, undefined,
+      this.channel === "till" && this.held ? { held: true } : undefined);
   }
 
   /** The channel's answer when a dish ran short, here or under the writer's lock. */

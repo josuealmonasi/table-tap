@@ -149,4 +149,29 @@ describe("every new order goes through one guard", () => {
       expect(read(path.route).length).toBeGreaterThan(0);
     }
   });
+
+  it("checks locked item availability before reserving and validates the quote at acceptance", () => {
+    const quote = read("src/lib/checkout/orderable-now.ts");
+    expect(quote.indexOf("order_catalog_revisions(revision)")).toBeGreaterThan(-1);
+    expect(quote.indexOf("order_catalog_revisions(revision)")).toBeLessThan(quote.indexOf('.from("menus")'));
+    expect(schema).toMatch(/create constraint trigger order_catalog_edit after insert or update or delete on promotions/);
+    const check = sqlBody("check_online_order_catalog_v1", fns);
+    expect(check).toMatch(/pg_advisory_xact_lock_shared[\s\S]*p_revision is distinct from/);
+    expect(check).toMatch(/clock_timestamp\(\)[\s\S]*m.active is not true[\s\S]*order_menu_hours_v1/);
+    const stock = sqlBody("online_stock_shortfall_v1", fns);
+    expect(stock).toMatch(/order by i.id for update of i[\s\S]*where i.available is not true/);
+    for (const [writer, write] of [
+      ["create_online_order_intent_v1", "public.create_diner_order_intent_v1("],
+      ["create_diner_card_order_v1", "public.reserve_stock("],
+      ["ring_pos_sale_v4", "public.ring_pos_sale_v3("],
+      ["ring_pos_account_v4", "public.ring_pos_account_v3("],
+    ]) {
+      const body = sqlBody(writer, fns);
+      const availability = body.indexOf("public.online_stock_shortfall_v1(");
+      const acceptance = body.indexOf("public.check_online_order_catalog_v1(");
+      expect(availability, writer).toBeGreaterThan(-1);
+      expect(availability, writer).toBeLessThan(body.indexOf(write));
+      expect(acceptance, writer).toBeGreaterThan(body.indexOf(write));
+    }
+  });
 });

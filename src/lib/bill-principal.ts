@@ -1,6 +1,7 @@
 import { round2 } from "@/lib/money";
+import { dishesOf, type DishesSource } from "@/lib/coupon-base";
 
-interface PrincipalOrder { id: string; total: number; tip?: number; collected?: number; collected_tip?: number }
+interface PrincipalOrder extends DishesSource { id: string; total: number; tip?: number; collected?: number; collected_tip?: number }
 
 /** Existing gratuities belong to staff, including the part already collected. */
 export function remainingPrincipal(orders: PrincipalOrder[]): number {
@@ -13,7 +14,7 @@ export function billEntitlements(orders: PrincipalOrder[], discount: number): { 
   const entitlements: Record<string, number> = {};
   const discounts: Record<string, number> = {};
   let left = Math.round(discount * 100);
-  const principal = orders.map(o => Math.round(remainingPrincipal([o]) * 100));
+  const principal = orders.map(o => Math.round(Math.min(dishesOf(o), remainingPrincipal([o])) * 100));
   let remaining = principal.reduce((sum, n) => sum + n, 0);
   orders.forEach((o, i) => {
     const off = remaining > 0 ? Math.min(principal[i], Math.round(left * principal[i] / remaining)) : 0;

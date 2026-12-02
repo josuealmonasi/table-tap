@@ -11,7 +11,6 @@ const m = vi.hoisted(() => ({
   plan: { limits: { features: ["onlineOrdering", "dineIn", "deferredPayment"] } } as { limits: { features: string[] } } | null,
   closedNow: false,
   verified: { ok: true, lines: [{ itemId: "i1", price: 100, qty: 1 }] } as Record<string, unknown>,
-  stock: { ok: true, low: [], short: [], reservationId: "r1" } as Record<string, unknown>,
   revision: "rev" as string | null,
   current: { lines: [], price: { total: 100 } } as unknown,
   same: true,
@@ -43,7 +42,6 @@ vi.mock("@/lib/checkout/cart-error", () => ({
   refuseShortStock: async () => answer("apiErr.onlyLeft", 409),
 }));
 vi.mock("@/lib/cart-rejection", () => ({ rejectionMessage: (r: { kind: string }) => ({ key: `msg:${r.kind}`, vars: {} }) }));
-vi.mock("@/lib/stock-service", () => ({ reserveStock: async () => { m.calls.push("reserve"); return m.stock; } }));
 vi.mock("@/lib/offline-pricing", () => ({
   currentOfflinePrice: async () => { m.calls.push("reprice"); if (m.current === undefined) throw new Error("unreadable"); return m.current; },
   sameOfflinePrice: () => m.same,
@@ -64,7 +62,6 @@ beforeEach(() => {
     frozen: null, blocked: new Set(), closedNow: false, revision: "rev", same: true, calls: [],
     plan: { limits: { features: ["onlineOrdering", "dineIn", "deferredPayment"] } },
     verified: { ok: true, lines: [{ itemId: "i1", price: 100, qty: 1 }] },
-    stock: { ok: true, low: [], short: [], reservationId: "r1" },
     current: { lines: [], price: { total: 100 } }, suspendedRow: { suspended_at: null },
   });
 });
@@ -75,7 +72,6 @@ describe("the step order each channel walks", () => {
     await expect(guardOrder({ channel: "diner", restaurantId: "r" }).lines([])).rejects.toThrow(/ran lines before state, method/);
     await expect(guardOrder({ channel: "till", restaurantId: "r" }).method({ pay: "cash" })).rejects.toThrow(/ran method before access/);
     await expect(guardOrder({ channel: "recover", restaurantId: "r" }).prices(db, {} as never)).rejects.toThrow(/before access/);
-    await expect(guardOrder({ channel: "diner", restaurantId: "r" }).reserveStock(0)).rejects.toThrow(/before lines/);
   });
 
   it("throws on a step its channel does not have", async () => {
@@ -85,7 +81,7 @@ describe("the step order each channel walks", () => {
   });
 
   it("decides every precondition for every channel", () => {
-    for (const policy of Object.values(ORDER_CHANNELS)) expect(Object.keys(policy.rules)).toHaveLength(9);
+    for (const policy of Object.values(ORDER_CHANNELS)) expect(Object.keys(policy.rules)).toHaveLength(10);
     expect(ORDER_CHANNELS.offline.rules.menuOpen).toHaveProperty("exempt");
     expect(ORDER_CHANNELS.offline.rules.itemAvailable).toHaveProperty("exempt");
     expect(ORDER_CHANNELS.recover.rules.pricesVerified).toHaveProperty("exempt");
@@ -233,10 +229,9 @@ describe("lines, prices and stock", () => {
     expect(giveBack).toHaveBeenCalledOnce();
   });
 
-  it("reserves the verified lines' stock, and answers a shortfall in each channel's shape", async () => {
+  it("answers a shortfall from the writer in each channel's shape", async () => {
     const g = await ready("waiter");
     await g.lines([]);
-    expect(await g.reserveStock(3)).toMatchObject({ ok: true, reservationId: "r1" });
     expect(await error(await g.refuseShortStock([]))).toMatchObject({ code: "outOfStock", status: 409 });
     expect(await error(await guardOrder({ channel: "diner", restaurantId: "r" }).refuseShortStock([]))).toMatchObject({ error: "apiErr.onlyLeft" });
   });
