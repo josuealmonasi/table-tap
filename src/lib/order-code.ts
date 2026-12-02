@@ -1,7 +1,7 @@
 /**
- * Finding an order by the code printed on its ticket.
+ * The code printed on an order's ticket, and finding the order again from it.
  *
- * `orderCode` is the first four hex characters of the order's id, so a code is
+ * `orderCode` is the first six hex characters of the order's id, so a code is
  * a *prefix* of the primary key — and a prefix search on a uuid is a range
  * between the lowest and highest id that starts with it. That runs on the
  * primary key index, and it stays exact: no casting the column to text, no
@@ -9,6 +9,39 @@
  */
 
 const HEX = /^[0-9a-f]{1,8}$/;
+
+/**
+ * Hex characters an order code shows.
+ *
+ * Six, not four. Four is 65,536 codes: 545 orders already expect about two
+ * pairs sharing one (n²/2N), and a production audit found three. Six is 16.7
+ * million: the same 545 orders expect 0.009 pairs, and a restaurant reaches
+ * even odds of one shared code only near 4,800 orders. Search still narrows by
+ * time and table, so a rare shared code is a choice, never a wrong sale.
+ */
+export const ORDER_CODE_LENGTH = 6;
+/** What tickets printed before 2026-12-02 carry. Still searched for. */
+export const LEGACY_ORDER_CODE_LENGTH = 4;
+/** Hex characters a `PAY-` code shows. */
+export const PAYMENT_CODE_LENGTH = 8;
+
+const hexOf = (id: string) => id.replace(/-/g, "").toLowerCase();
+
+/**
+ * The code on an order's ticket, e.g. "ORD-3F9A0C".
+ *
+ * The one place a code is built. The tracker, tickets, receipts, emails, the
+ * board, Cuentas, history and the till all print this, and a cashier types
+ * back what a diner reads off any of them.
+ */
+export function orderCode(id: string): string {
+  return "ORD-" + hexOf(id).slice(0, ORDER_CODE_LENGTH).toUpperCase();
+}
+
+/** The code on a split share's or part payment's receipt, e.g. "PAY-1A2B3C4D". */
+export function paymentCode(paymentId: string): string {
+  return "PAY-" + hexOf(paymentId).slice(0, PAYMENT_CODE_LENGTH).toUpperCase();
+}
 
 /** The half of a uuid string a code can pin down, padded into a full one. */
 function pad(hex: string, fill: string): string {
@@ -30,16 +63,48 @@ function pad(hex: string, fill: string): string {
  * the caller searches for it another way.
  */
 export function orderCodeRange(query: string): { from: string; to: string } | null {
+  const hex = orderCodeHex(query);
+  return hex ? { from: pad(hex, "0"), to: pad(hex, "f") } : null;
+}
+
+/**
+ * The hex an order code query pins down, lowercase, or null when it isn't one.
+ *
+ * Both lengths are codes: tickets printed before 2026-12-02 carry four
+ * characters and are still in diners' pockets, so `ORD-F4CF` and `ORD-F4CF5A`
+ * both search — the shorter one simply covers more ids.
+ */
+export function orderCodeHex(query: string): string | null {
   const text = query.trim().toLowerCase();
   const labelled = /^ord[\s-]*/.test(text);
   const hex = text.replace(/^ord[\s-]*/, "").replace(/-/g, "");
   if (!HEX.test(hex)) return null;
   // A bare "6" is a table far more often than the start of a code, and codes
-  // are printed four characters long — so a short query only counts as one
-  // when it is spelled out with the prefix. Without this, searching for table
-  // 6 returned every order whose id happens to begin with a six.
-  if (!labelled && hex.length < 4) return null;
-  return { from: pad(hex, "0"), to: pad(hex, "f") };
+  // were never printed shorter than four characters — so a short query only
+  // counts as one when it is spelled out with the prefix. Without this,
+  // searching for table 6 returned every order whose id begins with a six.
+  if (!labelled && hex.length < LEGACY_ORDER_CODE_LENGTH) return null;
+  return hex;
+}
+
+/** Whether an order's id starts with what an order code query pins down. */
+export function idMatchesCode(id: string, query: string): boolean {
+  const hex = orderCodeHex(query);
+  return hex !== null && hexOf(id).startsWith(hex);
+}
+
+/**
+ * The distinct codes a code search matched, when it matched more than one.
+ *
+ * Empty when the query is not a code or names a single order. A four-character
+ * code from an old ticket can belong to two orders; a screen that resolves one
+ * order from a code lists these instead of picking one, so whoever is holding
+ * the ticket compares the full code (and the table, and the time) and chooses.
+ */
+export function ambiguousCodes(query: string, orderIds: readonly string[]): string[] {
+  if (!orderCodeHex(query)) return [];
+  const codes = [...new Set(orderIds.filter(id => idMatchesCode(id, query)).map(orderCode))];
+  return codes.length > 1 ? codes.sort() : [];
 }
 
 /**
@@ -58,7 +123,7 @@ export function paymentCodeRange(query: string): { from: string; to: string } | 
   const match = /^pay[\s-]*([0-9a-f-]+)$/.exec(text);
   if (!match) return null;
   const hex = match[1].replace(/-/g, "");
-  if (!HEX.test(hex) || hex.length < 4) return null;
+  if (!HEX.test(hex) || hex.length < LEGACY_ORDER_CODE_LENGTH) return null;
   return { from: pad(hex, "0"), to: pad(hex, "f") };
 }
 

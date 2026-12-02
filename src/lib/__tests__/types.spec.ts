@@ -19,8 +19,8 @@ describe("lineUnitPrice", () => {
 });
 
 describe("orderCode", () => {
-  it("builds an ORD-XXXX code from a uuid", () => {
-    expect(orderCode("175425bc-a6eb-4645-ae4f-47a13dbbdc49")).toBe("ORD-1754");
-    expect(orderCode("abcd1234-0000-0000-0000-000000000000")).toBe("ORD-ABCD");
+  it("builds an ORD-XXXXXX code from a uuid", () => {
+    expect(orderCode("175425bc-a6eb-4645-ae4f-47a13dbbdc49")).toBe("ORD-175425");
+    expect(orderCode("abcd1234-0000-0000-0000-000000000000")).toBe("ORD-ABCD12");
   });
 });

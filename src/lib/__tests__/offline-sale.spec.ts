@@ -101,7 +101,7 @@ describe("the receipt printed offline", () => {
       (key, vars) => `${key} ${JSON.stringify(vars ?? {})}`,
     );
     expect(html).toContain("Latte");
-    expect(html).toContain("ORD-4F6C");
+    expect(html).toContain("ORD-4F6C2A");
   });
 });
 
