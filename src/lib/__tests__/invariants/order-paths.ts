@@ -113,6 +113,7 @@ const UPLOAD = "src/app/api/pos/upload/route.ts";
 
 /** A receipt the till took offline: shared by the till's offline branch and its manager approval. */
 const offlineStock = [
+  sqlHas("record_offline_sale_v5", /record_offline_sale_v4\(/),
   sqlHas("record_offline_sale_v4", /record_offline_receipt_v1\(/),
   sqlHas("record_offline_receipt_v1", /ring_offline_ticket_v1\(/),
   sqlHas("ring_offline_ticket_v1", /take_offline_stock_v1\(/),
@@ -157,26 +158,27 @@ export const ORDER_PATHS: OrderPath[] = [
   },
   {
     id: "till sale (cash, card, onto an account)",
-    route: TILL, channel: "till", guardedIn: [TILL], writes: [TILL], rpcs: ["ring_pos_sale_v4", "ring_pos_account_v4"],
+    route: TILL, channel: "till", guardedIn: [TILL], writes: [TILL], rpcs: ["ring_pos_sale_v5", "ring_pos_account_v5"],
     sql: {
       catalogCurrent: [has(TILL, /p_revision: result\.catalogRevision/),
+        sqlHas("ring_pos_sale_v5", /ring_pos_sale_v4\(/), sqlHas("ring_pos_account_v5", /ring_pos_account_v4\(/),
         sqlHas("ring_pos_sale_v4", /check_online_order_catalog_v1\(/), sqlHas("ring_pos_account_v4", /check_online_order_catalog_v1\(/)],
       stockReserved: [sqlHas("ring_pos_sale_v2", /reserve_stock\(/), sqlHas("ring_pos_account_v2", /reserve_stock\(/)],
     },
   },
   {
     id: "offline receipt sent by the till on reconnect",
-    route: TILL, channel: "offline", guardedIn: [INTAKE, OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
+    route: TILL, channel: "offline", guardedIn: [INTAKE, OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v5"],
     sql: { notClosing: offlineClosing, stockReserved: offlineStock },
   },
   {
     id: "offline upload (queue only, never rings)",
-    route: UPLOAD, channel: "upload", guardedIn: [INTAKE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
+    route: UPLOAD, channel: "upload", guardedIn: [INTAKE], writes: [OFFLINE], rpcs: ["record_offline_sale_v5"],
     sql: {},
   },
   {
     id: "manager approval of a held offline receipt",
-    route: RECOVER, channel: "recover", guardedIn: [OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
+    route: RECOVER, channel: "recover", guardedIn: [OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v5"],
     sql: { notClosing: offlineClosing, stockReserved: offlineStock },
   },
 ];
@@ -205,9 +207,12 @@ export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
   create_online_order_intent_v2: "entry",
   create_diner_card_order_v1: "legacy",
   create_pay_now_order_v1: "entry",
-  ring_pos_sale_v4: "entry",
-  ring_pos_account_v4: "entry",
-  record_offline_sale_v4: "entry",
+  ring_pos_sale_v5: "entry",
+  ring_pos_account_v5: "entry",
+  record_offline_sale_v5: "entry",
+  ring_pos_sale_v4: "internal",
+  ring_pos_account_v4: "internal",
+  record_offline_sale_v4: "internal",
   create_order_intent: "internal",
   create_table_order_intent_v2: "internal",
   create_diner_order_intent_v1: "internal",

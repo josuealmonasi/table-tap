@@ -103,3 +103,28 @@ it("gives up politely when the payment is still unconfirmed, and passes other re
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "No" }, { status: 404 })));
   expect(await requestReceipt({}, { sleep: async () => {} })).toMatchObject({ ok: false, status: 404, stillSettling: false });
 });
+
+// 2026-12-02 review: a 429 from the status read's room limit ended the wait and
+// came back as the receipt answer, so the diner read "too many requests".
+it("keeps waiting through a refused status read and never returns it as the receipt answer", async () => {
+  const answers = [409, 429, 503, 409, 200, 200];
+  const fetchMock = vi.fn(async () => {
+    const status = answers.shift()!;
+    const body = status === 409 ? { settling: true, error: "Confirming" } : status === 200 ? { ok: true } : { error: "Slow down" };
+    return Response.json(body, { status });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const answer = await requestReceipt({ orderIds: [id] }, { sleep: async () => {} });
+  expect(answer).toMatchObject({ ok: true, status: 200 });
+  expect(fetchMock).toHaveBeenCalledTimes(6);
+
+  vi.useFakeTimers();
+  const limited = vi.fn(async () => limited.mock.calls.length === 1
+    ? Response.json({ settling: true, error: "Confirming" }, { status: 409 })
+    : Response.json({ error: "Slow down" }, { status: 429 }));
+  vi.stubGlobal("fetch", limited);
+  const waited = requestReceipt({ orderIds: [id] });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await waited).toMatchObject({ ok: false, status: 409, stillSettling: true });
+  expect(limited).toHaveBeenCalledTimes(9);
+});

@@ -590,6 +590,10 @@ drop function if exists public.pause_changed_combos_v1();
 drop function if exists public.guard_combo_review_v1();
 drop function if exists public.save_promotion_v2(uuid, uuid, jsonb, jsonb);
 drop function if exists public.tiers_sound_v2(jsonb);
+-- Till writers lock the restaurant row before stock (2026-12-02 review).
+drop function if exists public.ring_pos_sale_v5(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text);
+drop function if exists public.ring_pos_account_v5(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text);
+drop function if exists public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);
 drop function if exists public.ring_pos_account_v4(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text);
 drop function if exists public.ring_pos_sale_v4(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text);
 drop function if exists public.create_diner_card_order_v1(uuid, jsonb, jsonb, boolean, int, text);
