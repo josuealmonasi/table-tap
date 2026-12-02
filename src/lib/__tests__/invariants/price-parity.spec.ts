@@ -165,12 +165,12 @@ describe("price parity: the fixtures exercise what they claim", () => {
     for (const [file, re] of sites) expect(read(file), file).toMatch(re);
     expect(read("src/lib/bill-amounts.ts")).toMatch(/const dishes = dishesOf\(/);
     // The SQL writers that move the money spell the same rule, and are the ones the routes call.
-    for (const fn of ["apply_bill_discount_v2", "approve_discount_request_v3"]) {
+    for (const fn of ["apply_bill_discount_v3", "approve_discount_request_v4"]) {
       expect(sqlBody(fn), fn).toMatch(/greatest\(total - tip - service_fee, 0\)/);
       expect(sqlBody(fn), `${fn} judges a coupon on total - tip alone`).not.toMatch(/greatest\(total - tip, 0\)|sum\(total - tip\)/);
     }
-    expect(read("src/lib/apply-bill-discount.ts")).toMatch(/checkoutPageRpc\("apply_bill_discount_v2"/);
-    expect(read("src/app/api/bill/discount/approve/route.ts")).toMatch(/checkoutPageRpc\("approve_discount_request_v3"/);
+    expect(read("src/lib/apply-bill-discount.ts")).toMatch(/checkoutPageRpc\("apply_bill_discount_v3"/);
+    expect(read("src/app/api/bill/discount/approve/route.ts")).toMatch(/checkoutPageRpc\("approve_discount_request_v4"/);
   });
 
   it("the till and the waiter round call priceCart the way this spec calls it", () => {

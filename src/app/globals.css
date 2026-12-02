@@ -7600,6 +7600,18 @@ a.tt-user-plan:hover {
 .tt-scan-stage > .tt-btn {
   align-self: flex-start;
 }
+/* The card-code row and the scan button under it on a bill: an outlined
+   ScanButton directly under the input read as touching at 360px (#774). */
+.tt-attach-code {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.tt-attach-code > .tt-stamp-type-row {
+  align-self: stretch;
+}
 .tt-stamp-type-row {
   display: flex;
   gap: 8px;

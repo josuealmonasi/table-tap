@@ -69,7 +69,7 @@ export default function AttachCard({ active, target, disabled = false, deviceCod
     {card && <p role="status">{t("loyaltyAttach.attached", { code: card.suffix, progress: card.progress, goal: card.goal })}</p>}
     {deviceCode ? <button type="button" className="tt-btn tt-btn-outline" onClick={() => void attach(deviceCode)}>{t("loyaltyAttach.use")}</button>
       : card ? <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => void attach(null, true)}>{t("loyaltyAttach.remove")}</button>
-      : <>
+      : <div className="tt-attach-code">
         <div className="tt-stamp-type-row">
           <input className="tt-input tt-rewards-code" value={typed} onChange={e => setTyped(e.target.value)}
             aria-label={t("rewards.codeLabel")} autoComplete="off" spellCheck={false} />
@@ -81,7 +81,7 @@ export default function AttachCard({ active, target, disabled = false, deviceCod
             if (!found) return "keep-looking";
             void attach(found); return "taken";
           }} />
-      </>}
+      </div>}
     {!deviceCode && card && <AttachedCardEmail key={card.suffix} suffix={card.suffix} code={emailCode}
       email={"email" in card ? card.email : undefined} disabled={busy || disabled} onCode={onCardCode} />}
     <p className="tt-muted">{t("loyaltyAttach.hint")}</p>

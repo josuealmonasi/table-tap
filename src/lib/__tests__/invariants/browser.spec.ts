@@ -256,6 +256,87 @@ describe("a scanner dialog spaces its blocks with one gap", () => {
   });
 });
 
+describe("every scan starts from ScanButton", () => {
+  // The till's "Escanear" was a ghost button — loose text — while Lealtad drew
+  // the same act as a bordered button with a camera. Two looks for one action,
+  // so the owner read them as two different things. Now one component draws
+  // every scan entry point, and these fail a plain "Escanear" coming back.
+  const SCAN_BUTTON = "src/components/ui/ScanButton.tsx";
+  const QR_SCANNER = "src/components/dashboard/QrScanner.tsx";
+  /** Opens the camera behind a stamp action, named for the stamp, not the scan. */
+  const CAMERA_BEHIND_ANOTHER_ACTION = new Set(["src/components/dashboard/loyalty/StampCard.tsx"]);
+
+  it("draws ScanButton as a bordered button with the camera", () => {
+    const body = read(SCAN_BUTTON);
+    expect(body).toMatch(/<ScanIcon\b/);
+    expect(body).toMatch(/tt-btn tt-btn-outline/);
+    expect(body, "ScanButton must not take a class from its caller").not.toMatch(/className=\{(?!size)/);
+    expect(read(QR_SCANNER), "QrScanner's trigger must be ScanButton").toMatch(/<ScanButton\b/);
+    expect(read(QR_SCANNER), "QrScanner must not draw a button of its own").not.toMatch(/<button\b/);
+  });
+
+  it("gives every camera a ScanButton", () => {
+    const cameras = sources.filter(f => /\buseQrCamera\(/.test(read(f)) && !f.endsWith("useQrCamera.ts"));
+    const offenders = cameras.filter(
+      f => !CAMERA_BEHIND_ANOTHER_ACTION.has(f) && !/<ScanButton\b/.test(read(f)),
+    );
+    expect(cameras.length, "the scan found no camera at all").toBeGreaterThan(2);
+    expect(offenders, `opens the camera without ScanButton:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  it("never spells an 'Escanear' label outside ScanButton or QrScanner", async () => {
+    const { es } = await import("@/lib/i18n/es");
+    const scanKeys = new Set<string>();
+    const flatten = (node: unknown, prefix: string): void => {
+      if (typeof node === "string") {
+        if (/^Escanear\b/.test(node)) scanKeys.add(prefix);
+      } else if (node && typeof node === "object") {
+        for (const [k, v] of Object.entries(node)) flatten(v, prefix ? `${prefix}.${k}` : k);
+      }
+    };
+    flatten(es, "");
+    expect(scanKeys.size, "no 'Escanear' string found in es.ts").toBeGreaterThan(3);
+
+    const offenders: string[] = [];
+    let uses = 0;
+    for (const file of sources.filter(f => f.endsWith(".tsx"))) {
+      const body = read(file);
+      if (!/\bt\("/.test(body)) continue;
+      const source = ts.createSourceFile(file, body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "t" &&
+          node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && scanKeys.has(node.arguments[0].text)
+        ) {
+          uses++;
+          if (!insideScanTrigger(node)) {
+            const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+            offenders.push(`${file}:${line} t("${node.arguments[0].text}")`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+    expect(uses, "the scan found no scan label in use").toBeGreaterThan(4);
+    expect(offenders, `a scan label drawn outside ScanButton:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  /** The label is a prop of ScanButton or QrScanner, or a dialog's title. */
+  function insideScanTrigger(node: ts.Node): boolean {
+    for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+      if (ts.isJsxAttribute(at)) {
+        if (at.name.getText() === "title") return true;
+        const tag = at.parent.parent;
+        return (ts.isJsxOpeningElement(tag) || ts.isJsxSelfClosingElement(tag)) &&
+          ["ScanButton", "QrScanner"].includes(tag.tagName.getText());
+      }
+      if (ts.isJsxElement(at) || ts.isJsxSelfClosingElement(at)) return false;
+    }
+    return false;
+  }
+});
+
 describe("a field label is a block", () => {
   it("never renders an inline .tt-mod-label outside a .tt-field", () => {
     // `.tt-mod-label` spaces itself with margin-bottom, and an inline

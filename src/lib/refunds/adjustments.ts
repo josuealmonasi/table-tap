@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { readReturnEvents } from "./events";
+import { readReturnEvents, type ReturnEvent } from "./events";
 import { logDetail } from "@/lib/log-detail";
 import type { CorteAdjustment } from "@/lib/corte";
 
@@ -13,7 +13,11 @@ export async function returnedAdjustments(restaurantId: string, from: string, to
 export async function returnAdjustmentsFrom(db: ReturnType<typeof createAdminClient>, restaurantId: string,
   from: string, to?: string, currency?: string): Promise<CorteAdjustment[]> {
   const rows = await readReturnEvents(db, restaurantId, from, to, { currency, excludeHistorical: true });
-  return rows.map(r => ({ action: "refunded", detail: logDetail({
+  return rows.map(returnAdjustment);
+}
+
+export function returnAdjustment(r: ReturnEvent): CorteAdjustment {
+  return { action: "refunded", detail: logDetail({
     amount: (r.amount_cents / 100).toFixed(2), method: r.source === "cash" ? "cash" : "card", collector: r.payout_actor,
-  }) }));
+  }) };
 }
