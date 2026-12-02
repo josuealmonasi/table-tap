@@ -88,6 +88,7 @@ async function orderVersion(db: Database, orders: StoredOrder[], version: Receip
 
 export async function readOrderReceipt(db: Database, ids: string[], complete: boolean, orderIds: unknown, version?: ReceiptVersion,
   authorize?: (restaurantId: string, orders: ReceiptOrderOwner[]) => Promise<boolean>,
+  statusOnly = false,
 ): Promise<ReceiptSource> {
   const { data: found, error: readError } = await db
     .from("orders")
@@ -124,6 +125,7 @@ export async function readOrderReceipt(db: Database, ids: string[], complete: bo
   if (authorize && !await authorize(order.restaurant_id, orders)) throw new ReceiptReadError(403);
   // Only after the caller is allowed to read these orders at all.
   if (complete && orders.some(settling)) throw new ReceiptReadError(RECEIPT_SETTLING);
+  if (statusOnly) return { orders: [], restaurantId: order.restaurant_id, tableId: order.table_id };
   const source = await orderVersion(db, orders, version);
   const decorated = await withReceiptCards(db, orders);
   source.orders = source.orders.map(order => ({ ...order, loyalty: decorated.find(row => row.id === order.id)?.loyalty }));

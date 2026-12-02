@@ -24,7 +24,7 @@ export function orderBoardCases(fx) {
         f.payCode = `PAY-${String(data?.id ?? "").slice(0, 8).toUpperCase()}`;
         return null;
       },
-      path: f => `/api/orders/by-payment?code=${f.payCode ?? "PAY-0000"}`, expect: [200],
+      path: f => `/api/orders/by-payment?code=${f.payCode ?? "PAY-000000"}`, expect: [200],
       check: (d, f) => Array.isArray(d.orderIds) && d.orderIds.includes(f.cashPaidOrder)
         || `did not resolve ${f.payCode} to its order (${JSON.stringify(d)})` },
     { name: "GET  /api/orders/by-payment (not a payment code)", as: "cashier", method: "GET",

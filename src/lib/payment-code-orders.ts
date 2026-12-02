@@ -2,33 +2,32 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-/** More payments than a search box can mean: a 4-character code is ambiguous past this. */
+/** Bound the number of matching payments an abbreviated code can return. */
 const MAX_PAYMENTS = 20;
-/** Orders shown for one code: a sitting with this many orders is already a whole page. */
+/** Bound the total order results for one code. */
 const MAX_ORDERS = 200;
 
 interface PaymentRow {
   id: string;
   order_id: string | null;
-  session_id: string | null;
+  allocation_origin: string;
+  stripe_payment_intent: string | null;
+  stripe_account_id: string | null;
 }
 
 /**
  * The orders a `PAY-` code paid for, at one restaurant.
  *
- * A payment reaches its orders three ways, and each has to be followed:
- * `order_id` when it settled one order, `payment_allocations` when it was
- * spread across several, and `session_id` when it was a share of a sitting —
- * a split share or a part payment, which is exactly the receipt that prints
- * a payment code. Every read is scoped by `restaurantId`: this runs with the
- * secret key, so that filter is the tenant boundary.
+ * The direct order and the ledger allocations establish coverage. A legacy
+ * charge can also match a single order frozen on its paid checkout. Every read is
+ * scoped by `restaurantId` because this runs with the secret key.
  */
 export async function ordersForPaymentCode(
   db: Admin,
   restaurantId: string,
   range: { from: string; to: string },
 ): Promise<string[]> {
-  const payments = await db.from("payments").select("id, order_id, session_id")
+  const payments = await db.from("payments").select("id, order_id, allocation_origin, stripe_payment_intent, stripe_account_id")
     .eq("restaurant_id", restaurantId).gte("id", range.from).lte("id", range.to)
     .order("id").limit(MAX_PAYMENTS);
   if (payments.error) throw new Error(payments.error.message);
@@ -37,17 +36,34 @@ export async function ordersForPaymentCode(
 
   const found = new Set(rows.map(p => p.order_id).filter((id): id is string => Boolean(id)));
 
-  const allocations = await db.from("payment_allocations").select("order_id")
-    .eq("restaurant_id", restaurantId).in("payment_id", rows.map(p => p.id)).limit(MAX_ORDERS);
+  const allocations = await db.from("payment_allocations").select("payment_id, order_id")
+    .eq("restaurant_id", restaurantId).in("payment_id", rows.map(p => p.id))
+    .order("payment_id").order("order_id").limit(MAX_ORDERS);
   if (allocations.error) throw new Error(allocations.error.message);
-  for (const a of (allocations.data ?? []) as { order_id: string }[]) found.add(a.order_id);
+  const allocated = new Set<string>();
+  for (const allocation of allocations.data ?? []) {
+    found.add(allocation.order_id);
+    allocated.add(allocation.payment_id);
+  }
 
-  const sessions = [...new Set(rows.map(p => p.session_id).filter((id): id is string => Boolean(id)))];
-  if (sessions.length) {
-    const orders = await db.from("orders").select("id")
-      .eq("restaurant_id", restaurantId).in("session_id", sessions).limit(MAX_ORDERS);
-    if (orders.error) throw new Error(orders.error.message);
-    for (const o of (orders.data ?? []) as { id: string }[]) found.add(o.id);
+  // A frozen multi-order scope lists what could be paid. Only a singleton
+  // identifies the order a legacy charge covered without an allocation.
+  const legacy = new Map<string, string>();
+  for (const payment of rows) {
+    if (payment.allocation_origin === "legacy" && !payment.order_id && !allocated.has(payment.id)
+      && payment.stripe_payment_intent && payment.stripe_account_id) {
+      legacy.set(payment.stripe_payment_intent, payment.stripe_account_id);
+    }
+  }
+  if (legacy.size && found.size < MAX_ORDERS) {
+    const checkouts = await db.from("diner_checkouts").select("stripe_payment_intent, stripe_account_id, order_ids")
+      .eq("restaurant_id", restaurantId).eq("status", "paid").in("stripe_payment_intent", [...legacy.keys()]);
+    if (checkouts.error) throw new Error(checkouts.error.message);
+    for (const checkout of checkouts.data ?? []) {
+      if (legacy.get(checkout.stripe_payment_intent) === checkout.stripe_account_id && checkout.order_ids.length === 1) {
+        found.add(checkout.order_ids[0]);
+      }
+    }
   }
 
   // Only ids still at THIS restaurant go back: a search result that opens

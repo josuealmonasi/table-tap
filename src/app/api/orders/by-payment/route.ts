@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { actingStaff } from "@/lib/api-guard";
+import { actingFrontOfHouse } from "@/lib/api-guard";
 import { apiError } from "@/lib/api-error";
 import { paymentCodeRange } from "@/lib/order-code";
 import { ordersForPaymentCode } from "@/lib/payment-code-orders";
+import { isRateLimited } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
@@ -18,10 +19,13 @@ export const dynamic = "force-dynamic";
  * no amount, method or who took it.
  */
 export async function GET(req: NextRequest): Promise<Response> {
-  const actor = await actingStaff();
+  const actor = await actingFrontOfHouse();
   if (!actor) return await apiError("apiErr.forbidden", 403);
   const range = paymentCodeRange(req.nextUrl.searchParams.get("code") ?? "");
   if (!range) return await apiError("apiErr.invalidRequest", 400);
+  if (await isRateLimited(`payment-code:${actor.restaurantId}:${actor.email}`, 30, 60)) {
+    return await apiError("apiErr.tooManyRequests", 429);
+  }
   try {
     const orderIds = await ordersForPaymentCode(createAdminClient(), actor.restaurantId, range);
     return NextResponse.json({ orderIds }, { headers: { "Cache-Control": "private, no-store" } });

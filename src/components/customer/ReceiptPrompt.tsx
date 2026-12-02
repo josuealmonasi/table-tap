@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReceiptVersion } from "@/lib/receipt";
 import { useT } from "@/lib/i18n/context";
 import { Modal } from "@/components/ui/Modal";
@@ -37,7 +37,13 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
   const t = useT();
   const target = paymentId ?? orderIds.join(",");
   const issued = useRef<{ target: string; version?: ReceiptVersion }>({ target });
+  const emailRequest = useRef<AbortController | null>(null);
   if (issued.current.target !== target) issued.current = { target };
+  useEffect(() => () => emailRequest.current?.abort(), [open, target]);
+  const close = useCallback(() => {
+    emailRequest.current?.abort();
+    onClose();
+  }, [onClose]);
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -52,33 +58,38 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
 
   async function send(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    if (emailRequest.current && !emailRequest.current.signal.aborted) return;
+    const controller = new AbortController();
+    emailRequest.current = controller;
     setBusy(true);
     setError("");
     const issuedCopy = issued.current;
     try {
       const answer = await requestReceipt(
         { orderIds, paymentId, email, version: issuedCopy.version },
-        { onSettling: () => { if (issued.current === issuedCopy) setConfirming(true); } },
+        { signal: controller.signal, onSettling: () => setConfirming(true) },
       );
       const data = answer.data;
-      if (issued.current !== issuedCopy) return;
-      setConfirming(false);
+      if (controller.signal.aborted || issued.current !== issuedCopy) return;
       if (!answer.ok) {
         setError(answer.stillSettling ? t("receipt.stillConfirming") : data.error ?? t("notice.generic"));
-        setBusy(false);
         return;
       }
       if (data.version) issuedCopy.version = data.version as ReceiptVersion;
       setSent(true);
     } catch {
-      setConfirming(false);
-      setError(t("notice.network"));
-      setBusy(false);
+      if (!controller.signal.aborted) setError(t("notice.network"));
+    } finally {
+      if (emailRequest.current === controller) {
+        emailRequest.current = null;
+        setConfirming(false);
+        setBusy(false);
+      }
     }
   }
 
   return (
-    <Modal open={open} onClose={onClose} maxWidth={400} label={t("receipt.askTitle")}>
+    <Modal open={open} onClose={close} maxWidth={400} label={t("receipt.askTitle")}>
       {!canEmail ? (
         <>
           <h3 className="tt-serif" style={{ marginTop: 0 }}>
@@ -92,7 +103,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
             type="button"
             className="tt-btn tt-btn-ghost"
             style={{ width: "100%", marginTop: 6 }}
-            onClick={onClose}
+            onClick={close}
           >
             {t("receipt.noThanks")}
           </button>
@@ -109,7 +120,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
           <button
             className="tt-btn tt-btn-primary"
             style={{ width: "100%", marginTop: 16 }}
-            onClick={onClose}
+            onClick={close}
           >
             {t("receipt.done")}
           </button>
@@ -171,7 +182,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
             type="button"
             className="tt-btn tt-btn-ghost"
             style={{ width: "100%", marginTop: 6 }}
-            onClick={onClose}
+            onClick={close}
           >
             {t("receipt.noThanks")}
           </button>
