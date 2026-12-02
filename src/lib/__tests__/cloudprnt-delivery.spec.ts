@@ -14,6 +14,10 @@ const ctx = { params: Promise.resolve({ token: TOKEN }) };
 const request = (query = "") => new NextRequest(`http://localhost/api/print/cloudprnt/${TOKEN}${query}`);
 const fetchCopy = (token: string) => GET(request(`?token=${token}`), ctx);
 const confirm = (token: string, code = "OK") => DELETE(request(`?token=${token}&code=${encodeURIComponent(code)}`), ctx);
+const failCopy = async (token: string) => {
+  expect((await fetchCopy(token)).status).toBe(200);
+  expect((await confirm(token, "520 Paper Empty")).status).toBe(200);
+};
 const queueCopy = () => reprint(new NextRequest("http://localhost/api/orders/print", {
   method: "POST", body: JSON.stringify({ orderId: `order-${A}`, to: "kitchen" }),
 }));
@@ -130,5 +134,68 @@ describe("CloudPRNT delivery identity", () => {
     await fetchCopy(A); state.failWrite = true;
     expect((await confirm(A)).status).toBe(500);
     expect(state.jobs[0].printed_at).toBeNull();
+  });
+});
+
+describe("CloudPRNT queue rotation", () => {
+  const poll = async () => (await POST(request(), ctx)).json();
+  it("moves the ticket behind newer work on the third failure and advertises it again afterward", async () => {
+    state.jobs[1].created_at = "2026-10-21T00:00:01Z";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      expect((await poll()).jobToken).toBe(A);
+      await failCopy(A);
+      expect(state.jobs[0].consecutive_failures).toBe(attempt);
+    }
+    expect(state.jobs[0].printed_at).toBeNull();
+    expect((await poll()).jobToken).toBe(B);
+    expect((await fetchCopy(B)).status).toBe(200);
+    await confirm(B);
+    expect((await poll()).jobToken).toBe(A);
+  });
+
+  it("ignores a failure before GET and repeated failure confirmations for the same fetch", async () => {
+    await confirm(A, "500");
+    expect(state.jobs[0].consecutive_failures).toBe(0);
+    await failCopy(A);
+    await Promise.all([confirm(A, "500"), confirm(A, "500")]);
+    expect(state.jobs[0].consecutive_failures).toBe(1);
+    expect((await poll()).jobToken).toBe(A);
+  });
+
+  it("accepts success after a failure and ignores failures for a printed copy", async () => {
+    await failCopy(A);
+    await confirm(A);
+    await confirm(A, "500");
+    expect(state.jobs[0].printed_at).not.toBeNull();
+    expect(state.jobs[0].consecutive_failures).toBe(0);
+    expect((await poll()).jobToken).toBe(B);
+  });
+
+  it("resets the failure streak on reprint and ignores a failure for the old copy", async () => {
+    await failCopy(A);
+    await failCopy(A);
+    expect((await queueCopy()).status).toBe(200);
+    const next = state.jobs[0].delivery_token;
+    expect((await fetchCopy(next)).status).toBe(200);
+    await confirm(A, "500");
+    expect(state.jobs[0].consecutive_failures).toBe(0);
+    await confirm(next, "500");
+    expect(state.jobs[0].consecutive_failures).toBe(1);
+  });
+
+  it("does not count a failure against another restaurant's fetched ticket", async () => {
+    state.jobs[1].restaurant_id = "r2";
+    state.jobs[1].claimed_at = new Date().toISOString();
+    await confirm(B, "500");
+    expect(state.jobs[1].consecutive_failures).toBe(0);
+  });
+
+  it("returns 500 when it cannot record a failure so the printer can confirm again", async () => {
+    await fetchCopy(A);
+    state.failWrite = true;
+    expect((await confirm(A, "500")).status).toBe(500);
+    state.failWrite = false;
+    expect((await confirm(A, "500")).status).toBe(200);
+    expect(state.jobs[0].consecutive_failures).toBe(1);
   });
 });

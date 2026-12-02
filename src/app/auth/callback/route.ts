@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { sameSitePost } from "@/lib/same-site-post";
 import { authConfirmRedirect } from "@/lib/auth-confirm-redirect";
 import { redeemStaffInvite } from "@/lib/staff-invite-link";
+import { passwordResetBinding } from "@/lib/password-reset-binding";
 
 export const runtime = "nodejs";
 
@@ -45,19 +46,29 @@ async function confirm(
   }
 
   const supabase = await createClient();
-  let failed = false;
-  if (code) {
-    failed = Boolean((await supabase.auth.exchangeCodeForSession(code)).error);
-  } else if (method === "POST" && tokenHash && type) {
-    failed = Boolean((await supabase.auth.verifyOtp({ type, token_hash: tokenHash })).error);
-  } else {
-    failed = true;
-  }
+  const verified = code ? await supabase.auth.exchangeCodeForSession(code)
+    : method === "POST" && tokenHash && type
+      ? await supabase.auth.verifyOtp({ type, token_hash: tokenHash })
+      : null;
 
   // 303: a POST must land on the next page as a GET.
-  if (failed) {
+  if (!verified || verified.error) {
     return NextResponse.redirect(`${origin}${next === "/signup/complete" || type === "signup"
       ? "/signup/verify?error=expired" : "/forgot-password?error=expired"}`, 303);
+  }
+  if (next === "/reset-password") {
+    const accessToken = verified.data?.session?.access_token;
+    if (!accessToken || (!code && type !== "recovery" && type !== "invite")) {
+      return NextResponse.redirect(`${origin}/forgot-password?error=expired`, 303);
+    }
+    // Use the session returned by this link, even if another tab has signed in.
+    const { data } = await supabase.auth.getClaims(accessToken);
+    const binding = passwordResetBinding(data?.claims);
+    if (!binding) return NextResponse.redirect(`${origin}/forgot-password?error=expired`, 303);
+    return NextResponse.redirect(`${origin}${next}#binding=${binding}`, {
+      status: 303,
+      headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+    });
   }
   return NextResponse.redirect(`${origin}${next}`, 303);
 }

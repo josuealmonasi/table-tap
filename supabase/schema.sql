@@ -3354,6 +3354,8 @@ create table if not exists print_jobs (
 -- The row stays the same on a reprint, but each requested copy has its own
 -- token. A late confirmation of the old paper must not close the new copy.
 alter table print_jobs add column if not exists delivery_token uuid not null default gen_random_uuid();
+alter table print_jobs add column if not exists consecutive_failures integer not null default 0;
+alter table print_jobs add column if not exists claim_failure_recorded boolean not null default false;
 create unique index if not exists print_jobs_delivery_token_once
   on print_jobs (delivery_token);
 
@@ -3393,6 +3395,37 @@ end;
 $$;
 revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.rearm_kitchen_print_v1(uuid, uuid) to service_role;
+
+-- Keep the deployed reprint RPC while using its order lock and fresh token.
+create or replace function public.rearm_kitchen_print_v2(p_restaurant uuid, p_order uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare
+  v_queued boolean := public.rearm_kitchen_print_v1(p_restaurant, p_order);
+begin
+  if v_queued then
+    update public.print_jobs set consecutive_failures = 0, claim_failure_recorded = false
+    where restaurant_id = p_restaurant and order_id = p_order and kind = 'kitchen';
+  end if;
+  return v_queued;
+end;
+$$;
+revoke all on function public.rearm_kitchen_print_v2(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.rearm_kitchen_print_v2(uuid, uuid) to service_role;
+
+-- Count a failed fetch once. Keep the claim so a success from another printer
+-- that fetched this same copy can still close it.
+create or replace function public.record_print_failure_v1(p_restaurant uuid, p_delivery uuid)
+returns void language sql security invoker set search_path = '' as $$
+  update public.print_jobs
+  set consecutive_failures = consecutive_failures + 1,
+      claim_failure_recorded = true,
+      created_at = case when (consecutive_failures + 1) % 3 = 0
+        then clock_timestamp() else created_at end
+  where restaurant_id = p_restaurant and delivery_token = p_delivery
+    and printed_at is null and claimed_at is not null and not claim_failure_recorded;
+$$;
+revoke all on function public.record_print_failure_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.record_print_failure_v1(uuid, uuid) to service_role;
 
 -- An order reaches the pass from several directions — a diner paying online, a
 -- table ordering to settle later, a cashier ringing a sale — and every one of
@@ -16627,10 +16660,10 @@ grant execute on function public.request_pending_signup_v1(text, text, text, tex
 -- somebody else's address, and v1 counted it as an account, so the real owner
 -- could never sign up. A login is stale when nothing vouches for it: never
 -- confirmed, never invited, no staff seat, no restaurant, not a platform admin,
--- and older than a minute (a staff invite creates its login a moment before
--- its seat). Under a lock on the address, the row lock is taken first and the
--- delete reads a fresh snapshot, so a seat committed meanwhile keeps the login.
-create or replace function public.release_stale_signup_login_v1(p_email text)
+-- and older than a minute. The server's staff reservation covers the gap
+-- before a seat commits and expires after a day if the worker never finishes.
+-- Lock the address and the user before checking for a newly committed seat.
+create or replace function public.release_stale_signup_login_v2(p_email text)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_id uuid;
 begin
@@ -16641,11 +16674,23 @@ begin
         and u.email_confirmed_at is null
         and u.invited_at is null
         and u.created_at < clock_timestamp() - interval '1 minute'
+        and (u.raw_app_meta_data->>'staff_invite_reserved' is distinct from 'true'
+          or u.created_at < clock_timestamp() - interval '24 hours')
         and not exists (select 1 from public.staff s where s.user_id = u.id)
         and not exists (select 1 from public.restaurants r where r.owner_id = u.id)
         and not exists (select 1 from public.platform_admins a where a.user_id = u.id);
   end loop;
   return not exists (select 1 from auth.users u where u.email = p_email);
+end;
+$$;
+revoke all on function public.release_stale_signup_login_v2(text) from public, anon, authenticated;
+grant execute on function public.release_stale_signup_login_v2(text) to service_role;
+
+-- The deployed signup route also honors staff reservations during rollout.
+create or replace function public.release_stale_signup_login_v1(p_email text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  return public.release_stale_signup_login_v2(p_email);
 end;
 $$;
 revoke all on function public.release_stale_signup_login_v1(text) from public, anon, authenticated;
@@ -16669,11 +16714,45 @@ $$;
 revoke all on function public.request_pending_signup_v2(text, text, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.request_pending_signup_v2(text, text, text, text, text, text) to service_role;
 
--- A restaurant's name is printed on tickets, mail subjects and the menu header.
--- NOT VALID: existing rows are neither scanned nor rejected, new writes are.
+-- Resolve the exact destination before spending the canonical inbox budget.
+-- Legacy confirmation belongs only to the Auth user of a pending owner signup.
+create or replace function public.auth_mail_destination_v1(p_email text, p_kind text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from auth.users u
+    where lower(u.email) = p_email
+      and u.instance_id = '00000000-0000-0000-0000-000000000000'
+      and u.aud = 'authenticated' and not u.is_sso_user
+      and (p_kind = 'password-reset' or (
+        p_kind = 'legacy-signup' and u.email_confirmed_at is null
+        and exists (select 1 from public.restaurants r where r.owner_id = u.id
+          and r.owner_signup_pending and lower(r.terms_accepted_email) = p_email)
+      ))
+  );
+$$;
+revoke all on function public.auth_mail_destination_v1(text, text) from public, anon, authenticated;
+grant execute on function public.auth_mail_destination_v1(text, text) to service_role;
+
+-- Enforce the limit on inserts and actual name changes. Existing names may
+-- exceed the limit and must remain usable when other fields are updated.
 alter table restaurants drop constraint if exists restaurants_name_length;
-alter table restaurants add constraint restaurants_name_length
-  check (char_length(btrim(name)) between 1 and 80) not valid;
+create or replace function public.check_restaurant_name_length_v1()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' then
+    if new.name is not distinct from old.name then return new; end if;
+  end if;
+  if char_length(btrim(new.name)) not between 1 and 80 then
+    raise check_violation using message = 'Restaurant name must be between 1 and 80 characters',
+      constraint = 'restaurants_name_length';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.check_restaurant_name_length_v1() from public, anon, authenticated;
+create or replace trigger restaurants_name_length
+  before insert or update of name on public.restaurants
+  for each row execute function public.check_restaurant_name_length_v1();
 
 -- Only the Auth admin can set this app metadata. GoTrue confirms the email
 -- before committing user creation, so a failed provision rolls back Auth too.
@@ -16703,11 +16782,45 @@ begin
 end;
 $$;
 revoke all on function public.provision_pending_signup_v1() from public, anon, authenticated;
-drop trigger if exists provision_pending_signup on auth.users;
-create trigger provision_pending_signup
+
+-- Confirmation can carry a corrected legacy name alongside the pending ID.
+-- The exact token row, corrected name and Auth user commit together.
+create or replace function public.provision_pending_signup_v2()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_signup public.pending_signups; v_name text;
+begin
+  if tg_op = 'UPDATE' then
+    if old.email_confirmed_at is not null then return new; end if;
+  end if;
+  delete from public.pending_signups
+    where id = (new.raw_app_meta_data->>'pending_signup_id')::uuid
+      and email_hash = encode(sha256(convert_to(new.email, 'UTF8')), 'hex')
+      and expires_at > clock_timestamp()
+    returning * into v_signup;
+  if not found then raise exception 'Signup link invalid or expired'; end if;
+
+  v_name := v_signup.payload->>'restaurantName';
+  if v_name is null or char_length(btrim(v_name)) not between 1 and 80 then
+    v_name := new.raw_app_meta_data->>'pending_signup_restaurant_name';
+  end if;
+  perform public.signup_restaurant_with_terms_v1(
+    v_name, new.id, new.email,
+    v_signup.payload->>'termsVersion', v_signup.payload->>'termsTextHash',
+    'servicio', clock_timestamp() + interval '30 days'
+  );
+  perform public.complete_owner_signup_v1(new.id);
+  delete from public.pending_signups where email_hash = v_signup.email_hash;
+  update auth.users
+    set raw_app_meta_data = raw_app_meta_data - 'pending_signup_id' - 'pending_signup_restaurant_name'
+    where id = new.id;
+  return new;
+end;
+$$;
+revoke all on function public.provision_pending_signup_v2() from public, anon, authenticated;
+create or replace trigger provision_pending_signup
   after insert or update of email_confirmed_at on auth.users
   for each row when (new.email_confirmed_at is not null and new.raw_app_meta_data ? 'pending_signup_id')
-  execute function public.provision_pending_signup_v1();
+  execute function public.provision_pending_signup_v2();
 
 select cron.schedule('tabletap-expire-pending-signups', '0 * * * *',
   'delete from public.pending_signups where expires_at <= now()');

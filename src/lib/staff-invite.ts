@@ -24,7 +24,9 @@ export async function inviteStaff(
   const email = normalizeEmail(typedEmail);
   const { data: created, error: createError } = await admin.auth.admin.createUser({
     email, email_confirm: false, user_metadata: { locale },
-    app_metadata: { staff_invite_restaurant: restaurantId },
+    // staff_invite_restaurant binds the seat (reserve_staff_invite_v1);
+    // staff_invite_reserved keeps stale-signup cleanup (#776) off this login.
+    app_metadata: { staff_invite_restaurant: restaurantId, staff_invite_reserved: true },
   });
   if (createError || !created.user) return await inviteError(createError);
 

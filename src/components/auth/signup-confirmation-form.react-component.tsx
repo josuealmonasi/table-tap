@@ -10,6 +10,7 @@ export default function SignupConfirmationForm() {
   const [token, setToken] = useState<string | null>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [needsRestaurantName, setNeedsRestaurantName] = useState(false);
 
   useEffect(() => {
     const { hash, pathname, search } = window.location;
@@ -22,20 +23,23 @@ export default function SignupConfirmationForm() {
   async function confirm(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (busy) return;
-    const password = new FormData(event.currentTarget).get("password");
+    const fields = new FormData(event.currentTarget);
+    const password = fields.get("password");
+    const restaurantName = needsRestaurantName ? fields.get("restaurantName") : undefined;
     setBusy(true);
     setError("");
     try {
       const res = await fetch("/api/signup/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, password }),
+        body: JSON.stringify({ token, password, restaurantName }),
       });
       if (res.ok) {
         window.location.assign("/login");
         return;
       }
       const data = await res.json().catch(() => ({}));
+      if (data.needsRestaurantName === true) setNeedsRestaurantName(true);
       setError(data.error ?? t("auth.couldNotCreate"));
     } catch {
       setError(t("done.networkError"));
@@ -51,6 +55,11 @@ export default function SignupConfirmationForm() {
       {usable ? (
         <form onSubmit={confirm}>
           <p className="tt-muted" style={{ marginTop: 0 }}>{t("auth.signupConfirmBody")}</p>
+          {needsRestaurantName && (
+            <input className="tt-input" aria-label={t("auth.restaurantNamePlaceholder")} name="restaurantName"
+              placeholder={t("auth.restaurantNamePlaceholder")} autoComplete="organization"
+              style={{ marginBottom: 12 }} required />
+          )}
           <input className="tt-input" aria-label={t("auth.passwordMinPlaceholder")}
             name="password" type="password" autoComplete="new-password"
             placeholder={t("auth.passwordMinPlaceholder")} minLength={PASSWORD_MIN}
