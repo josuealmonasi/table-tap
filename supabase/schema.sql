@@ -18565,6 +18565,15 @@ begin
   if (select count(*) from public.staff where restaurant_id = new.restaurant_id and role = 'owner')
       + (v_founder is not null)::int >= 3 then
     raise exception 'tt_staff_owner_cap' using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.enforce_staff_owner_cap_v1() from public, anon, authenticated;
+drop trigger if exists staff_owner_cap on public.staff;
+create trigger staff_owner_cap before insert or update of role, restaurant_id on public.staff
+  for each row execute function public.enforce_staff_owner_cap_v1();
+
 -- Inventory review (bl60): check entitlement while holding the restaurant
 -- row through the write. A plan or currency update takes a conflicting lock.
 create or replace function public.costs_write_currency_v1(p_restaurant uuid)
@@ -18700,12 +18709,7 @@ begin
     new.currency := old.currency;
   end if;
   return new;
-end;
-$$;
-revoke all on function public.enforce_staff_owner_cap_v1() from public, anon, authenticated;
-drop trigger if exists staff_owner_cap on public.staff;
-create trigger staff_owner_cap before insert or update of role, restaurant_id on public.staff
-  for each row execute function public.enforce_staff_owner_cap_v1();
+end $$;
 
 create or replace function public.reserve_staff_invite_v1(
   p_restaurant uuid, p_actor uuid, p_user uuid, p_email text, p_role text
