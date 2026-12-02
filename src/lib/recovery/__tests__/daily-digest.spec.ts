@@ -49,7 +49,7 @@ function fixture(people = [...users]) {
       return { error: null };
     }),
     from(table: string) {
-      if (table === "daily_digests_due_v2") {
+      if (table === "daily_digests_due_v3") {
         const pending = batches.some(b => b.status === "pending");
         const due = pending || (!claimed && discoverNew);
         const q = { select: () => q, order: () => q, range: () => q,

@@ -3,7 +3,6 @@
 import { useRouter } from "next/navigation";
 import { useT } from "@/lib/i18n/context";
 import QrScanner from "@/components/dashboard/QrScanner";
-import { QrIcon } from "@/components/ui/icons";
 import { dinerPathFromScan } from "@/lib/scan-target";
 
 /**
@@ -22,8 +21,7 @@ export default function MenuScanButton() {
       title={t("menu.scanTitle")}
       hint={t("menu.scanHint")}
       noCamera={t("scan.noCamera")}
-      buttonClass="tt-icon-round tt-scan-toggle"
-      icon={<QrIcon size={17} weight="bold" />}
+      round
       onRead={raw => {
         const path = dinerPathFromScan(raw);
         if (!path) return "keep-looking";

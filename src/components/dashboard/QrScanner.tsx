@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
+import ScanButton from "@/components/ui/ScanButton";
 import { useQrCamera, type ScanVerdict } from "@/hooks/useQrCamera";
 
 export type { ScanVerdict };
@@ -14,10 +15,10 @@ interface QrScannerProps {
   /** Copy for a camera that will not open — refused, absent, or plain http. */
   noCamera: string;
   onRead: (raw: string) => ScanVerdict;
-  /** Styling for the button, when the surrounding screen wants a different one. */
-  buttonClass?: string;
-  /** An icon in place of the label's text; the label stays as its name. */
-  icon?: ReactNode;
+  /** `ScanButton`'s size: `md` beside a full-size field. */
+  size?: "sm" | "md";
+  /** The diner's menu header: a round camera control; the label is its name. */
+  round?: boolean;
 }
 
 /**
@@ -32,25 +33,23 @@ export default function QrScanner({
   hint,
   noCamera,
   onRead,
-  buttonClass = "tt-btn tt-btn-ghost tt-btn-sm",
-  icon,
+  size,
+  round,
 }: QrScannerProps) {
   const [open, setOpen] = useState(false);
   const { videoRef, problem, setProblem } = useQrCamera(open, onRead, () => setOpen(false), noCamera);
 
   return (
     <>
-      <button
-        type="button"
-        className={buttonClass}
-        aria-label={icon ? label : undefined}
+      <ScanButton
+        label={label}
+        size={size}
+        round={round}
         onClick={() => {
           setProblem(null);
           setOpen(true);
         }}
-      >
-        {icon ?? label}
-      </button>
+      />
 
       <Modal open={open} onClose={() => setOpen(false)} maxWidth={420} title={title}>
         <div className="tt-scan-stage">

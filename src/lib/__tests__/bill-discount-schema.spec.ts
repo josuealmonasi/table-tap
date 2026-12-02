@@ -3,24 +3,24 @@ import { expect, it } from "vitest";
 
 const sql = readFileSync("supabase/schema.sql", "utf8");
 const body = (name: string) => sql.slice(sql.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
-const writers = ["apply_bill_discount_v2", "approve_discount_request_v3"];
+const writers = ["apply_bill_discount_v3", "approve_discount_request_v4"];
 
 it("F1 refuses the stale MX$110 quote after a MX$220 bill becomes MX$200", () => {
-  const f = body("apply_bill_discount_v2");
+  const f = body("apply_bill_discount_v3");
   const recompute = "v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'";
   expect(f.includes(recompute), "50% of locked MX$200 is MX$100; accepting the old MX$110 removes MX$10 too much").toBe(true);
   expect(f).toContain("then v_total * v_coupon.value / 100 else v_coupon.value end, 2)))");
   expect(f.indexOf(recompute)).toBeGreaterThan(f.indexOf("for update;"));
   expect(f.indexOf("if v_amount <> p_amount then return 'changed'; end if;" )).toBeGreaterThan(f.indexOf(recompute));
   expect(f.indexOf("if v_amount <> p_amount")).toBeLessThan(f.indexOf("redeem_coupon(v_coupon.id)"));
-  const approval = body("approve_discount_request_v3");
+  const approval = body("approve_discount_request_v4");
   expect(f.slice(f.indexOf(recompute), f.indexOf("  -- Whole cents first;")))
     .toBe(approval.slice(approval.indexOf(recompute), approval.indexOf("  -- Whole cents first;")));
 });
 
 it("F1 rechecks minimum spend and edited coupon values by the approval writer's rule", () => {
-  const direct = body("apply_bill_discount_v2");
-  const approval = body("approve_discount_request_v3");
+  const direct = body("apply_bill_discount_v3");
+  const approval = body("approve_discount_request_v4");
   const eligibility = "if not found or not v_coupon.active\n     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()\n     or v_total < v_coupon.min_subtotal\n     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;";
   expect(approval).toContain(eligibility);
   expect(direct.includes(eligibility), "a coupon read before locking cannot authorize an edited value or newly ineligible bill").toBe(true);
@@ -69,7 +69,8 @@ it.each(writers)("F4 %s ranks remainders deterministically and checks the writte
 it("keeps the changed writers' signatures, server-only grants and drop parity", () => {
   const drop = readFileSync("supabase/drop.sql", "utf8");
   for (const signature of ["apply_bill_discount(uuid, uuid[], uuid, numeric)", "approve_discount_request_v2(uuid, uuid, text, numeric)",
-    "apply_bill_discount_v2(uuid, uuid[], uuid, numeric)", "approve_discount_request_v3(uuid, uuid, text, numeric)"]) {
+    "apply_bill_discount_v2(uuid, uuid[], uuid, numeric)", "approve_discount_request_v3(uuid, uuid, text, numeric)",
+    "apply_bill_discount_v3(uuid, uuid[], uuid, numeric)", "approve_discount_request_v4(uuid, uuid, text, numeric)"]) {
     expect(sql).toContain(`revoke all on function public.${signature} from public, anon, authenticated;`);
     expect(sql).toContain(`grant execute on function public.${signature} to service_role;`);
     expect(drop).toContain(`drop function if exists public.${signature};`);

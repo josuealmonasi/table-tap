@@ -27,7 +27,7 @@ interface StampCardProps {
  * button never leads to "the visit card is switched off".
  */
 export default function StampCard({
-  buttonClass = "tt-btn tt-btn-ghost tt-btn-sm",
+  buttonClass = "tt-btn tt-btn-outline tt-btn-sm",
   saleId = null,
   canOverride = false,
   onSaleUsed,

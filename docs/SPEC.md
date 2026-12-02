@@ -266,8 +266,11 @@ the restaurant's staff stop and renews the staff link version. An outside
 address can subscribe again through a fresh confirmation.
 
 Sales, average ticket, tips, and the top three dishes by quantity use Analytics'
-paid, non-cancelled order reader. The digest compares sales with the same
-weekday one week earlier and breaks out table and to-go orders. Card and cash
+paid, non-cancelled order reader. Both book a tab's sale and tip on the local
+day of its allocated collection payment. An older paid tab without a verifiable
+allocation keeps the order's original date, as ordinary sales do. The digest
+compares sales with the same weekday one week earlier and breaks out table and
+to-go orders. Card and cash
 use the register's gross payment ledger for the day. Discounts use Analytics'
 promotion and redemption reader, and refunds use successful return and
 cancellation events from the same refund ledger. Items needing attention include
@@ -2076,6 +2079,11 @@ name that exact pending delivery; a missing, old or completed token never gets
 the next ticket. A successful DELETE closes only that token after it was
 fetched, so a late confirmation cannot close a reprint. Printers must support
 echoing the advertised job token on GET and DELETE.
+
+A failed DELETE keeps the ticket pending. After every three consecutive
+failures the ticket goes to the back of its restaurant's queue, allowing
+newer tickets to print first. A successful confirmation or a manual reprint
+clears the failure count.
 
 A restaurant with no printer address is told so rather than having a job queued
 for a machine that will never ask for it.

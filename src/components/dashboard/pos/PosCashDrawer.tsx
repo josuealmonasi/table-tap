@@ -38,7 +38,7 @@ export default function PosCashDrawer({ shiftOpen, currency, shiftCurrency = cur
       )}
       {shiftOpen ? (
         <>
-          <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setDialog("withdrawal")}>
+          <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" onClick={() => setDialog("withdrawal")}>
             {t("corte.addWithdrawal")}
           </button>
           {/* A shift closed with sales still on this device closes on a count
@@ -46,14 +46,14 @@ export default function PosCashDrawer({ shiftOpen, currency, shiftCurrency = cur
               yet in its books. They are sent first. */}
           {/* Held cash from any till is reviewed by a manager before the
               drawer is signed. Said before the blind count, not after it. */}
-          <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={heldCash > 0}
+          <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" disabled={heldCash > 0}
             onClick={() => (heldSales > 0 ? toast(t("pos.offlineCloseBlocked", { n: heldSales }), "error") : setDialog("close"))}>
             {t("shift.close")}
           </button>
           {heldCash > 0 && <p className="tt-muted" role="status">{t("pos.heldCashCloseBlocked", { n: heldCash })}</p>}
         </>
       ) : (
-        <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setDialog("opening")}>
+        <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" onClick={() => setDialog("opening")}>
           {t("shift.open")}
         </button>
       )}

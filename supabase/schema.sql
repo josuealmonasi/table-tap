@@ -3355,6 +3355,8 @@ create table if not exists print_jobs (
 -- The row stays the same on a reprint, but each requested copy has its own
 -- token. A late confirmation of the old paper must not close the new copy.
 alter table print_jobs add column if not exists delivery_token uuid not null default gen_random_uuid();
+alter table print_jobs add column if not exists consecutive_failures integer not null default 0;
+alter table print_jobs add column if not exists claim_failure_recorded boolean not null default false;
 create unique index if not exists print_jobs_delivery_token_once
   on print_jobs (delivery_token);
 
@@ -3394,6 +3396,37 @@ end;
 $$;
 revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.rearm_kitchen_print_v1(uuid, uuid) to service_role;
+
+-- Keep the deployed reprint RPC while using its order lock and fresh token.
+create or replace function public.rearm_kitchen_print_v2(p_restaurant uuid, p_order uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare
+  v_queued boolean := public.rearm_kitchen_print_v1(p_restaurant, p_order);
+begin
+  if v_queued then
+    update public.print_jobs set consecutive_failures = 0, claim_failure_recorded = false
+    where restaurant_id = p_restaurant and order_id = p_order and kind = 'kitchen';
+  end if;
+  return v_queued;
+end;
+$$;
+revoke all on function public.rearm_kitchen_print_v2(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.rearm_kitchen_print_v2(uuid, uuid) to service_role;
+
+-- Count a failed fetch once. Keep the claim so a success from another printer
+-- that fetched this same copy can still close it.
+create or replace function public.record_print_failure_v1(p_restaurant uuid, p_delivery uuid)
+returns void language sql security invoker set search_path = '' as $$
+  update public.print_jobs
+  set consecutive_failures = consecutive_failures + 1,
+      claim_failure_recorded = true,
+      created_at = case when (consecutive_failures + 1) % 3 = 0
+        then clock_timestamp() else created_at end
+  where restaurant_id = p_restaurant and delivery_token = p_delivery
+    and printed_at is null and claimed_at is not null and not claim_failure_recorded;
+$$;
+revoke all on function public.record_print_failure_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.record_print_failure_v1(uuid, uuid) to service_role;
 
 -- An order reaches the pass from several directions — a diner paying online, a
 -- table ordering to settle later, a cashier ringing a sale — and every one of
@@ -18125,3 +18158,241 @@ begin
 end; $$;
 revoke all on function public.apply_bill_discount_v2(uuid, uuid[], uuid, numeric) from public, anon, authenticated;
 grant execute on function public.apply_bill_discount_v2(uuid, uuid[], uuid, numeric) to service_role;
+
+-- Analytics and digest discovery recognize tab sales on collection. The two
+-- candidate paths use the existing restaurant/date indexes. A qualifying
+-- receipt from outside the window still rules out the order's creation day.
+create or replace function public.analytics_sales_v1(
+  p_restaurant uuid, p_currency text, p_from timestamptz, p_to timestamptz
+) returns table (
+  id uuid, currency text, total numeric, service_fee numeric, tip numeric,
+  created_at timestamptz, sale_at timestamptz, items jsonb, table_id uuid, table_label text
+) language sql stable security invoker set search_path = '' as $$
+  with candidates as (
+    select o.id from public.orders o
+    where o.restaurant_id = p_restaurant and o.currency = p_currency
+      and o.paid and o.status <> 'cancelled'
+      and o.created_at >= p_from and o.created_at < p_to
+    union
+    select a.order_id from public.payments p join public.payment_allocations a
+      on a.restaurant_id = p.restaurant_id and a.payment_id = p.id
+    where p.restaurant_id = p_restaurant and p.currency = p_currency and p.account_id is not null
+      and p.created_at >= p_from and p.created_at < p_to
+  )
+  select o.id, o.currency, o.total, o.service_fee, o.tip, o.created_at,
+    coalesce(c.collected_at, o.created_at), o.items, o.table_id, o.table_label
+  from candidates s join public.orders o on o.id = s.id
+  left join lateral (
+    select min(p.created_at) as collected_at from public.payment_allocations a join public.payments p
+      on p.restaurant_id = a.restaurant_id and p.id = a.payment_id
+    where a.restaurant_id = o.restaurant_id and a.order_id = o.id
+      and p.account_id = o.account_id and p.currency = o.currency
+  ) c on true
+  -- A legacy paid order with no verifiable allocation keeps its old date.
+  where o.restaurant_id = p_restaurant and o.currency = p_currency
+    and o.paid and o.status <> 'cancelled'
+    and coalesce(c.collected_at, o.created_at) >= p_from
+    and coalesce(c.collected_at, o.created_at) < p_to;
+$$;
+revoke all on function public.analytics_sales_v1(uuid, text, timestamptz, timestamptz) from public, anon, authenticated;
+grant execute on function public.analytics_sales_v1(uuid, text, timestamptz, timestamptz) to service_role;
+
+create or replace view daily_digests_due_v3 with (security_invoker = true) as
+  select r.id as restaurant_id, r.owner_id, r.name, r.currency, r.timezone,
+    clock.local_now::date - 1 as digest_day,
+    (clock.local_now::date + time '07:00') at time zone r.timezone as created_at,
+    false as retry
+  from public.restaurants r
+  cross join lateral (select now() at time zone r.timezone as local_now) clock
+  where clock.local_now::time >= time '07:00'
+    and (r.digest_sent_for is null or r.digest_sent_for < clock.local_now::date - 1)
+    and exists (select 1 from public.daily_digest_mailboxes m where m.restaurant_id = r.id)
+    and exists (
+      select 1 from public.analytics_sales_v1(r.id, r.currency,
+        (clock.local_now::date - 1)::timestamp at time zone r.timezone,
+        clock.local_now::date::timestamp at time zone r.timezone)
+    )
+  union all
+  select distinct b.restaurant_id, r.owner_id, r.name, b.currency, b.timezone, b.digest_day, b.created_at, true
+  from public.daily_digest_batches b join public.restaurants r on r.id = b.restaurant_id
+  where b.status = 'pending';
+revoke all on daily_digests_due_v3 from public, anon, authenticated, service_role;
+grant select on daily_digests_due_v3 to service_role;
+
+-- Keep the whole local day fixed across the Analytics request, including
+-- shifts spanning midnight and late corrections to a previously closed shift.
+create or replace function public.cash_shifts_for_day_v2(
+  p_restaurant uuid, p_day_start timestamptz, p_day_end timestamptz
+) returns setof public.cash_shifts language sql stable security invoker set search_path = '' as $$
+  select s.* from public.cash_shifts s
+  where s.restaurant_id = p_restaurant and s.opened_at < p_day_end and (
+    coalesce(s.closed_at, 'infinity') >= p_day_start
+    or exists(select 1 from public.payments p where p.restaurant_id = p_restaurant and p.currency = s.currency
+      and p.method = 'cash' and nullif(p.actor_email, '') is not null
+      and p.recorded_at >= p_day_start and p.recorded_at < p_day_end and p.recorded_at > s.closed_at
+      and (p.cash_shift_id = s.id
+        or p.cash_shift_id is null and p.created_at between s.opened_at and s.closed_at))
+    or exists(select 1 from public.held_sale_resolutions r join public.held_cash_receipts c
+        on c.restaurant_id = r.restaurant_id and c.id = r.cash_receipt_id
+      where r.restaurant_id = p_restaurant and r.disposition in ('retained_cash', 'returned_cash') and c.shift_id = s.id
+        and r.resolved_at >= p_day_start and r.resolved_at < p_day_end and r.resolved_at > s.closed_at)
+  ) order by s.opened_at, s.id;
+$$;
+revoke all on function public.cash_shifts_for_day_v2(uuid, timestamptz, timestamptz) from public, anon, authenticated;
+grant execute on function public.cash_shifts_for_day_v2(uuid, timestamptz, timestamptz) to service_role;
+
+-- Staff confirmations are dated after the money lock and successful writes.
+-- Keep the previous writers available during the application rollout.
+
+create or replace function public.approve_discount_request_v4(
+  p_request uuid, p_restaurant uuid, p_actor text, p_amount numeric
+) returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_request discount_requests%rowtype;
+  v_coupon coupons%rowtype;
+  v_count int;
+  v_total numeric;
+  v_amount numeric;
+  v_allocated numeric;
+  v_confirmed_at timestamptz;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
+  perform set_config('tabletap.allocation_scope', '', true);
+  select * into v_request from discount_requests
+   where id = p_request and restaurant_id = p_restaurant for update;
+  if not found or v_request.status <> 'pending' then return 'gone'; end if;
+  if p_amount is null or p_amount <= 0 or v_request.amount <> p_amount then return 'changed'; end if;
+  perform 1 from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+   order by id for update;
+  select count(*), coalesce(sum(greatest(total - tip - service_fee, 0)), 0) into v_count, v_total from orders
+   where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+     and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
+     and coupon_code is null and account_id is null;
+  if v_count <> cardinality(v_request.order_ids) or v_total <= 0 then return 'changed'; end if;
+  -- A card page still open on these orders was quoted the current total; the
+  -- debt may not change under it (unresolved-checkout contract, verification 1).
+  if public.whole_bill_card_open_v1(p_restaurant, v_request.order_ids) then return 'paying'; end if;
+  -- Paid in part since it was asked for: a lower total would sit under money
+  -- already collected (paths audit #2). The guard would raise; this says why.
+  if exists (select 1 from unnest(v_request.order_ids) o(id)
+    where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;
+  -- Orders a live split has frozen are paid by its slots: lowering their total
+  -- under a held card attempt left the charge unallocatable (split audit #1).
+  if exists (select 1 from bill_splits b where b.restaurant_id = p_restaurant and b.status = 'locked'
+    and b.order_ids && v_request.order_ids) then return 'split'; end if;
+  select * into v_coupon from coupons
+   where restaurant_id = p_restaurant and upper(code) = upper(v_request.code) for update;
+  if not found or not v_coupon.active
+     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()
+     or v_total < v_coupon.min_subtotal
+     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;
+  if exists (select 1 from orders o where o.restaurant_id = p_restaurant
+    and o.id = any(v_request.order_ids) and (o.total < o.tip or o.tip < 0)) then return 'changed'; end if;
+
+  v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'
+    then v_total * v_coupon.value / 100 else v_coupon.value end, 2)));
+  if v_amount <> p_amount then return 'changed'; end if;
+  if redeem_coupon(v_coupon.id) is null then return 'changed'; end if;
+
+  -- Whole cents first; award spare cents by largest remainder, with stable ties.
+  with shares as (
+    select id, floor(p_amount * 100 * greatest(total - tip - service_fee, 0) / v_total) cents,
+      mod(p_amount * 100 * greatest(total - tip - service_fee, 0), v_total) remainder
+    from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+     and account_id is null
+  ), ranked as (
+    select *, row_number() over (order by remainder desc, id) position from shares
+  ), amounts as (
+    select id, (cents + case when position <= round(p_amount * 100) - sum(cents) over ()
+      then 1 else 0 end) / 100.0 amount from ranked
+  ), updated as (
+    update orders o set coupon_code = v_coupon.code,
+      discount = round(coalesce(o.discount, 0) + a.amount, 2), total = round(o.total - a.amount, 2)
+      from amounts a where o.id = a.id and o.restaurant_id = p_restaurant
+        and not (o.total - a.amount < o.tip + o.service_fee)
+      returning a.amount
+  )
+  select coalesce(sum(amount), 0) into v_allocated from updated;
+  if v_allocated <> p_amount then raise exception 'discount shares do not match approved amount'; end if;
+  v_confirmed_at := clock_timestamp();
+  insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
+  values (p_restaurant, v_coupon.id, v_request.order_ids[1], v_coupon.code, p_amount, v_confirmed_at);
+  update discount_requests set status = 'approved', decided_by = p_actor, decided_at = v_confirmed_at
+   where id = p_request and restaurant_id = p_restaurant and status = 'pending';
+  return 'approved';
+end; $$;
+revoke all on function public.approve_discount_request_v4(uuid, uuid, text, numeric) from public, anon, authenticated;
+grant execute on function public.approve_discount_request_v4(uuid, uuid, text, numeric) to service_role;
+
+create or replace function public.apply_bill_discount_v3(
+  p_restaurant uuid, p_orders uuid[], p_coupon uuid, p_amount numeric
+) returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_coupon coupons%rowtype;
+  v_count int;
+  v_total numeric;
+  v_amount numeric;
+  v_allocated numeric;
+  v_confirmed_at timestamptz;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  perform public.backfill_payment_allocations(p_restaurant);
+  perform set_config('tabletap.allocation_scope', '', true);
+  perform 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant order by id for update;
+  select count(*), coalesce(sum(greatest(total - tip - service_fee, 0)), 0) into v_count, v_total from orders
+   where id = any(p_orders) and restaurant_id = p_restaurant
+     and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
+     and coupon_code is null and account_id is null;
+  -- Orders a live split has frozen are paid by its slots: lowering their total
+  -- under a held card attempt left the charge unallocatable (split audit #1).
+  if exists (select 1 from bill_splits b where b.restaurant_id = p_restaurant and b.status = 'locked'
+    and b.order_ids && p_orders) then return 'split'; end if;
+  -- A card page still open on these orders was quoted the current total; the
+  -- debt may not change under it (unresolved-checkout contract, verification 1).
+  if public.whole_bill_card_open_v1(p_restaurant, p_orders) then return 'paying'; end if;
+  if v_count = 0 or v_count <> cardinality(p_orders) or v_total <= 0 then return 'changed'; end if;
+  if p_amount is null or p_amount <= 0 or p_amount > v_total then return 'changed'; end if;
+  if exists (select 1 from unnest(p_orders) o(id)
+    where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;
+  select * into v_coupon from coupons where id = p_coupon and restaurant_id = p_restaurant for update;
+  if not found or not v_coupon.active
+     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()
+     or v_total < v_coupon.min_subtotal
+     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;
+  if exists (select 1 from orders o where o.restaurant_id = p_restaurant
+    and o.id = any(p_orders) and (o.total < o.tip or o.tip < 0)) then return 'changed'; end if;
+
+  v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'
+    then v_total * v_coupon.value / 100 else v_coupon.value end, 2)));
+  if v_amount <> p_amount then return 'changed'; end if;
+  if redeem_coupon(v_coupon.id) is null then return 'changed'; end if;
+
+  -- Whole cents first; award spare cents by largest remainder, with stable ties.
+  with shares as (
+    select id, floor(p_amount * 100 * greatest(total - tip - service_fee, 0) / v_total) cents,
+      mod(p_amount * 100 * greatest(total - tip - service_fee, 0), v_total) remainder
+    from orders where id = any(p_orders) and restaurant_id = p_restaurant
+  ), ranked as (
+    select *, row_number() over (order by remainder desc, id) position from shares
+  ), amounts as (
+    select id, (cents + case when position <= round(p_amount * 100) - sum(cents) over ()
+      then 1 else 0 end) / 100.0 amount from ranked
+  ), updated as (
+    update orders o set coupon_code = v_coupon.code,
+      discount = round(coalesce(o.discount, 0) + a.amount, 2), total = round(o.total - a.amount, 2)
+      from amounts a where o.id = a.id and o.restaurant_id = p_restaurant
+        and not (o.total - a.amount < o.tip + o.service_fee)
+      returning a.amount
+  )
+  select coalesce(sum(amount), 0) into v_allocated from updated;
+  if v_allocated <> p_amount then raise exception 'discount shares do not match approved amount'; end if;
+  v_confirmed_at := clock_timestamp();
+  insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
+  values (p_restaurant, v_coupon.id, p_orders[1], v_coupon.code, p_amount, v_confirmed_at);
+  return 'applied';
+end; $$;
+revoke all on function public.apply_bill_discount_v3(uuid, uuid[], uuid, numeric) from public, anon, authenticated;
+grant execute on function public.apply_bill_discount_v3(uuid, uuid[], uuid, numeric) to service_role;

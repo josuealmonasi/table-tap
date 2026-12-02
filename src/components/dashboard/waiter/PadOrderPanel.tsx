@@ -73,7 +73,7 @@ export default function PadOrderPanel(p: PadOrderPanelProps) {
             title={t("waiter.scanTitle")}
             hint={t("waiter.scanHint")}
             noCamera={t("scan.noCamera")}
-            buttonClass="tt-btn tt-btn-ghost"
+            size="md"
             onRead={raw => {
               const found = tableFromScan(raw);
               // A poster or a wifi card: keep looking, say nothing.

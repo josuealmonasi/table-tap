@@ -9311,6 +9311,51 @@ and the diner's bill must agree on the minimum and the amount),
 `staff-discount-tip.spec.ts`, `bill-discount-schema.spec.ts`,
 `verify-cart.spec.ts`, `offline-comparison.spec.ts`.
 
+## One scan button, everywhere
+
+The till drew "Escanear" as a ghost button — loose text beside "Sellar
+tarjeta" and "Registrar retiro" — while Lealtad drew the same act as a
+bordered button with a camera. Two looks for one action. Every scan entry
+point (till, Cuentas por cobrar, Cuentas abiertas, the waiter's table, the
+loyalty card at a sale and on a bill, card lookup, the diner's menu header)
+now renders `ScanButton` (`src/components/ui/ScanButton.tsx`): an outlined
+button with the camera icon, or the round header control on the diner's
+menu. The till's sibling actions and the stamp button moved from ghost to
+outline so the row reads as one set of buttons. `invariants/browser.spec.ts`
+("every scan starts from ScanButton") fails any camera opened without
+`ScanButton` and any `t()` of an "Escanear…" string drawn outside it.
+### One local day for sales, refunds and staff discounts (backlog 55)
+
+- A tab is debt until somebody collects it. The old Analytics and digest
+  readers put a MX$100 tab and its MX$20 tip on the order's first day even
+  when it was collected two days later. Analytics and digest discovery share
+  `analytics_sales_v1`, which uses the collection allocated to the order.
+  A paid legacy tab with no verifiable allocation keeps its original date.
+- A verified historical refund replaces its original activity log by ID,
+  even if the log had no currency or named a different one. The signed shift
+  and corte then both net a verified MX$30 cash refund against MX$100 taken.
+  The digest and orders board use the corte's adjustment reader.
+- Disputes use the restaurant's half-open local window and compare instants.
+  A Stripe movement at 06:00 UTC in Mexico City in November belongs to the
+  new local day regardless of timestamp format. Analytics captures one clock
+  for the request, so a read spanning midnight keeps the charts, register
+  and label on the same day.
+- Both staff discount writers now stamp the coupon redemption after the money
+  lock and successful bill changes. Approval uses that same timestamp for its
+  decision. A MX$20 grant that waits past midnight is reported once on the new
+  local day.
+
+Checks: `digest-figures.spec.ts`, `digest-schema.spec.ts`,
+`collected-today.spec.ts`, `disputes/__tests__/report.spec.ts`,
+`report-currency.spec.ts` and `report-discounts.spec.ts`.
+### A failing kitchen ticket blocked newer tickets (2026-12-01)
+
+CloudPRNT kept serving the same pending job when its printer repeatedly
+reported a failure. Every third recorded failure now moves that ticket to
+the back of its restaurant's queue. It stays pending and can print after
+the other tickets. Repeated failure confirmations before another fetch
+count once. A successful confirmation or a manual reprint clears the streak.
+Checks: `cloudprnt-delivery.spec.ts`, `allocation-review.spec.ts`.
 ### One guard for every new order (2026-12-01)
 
 Step 2 of the structural hardening after the 2026-11-26 reviews. Each order
