@@ -22,6 +22,6 @@ it("tells two MX$100 cash returns apart by order and table (B5)", () => {
     row("2", "bbbbbbbb-0000-4000-8000-000000000002", "Mesa 7"),
   ]} />);
   expect(html).toContain("Mesa 3"); expect(html).toContain("Mesa 7");
-  expect(html).toMatch(/ORD-AAAA/i); expect(html).toMatch(/ORD-BBBB/i);
+  expect(html).toMatch(/ORD-AAAAAA/i); expect(html).toMatch(/ORD-BBBBBB/i);
   expect(html).toContain("returns.kindReturn");
 });

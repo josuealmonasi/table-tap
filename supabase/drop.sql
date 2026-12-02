@@ -566,3 +566,18 @@ drop function if exists public.supersede_plan_price_moves_v1(uuid, text);
 
 drop function if exists public.guard_pos_order_during_suspension_v1() cascade;
 drop function if exists public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid);
+-- Backlog 68: transactional checkout and promotion rules.
+drop function if exists public.diner_bill_checkout_open_v1(jsonb, uuid);
+drop function if exists public.pause_changed_combos_v1();
+drop function if exists public.guard_combo_review_v1();
+drop function if exists public.save_promotion_v2(uuid, uuid, jsonb, jsonb);
+drop function if exists public.tiers_sound_v2(jsonb);
+drop function if exists public.ring_pos_account_v4(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text);
+drop function if exists public.ring_pos_sale_v4(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text);
+drop function if exists public.create_diner_card_order_v1(uuid, jsonb, jsonb, boolean, int, text);
+drop function if exists public.create_online_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text);
+drop function if exists public.check_online_order_catalog_v1(uuid, text, jsonb);
+drop function if exists public.online_stock_shortfall_v1(uuid, jsonb);
+drop function if exists public.order_menu_hours_v1(jsonb, timestamp);
+drop function if exists public.bump_order_catalog_v1();
+drop table if exists order_catalog_revisions cascade;

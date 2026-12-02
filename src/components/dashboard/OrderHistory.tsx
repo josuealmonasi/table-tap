@@ -13,6 +13,8 @@ import { disputableOrders, useDisputeHistory } from "@/hooks/useDisputeHistory";
 import OrderReturn from "./OrderReturn";
 import OrderDetailDialog from "./OrderDetailDialog";
 import { SEP } from "@/lib/separator";
+import { ambiguousCodes } from "@/lib/order-code";
+import AmbiguousCodeNotice from "./AmbiguousCodeNotice";
 
 /** What was on the order, short enough to sit on one line. */
 function summarise(order: Order): string {
@@ -46,6 +48,11 @@ export default function OrderHistory({
   const { orders, loading, error, retry, page, pages, total, setPage, query, setQuery } =
     useOrderHistory(restaurantId, closedOnBoard);
   const [open, setOpen] = useState<Order | null>(null);
+  // An old four-character code can name two orders: list them, never pick one.
+  const ambiguous = new Set(ambiguousCodes(query, orders.map(o => o.id)));
+  const choices = orders
+    .filter(o => ambiguous.has(orderCode(o.id)))
+    .map(o => ({ key: o.id, code: orderCode(o.id), where: o.table_label ? t("dash.tableN", { label: o.table_label }) : o.customer_name ?? null }));
   const disputes = useDisputeHistory(restaurantId, canReturn && !loading ? disputableOrders(orders) : []);
 
   return (
@@ -86,6 +93,10 @@ export default function OrderHistory({
         <p className="tt-muted" style={{ fontSize: 13, margin: "12px 0 0" }}>
           {query ? t("orders.historyNoMatch", { query }) : t("orders.noPast")}
         </p>
+      )}
+
+      {!loading && !error && (
+        <AmbiguousCodeNotice choices={choices} onPick={id => setOpen(orders.find(o => o.id === id) ?? null)} />
       )}
 
       {!loading &&

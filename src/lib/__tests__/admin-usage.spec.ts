@@ -7,7 +7,7 @@ let allowed = true;
 const audit: Record<string, unknown>[] = [];
 let auditDown = false;
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/admin", () => ({ getPlatformAdmin: async () => allowed ? { userId: "admin", email: "admin@test.dev" } : null }));
+vi.mock("@/lib/admin", () => ({ getPlatformAdmin: async () => allowed ? { userId: "admin", email: "admin@test.dev" } : null, pendingPlatformAdmin: async () => false }));
 vi.mock("@/lib/admin-usage-read", () => ({ readAdminUsage: read }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({

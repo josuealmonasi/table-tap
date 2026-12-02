@@ -6,6 +6,7 @@ import { useLocale, useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
 import { dateLocale, formatMoney } from "@/lib/format";
 import { SEP } from "@/lib/separator";
+import { orderCode } from "@/lib/order-code";
 
 interface Receipt { id: string; amount: number; tip: number; currency: string | null; created_at: string }
 interface Dish { id: string; total: number; currency: string; status: string; table_label: string | null }
@@ -67,7 +68,7 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
       </label>
       <label><input type="checkbox" checked={breakdownUnknown} onChange={e => setBreakdownUnknown(e.target.checked)} /> {t("attribution.unknownTip")}</label>
       {orders.filter(o => !currency || o.currency === currency).map(o => <div key={o.id} className="tt-section">
-        <strong style={{ display: "block" }}>{o.table_label ?? o.id.slice(0, 8)}&nbsp;·&nbsp;{formatMoney(Number(o.total), o.currency)}</strong>
+        <strong style={{ display: "block" }}>{o.table_label ?? orderCode(o.id)}&nbsp;·&nbsp;{formatMoney(Number(o.total), o.currency)}</strong>
         {o.status === "cancelled" && <p className="tt-muted">{t("attribution.cancelled")}</p>}
         <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.inclusive")}
           <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.amount ?? ""}

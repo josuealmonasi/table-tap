@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { jsonBody } from "@/lib/json-body";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -61,7 +62,7 @@ async function beforeFacts(db: Db, action: Action, id?: string): Promise<Facts> 
 export function auditedAdminAction<Body extends AuditBody>(action: Action, handler: Handler<Body>) {
   return async (req: NextRequest): Promise<Response> => {
     const admin = await getPlatformAdmin();
-    if (!admin) return await apiError("apiErr.forbidden", 403);
+    if (!admin) return await adminForbidden();
     // Use one read for both the audit and the action.
     const body = await jsonBody<Body>(req);
     const target = action.startsWith("restaurant.") ? body?.id : body?.userId;

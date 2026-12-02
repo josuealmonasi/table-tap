@@ -10338,6 +10338,11 @@ $$;
 revoke all on function public.kitchen_items(jsonb) from public, anon, authenticated;
 grant execute on function public.kitchen_items(jsonb) to service_role;
 
+-- `code` is the first six hex characters of the order id: the same code
+-- orderCode (src/lib/order-code.ts) prints on every ticket, so the pass and the
+-- till read one code. It was four until 2026-12-02; the backfill below rewrites
+-- live tickets on the next apply.
+--
 -- Atomic with the order: status, station readiness, edits and cancellation all
 -- reach the same feed. Terminal updates remain readable so the board removes
 -- finished tickets; pending checkouts never reach the pass.
@@ -10347,7 +10352,7 @@ begin
   if new.status <> 'pending_payment' then
     insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
       status, stations_ready, items, note, created_at)
-    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 4),
+    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
       new.table_label, new.customer_name,
       case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
       kitchen_items(new.items), new.note, new.created_at)
@@ -10369,7 +10374,7 @@ begin
   if new.status <> 'pending_payment' then
     insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
       status, stations_ready, prep_revision, items, note, created_at)
-    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 4),
+    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
       new.table_label, new.customer_name,
       case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
       new.prep_revision, kitchen_items(new.items), new.note, new.created_at)
@@ -10393,7 +10398,7 @@ do $$ begin
   lock table orders in share row exclusive mode;
   insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
     status, stations_ready, items, note, created_at)
-  select kitchen_ticket_id, restaurant_id, left(replace(id::text, '-', ''), 4),
+  select kitchen_ticket_id, restaurant_id, left(replace(id::text, '-', ''), 6),
     table_label, customer_name, case when written_off then 'cancelled' else status end,
     stations_ready, kitchen_items(items), note, created_at
   from orders where status in ('received', 'preparing', 'ready')
@@ -18615,3 +18620,377 @@ end;
 $$;
 revoke all on function public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid) from public, anon, authenticated;
 grant execute on function public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid) to service_role;
+
+-- Backlog 68: the split freezer and whole-bill opener serialize on the same
+-- money lock. Refuse before the opener can claim a coupon or mark any order.
+create or replace function public.diner_bill_checkout_open_v1(p_record jsonb, p_session uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_restaurant uuid := (p_record->>'restaurant_id')::uuid;
+begin
+  perform public.lock_restaurant_money(v_restaurant);
+  if exists (select 1 from bill_splits s
+    where s.restaurant_id = v_restaurant and s.status = 'locked'
+      and (s.session_id = p_session or s.order_ids && array(
+        select x::uuid from jsonb_array_elements_text(p_record->'order_ids') as x
+      ))) then
+    raise exception 'checkout_split_locked';
+  end if;
+  return public.diner_checkout_open(p_record);
+end;
+$$;
+revoke all on function public.diner_bill_checkout_open_v1(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.diner_bill_checkout_open_v1(jsonb, uuid) to service_role;
+
+-- Retain the remaining links for the editor. A full, validated save clears
+-- the review flag; the manager then explicitly resumes the saved combo.
+alter table promotions add column if not exists combo_needs_review boolean not null default false;
+alter table promotions drop constraint if exists promotions_combo_review_required;
+alter table promotions add constraint promotions_combo_review_required check (not (active and combo_needs_review));
+
+create or replace function public.pause_changed_combos_v1()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update promotions p set active = false, combo_needs_review = true
+    where p.restaurant_id = old.restaurant_id and p.kind = 'combo'
+      and exists (select 1 from promotion_items i where i.promotion_id = p.id and i.item_id = old.id);
+  return old;
+end;
+$$;
+revoke all on function public.pause_changed_combos_v1() from public, anon, authenticated, service_role;
+drop trigger if exists pause_changed_combos on menu_items;
+create trigger pause_changed_combos before delete on menu_items
+  for each row execute function public.pause_changed_combos_v1();
+
+create or replace function public.guard_combo_review_v1()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if old.combo_needs_review and not new.combo_needs_review and auth.uid() is not null then
+    raise exception 'promotions_combo_review_required' using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_combo_review_v1() from public, anon, authenticated, service_role;
+drop trigger if exists guard_combo_review on promotions;
+create trigger guard_combo_review before update of combo_needs_review on promotions
+  for each row execute function public.guard_combo_review_v1();
+
+create or replace function public.save_promotion_v2(
+  p_restaurant uuid, p_id uuid, p_fields jsonb, p_items jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if p_fields->>'kind' = 'combo' and jsonb_array_length(p_items) < 2 then
+    raise exception 'combo needs two products' using errcode = 'check_violation';
+  end if;
+  v_id := public.save_promotion_v1(p_restaurant, p_id, p_fields, p_items);
+  update promotions set combo_needs_review = false
+    where id = v_id and restaurant_id = p_restaurant and combo_needs_review;
+  return v_id;
+end;
+$$;
+revoke all on function public.save_promotion_v2(uuid, uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.save_promotion_v2(uuid, uuid, jsonb, jsonb) to service_role;
+
+-- The pricing engine only accepts positive whole-cent bundle and tier prices.
+-- Validate the actual JSON numbers, including missing fields and malformed tiers.
+create or replace function public.tiers_sound_v2(p_tiers jsonb)
+returns boolean language sql immutable set search_path = public as $$
+  select case
+    when jsonb_typeof(p_tiers) is distinct from 'array' then false
+    when jsonb_array_length(p_tiers) not between 1 and 20 then false
+    else not exists (
+      select 1 from jsonb_array_elements(p_tiers) t
+      where case
+        when jsonb_typeof(t->'qty') is distinct from 'number'
+          or jsonb_typeof(t->'price') is distinct from 'number' then true
+        else (t->>'qty')::numeric not between 1 and 1000
+          or (t->>'qty')::numeric <> trunc((t->>'qty')::numeric)
+          or (t->>'price')::numeric <= 0
+          or (t->>'price')::numeric <> trunc((t->>'price')::numeric, 2)
+      end
+    )
+  end;
+$$;
+revoke all on function public.tiers_sound_v2(jsonb) from public, anon;
+grant execute on function public.tiers_sound_v2(jsonb) to authenticated, service_role;
+
+alter table promotions drop constraint if exists promotions_combo_whole_cents;
+alter table promotions add constraint promotions_combo_whole_cents check (
+  kind <> 'combo' or (combo_price is not null and combo_price > 0
+    and combo_price < 'Infinity'::numeric and combo_price = trunc(combo_price, 2)));
+alter table promotions drop constraint if exists promotions_bogo_paid_quantity;
+alter table promotions add constraint promotions_bogo_paid_quantity check (
+  kind <> 'bogo' or (buy_qty is not null and pay_qty is not null and pay_qty >= 1 and pay_qty < buy_qty));
+alter table promotions drop constraint if exists promotions_tier_whole_cents;
+alter table promotions add constraint promotions_tier_whole_cents check (kind <> 'tiered' or public.tiers_sound_v2(tiers));
+
+-- A quote starts before the menu and deal reads. Bump its revision in every
+-- catalog edit transaction, including browser edits and foreign-key cascades.
+-- The default covers restaurants whose catalog has not been edited yet.
+create table if not exists order_catalog_revisions (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  revision uuid not null
+);
+alter table order_catalog_revisions enable row level security;
+revoke all on order_catalog_revisions from anon;
+revoke all on order_catalog_revisions from public, authenticated;
+grant select on table order_catalog_revisions to service_role;
+
+create or replace function public.bump_order_catalog_v1()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_old jsonb;
+  v_new jsonb;
+  v_restaurant uuid;
+begin
+  if tg_op <> 'INSERT' then v_old := to_jsonb(old); end if;
+  if tg_op <> 'DELETE' then v_new := to_jsonb(new); end if;
+  for v_restaurant in
+    select distinct r.id from restaurants r
+    where r.id = any(array[(v_old->>'restaurant_id')::uuid, (v_new->>'restaurant_id')::uuid])
+      or (tg_table_name = 'restaurants' and r.id = (v_new->>'id')::uuid)
+      or (tg_table_name = 'promotion_items' and r.id in (
+        select p.restaurant_id from promotions p where p.id = any(array[
+          (v_old->>'promotion_id')::uuid, (v_new->>'promotion_id')::uuid])))
+      or (tg_table_name = 'item_addons' and r.id in (
+        select m.restaurant_id from menu_items m where m.id = any(array[
+          (v_old->>'product_id')::uuid, (v_new->>'product_id')::uuid])))
+    order by r.id
+  loop
+    perform pg_advisory_xact_lock(hashtextextended(v_restaurant::text, 681));
+    insert into order_catalog_revisions (restaurant_id, revision) values (v_restaurant, gen_random_uuid())
+    on conflict (restaurant_id) do update set revision = excluded.revision;
+  end loop;
+  return null;
+end;
+$$;
+revoke all on function public.bump_order_catalog_v1() from public, anon, authenticated, service_role;
+
+-- Take the edit lock at commit, after the editor has finished locking its
+-- dishes and links. Acceptance takes the shared lock after the writer finishes.
+drop trigger if exists order_catalog_edit on menus;
+create constraint trigger order_catalog_edit after insert or update or delete on menus
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on promotions;
+create constraint trigger order_catalog_edit after insert or update or delete on promotions
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on promotion_items;
+create constraint trigger order_catalog_edit after insert or update or delete on promotion_items
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on item_addons;
+create constraint trigger order_catalog_edit after insert or update or delete on item_addons
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on menu_items;
+create constraint trigger order_catalog_edit after insert or delete on menu_items
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_item_edit on menu_items;
+create constraint trigger order_catalog_item_edit after update on menu_items
+  deferrable initially deferred for each row when (
+    (new.restaurant_id, new.menu_id, new.price, new.discount_pct, new.modifiers, new.is_addon)
+    is distinct from (old.restaurant_id, old.menu_id, old.price, old.discount_pct, old.modifiers, old.is_addon)
+    or (new.available is distinct from old.available and current_setting('tabletap.stock_movement', true) is distinct from 'on')
+  ) execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on restaurants;
+create constraint trigger order_catalog_edit after update on restaurants
+  deferrable initially deferred for each row when (
+    (old.plan, old.timezone) is distinct from (new.plan, new.timezone)
+  ) execute function public.bump_order_catalog_v1();
+
+-- Same day and overnight windows as menu-schedule.ts. A paused or empty
+-- schedule leaves the menu controlled by its active switch.
+create or replace function public.order_menu_hours_v1(p_schedule jsonb, p_local timestamp)
+returns boolean language sql immutable set search_path = public as $$
+  with rules as (
+    select rule from jsonb_array_elements(case when jsonb_typeof(p_schedule->'rules') = 'array'
+      then p_schedule->'rules' else '[]'::jsonb end) rule
+    where jsonb_typeof(rule->'days') = 'array' and rule->'days' <> '[]'::jsonb
+  ), local_clock as (
+    select extract(dow from p_local)::int as day, to_char(p_local, 'HH24:MI') as hhmm
+  )
+  select p_schedule->'enabled' is distinct from 'true'::jsonb or not exists (select 1 from rules)
+    or exists (
+      select 1 from rules cross join local_clock
+      where case
+        when rule->'allDay' = 'true'::jsonb then rule->'days' @> jsonb_build_array(day)
+        when rule->>'start' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' and rule->>'end' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+          case when rule->>'end' > rule->>'start' then
+            rule->'days' @> jsonb_build_array(day) and hhmm >= rule->>'start' and hhmm < rule->>'end'
+          else (rule->'days' @> jsonb_build_array(day) and hhmm >= rule->>'start')
+            or (rule->'days' @> jsonb_build_array((day + 6) % 7) and hhmm < rule->>'end')
+          end
+        else false
+      end
+    );
+$$;
+revoke all on function public.order_menu_hours_v1(jsonb, timestamp) from public, anon, authenticated;
+
+create or replace function public.check_online_order_catalog_v1(p_restaurant uuid, p_revision text, p_demand jsonb)
+returns void language plpgsql set search_path = public as $$
+declare v_revision text; v_local timestamp; v_schedules boolean;
+begin
+  perform pg_advisory_xact_lock_shared(hashtextextended(p_restaurant::text, 681));
+  select c.revision::text, clock_timestamp() at time zone coalesce(r.timezone, 'America/Mexico_City'),
+    coalesce(l.allows_menu_schedules, false)
+    into v_revision, v_local, v_schedules
+    from restaurants r left join order_catalog_revisions c on c.restaurant_id = r.id
+    left join plan_limits l on l.plan = r.plan where r.id = p_restaurant;
+  if not found or p_revision is distinct from coalesce(v_revision, 'initial') then
+    raise exception 'order catalog changed' using errcode = 'PT068';
+  end if;
+  if exists (
+    select 1 from jsonb_to_recordset(p_demand) d(item_id uuid)
+    left join menu_items i on i.id = d.item_id and i.restaurant_id = p_restaurant
+    left join menus m on m.id = i.menu_id and m.restaurant_id = p_restaurant
+    where m.active is not true or (v_schedules and not public.order_menu_hours_v1(m.schedule, v_local))
+  ) then
+    raise exception 'order menu closed' using errcode = 'PT068';
+  end if;
+end;
+$$;
+revoke all on function public.check_online_order_catalog_v1(uuid, text, jsonb) from public, anon, authenticated;
+
+-- Check manual availability under the same product locks the stock writer
+-- uses. This also covers plans and dishes with no inventory counter.
+create or replace function public.online_stock_shortfall_v1(p_restaurant uuid, p_demand jsonb)
+returns jsonb language plpgsql set search_path = public as $$
+declare v_short jsonb;
+begin
+  perform 1 from menu_items i
+    join jsonb_to_recordset(p_demand) d(item_id uuid) on d.item_id = i.id
+    where i.restaurant_id = p_restaurant order by i.id for update of i;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'item_id', d.item_id, 'name', coalesce(i.name, ''), 'available', 0) order by d.item_id), '[]'::jsonb)
+    into v_short
+    from jsonb_to_recordset(p_demand) d(item_id uuid)
+    left join menu_items i on i.id = d.item_id and i.restaurant_id = p_restaurant
+    where i.available is not true;
+  return v_short;
+end;
+$$;
+revoke all on function public.online_stock_shortfall_v1(uuid, jsonb) from public, anon, authenticated;
+
+-- Both pay-later clients and the waiter use the transactional intent writer.
+-- An older client has a server-generated reference for this invocation.
+create or replace function public.create_online_order_intent_v1(
+  p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_coupon jsonb, p_member uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  v_result := public.order_intent_result(p_restaurant, p_ref, p_scope);
+  if v_result is not null then return v_result; end if;
+
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+  if p_member is not null then
+    v_result := public.create_diner_order_intent_v1(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold, p_coupon, p_member);
+  elsif p_order->>'table_id' is not null then
+    v_result := public.create_table_order_intent_v2(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold);
+  else
+    v_result := public.create_order_intent(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold, p_coupon);
+  end if;
+  if v_result ? 'orderId' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.create_online_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text) from public, anon, authenticated;
+grant execute on function public.create_online_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text) to service_role;
+
+-- A pending card order and its stock commit together before Stripe is called.
+create or replace function public.create_diner_card_order_v1(
+  p_restaurant uuid, p_order jsonb, p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_ref uuid := (p_order->>'request_ref')::uuid;
+  v_session uuid := (p_order->>'session_id')::uuid;
+  v_table uuid := (p_order->>'table_id')::uuid;
+  v_reservation uuid;
+  v_stock jsonb;
+  v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if v_ref is not null and exists (select 1 from orders where restaurant_id = p_restaurant and request_ref = v_ref) then
+    raise exception 'orders_request_once' using errcode = 'unique_violation';
+  end if;
+  if v_table is not null then
+    perform 1 from table_sessions where id = v_session and restaurant_id = p_restaurant
+      and table_id = v_table and closed_at is null for share;
+    if not found then return '{"sittingClosed":true}'::jsonb; end if;
+  end if;
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+  if p_inventory then
+    v_reservation := gen_random_uuid();
+    v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+    if not (v_stock->>'ok')::boolean then return v_stock; end if;
+  end if;
+  insert into orders(restaurant_id, request_ref, request_scope, table_id, table_label, session_id, diner,
+    stock_managed, stock_reservation_id, status, paid, subtotal, service_fee, tip, tax_pct,
+    discount, platform_fee, coupon_code, promo_detail, total, currency, items, note, customer_name)
+  values(p_restaurant, v_ref, p_order->>'request_scope', v_table, p_order->>'table_label', v_session,
+    p_order->>'diner', true, v_reservation, 'pending_payment', false,
+    (p_order->>'subtotal')::numeric, (p_order->>'service_fee')::numeric, (p_order->>'tip')::numeric,
+    (p_order->>'tax_pct')::numeric, (p_order->>'discount')::numeric, 0, p_order->>'coupon_code',
+    p_order->'promo_detail', (p_order->>'total')::numeric, p_order->>'currency', p_order->'items',
+    p_order->>'note', p_order->>'customer_name') returning id into v_id;
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('orderId', v_id, 'low', coalesce(v_stock->'low', '[]'::jsonb));
+end;
+$$;
+revoke all on function public.create_diner_card_order_v1(uuid, jsonb, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.create_diner_card_order_v1(uuid, jsonb, jsonb, boolean, int, text) to service_role;
+
+create or replace function public.ring_pos_sale_v4(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_status text, p_terminal text, p_demand jsonb, p_inventory boolean,
+  p_threshold int, p_cash_shift uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.pos_ticket(p_restaurant, p_ref) is null then
+    v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+    if v_short <> '[]'::jsonb then return jsonb_build_object('outcome', 'stock', 'short', v_short); end if;
+  end if;
+  v_result := public.ring_pos_sale_v3(p_restaurant, p_ref, p_order, p_method, p_actor,
+    p_status, null, p_terminal, p_demand, p_inventory, p_threshold, p_cash_shift);
+  if v_result->>'outcome' = 'settled' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.ring_pos_sale_v4(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_sale_v4(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) to service_role;
+
+create or replace function public.ring_pos_account_v4(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_account uuid, p_actor text,
+  p_status text, p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.pos_ticket(p_restaurant, p_ref) is null then
+    v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+    if v_short <> '[]'::jsonb then return jsonb_build_object('outcome', 'stock', 'short', v_short); end if;
+  end if;
+  v_result := public.ring_pos_account_v3(p_restaurant, p_ref, p_order, p_account,
+    p_actor, p_status, p_demand, p_inventory, p_threshold);
+  if v_result->>'outcome' = 'settled' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.ring_pos_account_v4(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_account_v4(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) to service_role;
+
+revoke truncate, references, trigger on all tables in schema public from authenticated;

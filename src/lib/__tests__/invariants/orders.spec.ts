@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { walkAll, schema, sources, read } from "./helpers";
+import { ORDER_CODE_LENGTH } from "@/lib/order-code";
 
 describe("an order stores only verified choices and a validated destination", () => {
   it("keeps client mods, extras and tableLabel out of every order builder", () => {
@@ -15,9 +16,8 @@ describe("an order stores only verified choices and a validated destination", ()
           node.expression.name.text === "insert" && /\.from\("orders"\)/.test(node.expression.expression.getText(source))) {
           writesOrder = true;
         }
-        // The waiter's round is inserted in SQL, under its sitting's lock.
-        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === "rpc" && node.arguments[0]?.getText(source) === '"create_table_order_v2"') {
+        // Checkout and waiter build order rows passed to their typed writers.
+        if (ts.isCallExpression(node) && /^(writeOrderIntent|insertDinerCardOrder)$/.test(node.expression.getText(source))) {
           writesOrder = true;
         }
         if (ts.isPropertyAssignment(node) && node.name.getText(source) === "p_order" &&
@@ -130,26 +130,44 @@ describe("which QR the diner came in through is never assumed", () => {
 });
 
 describe("one order, one code", () => {
-  it("builds the ORD- code in exactly one place", () => {
+  it("builds the ORD- and PAY- codes in exactly one place", () => {
     // There were two. `orderCode` in types.ts strips the dashes before taking
     // four characters; `shortCode` in open-bills.ts did not. For a uuid they
     // agree — 200,000 random ones, no difference — so nothing was ever wrong
     // on screen. But a cashier searching for a bill types the code the
     // customer reads off their phone, and two functions that must agree are
-    // one edit away from not.
-    const builders = walkAll("src/lib")
-      .concat(walkAll("src/components"))
+    // one edit away from not. Codes went from four characters to six on
+    // 2026-12-02: one place to change is why that was one line.
+    const builders = walkAll("src")
       .filter(f => /\.tsx?$/.test(f) && !f.includes("__tests__"))
-      .filter(f => /["'`]ORD-|ORD-\$\{/.test(read(f)))
-      .filter(f => !f.endsWith("src/lib/types.ts"))
-      // order-code.ts reads a code back into the id range it covers — the
-      // inverse, not a second copy. That the two agree is asserted directly in
+      // A code named in a comment (`PAY-` code, `PAY-…`) is prose, not a builder.
+      .filter(f => /["'`](ORD|PAY)-(?![`…\s])|(ORD|PAY)-\$\{/.test(read(f)))
+      // order-code.ts builds both codes, and reads them back into the id range
+      // they cover. That the two directions agree is asserted directly in
       // order-code.spec.ts rather than by counting files.
       .filter(f => !f.endsWith("src/lib/order-code.ts"));
     expect(
       builders,
-      `These build an order code of their own. There is one in \`types.ts\`:\n${builders.join("\n")}`,
+      `These build an order or payment code of their own. There is one in \`order-code.ts\`:\n${builders.join("\n")}`,
     ).toEqual([]);
+  });
+
+  it("slices no id into a code outside order-code.ts", () => {
+    // The other way a second code appears: an id cut short by hand, e.g.
+    // `order.id.slice(0, 8)` as a label, which no search box can find.
+    const slicers = walkAll("src")
+      .filter(f => /\.tsx?$/.test(f) && !f.includes("__tests__") && !f.endsWith("src/lib/order-code.ts"))
+      .filter(f => /\b(order_id|orderId|posRef|pos_ref|o\.id|order\.id)\.(replace\([^)]*\)\.)?slice\(0,/.test(read(f)));
+    expect(slicers, `These cut an order id into a code by hand:\n${slicers.join("\n")}`).toEqual([]);
+  });
+
+  it("gives the kitchen the same code length the tickets print", () => {
+    // The kitchen board reads kitchen_tickets.code, filled by SQL, because a
+    // kitchen login may not read orders.id. Its length must match orderCode's.
+    const sql = read("supabase/schema.sql");
+    const lengths = [...sql.matchAll(/left\(replace\((?:new\.)?id::text, '-', ''\), (\d+)\)/g)].map(m => Number(m[1]));
+    expect(lengths.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(lengths)).toEqual(new Set([ORDER_CODE_LENGTH]));
   });
 });
 

@@ -28,6 +28,7 @@ vi.mock("@/lib/payment-coverage", () => ({ PaymentAttributionRequired: class ext
 vi.mock("@/lib/bill-data", () => ({ fetchTableBill: async () => state.orders }));
 vi.mock("@/lib/table-bill", async original => ({ ...await original<typeof import("@/lib/table-bill")>(), billWindowStart: () => new Date("2026-10-20T04:00:00Z"), MAX_BILL_ORDERS: 200, tableBill: () => ({ total: 100 }) }));
 vi.mock("@/lib/diner-attempt", () => ({
+  DinerSplitLocked: class extends Error {},
   DinerAttemptRejected: class extends Error {},
   DinerCouponChanged: class extends Error {},
   DinerScopeBusy: class extends Error {},

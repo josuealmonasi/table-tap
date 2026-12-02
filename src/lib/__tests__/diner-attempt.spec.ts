@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import type { CouponQuote } from "@/lib/coupon-service";
 
-const state = vi.hoisted(() => ({ attempts: [] as Record<string, unknown>[], calls: [] as { fn: string; args: Record<string, unknown> }[], failOpen: "", verified: true }));
+const state = vi.hoisted(() => ({ attempts: [] as Record<string, unknown>[], calls: [] as { fn: string; args: Record<string, unknown> }[], failOpen: "", splitLocked: false, verified: true }));
 const record = vi.hoisted(() => vi.fn(async () => {}));
 const release = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/diner-checkout", () => ({ recordDinerCheckout: record, stripeLiveMode: () => false,
@@ -11,7 +11,10 @@ vi.mock("@/lib/platform-fee", () => ({ releaseFee: release, stripeRefusedOutrigh
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (fn: string, args: Record<string, unknown>) => {
     state.calls.push({ fn, args });
-    if (fn === "diner_checkout_open") {
+    if (fn === "diner_bill_checkout_open_v1" && state.splitLocked) {
+      return { data: null, error: { message: "checkout_split_locked", code: "P0001" } };
+    }
+    if (fn === "diner_checkout_open" || fn === "diner_bill_checkout_open_v1") {
       if (state.failOpen) return { error: { message: "failed", code: state.failOpen === "unknown" ? "" : state.failOpen }, data: null };
       const proposed = args.p_record as Record<string, unknown>;
       const existing = state.attempts.find(a => a.scope_key === proposed.scope_key);
@@ -27,7 +30,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     return q;
   },
 }) }));
-const { DinerCouponChanged, openDinerAttempt, resumeDinerAttempt, finishDinerCheckout } = await import("@/lib/diner-attempt");
+const { DinerCouponChanged, DinerSplitLocked, openDinerAttempt, resumeDinerAttempt, finishDinerCheckout } = await import("@/lib/diner-attempt");
 const params = { mode: "payment", metadata: { restaurant_id: "r", fee_id: "fee1" }, expires_at: 12345 } as Stripe.Checkout.SessionCreateParams;
 const coupon: CouponQuote = { id: "coupon1", code: "TEN", kind: "percent", value: 10, staff_only: false, min_subtotal: 100, eligible_subtotal: 100 };
 const quote = { restaurantId: "r", stripeAccount: "acct", currency: "MXN", amountCents: 9000,
@@ -37,7 +40,7 @@ const create = vi.fn(async () => session);
 const retrieve = vi.fn(async () => session);
 const stripe = { checkout: { sessions: { create, retrieve, expire: vi.fn() } } } as unknown as Stripe;
 beforeEach(() => {
-  state.attempts = []; state.calls = []; state.failOpen = ""; state.verified = true;
+  state.attempts = []; state.calls = []; state.failOpen = ""; state.splitLocked = false; state.verified = true;
   create.mockReset().mockResolvedValue(session); retrieve.mockReset().mockResolvedValue(session); record.mockClear(); release.mockClear();
 });
 it("E4 freezes net entitlements and the coupon in the attempt before asking Stripe", async () => {
@@ -109,6 +112,14 @@ it("a database connection error does not prove rollback", async () => {
   state.failOpen = "08006";
   await expect(openDinerAttempt(stripe, params, quote)).rejects.toThrow("failed");
   expect(release).not.toHaveBeenCalled();
+});
+it("a split locked after the quote refuses the whole bill before a coupon or Stripe page is committed", async () => {
+  state.splitLocked = true;
+  await expect(openDinerAttempt(stripe, params, { ...quote, wholeBillSessionId: "sitting" })).rejects.toBeInstanceOf(DinerSplitLocked);
+  expect(state.calls[0]).toMatchObject({ fn: "diner_bill_checkout_open_v1", args: { p_session: "sitting" } });
+  expect(state.attempts).toEqual([]);
+  expect(release).toHaveBeenCalledExactlyOnceWith("fee1");
+  expect(create).not.toHaveBeenCalled();
 });
 it("E8 a confirmed expiry lets this request quote the bill again", async () => {
   state.attempts = [{ id: "attempt", stripe_session_id: "cs1" }];

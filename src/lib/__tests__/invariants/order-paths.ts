@@ -59,7 +59,7 @@ export const CLOSING_TRIGGER: Probe = {
  * Each app-side precondition, as the guard implements it. Probed once: every
  * channel that decides a precondition `by` a guard step runs this code.
  */
-export const GUARD_PROBES: Record<Exclude<Precondition, "sittingLocked">, Probe[]> = {
+export const GUARD_PROBES: Record<Exclude<Precondition, "sittingLocked" | "stockReserved" | "catalogCurrent">, Probe[]> = {
   notSuspended: [
     has(GUARD, /await suspensionRefusal\(restaurant\.suspended_at\)/),
     has(GUARD, /await posSuspensionAnswer\(restaurant\.suspended_at, input\.collectedAt \?\? null, await input\.queuedBefore\?\.\(\)\)/),
@@ -97,7 +97,6 @@ export const GUARD_PROBES: Record<Exclude<Precondition, "sittingLocked">, Probe[
     has(GUARD_OFFLINE, /!approved && !sameOfflinePrice\(/),
     sqlHas("record_offline_sale_v2", /offline_pricing_revision_v1\(/),
   ],
-  stockReserved: [has(GUARD, /await reserveStock\(this\.restaurantId, this\.verified, threshold\)/)],
 };
 
 const SITTING_LOCK = /from table_sessions[\s\S]*?closed_at is null[\s\S]*?for share/;
@@ -122,38 +121,43 @@ const offlineClosing = [CLOSING_TRIGGER, has(OFFLINE, /RESTAURANT_CLOSING_CODE\)
 export const ORDER_PATHS: OrderPath[] = [
   {
     id: "diner checkout (card, pay-later, counter or table)",
-    route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [CHECKOUT, INTENT, DINER_ORDER],
-    rpcs: ["create_order_intent", "create_diner_order_intent_v1", "create_diner_order_v1"],
+    route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [INTENT, DINER_ORDER],
+    rpcs: ["create_online_order_intent_v1", "create_diner_card_order_v1"],
     sql: {
-      stockReserved: [has(CHECKOUT, /await guard\.reserveStock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
-      // A table order (card or pay-later) goes in under the sitting's lock
-      // (#767): without a reference through create_diner_order_v1, with one
-      // through create_diner_order_intent_v1. Only a counter order, which has
-      // no sitting, uses the plain insert or create_order_intent.
+      catalogCurrent: [
+        has(CHECKOUT, /catalogRevision: result\.catalogRevision/),
+        sqlHas("create_online_order_intent_v1", /check_online_order_catalog_v1\(/),
+        sqlHas("create_diner_card_order_v1", /check_online_order_catalog_v1\(/),
+      ],
+      stockReserved: [sqlHas("create_diner_card_order_v1", /reserve_stock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
       sittingLocked: [
-        has(CHECKOUT, /if \(sessionId && member\) \{\s*const inserted = await insertDinerOrder\(/),
         has(CHECKOUT, /dinerMember: sessionId && member \? member : undefined/),
-        has(DINER_ORDER, /rpc\("create_diner_order_v1"/),
-        has(INTENT, /input\.dinerMember\s*\?\s*await createAdminClient\(\)\.rpc\("create_diner_order_intent_v1"/),
-        sqlHas("create_diner_order_v1", SITTING_LOCK),
+        sqlHas("create_diner_card_order_v1", SITTING_LOCK),
+        sqlHas("create_online_order_intent_v1", /if p_member is not null then[\s\S]*?create_diner_order_intent_v1\(/),
         sqlHas("create_diner_order_intent_v1", SITTING_LOCK),
       ],
     },
   },
   {
     id: "waiter round at a table",
-    route: WAITER, channel: "waiter", guardedIn: [WAITER], writes: [WAITER, INTENT],
-    rpcs: ["create_table_order_v2", "create_table_order_intent_v2"],
+    route: WAITER, channel: "waiter", guardedIn: [WAITER], writes: [INTENT],
+    rpcs: ["create_online_order_intent_v1"],
     sql: {
-      stockReserved: [has(WAITER, /await guard\.reserveStock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
-      sittingLocked: [has(WAITER, /openSitting:\s*true/), sqlHas("create_table_order_v2", SITTING_LOCK),
+      catalogCurrent: [
+        has(WAITER, /catalogRevision: result\.catalogRevision/),
+        sqlHas("create_online_order_intent_v1", /check_online_order_catalog_v1\(/),
+      ],
+      stockReserved: [sqlHas("create_order_intent", /reserve_stock\(/)],
+      sittingLocked: [sqlHas("create_online_order_intent_v1", /elsif p_order->>'table_id' is not null then[\s\S]*?create_table_order_intent_v2\(/),
         sqlHas("create_table_order_intent_v2", SITTING_LOCK)],
     },
   },
   {
     id: "till sale (cash, card, onto an account)",
-    route: TILL, channel: "till", guardedIn: [TILL], writes: [TILL], rpcs: ["ring_pos_sale_v3", "ring_pos_account_v3"],
+    route: TILL, channel: "till", guardedIn: [TILL], writes: [TILL], rpcs: ["ring_pos_sale_v4", "ring_pos_account_v4"],
     sql: {
+      catalogCurrent: [has(TILL, /p_revision: result\.catalogRevision/),
+        sqlHas("ring_pos_sale_v4", /check_online_order_catalog_v1\(/), sqlHas("ring_pos_account_v4", /check_online_order_catalog_v1\(/)],
       stockReserved: [sqlHas("ring_pos_sale_v2", /reserve_stock\(/), sqlHas("ring_pos_account_v2", /reserve_stock\(/)],
     },
   },
@@ -194,13 +198,17 @@ export const OPENS: Record<OrderChannel, RegExp> = {
  * nothing, kept for a deployed route during a rollout.
  */
 export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
-  create_order_intent: "entry",
-  create_table_order_intent_v2: "entry",
-  create_diner_order_intent_v1: "entry",
-  create_diner_order_v1: "entry",
-  create_table_order_v2: "entry",
-  ring_pos_sale_v3: "entry",
-  ring_pos_account_v3: "entry",
+  create_online_order_intent_v1: "entry",
+  create_diner_card_order_v1: "entry",
+  ring_pos_sale_v4: "entry",
+  ring_pos_account_v4: "entry",
+  create_order_intent: "internal",
+  create_table_order_intent_v2: "internal",
+  create_diner_order_intent_v1: "internal",
+  create_diner_order_v1: "legacy",
+  create_table_order_v2: "legacy",
+  ring_pos_sale_v3: "internal",
+  ring_pos_account_v3: "internal",
   record_offline_sale_v3: "entry",
   pos_insert_order: "internal",
   ring_pos_sale_v2: "internal",

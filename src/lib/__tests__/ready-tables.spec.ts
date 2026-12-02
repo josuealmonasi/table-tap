@@ -54,7 +54,7 @@ describe("what is ready to carry out", () => {
       ticket({ id: "abcd1234-0000-0000-0000-000000000000", table_id: null, table_label: null }),
     ]);
     expect(counter.label).toBeNull();
-    expect(counter.code).toBe("ORD-ABCD");
+    expect(counter.code).toBe("ORD-ABCD12");
     expect(counter.orderIds).toHaveLength(1);
   });
 

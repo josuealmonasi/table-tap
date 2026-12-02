@@ -2,13 +2,11 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 // bl33 #1: a waiter's round must land on the sitting that is open, or not at
-// all. The helper's null and a sitting closed under the round both refuse, put
-// the stock back, and save nothing.
+// all. A missing or closed sitting refuses before the round is accepted.
 const TABLE = "00000000-0000-4000-8000-0000000000f3";
 const REF = "00000000-0000-4000-8000-0000000000aa";
 const state = vi.hoisted(() => ({
-  session: "s" as string | null, inserted: "o" as string | null,
-  rpc: vi.fn(), release: vi.fn(), intent: vi.fn(),
+  session: "s" as string | null, intent: vi.fn(),
 }));
 vi.mock("@/lib/api-guard", () => ({ actingStaff: async () => ({ restaurantId: "r", role: "owner", email: "owner" }) }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
@@ -16,17 +14,15 @@ vi.mock("@/lib/plan-guard", () => ({ frozenBlocks: async () => null, planBlocks:
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null }));
 vi.mock("@/lib/staff-request-guard", () => ({ staffWriteLimited: async () => false }));
 vi.mock("@/lib/promotions-on-sale", () => ({ promotionsOnSale: async () => [] }));
-vi.mock("@/lib/checkout/orderable-now", () => ({ orderableNow: async () => ({ closedNow: false, onOpenMenu: () => true }) }));
+vi.mock("@/lib/checkout/orderable-now", () => ({ orderableNow: async () => ({ closedNow: false, onOpenMenu: () => true, catalogRevision: "quoted" }) }));
 vi.mock("@/lib/checkout/verified-lines", () => ({ verifiedLines: async (_db: unknown, _r: string, { items }: { items: unknown[] }) => ({ ok: true, lines: items }) }));
 vi.mock("@/lib/table-session", () => ({ openSession: async () => state.session }));
 vi.mock("@/lib/activity-log", () => ({ logEvent: async () => {} }));
 vi.mock("@/lib/order-intent", () => ({ readOrderIntent: async () => null, writeOrderIntent: state.intent }));
 vi.mock("@/lib/stock-service", () => ({
-  reserveStock: async () => ({ ok: true, reservationId: "res", low: [] }),
-  releaseStock: state.release, raiseStockNotifications: async () => {},
+  raiseStockNotifications: async () => {},
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
-  rpc: async (...args: unknown[]) => { state.rpc(...args); return { data: state.inserted, error: null }; },
   from: (table: string) => {
     const row = table === "restaurants" ? { id: "r", currency: "MXN", low_stock_threshold: 2 } : { id: TABLE, label: "1" };
     const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: row, error: null }) };
@@ -40,40 +36,36 @@ const send = (ref?: string) => POST(new NextRequest("https://test/api/table-orde
 }));
 beforeEach(() => {
   vi.clearAllMocks();
-  Object.assign(state, { session: "s", inserted: "o" });
+  state.session = "s";
   state.intent.mockResolvedValue({ orderId: "o", sessionId: "s", table: "1", total: 10 });
 });
 
 it("saves the round through the sitting-locked writer", async () => {
   expect((await send()).status).toBe(200);
-  expect(state.rpc).toHaveBeenCalledWith("create_table_order_v2", expect.objectContaining({
-    p_restaurant: "r", p_order: expect.objectContaining({ session_id: "s", stock_reservation_id: "res" }),
-  }));
+  expect(state.intent).toHaveBeenCalledWith(expect.objectContaining({ restaurantId: "r" }),
+    expect.objectContaining({ catalogRevision: "quoted", order: expect.objectContaining({ session_id: "s" }) }));
 });
 
-it("refuses and releases the stock when no sitting could be opened", async () => {
+it("refuses before writing when no sitting could be opened", async () => {
   state.session = null;
   const res = await send();
   expect(res.status).toBe(503);
   expect((await res.json()).error).toBe("apiErr.tableBillUnavailable");
-  expect(state.rpc).not.toHaveBeenCalled();
-  expect(state.release).toHaveBeenCalledWith("r", "res");
+  expect(state.intent).not.toHaveBeenCalled();
 });
 
-it("refuses and releases the stock when the sitting closed before the insert", async () => {
-  state.inserted = null;
+it.each([undefined, REF])("refuses a round when its sitting closed before the insert (%s)", async ref => {
+  state.intent.mockResolvedValue({ sittingClosed: true });
+  const res = await send(ref);
+  expect(res.status).toBe(409);
+  expect((await res.json()).error).toBe("apiErr.tableBillClosed");
+});
+
+it("refuses a quote that changed before the waiter round could be saved", async () => {
+  state.intent.mockResolvedValue({ catalogChanged: true });
   const res = await send();
   expect(res.status).toBe(409);
-  expect((await res.json()).error).toBe("apiErr.tableBillClosed");
-  expect(state.release).toHaveBeenCalledWith("r", "res");
-});
-
-it("asks the retry writer to hold the sitting open, and refuses a closed one", async () => {
-  state.intent.mockResolvedValue({ sittingClosed: true });
-  const res = await send(REF);
-  expect(res.status).toBe(409);
-  expect((await res.json()).error).toBe("apiErr.tableBillClosed");
-  expect(state.intent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ openSitting: true }));
+  expect((await res.json()).error).toBe("apiErr.orderCatalogChanged");
 });
 
 it("refuses a retried round too when no sitting could be opened", async () => {
