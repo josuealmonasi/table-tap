@@ -37,7 +37,7 @@ it("still reprints a kitchen ticket using its separate, tenant-scoped id", async
   const res = await send("kitchen");
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ queued: true });
-  expect(rearm).toHaveBeenCalledExactlyOnceWith("rearm_kitchen_print_v1", { p_order: "real-order-id", p_restaurant: "r1" });
+  expect(rearm).toHaveBeenCalledExactlyOnceWith("rearm_kitchen_print_v2", { p_order: "real-order-id", p_restaurant: "r1" });
   expect(state.filters).toContainEqual(["kitchen_ticket_id", "ticket-id"]);
   expect(state.filters).toContainEqual(["restaurant_id", "r1"]);
 });
