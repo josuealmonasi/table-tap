@@ -169,6 +169,20 @@ describe("one order, one code", () => {
     expect(lengths.length).toBeGreaterThanOrEqual(3);
     expect(new Set(lengths)).toEqual(new Set([ORDER_CODE_LENGTH]));
   });
+
+  it("logs the same code length the tickets print, in every ORD- string SQL builds", () => {
+    // 2026-12-02 review: the offline writers still logged `ORD-` plus four
+    // characters while tickets printed six (#784), so the activity log named
+    // a code no ticket carried. Every `'ORD-' ||` in schema.sql must take
+    // ORDER_CODE_LENGTH characters, and one whose length cannot be read fails.
+    const sql = read("supabase/schema.sql");
+    const builds = [...sql.matchAll(/ORD-'\s*\|\|([^\n]*)/g)];
+    expect(builds.length, "no ORD- string found in schema.sql: the scan is broken").toBeGreaterThanOrEqual(6);
+    const wrong = builds
+      .map(m => ({ line: sql.slice(0, m.index).split("\n").length, length: /left\([^;]*?,\s*(\d+)\)/.exec(m[1])?.[1] }))
+      .filter(b => Number(b.length) !== ORDER_CODE_LENGTH);
+    expect(wrong, `ORD- built with a length other than ${ORDER_CODE_LENGTH}`).toEqual([]);
+  });
 });
 
 describe("a sale is handed back once", () => {

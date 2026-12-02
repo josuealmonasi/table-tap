@@ -10062,7 +10062,7 @@ begin
   end if;
   if cardinality(v_counted) > 0 then
     insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(p_ref::text,4)) || ' items=' || array_to_string(v_counted, ','));
+      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' items=' || array_to_string(v_counted, ','));
   end if;
   return jsonb_build_object('outcome', 'settled', 'settled', true, 'orderId', p_ref,
     'total', (p_order->>'total')::numeric, 'low', '[]'::jsonb, 'handedOver', not p_preparation_pending);
@@ -10131,10 +10131,10 @@ begin
     offline_recovery_reason = p_reason, offline_original_at = left(p_original_at,80)
     where id = p_ref and restaurant_id = p_restaurant;
   insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(p_ref::text,4)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
+    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
   if p_manager is not null then
     insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(p_ref::text,4)) || ' note=' || replace(p_reason,' ','_'));
+      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' note=' || replace(p_reason,' ','_'));
   end if;
   update offline_sale_queue set approved_by = p_manager, approved_at = now()
     where restaurant_id = p_restaurant and pos_ref = p_ref;
@@ -10219,14 +10219,14 @@ begin
     offline_recovery_reason = p_reason, offline_original_at = left(p_original_at,80)
     where id = p_ref and restaurant_id = p_restaurant;
   insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(p_ref::text,4)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
+    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
   if cardinality(v_counted) > 0 then
     insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(p_ref::text,4)) || ' items=' || array_to_string(v_counted, ','));
+      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' items=' || array_to_string(v_counted, ','));
   end if;
   if p_manager is not null then
     insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(p_ref::text,4)) || ' note=' || replace(p_reason,' ','_'));
+      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' note=' || replace(p_reason,' ','_'));
   end if;
   update offline_sale_queue set approved_by = p_manager, approved_at = now()
     where restaurant_id = p_restaurant and pos_ref = p_ref;
@@ -20059,3 +20059,56 @@ begin
 end; $$;
 revoke all on function public.abandon_pay_now_order_v1(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.abandon_pay_now_order_v1(uuid, uuid, text) to service_role;
+
+-- A counter sale took the dish rows in reserve_stock and only then the
+-- restaurant row, in the suspension trigger on the order insert (#779), while
+-- save_promotion_v1 holds the restaurant row FOR NO KEY UPDATE and then wants
+-- the same dishes FOR SHARE: two sessions waiting on each other (40P01). Every
+-- till writer now takes the restaurant row first, right after the money lock
+-- and before any stock work, so the trigger's lock is a re-lock and a sale
+-- waits behind a promotion save instead of deadlocking with it.
+-- The _v4 writers stay for the deployed route until this ships.
+create or replace function public.ring_pos_sale_v5(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_status text, p_terminal text, p_demand jsonb, p_inventory boolean,
+  p_threshold int, p_cash_shift uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from restaurants where id = p_restaurant for share;
+  return public.ring_pos_sale_v4(p_restaurant, p_ref, p_order, p_method, p_actor,
+    p_status, p_terminal, p_demand, p_inventory, p_threshold, p_cash_shift, p_revision);
+end;
+$$;
+revoke all on function public.ring_pos_sale_v5(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_sale_v5(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) to service_role;
+
+create or replace function public.ring_pos_account_v5(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_account uuid, p_actor text,
+  p_status text, p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from restaurants where id = p_restaurant for share;
+  return public.ring_pos_account_v4(p_restaurant, p_ref, p_order, p_account, p_actor,
+    p_status, p_demand, p_inventory, p_threshold, p_revision);
+end;
+$$;
+revoke all on function public.ring_pos_account_v5(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_account_v5(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) to service_role;
+
+create or replace function public.record_offline_sale_v5(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_manager text, p_reason text, p_original_at text, p_authority text, p_pricing_revision text,
+  p_cash_shift uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from restaurants where id = p_restaurant for share;
+  return public.record_offline_sale_v4(p_restaurant, p_ref, p_order, p_method, p_actor, p_at, p_terminal,
+    p_demand, p_manager, p_reason, p_original_at, p_authority, p_pricing_revision, p_cash_shift);
+end;
+$$;
+revoke all on function public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) from public, anon, authenticated;
+grant execute on function public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) to service_role;
