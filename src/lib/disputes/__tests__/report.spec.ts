@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { disputeReport, minorUnits, tenantBooks } from "../report";
 import { dispute, movement } from "./report-fixtures";
+import { periodRange } from "@/lib/analytics";
 
 const since = "2026-11-01T00:00:00.000Z", until = "2026-12-01T00:00:00.000Z";
 it("includes current withdrawal of an old sale, separating principal, fees and net", () => {
@@ -25,6 +26,14 @@ it("uses half-open provider-date windows with zero-sales periods and actual fee 
 it("respects zero and three-decimal settlement currencies", () => {
   expect(minorUnits(123, "JPY")).toBe(123);
   expect(minorUnits(123, "KWD")).toBe(0.123);
+});
+it("books a dispute at Mexico City midnight on the new local day regardless of its UTC offset format", () => {
+  const zone = "America/Mexico_City";
+  const tx = { ...movement, provider_created_at: "2026-11-26T06:00:00+00:00" };
+  for (const [at, net] of [["2026-11-25T18:00:00Z", 0], ["2026-11-26T18:00:00Z", -115]] as const) {
+    const { start, end } = periodRange("today", new Date(at), zone);
+    expect(disputeReport([], [tx], start.toISOString(), end.toISOString(), 0, 0).currencies[0]?.net ?? 0).toBe(net);
+  }
 });
 it("a review case (no matched sale) adds nothing to the tenant's totals, exposure or outcomes", () => {
   const review = { ...dispute, id: "review", status: "lost", reconciliation_state: "review" };

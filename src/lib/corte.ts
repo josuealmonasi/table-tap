@@ -23,8 +23,8 @@ import { round2 } from "@/lib/money";
  * discounts from durable order snapshots and transactional redemptions.
  *
  * It will not always match the revenue tiles beside it, and that is correct.
- * The tiles count orders CREATED in the period; a corte counts money RECORDED
- * during the shift. A table that ordered at 23:50 and settled at 00:05 belongs
+ * The tiles date ordinary orders by creation and tabs by collection. A corte
+ * counts money recorded during the shift. A table that ordered at 23:50 and settled at 00:05 belongs
  * to yesterday's sales and to today's drawer — which is exactly what the person
  * counting that drawer needs it to do.
  */

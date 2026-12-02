@@ -22,7 +22,11 @@ export function disputeReport(allCases: DisputeCase[], allMovements: DisputeMove
     if (!currencies.has(currency)) currencies.set(currency, { currency, withdrawn: 0, reinstated: 0, fees: 0, net: 0, exposure: 0 });
     return currencies.get(currency)!;
   };
-  for (const tx of movements.filter(t => t.provider_created_at >= since && t.provider_created_at < until)) {
+  const from = Date.parse(since);
+  const to = Date.parse(until);
+  for (const tx of movements) {
+    const at = Date.parse(tx.provider_created_at);
+    if (!(at >= from && at < to)) continue;
     const total = row(tx.currency);
     total.withdrawn += minorUnits(Math.min(0, tx.amount_minor), tx.currency);
     total.reinstated += minorUnits(Math.max(0, tx.amount_minor), tx.currency);

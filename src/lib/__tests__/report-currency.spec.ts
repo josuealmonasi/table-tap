@@ -1,20 +1,31 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as React from "react";
 
-const state = vi.hoisted(() => ({ rows: {} as Record<string, Record<string, unknown>[]>, failed: "" }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, rpc: (name: string, args: { p_restaurant: string; p_currency: string | null }) => name === "order_return_events_v1"
-  ? query("return_events").eq("restaurant_id", args.p_restaurant).eq("currency", args.p_currency)
-  : name === "terminal_deposit_ledger_v1" ? query("terminal_ledger")
-  : Promise.resolve({ data: [], error: null }) }) }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: query }) }));
+const state = vi.hoisted(() => ({
+  rows: {} as Record<string, Record<string, unknown>[]>, failed: "", afterSalesRead: () => {},
+  todaysShiftViews: vi.fn(async () => []),
+}));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, rpc }) }));
 vi.mock("@/lib/page-guard", () => ({ requireManager: async () => ({ restaurant: { id: "r", currency: "USD", timezone: "UTC" } }) }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null }));
-vi.mock("@/lib/cash-shift-server", () => ({ todaysShiftViews: async () => [] }));
+vi.mock("@/lib/cash-shift-server", () => ({ todaysShiftViews: state.todaysShiftViews }));
 vi.mock("@/components/ui/ConfirmDialog", () => ({ ConfirmProvider: () => null }));
 vi.mock("@/components/dashboard/analytics/AnalyticsView", () => ({ default: () => null }));
 
-function query(table: string) {
+function rpc(name: string, args: { p_restaurant: string; p_currency: string | null; p_from: string; p_to: string }) {
+  if (name === "analytics_sales_v1") return query("orders", state.afterSalesRead)
+    .eq("restaurant_id", args.p_restaurant).eq("currency", args.p_currency)
+    .eq("paid", true).neq("status", "cancelled").gte("created_at", args.p_from).lt("created_at", args.p_to);
+  if (name === "order_return_events_v1") {
+    const q = query("return_events").eq("restaurant_id", args.p_restaurant);
+    return args.p_currency ? q.eq("currency", args.p_currency) : q;
+  }
+  if (name === "terminal_deposit_ledger_v1") return query("terminal_ledger");
+  return Promise.resolve({ data: [], error: null });
+}
+
+function query(table: string, onRead?: () => void) {
   const filters: ((row: Record<string, unknown>) => boolean)[] = [];
   let offset = 0;
   let columns = "*";
@@ -37,7 +48,10 @@ function query(table: string) {
     order: () => q, or: () => q,
     range: (a: number) => { offset = a; return q; },
     single: async () => ({ ...result(), data: result().data[0] }),
-    then: (resolve: (v: unknown) => unknown) => Promise.resolve(result()).then(resolve),
+    then: (resolve: (v: unknown) => unknown) => {
+      onRead?.();
+      return Promise.resolve(result()).then(resolve);
+    },
   };
   return q;
 }
@@ -50,7 +64,34 @@ const now = new Date("2026-10-21T18:00:00Z");
 beforeEach(() => {
   vi.stubGlobal("React", React);
   state.failed = "";
+  state.afterSalesRead = () => {};
+  state.todaysShiftViews.mockClear();
   state.rows = { restaurants: [{ id: "r", currency: "USD", tax_pct: 0, terminal_fee_pct: 0 }] };
+});
+afterEach(() => vi.useRealTimers());
+
+it("keeps the charts, the corte and its label on the same local day when a read crosses midnight", async () => {
+  vi.useFakeTimers();
+  const started = new Date("2026-11-25T23:59:59.900Z");
+  vi.setSystemTime(started);
+  const placed = "2026-11-25T23:00:00.000Z";
+  state.rows.orders = [{ id: "sale", restaurant_id: "r", currency: "USD", paid: true, status: "completed",
+    total: 200, tip: 0, service_fee: 0, items: [], created_at: placed }];
+  state.rows.payments = [
+    { id: "today", restaurant_id: "r", currency: "USD", actor_email: "till", amount: 200, method: "cash", created_at: placed },
+    { id: "tomorrow", restaurant_id: "r", currency: "USD", actor_email: "till", amount: 90, method: "cash", created_at: "2026-11-26T00:00:00.000Z" },
+    { id: "foreign-today", restaurant_id: "r", currency: "MXN", actor_email: "till", amount: 30, method: "cash", created_at: placed },
+    { id: "foreign-tomorrow", restaurant_id: "r", currency: "MXN", actor_email: "till", amount: 40, method: "cash", created_at: "2026-11-26T00:00:00.000Z" },
+  ];
+  state.afterSalesRead = () => vi.setSystemTime(new Date("2026-11-26T00:00:00.500Z"));
+  const page = await AnalyticsPage({ searchParams: Promise.resolve({ period: "today" }) });
+  expect(page.props.children.props).toMatchObject({
+    dayLabel: "Wednesday, November 25, 2026", data: { revenue: 200, byDay: [{ revenue: 200 }] },
+    corte: { totals: { cash: 200 }, otherCurrencies: [{ currency: "MXN", cash: 30, card: 0 }] },
+  });
+  expect(state.todaysShiftViews).toHaveBeenCalledWith(
+    "r", new Date("2026-11-25T00:00:00Z"), new Date("2026-11-26T00:00:00Z"), started,
+  );
 });
 
 it("I8: MX$100 plus US$10 account debt is US$10 in the USD corte", async () => {
