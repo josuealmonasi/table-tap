@@ -9746,3 +9746,32 @@ Stripe retried each one for three days and could disable the endpoint real
 payments depend on. The Connect route now acknowledges any event whose mode
 differs from the secret key's with 200 and does nothing. Check in
 `stripe-provenance.spec.ts` ("acknowledges another mode's event").
+### Review of 2026-12-02's merges: a till deadlock, short offline codes, a receipt wait
+
+- A counter sale could deadlock with a promotion save (40P01). The till locked
+  its dishes for stock (`online_stock_shortfall_v1`, `reserve_stock`) and only
+  then the restaurant row, in #779's suspension trigger on the order insert.
+  `save_promotion_v1` takes the same two locks the other way round: the
+  restaurant row FOR NO KEY UPDATE, then the dishes FOR SHARE. The till
+  writers the app calls are now `ring_pos_sale_v5`, `ring_pos_account_v5` and
+  `record_offline_sale_v5`. Each takes the restaurant row FOR SHARE right after
+  the money lock, before any stock work, then calls its `_v4`. The trigger's
+  lock is now a re-lock, and a sale waits behind a promotion save instead of
+  deadlocking with it. The `_v4` writers stay for the deployed route. Needs
+  `db:create` before merge. Check: "a till sale locks the restaurant row before
+  any dish" in `invariants/order-creation.spec.ts` (every till entry RPC in
+  `ORDER_PATHS`, the trigger's mode, and the promotion save's order).
+- Offline sales logged `code=ORD-` plus four characters while tickets print six
+  (#784). The log line is written in `ring_offline_ticket_v1`,
+  `record_offline_receipt_v1` and the legacy `record_offline_sale`. They were
+  changed in place: same signatures and results, and nothing reads
+  `user_logs.detail` back, so old and new deployed code behave the same.
+  New versions would have kept the four-character bodies in the schema.
+  Check: "one order, one code" in `invariants/orders.spec.ts` now fails on any
+  `'ORD-' ||` in `schema.sql` whose length is not `ORDER_CODE_LENGTH`, or
+  cannot be read.
+- A receipt wait could return a status-check error as the receipt answer. A
+  `?status=1` read refused by its room limit (429) or a 5xx ended the wait,
+  and the diner read that error. `requestReceipt` now keeps waiting on any
+  status read that is neither ready nor settling, until the deadline. Check in
+  `receipt-card-settling.spec.ts`.

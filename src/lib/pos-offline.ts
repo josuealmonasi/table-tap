@@ -120,7 +120,7 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   const preparationPending = interrupted && (!plan || can(plan.limits, "kitchenBoard")) && stationsOf({ items: lines }).length > 0;
   const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, true);
   if (loyalty.error) return loyalty.error;
-  const { data: ticket, error } = await db.rpc("record_offline_sale_v4", {
+  const { data: ticket, error } = await db.rpc("record_offline_sale_v5", {
     p_pricing_revision: revision, p_cash_shift: cashShift,
     p_restaurant: actor.restaurantId, p_ref: posRef, p_method: body.method, p_actor: collector,
     p_at: charge.at, p_terminal: body.method === "card" ? terminalRef(body.terminalRef) : null,

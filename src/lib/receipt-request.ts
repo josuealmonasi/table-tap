@@ -63,8 +63,11 @@ export async function requestReceipt(body: Record<string, unknown>, options: Opt
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     await sleep(Math.min(delay, remaining), signal);
-    answer = await post(`${RECEIPT_URL}?status=1`, target);
-    if (answer.ok) return await post(RECEIPT_URL, body);
+    const status = await post(`${RECEIPT_URL}?status=1`, target);
+    if (status.ok) return await post(RECEIPT_URL, body);
+    // A refused status read (429 from the room limit, a 5xx) says nothing about
+    // the receipt: keep the last 'confirming' answer and wait until the deadline.
+    if (status.stillSettling) answer = status;
     delay = Math.min(delay * 2, MAX_SETTLING_RETRY_MS);
   }
   return answer;

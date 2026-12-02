@@ -177,3 +177,32 @@ describe("every new order goes through one guard", () => {
     }
   });
 });
+
+describe("a till sale locks the restaurant row before any dish", () => {
+  // 2026-12-02 review: a counter sale locked its dishes, then the suspension
+  // trigger (#779) took the restaurant row; save_promotion_v1 holds that row
+  // FOR NO KEY UPDATE and then wants the same dishes. Two orders of the same
+  // two locks deadlock (40P01). Every till entry takes the row first.
+  const TILL_CHANNELS = new Set(["till", "offline", "upload", "recover"]);
+  const tillEntries = [...new Set(ORDER_PATHS.filter(p => TILL_CHANNELS.has(p.channel)).flatMap(p => p.rpcs))];
+
+  it("takes restaurants FOR SHARE right after the money lock, before any other call", () => {
+    expect(tillEntries.sort()).toEqual(["record_offline_sale_v5", "ring_pos_account_v5", "ring_pos_sale_v5"]);
+    for (const name of tillEntries) {
+      const body = sqlBody(name, fns);
+      const money = body.indexOf("perform public.lock_restaurant_money(p_restaurant);");
+      const row = body.indexOf("perform 1 from restaurants where id = p_restaurant for share;");
+      const firstCall = body.slice(money + 1).search(/public\.(?!lock_restaurant_money\()\w+\(/) + money + 1;
+      expect(money, `${name} lost the money lock`).toBeGreaterThan(-1);
+      expect(row, `${name} takes the restaurant row after the money lock`).toBeGreaterThan(money);
+      expect(row, `${name} calls into stock work before locking the restaurant row`).toBeLessThan(firstCall);
+    }
+  });
+
+  it("re-locks in the same mode in the suspension trigger, and promotion saves take the row before dishes", () => {
+    expect(sqlBody("guard_pos_order_during_suspension_v1", fns)).toMatch(/from public\.restaurants\s+where id = new\.restaurant_id for share/);
+    const promotion = sqlBody("save_promotion_v1", fns);
+    expect(promotion.indexOf("from restaurants where id = p_restaurant for no key update"))
+      .toBeLessThan(promotion.indexOf("perform 1 from menu_items"));
+  });
+});
