@@ -17,7 +17,7 @@ beforeEach(() => {
     bodies.push(JSON.parse(init.body as string)); return Response.json({ html: "<html>receipt</html>", version: { adjustmentIds: [] } });
   }));
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 async function print() {
   await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "receiptPrint.action")!.click(); });
 }
@@ -39,4 +39,25 @@ it("does not reuse one bill's issued version for a different bill", async () => 
   await act(async () => root.render(<ReceiptPrompt open orderIds={["first"]} onClose={vi.fn()} />)); await print();
   await act(async () => root.render(<ReceiptPrompt open orderIds={["second"]} onClose={vi.fn()} />)); await print();
   expect(bodies[1].version).toBeUndefined(); expect(bodies[1].orderIds).toEqual(["second"]);
+});
+
+it("cancels a pending receipt email when the diner clicks No thanks", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+    async () => Response.json({ settling: true }, { status: 409 }),
+  );
+  vi.stubGlobal("fetch", send);
+  const onClose = vi.fn();
+  await act(async () => root.render(<ReceiptPrompt open orderIds={["order"]} onClose={onClose} />));
+  const input = host.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "diner@example.com");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "receipt.noThanks")!.click(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][1].signal?.aborted).toBe(true);
 });

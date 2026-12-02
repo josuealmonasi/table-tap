@@ -9636,3 +9636,25 @@ the ambiguity list, PAY- codes, thermal header width at 32 columns), and in
 outside `order-code.ts` anywhere in `src`, no order id sliced into a label by
 hand, and every `kitchen_tickets` code length in `schema.sql` equal to
 `ORDER_CODE_LENGTH`.
+
+### Checkout recovery and receipt lookup (2026-12-02)
+
+- An expired pay-now attempt and its pending order must be retired in the same
+  transaction. `abandon_pay_now_order_v1` already does this as of #782. A cleanup
+  error rolls back the `expired` transition so recovery can pick the attempt up
+  again. The order delete triggers stock release. Existing checks are in
+  `checkout-abandon-reclose.spec.ts` and `recovery/__tests__/checkouts.spec.ts`.
+- Only staff who can collect can resolve a PAY code, with six to eight hex
+  digits and a per-staff limit. The match follows the direct order or ledger
+  allocations. For an unallocated legacy card payment, a paid checkout for the
+  same intent and Stripe account can identify a single frozen order. Joining
+  the sitting would include dishes added after the payment. Checks are in
+  `payment-code-route.spec.ts` and `ticket-search.spec.ts`.
+- A receipt request waiting for a card confirmation backs off on an authorized
+  status read with a separate room limit. It resumes delivery once the payment
+  is ready. Dismissing the prompt cancels the pending email request and its
+  retry timer. Checks are in `receipt-card-settling.spec.ts` and
+  `receipt-version-prompt.spec.tsx`.
+- The GitHub backup treats a failed or missing checkout recovery result as a
+  failed check even when the endpoint returns HTTP 200. Check in
+  `recovery-scheduler-client.spec.ts`.
