@@ -1,7 +1,9 @@
 /** How long a phone waits for Stripe to confirm a card payment before giving up politely. */
 export const SETTLING_WAIT_MS = 60_000;
-/** How often it asks again meanwhile. */
+/** First retry delay. Subsequent polls back off to ten seconds apart. */
 export const SETTLING_RETRY_MS = 2_000;
+const MAX_SETTLING_RETRY_MS = 10_000;
+const RECEIPT_URL = "/api/receipt";
 
 export interface ReceiptAnswer {
   ok: boolean;
@@ -22,35 +24,48 @@ interface Options {
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    }
+    signal?.addEventListener("abort", abort, { once: true });
   });
 }
 
-/**
- * POST /api/receipt, waiting out a card payment Stripe has not confirmed yet.
- *
- * Stripe sends the diner back to the order before its webhook marks the order
- * paid. The route answers that window with 409 `settling`, and this asks
- * again every couple of seconds instead of showing an error to somebody who
- * has just paid (2026-12-01: they read "No encontrado").
- */
+/** Wait for a pending card payment using the receipt's authorized status read. */
 export async function requestReceipt(body: Record<string, unknown>, options: Options = {}): Promise<ReceiptAnswer> {
   const { signal, onSettling, waitMs = SETTLING_WAIT_MS, retryMs = SETTLING_RETRY_MS, sleep = pause } = options;
-  const started = Date.now();
-  let told = false;
-  for (;;) {
-    const res = await fetch("/api/receipt", {
+  const deadline = Date.now() + waitMs;
+  async function post(url: string, payload: Record<string, unknown>): Promise<ReceiptAnswer> {
+    signal?.throwIfAborted();
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
       signal,
     });
     const data = (await res.json().catch(() => ({}))) as ReceiptAnswer["data"];
-    const settling = res.status === 409 && data.settling === true;
-    if (!settling) return { ok: res.ok, status: res.status, data, stillSettling: false };
-    if (!told) { told = true; onSettling?.(); }
-    if (Date.now() - started + retryMs > waitMs) return { ok: false, status: res.status, data, stillSettling: true };
-    await sleep(retryMs, signal);
+    signal?.throwIfAborted();
+    return { ok: res.ok, status: res.status, data, stillSettling: res.status === 409 && data.settling === true };
   }
+
+  let answer = await post(RECEIPT_URL, body);
+  if (!answer.stillSettling) return answer;
+  onSettling?.();
+  const target = { orderId: body.orderId, orderIds: body.orderIds };
+  let delay = retryMs;
+  while (answer.stillSettling) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(delay, remaining), signal);
+    answer = await post(`${RECEIPT_URL}?status=1`, target);
+    if (answer.ok) return await post(RECEIPT_URL, body);
+    delay = Math.min(delay * 2, MAX_SETTLING_RETRY_MS);
+  }
+  return answer;
 }

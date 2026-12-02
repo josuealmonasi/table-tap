@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 
 const retrieve = vi.fn();
+const coverage = vi.fn(async () => ({ paidThrough: Date.now() / 1000 + 86400, recurringThrough: Date.now() / 1000 + 86400 }));
+vi.mock("@/lib/subscription-coverage", async load => ({ ...await load<typeof import("@/lib/subscription-coverage")>(), subscriptionCoverage: coverage }));
 const readRestaurant = vi.fn();
 const readPrice = vi.fn();
 const claimFounder = vi.fn();
@@ -27,6 +29,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   patches.length = 0;
   retrieve.mockResolvedValue(subscription);
+  coverage.mockImplementation(async () => ({ paidThrough: Date.now() / 1000 + 86400, recurringThrough: Date.now() / 1000 + 86400 }));
   readRestaurant.mockResolvedValue({ data: restaurant, error: null });
   readPrice.mockResolvedValue({ data: { plan: "casa" }, error: null });
   claimFounder.mockResolvedValue({ data: 1, error: null });

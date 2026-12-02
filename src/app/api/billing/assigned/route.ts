@@ -4,7 +4,6 @@ import { readPlanName } from "@/lib/billing";
 import { apiError } from "@/lib/api-error";
 import { startRestaurantBilling } from "@/lib/billing-checkout";
 import { BillingError } from "@/lib/billing-operation";
-import { foundersTaken, allPlans } from "@/lib/plan-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { siteOrigin } from "@/lib/site-origin";
 
@@ -41,10 +40,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (!restaurant || restaurant.plan !== plan || restaurant.plan_status !== "trialing" || restaurant.stripe_subscription_id) {
     return toPlanScreen;
   }
-  const limits = (await allPlans()).find(p => p.plan === plan);
-  if (!limits) return toPlanScreen;
   try {
-    const { url } = await startRestaurantBilling(db, actor, limits, await foundersTaken(), origin, id);
+    const { url } = await startRestaurantBilling(db, actor, plan, origin, { assignmentId: id });
     return NextResponse.redirect(url, 303);
   } catch (err) {
     if (err instanceof BillingError && err.key === "apiErr.tierPayByTooSoon") return await apiError(err.key, err.status);

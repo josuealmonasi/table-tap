@@ -14,7 +14,7 @@ import { existingTicket, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
 import { heldApprovalCharge, offlineCharge, offlineDrift, offlineLines, tooManyOfflineReferences } from "@/lib/offline-sale";
 import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority";
 import { offlineRevenueLines } from "@/lib/offline-pricing";
-import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
+import { RESTAURANT_CLOSING_CODE, RESTAURANT_SUSPENDED_CODE } from "@/lib/restaurant-suspension";
 import { guardOrder } from "@/lib/order-guard";
 import { MAX_CART_LINES } from "@/lib/cart-limits";
 
@@ -141,6 +141,9 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   // An error may be a lost response after commit: deleting would orphan its
   // money, so the device simply sends again.
   if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
+  if (error?.code === RESTAURANT_SUSPENDED_CODE) {
+    return await apiError("apiErr.restaurantSuspended", 409, undefined, { held: true, reviewReason: "apiErr.restaurantSuspended" });
+  }
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503, undefined, { held: true });
   // Never moved into the next shift's window: a manager confirms where it goes.
   if (ticket.outcome === "shift_closed" || ticket.outcome === "shift_mismatch") {

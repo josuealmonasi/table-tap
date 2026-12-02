@@ -68,14 +68,14 @@ export default function PlanTiers({
   const left = slotsLeft(foundersTaken);
   const stillOpen = foundingOpen(foundersTaken);
 
-  async function subscribe(plan: PlanName): Promise<void> {
+  async function subscribe(plan: PlanName, shownCents: number): Promise<void> {
     setBusy(plan);
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The price shown: founding or regular. The server refuses if it changed (E3).
-        body: JSON.stringify({ plan, founding: stillOpen }),
+        body: JSON.stringify({ plan, founding: stillOpen, shownCents }),
       });
       const data = await res.json();
       // Stripe's own page takes it from here — the card never touches this app.
@@ -201,7 +201,7 @@ export default function PlanTiers({
                 <button
                   className="tt-btn tt-btn-primary"
                   disabled={busy !== null}
-                  onClick={() => subscribe(tier.plan)}
+                  onClick={() => subscribe(tier.plan, Math.round(currentPrice(tier, foundersTaken) * 100))}
                 >
                   {busy === tier.plan ? t("plan.opening") : t("plan.choose")}
                 </button>

@@ -21,7 +21,7 @@ export async function recoverProduction(env = process.env, send = fetch) {
   if (!response.ok) throw new Error(`Production recovery returned HTTP ${response.status}.`);
   const answer = await response.json().catch(() => null);
   if (answer?.skipped === "database_healthy" && answer.scheduler?.ok === true) return;
-  for (const name of ["stock", "refunds", "fees", "subscriptions", "disputes", "accounting", "price_notices", "daily_digest"]) {
+  for (const name of ["stock", "refunds", "fees", "subscriptions", "disputes", "accounting", "price_notices", "daily_digest", "checkouts"]) {
     const job = answer?.jobs?.[name];
     if (!job || job.failed !== 0 || job.observation_failed || !Number.isInteger(job.pending) || job.pending < 0) {
       throw new Error("Production recovery reported unfinished checks; inspect the protected recovery logs.");

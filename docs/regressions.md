@@ -9503,6 +9503,39 @@ gap was a code printed in one place and searched for in another.
 Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
 
+## Billing and restaurant state review (bl61)
+
+- A voided renewal could keep Stripe's subscription active and restore a
+  locked tier. Subscription sync now checks paid invoice lines and retains
+  the previous paid-through date during renewal grace. Invoice payment,
+  failure and void events refresh the same decision.
+  Checks are in `subscription-sync.spec.ts` and `invoice-events.spec.ts`.
+- An older price notice could schedule a return to the tier an owner had
+  already left. The billing claim protects live tier and founder checks,
+  schedule release and invalidation. A schedule created before an interrupted
+  phase update is resumed from its saved attempt. Checks are in
+  `billing-checkout.spec.ts` and `price-moves.spec.ts`.
+- A paid first subscription could stay unlinked without webhook delivery.
+  Recovery scans completed subscription Checkouts for known, unlinked Stripe
+  customers and applies the normal linking checks. Checks are in
+  `subscriptions.spec.ts`.
+- An old Plan tab could confirm a changed recurring amount. Checkout compares
+  the displayed cents under the billing claim before any provider write.
+  Checks are in `billing-checkout.spec.ts` and `billing-price-reviewed.spec.ts`.
+- A suspension could land after the counter route checked it. The POS order
+  insert now shares a row lock with suspension, with a path for retained
+  receipts validated by the existing manager approval transaction. Late
+  refusals preserve collected receipts for review. Checks are in
+  `pos-atomic.spec.tsx` and `billing-review-schema.spec.ts`.
+- A manager could overwrite a cover while the restaurant was locked,
+  suspended or closing. Storage checks restaurant state for menu insert,
+  update and delete. Checks are in `billing-review-schema.spec.ts`.
+- A trial reminder could claim a trial for a former owner. A definitely
+  refused price notice could also retry its old address. Both claims
+  check the current owner. Price notices retain ambiguous attempts for
+  reconciliation when ownership changes or the provider's deduplication
+  window elapses. Checks are in `trial-reminders.spec.ts`,
+  `price-notices.spec.ts` and `billing-review-schema.spec.ts`.
 ## Inventory history and retries (bl60, backlog 66)
 
 | Finding | Invariant | Regression |
@@ -9661,3 +9694,24 @@ hand, and every `kitchen_tickets` code length in `schema.sql` equal to
 Checks cover admission and floor cadence, the final closed-sitting receipt,
 tracker and menu handoff, collection and attachment request counts, Stripe
 pagination, empty recovery batches, accounting, and the GitHub fallback.
+### Checkout recovery and receipt lookup (2026-12-02)
+
+- An expired pay-now attempt and its pending order must be retired in the same
+  transaction. `abandon_pay_now_order_v1` already does this as of #782. A cleanup
+  error rolls back the `expired` transition so recovery can pick the attempt up
+  again. The order delete triggers stock release. Existing checks are in
+  `checkout-abandon-reclose.spec.ts` and `recovery/__tests__/checkouts.spec.ts`.
+- Only staff who can collect can resolve a PAY code, with six to eight hex
+  digits and a per-staff limit. The match follows the direct order or ledger
+  allocations. For an unallocated legacy card payment, a paid checkout for the
+  same intent and Stripe account can identify a single frozen order. Joining
+  the sitting would include dishes added after the payment. Checks are in
+  `payment-code-route.spec.ts` and `ticket-search.spec.ts`.
+- A receipt request waiting for a card confirmation backs off on an authorized
+  status read with a separate room limit. It resumes delivery once the payment
+  is ready. Dismissing the prompt cancels the pending email request and its
+  retry timer. Checks are in `receipt-card-settling.spec.ts` and
+  `receipt-version-prompt.spec.tsx`.
+- The GitHub backup treats a failed or missing checkout recovery result as a
+  failed check even when the endpoint returns HTTP 200. Check in
+  `recovery-scheduler-client.spec.ts`.

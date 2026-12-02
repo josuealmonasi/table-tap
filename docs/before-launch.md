@@ -28,7 +28,7 @@ Two endpoints, same host, because there are two Stripe accounts:
 
 | endpoint | register as | events |
 | --- | --- | --- |
-| `/api/webhooks/stripe` | events on **your account** | `customer.subscription.*` |
+| `/api/webhooks/stripe` | events on **your account** | `customer.subscription.*`, `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `application_fee.created` |
 | `/api/webhooks/stripe/connect` | events on **connected accounts** | `checkout.session.completed`, `checkout.session.expired`, `account.updated`, `refund.failed`, `refund.updated`, `refund.created`, `charge.refunded` |
 
 Then both signing secrets into Vercel as `STRIPE_WEBHOOK_SECRET` and

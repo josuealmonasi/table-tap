@@ -16,6 +16,7 @@ vi.mock("@/lib/recovery/stock", () => ({ recoverStock: () => ({}) }));
 vi.mock("@/lib/recovery/refunds", () => ({ recoverRefunds: () => ({}) }));
 vi.mock("@/lib/recovery/fees", () => ({ recoverFees: () => ({}) }));
 vi.mock("@/lib/recovery/subscriptions", () => ({ recoverSubscriptions: () => ({}) }));
+vi.mock("@/lib/recovery/price-moves", () => ({ recoverPriceMoves: () => ({}), recoverPriceCatalogue: () => ({}) }));
 vi.mock("@/lib/recovery/disputes", () => ({ recoverDisputes: () => ({}) }));
 vi.mock("@/lib/recovery/job", () => ({ isolateJob: async () => ({ failed: m.fail ? 1 : 0, pending: 0 }) }));
 import { GET } from "@/app/api/cron/recover/route";

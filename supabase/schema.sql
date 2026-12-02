@@ -19048,6 +19048,118 @@ begin
 end; $$;
 revoke all on function public.apply_bill_discount_v3(uuid, uuid[], uuid, numeric) from public, anon, authenticated;
 grant execute on function public.apply_bill_discount_v3(uuid, uuid[], uuid, numeric) to service_role;
+-- A price schedule is recorded before phase configuration. Its create key
+-- survives a lost reply, and moves_at only marks a configured schedule.
+alter table public.plan_price_notices add column if not exists move_attempt jsonb;
+
+create or replace function public.supersede_plan_price_moves_v1(p_restaurant uuid, p_plan text)
+returns void language sql security invoker set search_path = '' as $$
+  update public.plan_price_notices n set move_skipped = 'tier_changed'
+    from public.plan_price_changes c
+    where n.change_id = c.id and c.plan = p_plan and n.restaurant_id = p_restaurant
+      and n.moves_at is null and n.move_skipped is null;
+$$;
+revoke all on function public.supersede_plan_price_moves_v1(uuid, text) from public, anon, authenticated;
+grant execute on function public.supersede_plan_price_moves_v1(uuid, text) to service_role;
+
+-- Concurrent suspension and a counter sale must take conflicting row locks.
+-- The order trigger covers the existing till, account and offline RPCs.
+create or replace function public.guard_pos_order_during_suspension_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_suspended_at timestamptz;
+begin
+  select suspended_at into v_suspended_at from public.restaurants
+    where id = new.restaurant_id for share;
+  if v_suspended_at is null then return new; end if;
+  -- The existing offline recovery writer checks the manager and the receipt
+  -- under lock before setting this value. A raw device timestamp is no proof.
+  if current_setting('tabletap.offline_queue_writer', true) = new.pos_ref::text
+    and exists (select 1 from public.offline_sale_queue q
+      where q.restaurant_id = new.restaurant_id and q.pos_ref = new.pos_ref
+        and q.approved_at is null and q.resolved_at is null) then
+    return new;
+  end if;
+  raise exception 'restaurant is suspended' using errcode = 'PT424';
+end;
+$$;
+revoke all on function public.guard_pos_order_during_suspension_v1() from public, anon, authenticated, service_role;
+drop trigger if exists a_guard_pos_order_during_suspension_v1 on public.orders;
+create trigger a_guard_pos_order_during_suspension_v1 before insert on public.orders
+  for each row when (new.pos_ref is not null) execute function public.guard_pos_order_during_suspension_v1();
+
+-- Keep the existing team policy and read access. These restrictive policies
+-- add a state check to every menu mutation, including both sides of upsert.
+create or replace function public.menu_media_writable_v1(p_object_name text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare v_restaurant uuid := public.storage_restaurant(p_object_name);
+begin
+  if not public.has_role(v_restaurant, array['manager']) then return false; end if;
+  perform 1 from public.restaurants where id = v_restaurant
+    and plan_status <> 'locked' and suspended_at is null and closing_at is null for share;
+  return found;
+end;
+$$;
+revoke all on function public.menu_media_writable_v1(text) from public, anon, authenticated;
+grant execute on function public.menu_media_writable_v1(text) to authenticated;
+
+drop policy if exists "menu media insert requires writable restaurant" on storage.objects;
+create policy "menu media insert requires writable restaurant" on storage.objects as restrictive
+  for insert to authenticated with check (bucket_id <> 'menu' or public.menu_media_writable_v1(name));
+drop policy if exists "menu media update requires writable restaurant" on storage.objects;
+create policy "menu media update requires writable restaurant" on storage.objects as restrictive
+  for update to authenticated
+  using (bucket_id <> 'menu' or public.menu_media_writable_v1(name))
+  with check (bucket_id <> 'menu' or public.menu_media_writable_v1(name));
+drop policy if exists "menu media delete requires writable restaurant" on storage.objects;
+create policy "menu media delete requires writable restaurant" on storage.objects as restrictive
+  for delete to authenticated using (bucket_id <> 'menu' or public.menu_media_writable_v1(name));
+
+-- A notice's recipient and request are fixed while delivery may have happened.
+-- The claim shares a row lock with owner transfers and serializes send workers.
+alter table public.plan_price_notices add column if not exists mail_owner_id uuid;
+alter table public.plan_price_notices add column if not exists mail_attempt_id uuid;
+alter table public.plan_price_notices add column if not exists mail_attempted_at timestamptz;
+alter table public.plan_price_notices add column if not exists mail_claim_token uuid;
+alter table public.plan_price_notices add column if not exists mail_claimed_at timestamptz;
+
+create or replace function public.claim_plan_price_notice_v1(
+  p_restaurant uuid, p_change uuid, p_owner uuid, p_body jsonb, p_token uuid
+) returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  v_notice public.plan_price_notices%rowtype;
+  v_now timestamptz := statement_timestamp();
+  v_first boolean;
+begin
+  perform 1 from public.restaurants where id = p_restaurant and owner_id = p_owner for share;
+  if not found then return '{"state":"stale"}'::jsonb; end if;
+  select * into v_notice from public.plan_price_notices
+    where restaurant_id = p_restaurant and change_id = p_change and sent_at is null
+      and move_skipped is distinct from 'tier_changed' for update;
+  if not found then return '{"state":"stale"}'::jsonb; end if;
+  if v_notice.mail_claimed_at > v_now - interval '30 seconds' then
+    return '{"state":"busy"}'::jsonb;
+  end if;
+  if v_notice.mail_body is not null and (v_notice.mail_owner_id is distinct from p_owner
+    or v_notice.mail_attempted_at is null or v_notice.mail_attempted_at <= v_now - interval '23 hours') then
+    update public.plan_price_notices set last_error = 'mail delivery needs reconciliation'
+      where restaurant_id = p_restaurant and change_id = p_change;
+    return '{"state":"uncertain"}'::jsonb;
+  end if;
+
+  v_first := v_notice.mail_attempt_id is null;
+  if v_notice.mail_body is null and p_body is null then return '{"state":"stale"}'::jsonb; end if;
+  update public.plan_price_notices
+    set mail_body = coalesce(mail_body, p_body), mail_owner_id = p_owner,
+      mail_attempt_id = coalesce(mail_attempt_id, p_token), mail_attempted_at = coalesce(mail_attempted_at, v_now),
+      mail_claim_token = p_token, mail_claimed_at = v_now, attempts = attempts + 1
+    where restaurant_id = p_restaurant and change_id = p_change
+    returning * into v_notice;
+  return jsonb_build_object('state', 'ready', 'key', v_notice.mail_attempt_id,
+    'body', v_notice.mail_body, 'first', v_first);
+end;
+$$;
+revoke all on function public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid) to service_role;
 revoke all on function public.stamp_ingredient_currency_v1() from public, anon, authenticated;
 drop trigger if exists stamp_cost_currency on ingredients;
 create trigger stamp_cost_currency before insert or update on ingredients

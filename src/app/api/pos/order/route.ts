@@ -1,4 +1,4 @@
-import { RESTAURANT_CLOSING_CODE, queuedBeforeSuspension } from "@/lib/restaurant-suspension";
+import { RESTAURANT_CLOSING_CODE, RESTAURANT_SUSPENDED_CODE, queuedBeforeSuspension } from "@/lib/restaurant-suspension";
 import { after } from "next/server";
 import { drainTicketEmails } from "@/lib/ticket-email";
 import { saleCard } from "@/lib/loyalty/sale-card";
@@ -212,6 +212,9 @@ export async function POST(req: NextRequest) {
   // The transaction owns cleanup: a lost response may already have committed.
   if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
   if (error?.code === ORDER_CATALOG_CHANGED_CODE) return await guard.refuseCatalogChanged();
+  if (error?.code === RESTAURANT_SUSPENDED_CODE) {
+    return await apiError("apiErr.restaurantSuspended", 409, undefined, { held: !onAccount });
+  }
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503);
   if (ticket.outcome === "stock") {
     return await guard.refuseShortStock(parseReserveResult(ticket).short);
