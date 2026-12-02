@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { drainTicketEmails } from "@/lib/ticket-email";
 import { NextRequest, NextResponse } from "next/server";
 import { readStripeEvent } from "@/lib/stripe-webhook";
+import { stripeLiveMode } from "@/lib/diner-checkout";
 import { abandonCheckout, settleCheckout } from "@/lib/checkout-settle";
 import { syncConnectAccount } from "@/lib/stripe-connect";
 import { REFUND_FAILURE_EVENTS, reopenFailedRefund } from "@/lib/refunds/provider-failure";
@@ -30,6 +31,11 @@ export async function POST(req: NextRequest) {
     "connect",
   );
   if (refusal) return refusal;
+  // A live Connect endpoint also receives connected accounts' test-mode
+  // events (and the reverse). They can never be processed here, and answering
+  // 500 makes Stripe retry each one for three days and may disable the
+  // endpoint real payments depend on. Acknowledge and ignore them.
+  if (isOtherModeEvent(event!)) return NextResponse.json({ received: true, ignored: "mode" });
   // Tickets this request's payment queued for the card's email go out once it
   // has answered; registered only once the caller and the request are valid.
   after(() => drainTicketEmails());
@@ -72,4 +78,9 @@ export async function POST(req: NextRequest) {
   if (DISPUTE_EVENTS.has(event!.type)) await ingestDispute(event!);
 
   return NextResponse.json({ received: true });
+}
+
+/** True only when the key's mode is known and differs from the event's. */
+function isOtherModeEvent(event: Stripe.Event): boolean {
+  try { return event.livemode !== stripeLiveMode(); } catch { return false; }
 }

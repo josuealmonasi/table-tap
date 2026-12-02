@@ -9738,6 +9738,14 @@ pagination, empty recovery batches, accounting, and the GitHub fallback.
   failed check even when the endpoint returns HTTP 200. Check in
   `recovery-scheduler-client.spec.ts`.
 
+## Test-mode events on the live Connect endpoint (2026-12-02)
+
+A live Connect webhook also receives connected accounts' test-mode events.
+A test checkout event failed provenance on a live server and answered 500, so
+Stripe retried each one for three days and could disable the endpoint real
+payments depend on. The Connect route now acknowledges any event whose mode
+differs from the secret key's with 200 and does nothing. Check in
+`stripe-provenance.spec.ts` ("acknowledges another mode's event").
 ### Review of 2026-12-02's merges: a till deadlock, short offline codes, a receipt wait
 
 - A counter sale could deadlock with a promotion save (40P01). The till locked
