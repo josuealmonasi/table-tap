@@ -710,7 +710,7 @@ myBill: "Ver mi cuenta",
     title: "Escanear para cobrar",
     hint: "Apunta al código que trae el cliente en su pantalla. Se abre solo al reconocerlo.",
     noCamera: "No se pudo abrir la cámara. Revisa el permiso del navegador, o busca la cuenta por mesa, nombre o código.",
-    notHere: "No hay una venta con este código en {restaurant}; puede ser de otra sucursal o de antes de reiniciar la demo.",
+    notHere: "No hay una venta con este código en {restaurant}; puede ser de otra sucursal o de una venta que ya no existe.",
     closed: "Esa venta ya está cerrada; aquí está su detalle.",
   },
   settle: {

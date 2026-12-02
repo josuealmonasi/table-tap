@@ -167,7 +167,7 @@ describe("5. a scan says why it found no open bill", () => {
   it("names the restaurant and both likely causes, in both languages", () => {
     expect(es.scan.notHere).toContain("{restaurant}");
     expect(es.scan.notHere).toMatch(/otra sucursal/);
-    expect(es.scan.notHere).toMatch(/reiniciar la demo/);
+    expect(es.scan.notHere).toMatch(/ya no existe/);
     expect(en.scan.notHere).toContain("{restaurant}");
     expect(en.scan.closed).toBeTruthy();
     expect(es.scan.closed).toBeTruthy();

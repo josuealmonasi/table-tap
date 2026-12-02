@@ -715,7 +715,7 @@ myBill: "View my bill",
     title: "Scan to collect",
     hint: "Point at the code on the customer's screen. It opens as soon as it reads it.",
     noCamera: "Could not open the camera. Check the browser permission, or find the bill by table, name or code.",
-    notHere: "There is no sale with this code at {restaurant}; it may be from another location or from before the demo was reset.",
+    notHere: "There is no sale with this code at {restaurant}; it may be from another location or from a sale that no longer exists.",
     closed: "That sale is already closed; here are its details.",
   },
   settle: {
