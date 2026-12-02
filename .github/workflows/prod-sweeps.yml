@@ -13,7 +13,6 @@ on:
     - cron: "17 9 * * *" # 03:17 in Mexico City
   workflow_dispatch:
   # After each production deploy Vercel reports to GitHub.
-  deployment_status:
 
 concurrency:
   group: prod-sweeps
@@ -39,6 +38,10 @@ jobs:
           - { name: promises, cmd: "node scripts/promise-audit.mjs --prod" }
           - { name: layout, cmd: "node scripts/layout-check.mjs --prod" }
     steps:
+      # Browser sweeps cost serverless CPU on production; on 2026-12-01 they
+      # (with per-merge checks) tripped Vercel's Hobby fair-use block and took
+      # tabletap.shop down. Nightly runs smoke + money only; promises and layout
+      # run only when started by hand.
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -61,7 +64,12 @@ jobs:
           umask 077
           printf '%s\n' "$PROD_SWEEP_ENV" > .env.production.local
           test -s .env.production.local
+      # Browser sweeps cost serverless CPU on production. On 2026-12-01 they, with
+      # the per-merge checks, tripped Vercel's Hobby fair-use block and took
+      # tabletap.shop down. The nightly run does smoke and money only; promises
+      # and layout run only when started by hand (workflow_dispatch).
       - name: ${{ matrix.check.name }}:prod
+        if: github.event_name != 'schedule' || (matrix.check.name != 'promises' && matrix.check.name != 'layout')
         env:
           PROD_SITE_URL: https://tabletap.shop
           GATE_EVIDENCE_DIR: gate-output/evidence
