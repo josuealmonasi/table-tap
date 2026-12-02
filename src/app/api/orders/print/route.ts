@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
   if (orderId && !order) return await apiError("apiErr.orderNotFound", 404);
 
   if (to === "kitchen") {
-    const { data: queued, error } = await db.rpc("rearm_kitchen_print_v1", {
+    const { data: queued, error } = await db.rpc("rearm_kitchen_print_v2", {
       p_restaurant: actor.restaurantId, p_order: order!.id,
     });
     if (error) return await apiError("apiErr.generic", 500);

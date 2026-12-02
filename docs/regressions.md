@@ -9324,6 +9324,38 @@ menu. The till's sibling actions and the stamp button moved from ghost to
 outline so the row reads as one set of buttons. `invariants/browser.spec.ts`
 ("every scan starts from ScanButton") fails any camera opened without
 `ScanButton` and any `t()` of an "Escanear…" string drawn outside it.
+### One local day for sales, refunds and staff discounts (backlog 55)
+
+- A tab is debt until somebody collects it. The old Analytics and digest
+  readers put a MX$100 tab and its MX$20 tip on the order's first day even
+  when it was collected two days later. Analytics and digest discovery share
+  `analytics_sales_v1`, which uses the collection allocated to the order.
+  A paid legacy tab with no verifiable allocation keeps its original date.
+- A verified historical refund replaces its original activity log by ID,
+  even if the log had no currency or named a different one. The signed shift
+  and corte then both net a verified MX$30 cash refund against MX$100 taken.
+  The digest and orders board use the corte's adjustment reader.
+- Disputes use the restaurant's half-open local window and compare instants.
+  A Stripe movement at 06:00 UTC in Mexico City in November belongs to the
+  new local day regardless of timestamp format. Analytics captures one clock
+  for the request, so a read spanning midnight keeps the charts, register
+  and label on the same day.
+- Both staff discount writers now stamp the coupon redemption after the money
+  lock and successful bill changes. Approval uses that same timestamp for its
+  decision. A MX$20 grant that waits past midnight is reported once on the new
+  local day.
+
+Checks: `digest-figures.spec.ts`, `digest-schema.spec.ts`,
+`collected-today.spec.ts`, `disputes/__tests__/report.spec.ts`,
+`report-currency.spec.ts` and `report-discounts.spec.ts`.
+### A failing kitchen ticket blocked newer tickets (2026-12-01)
+
+CloudPRNT kept serving the same pending job when its printer repeatedly
+reported a failure. Every third recorded failure now moves that ticket to
+the back of its restaurant's queue. It stays pending and can print after
+the other tickets. Repeated failure confirmations before another fetch
+count once. A successful confirmation or a manual reprint clears the streak.
+Checks: `cloudprnt-delivery.spec.ts`, `allocation-review.spec.ts`.
 ### One guard for every new order (2026-12-01)
 
 Step 2 of the structural hardening after the 2026-11-26 reviews. Each order
@@ -9386,6 +9418,29 @@ Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
 `recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
 order" and "a card payment Stripe has not confirmed yet" cases.
 
+## Signup mail, staff reservations, old names and recovery sessions (bl63)
+
+- Legacy signup resend requires an unconfirmed Auth user linked to a pending
+  restaurant owner signup at that address. Hosted Auth must disable public
+  signup. Review any already confirmed Auth-only login individually before
+  clearing an address. `signup-verification.spec.ts` checks the owner lookup,
+  the generic response and the CI signup setting.
+- Staff creation sets a server-owned reservation on the Auth login before the
+  separate seat insert. Stale cleanup respects it for 24 hours, including when
+  older callers use the original function signature. `staff-invite-order.spec.ts`
+  and `stale-signup-login.spec.ts` check the marker and deletion guards.
+- Resend and recovery establish mail eligibility at the exact address before
+  spending the canonical inbox budget. Their responses stay generic while
+  the lookup and mail run after the response. `signup-mail-ceiling.spec.ts`
+  and the password-reset request spec check that no-op requests leave quota.
+- A verified signup with a legacy long name can submit a correction on the
+  same link. Existing restaurants can keep a long name through unrelated
+  updates. The signup verification, signup confirmation form and restaurant
+  name length specs cover the correction and the write guard.
+- A recovery or staff invite link binds the password form and write to its
+  user and Auth session. The callback and password-reset confirmation specs
+  cover verified links, a different user, another session for the same user
+  and a refreshed access token in the original session.
 ### Restaurant deletion, digest ownership and missing support notes (2026-12-01)
 
 - A ready MX$500 table order still showed a balance, but the deletion guard

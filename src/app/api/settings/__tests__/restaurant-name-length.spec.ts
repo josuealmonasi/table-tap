@@ -54,10 +54,12 @@ it("settings refuses an empty or too-long rename and saves the trimmed name", as
   expect(mock.update.mock.calls[0][0]).toEqual({ name: "Casa" });
 });
 
-it("has the refusal in both languages and the same limit in the database", () => {
+it("enforces the same limit on insert or changed name and leaves legacy names alone on other writes", () => {
   expect(en.apiErr.restaurantNameLength).toContain("{n}");
   expect(es.apiErr.restaurantNameLength).toContain("{n}");
   const schema = readFileSync("supabase/schema.sql", "utf8");
-  expect(schema).toContain("alter table restaurants add constraint restaurants_name_length\n"
-    + "  check (char_length(btrim(name)) between 1 and 80) not valid;");
+  expect(schema).toContain("alter table restaurants drop constraint if exists restaurants_name_length;");
+  expect(schema).not.toContain("alter table restaurants add constraint restaurants_name_length");
+  expect(schema).toContain("before insert or update of name on public.restaurants");
+  expect(schema).toMatch(/if new.name is not distinct from old.name then return new; end if;\s+end if;\s+if char_length\(btrim\(new.name\)\) not between 1 and 80 then/);
 });

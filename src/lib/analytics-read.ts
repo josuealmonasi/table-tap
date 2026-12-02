@@ -12,12 +12,11 @@ export interface PaidAnalyticsOrder extends AnalyticsOrder {
   table_label: string | null;
 }
 
-/** Sales follow order creation on the restaurant's calendar. */
+/** The reader shared by Analytics and digest discovery uses a tab's collection day. */
 export function readAnalyticsOrders(db: Db, restaurantId: string, currency: string, from: string, to: string) {
-  return everyRow<PaidAnalyticsOrder>((a, b) => db.from("orders")
-    .select("id, currency, total, service_fee, tip, created_at, items, table_id, table_label")
-    .eq("restaurant_id", restaurantId).eq("currency", currency).eq("paid", true).neq("status", "cancelled")
-    .gte("created_at", from).lt("created_at", to).order("id").range(a, b), "the period's sales");
+  return everyRow<PaidAnalyticsOrder>((a, b) => db.rpc("analytics_sales_v1", {
+    p_restaurant: restaurantId, p_currency: currency, p_from: from, p_to: to,
+  }).order("id").range(a, b), "the period's sales");
 }
 
 /** Takings follow the payment ledger's clock, including online card payments. */

@@ -2,8 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { authErrorKey } from "@/lib/auth-error";
-import { createClient } from "@/lib/supabase/client";
 import { PASSWORD_MIN } from "@/lib/password";
 import { useT } from "@/lib/i18n/context";
 
@@ -14,23 +12,16 @@ export default function ResetPasswordForm() {
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  // null = still checking, false = no valid recovery session, true = ready.
-  const [ready, setReady] = useState<boolean | null>(null);
+  const [binding, setBinding] = useState<string | null>();
 
   useEffect(() => {
-    let active = true;
-    createClient()
-      .auth.getUser()
-      .then(({ data }) => {
-        if (active) setReady(Boolean(data.user));
-      });
-    return () => {
-      active = false;
-    };
+    const token = new URLSearchParams(window.location.hash.slice(1)).get("binding");
+    setBinding(token && /^[a-f0-9]{64}$/.test(token) ? token : null);
   }, []);
 
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    if (!binding || loading) return;
     if (password !== confirm) {
       setError(t("auth.passwordsMismatch"));
       return;
@@ -38,9 +29,18 @@ export default function ResetPasswordForm() {
     setLoading(true);
     setError("");
     try {
-      const { error } = await createClient().auth.updateUser({ password });
-      if (error) {
-        setError(t(authErrorKey(error) ?? "auth.unavailable"));
+      const response = await fetch("/api/password-reset/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ binding, password }),
+      });
+      if (response.status === 410) {
+        setBinding(null);
+        return;
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        setError(data.error ?? t("auth.unavailable"));
         setLoading(false);
         return;
       }
@@ -55,7 +55,7 @@ export default function ResetPasswordForm() {
   return (
     <div className="tt-login">
       <div className="container">
-        {ready === false ? (
+        {binding === null ? (
           <div className="tt-login-card">
             <div style={{ fontSize: 32 }}>⌛</div>
             <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
@@ -109,7 +109,7 @@ export default function ResetPasswordForm() {
                 password.length < PASSWORD_MIN ||
                 confirm.length < PASSWORD_MIN ||
                 loading ||
-                ready === null
+                !binding
               }
               type="submit"
             >

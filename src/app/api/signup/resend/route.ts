@@ -16,24 +16,48 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const body = await jsonBody<{ email?: unknown }>(req);
   if (typeof body?.email !== "string" || !isValidEmail(body.email)) return await apiError("apiErr.signupFields", 400);
   const email = normalizeEmail(body.email);
-  // Over the inbox's ceiling: the same answer, and nothing stored or sent.
-  if (await isSignupMailCapped(email)) return NextResponse.json({ ok: true });
-  const admin = createAdminClient();
-  const { data: pending, error } = await admin.from("pending_signups").select("payload, expires_at")
-    .eq("email_hash", signupHash(email)).gt("expires_at", new Date().toISOString())
-    .order("expires_at", { ascending: false }).limit(1).maybeSingle<Pick<PendingSignup, "payload" | "expires_at">>();
-  if (error) return await apiError("auth.verificationSendFailed", 503);
-  if (pending) {
-    // A resend keeps the original deadline and leaves earlier copies usable.
-    const token = newSignupToken();
-    const { error: insertError } = await admin.from("pending_signups").insert({
-      email_hash: signupHash(email), token_hash: signupHash(token),
-      payload: pending.payload, expires_at: pending.expires_at,
-    });
-    if (insertError) return await apiError("auth.verificationSendFailed", 503);
-    after(() => sendSignupMail(req, email, pending.payload.locale, token));
-  } else {
-    after(() => resendLegacySignupConfirmation(req, email));
-  }
+
+  after(async () => {
+    try {
+      await resendIfEligible(req, email);
+    } catch {
+      console.error("signup resend failed");
+    }
+  });
   return NextResponse.json({ ok: true });
+}
+
+async function resendIfEligible(req: NextRequest, email: string): Promise<void> {
+  const admin = createAdminClient();
+  const emailHash = signupHash(email);
+  const { data: pending, error } = await admin.from("pending_signups").select("payload, expires_at")
+    .eq("email_hash", emailHash).gt("expires_at", new Date().toISOString())
+    .order("expires_at", { ascending: false }).limit(1).maybeSingle<Pick<PendingSignup, "payload" | "expires_at">>();
+  if (error) {
+    console.error("signup resend lookup failed", error.code);
+    return;
+  }
+  if (!pending) {
+    const { data: eligible, error: legacyError } = await admin.rpc("auth_mail_destination_v1", {
+      p_email: email, p_kind: "legacy-signup",
+    });
+    if (legacyError) console.error("legacy signup lookup failed", legacyError.code);
+    if (!legacyError && eligible === true && !await isSignupMailCapped(email)) {
+      await resendLegacySignupConfirmation(req, email);
+    }
+    return;
+  }
+  if (await isSignupMailCapped(email)) return;
+
+  // Keep the original deadline and leave earlier copies usable.
+  const token = newSignupToken();
+  const { error: insertError } = await admin.from("pending_signups").insert({
+    email_hash: emailHash, token_hash: signupHash(token),
+    payload: pending.payload, expires_at: pending.expires_at,
+  });
+  if (insertError) {
+    console.error("signup resend preparation failed", insertError.code);
+    return;
+  }
+  await sendSignupMail(req, email, pending.payload.locale, token);
 }

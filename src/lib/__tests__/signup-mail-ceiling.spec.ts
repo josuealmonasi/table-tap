@@ -19,12 +19,12 @@ const limiter = vi.hoisted(() => {
   };
 });
 const mock = vi.hoisted(() => ({
-  after: vi.fn(), rpc: vi.fn(), insert: vi.fn(), maybeSingle: vi.fn(), isRateLimited: vi.fn(),
+  after: vi.fn(), mail: vi.fn(), rpc: vi.fn(), insert: vi.fn(), maybeSingle: vi.fn(), isRateLimited: vi.fn(),
 }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: mock.after }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/rate-limit", () => ({ clientKey: () => "ip", isRateLimited: mock.isRateLimited }));
-vi.mock("@/lib/signup-confirmation", () => ({ sendSignupMail: vi.fn(), resendLegacySignupConfirmation: vi.fn() }));
+vi.mock("@/lib/signup-confirmation", () => ({ sendSignupMail: mock.mail, resendLegacySignupConfirmation: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => {
   const q = { select: () => q, eq: () => q, gt: () => q, order: () => q, limit: () => q,
     maybeSingle: mock.maybeSingle, insert: mock.insert };
@@ -39,9 +39,15 @@ const pending = { payload: { email: "owner@example.com", restaurantName: "Cafe",
 const request = (path: string, fields: object) => new NextRequest(`https://tabletap.shop/api/signup${path}`, {
   method: "POST", body: JSON.stringify(fields),
 });
+async function runMail(handler: typeof signup, req: NextRequest): Promise<Response> {
+  const count = mock.after.mock.calls.length;
+  const response = await handler(req);
+  if (mock.after.mock.calls.length > count) await mock.after.mock.lastCall?.[0]();
+  return response;
+}
 const askSignup = (email = "owner@example.com") =>
-  signup(request("", { restaurantName: "Cafe", email, acceptedTerms: true }));
-const askResend = (email = "owner@example.com") => resend(request("/resend", { email }));
+  runMail(signup, request("", { restaurantName: "Cafe", email, acceptedTerms: true }));
+const askResend = (email = "owner@example.com") => runMail(resend, request("/resend", { email }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -70,7 +76,7 @@ it("keys the ceiling on a hash of the normalized address, never the address itse
 it("sends one mail per address per 10 minutes across signup and resend, with the same 200 body", async () => {
   const first = await askSignup();
   expect(await first.json()).toEqual({ ok: true, pendingVerification: true });
-  expect(mock.after).toHaveBeenCalledTimes(1);
+  expect(mock.mail).toHaveBeenCalledTimes(1);
 
   // Within the cooldown, from either route and any spelling: the same answer, nothing stored or sent.
   const again = await askSignup("OWNER@example.com");
@@ -81,11 +87,11 @@ it("sends one mail per address per 10 minutes across signup and resend, with the
   expect(await resent.json()).toEqual({ ok: true });
   expect(mock.rpc).toHaveBeenCalledTimes(1);
   expect(mock.insert).not.toHaveBeenCalled();
-  expect(mock.after).toHaveBeenCalledTimes(1);
+  expect(mock.mail).toHaveBeenCalledTimes(1);
 
   // Another inbox is not affected.
   await askResend("someone@example.com");
-  expect(mock.after).toHaveBeenCalledTimes(2);
+  expect(mock.mail).toHaveBeenCalledTimes(2);
 });
 
 it("sends at most three per address in a day, whichever route asks", async () => {
@@ -94,28 +100,42 @@ it("sends at most three per address in a day, whichever route asks", async () =>
     await ask();
     limiter.advance(SIGNUP_MAIL_COOLDOWN_SECONDS + 1);
   }
-  expect(mock.after).toHaveBeenCalledTimes(SIGNUP_MAILS_PER_DAY);
+  expect(mock.mail).toHaveBeenCalledTimes(SIGNUP_MAILS_PER_DAY);
   // The refused attempts did not open more pending rows either.
   expect(mock.rpc.mock.calls.length + mock.insert.mock.calls.length).toBe(SIGNUP_MAILS_PER_DAY);
 
   limiter.advance(86_400);
   await askResend();
-  expect(mock.after).toHaveBeenCalledTimes(SIGNUP_MAILS_PER_DAY + 1);
+  expect(mock.mail).toHaveBeenCalledTimes(SIGNUP_MAILS_PER_DAY + 1);
 });
 
 it("counts plus-tags and Gmail dots as the same inbox, while mailing the address as typed", async () => {
   await askSignup("o.wner+1@gmail.com");
-  expect(mock.after).toHaveBeenCalledTimes(1);
+  expect(mock.mail).toHaveBeenCalledTimes(1);
   expect(mock.rpc.mock.lastCall?.[1].p_email).toBe("o.wner+1@gmail.com");
   for (const spelling of ["owner+2@gmail.com", "OW.NER@googlemail.com"]) {
     expect(await (await askSignup(spelling)).json()).toEqual({ ok: true, pendingVerification: true });
     expect(await (await askResend(spelling)).json()).toEqual({ ok: true });
   }
-  expect(mock.after).toHaveBeenCalledTimes(1);
+  expect(mock.mail).toHaveBeenCalledTimes(1);
 });
 
 it("does not spend the day's budget on requests the cooldown already refused", async () => {
   await askSignup();
   for (let i = 0; i < 5; i++) await askResend();
   expect(limiter.buckets.get(`signup-mail-day:${signupMailKey("owner@example.com")}`)?.count).toBe(1);
+});
+
+it("leaves the inbox's budget available when no signup can be resent", async () => {
+  mock.maybeSingle.mockResolvedValue({ data: null, error: null });
+  for (let i = 0; i < SIGNUP_MAILS_PER_DAY; i++) {
+    expect(await (await askResend()).json()).toEqual({ ok: true });
+    limiter.advance(SIGNUP_MAIL_COOLDOWN_SECONDS + 1);
+  }
+  expect(limiter.buckets.size).toBe(0);
+  const res = await askSignup();
+  expect(await res.json()).toEqual({ ok: true, pendingVerification: true });
+  expect(mock.rpc).toHaveBeenCalledWith("request_pending_signup_v2", expect.objectContaining({
+    p_email: "owner@example.com",
+  }));
 });

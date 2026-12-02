@@ -47,6 +47,9 @@ beforeEach(() => {
 });
 it("commits the membership before sending its invite", async () => {
   expect((await post()).status).toBe(200);
+  expect(state.create).toHaveBeenCalledWith(expect.objectContaining({
+    app_metadata: { staff_invite_reserved: true },
+  }));
   expect(state.events).toEqual(["create", "membership", "invite"]);
   expect(state.remove).not.toHaveBeenCalled();
 });

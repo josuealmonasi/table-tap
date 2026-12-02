@@ -1,8 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { everyRow } from "@/lib/paged";
-import { corteFrom, type CortePayment } from "@/lib/corte";
-import { corteLogs, type CorteLog } from "@/lib/corte-log";
-import { returnedAdjustments } from "@/lib/refunds/adjustments";
+import { readCortePayments } from "@/lib/analytics-read";
+import { corteFrom } from "@/lib/corte";
+import { readCorteAdjustments } from "@/lib/corte-adjustments";
 
 /**
  * What the restaurant has collected since `dayStart`, net of what it handed
@@ -18,24 +17,10 @@ import { returnedAdjustments } from "@/lib/refunds/adjustments";
 export async function collectedToday(restaurantId: string, currency: string, dayStart: Date): Promise<number> {
   const admin = createAdminClient();
   const since = dayStart.toISOString();
-  const [paid, logs, returns] = await Promise.all([
-    everyRow<CortePayment>((a, b) => admin
-      .from("payments")
-      .select("actor_email, amount, method")
-      .eq("restaurant_id", restaurantId).eq("currency", currency)
-      .gte("created_at", since)
-      .order("id").range(a, b), "today's takings"),
-    // Only money handed back matters here; corteLogs keeps the refunds that
-    // left a drawer or a card, in this currency.
-    everyRow<CorteLog>((a, b) => admin
-      .from("user_logs")
-      .select("entity, action, detail")
-      .eq("restaurant_id", restaurantId)
-      .eq("action", "refunded")
-      .gte("created_at", since)
-      .order("id").range(a, b), "today's refunds"),
-    returnedAdjustments(restaurantId, since, undefined, currency),
+  const [paid, adjustments] = await Promise.all([
+    readCortePayments(admin, restaurantId, currency, since),
+    readCorteAdjustments(admin, restaurantId, currency, since),
   ]);
-  const corte = corteFrom(paid, [...corteLogs(logs, currency).verified, ...returns]);
+  const corte = corteFrom(paid, adjustments.verified);
   return Math.round((corte.totals.total + corte.online) * 100) / 100;
 }
