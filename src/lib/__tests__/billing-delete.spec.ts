@@ -47,7 +47,7 @@ beforeEach(() => {
   finalBlocker = null; staff = ["u1"]; owners = new Set();
   restaurant = { stripe_customer_id: "cus_1", stripe_subscription_id: "sub_1" };
   rpc.mockImplementation(async (fn: string, args: { p_state: object; p_finalize?: boolean }) => {
-    if (fn === "admin_close_restaurant_v1") {
+    if (fn === "admin_close_restaurant_v2") {
       if (restaurantGone) return { data: { outcome: "gone" }, error: null };
       if (!args.p_finalize) {
         restaurant.closing_at ??= "closing";

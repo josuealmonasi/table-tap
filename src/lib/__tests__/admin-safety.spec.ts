@@ -65,7 +65,7 @@ beforeEach(() => {
   events.length = 0; effects.length = 0; blocker = null; finalBlocker = null;
   auditFails = false; resultAuditFails = false; allowed = true; planRefused = false;
   rpc.mockReset().mockImplementation(async (fn: string, args: { p_finalize?: boolean }) => {
-    if (fn === "admin_close_restaurant_v1") {
+    if (fn === "admin_close_restaurant_v2") {
       const refusal = args.p_finalize ? finalBlocker : blocker;
       if (refusal) return { data: { outcome: refusal }, error: null };
       effects.push(args.p_finalize ? "restaurant-delete" : "closing");
@@ -86,7 +86,7 @@ it.each(["refund", "refundDue", "provider", "accountsOwed", "ordersOwed"])("refu
 it("deletes only through the locked RPC, after billing ends and before login cleanup", async () => {
   expect((await restaurants.DELETE(request("restaurants", "DELETE", { id: "33333333-3333-4333-8333-333333333333" }))).status).toBe(200);
   expect(effects).toEqual(["closing", "billing", "restaurant-delete", "login-cleanup"]);
-  expect(rpc).toHaveBeenCalledWith("admin_close_restaurant_v1", expect.objectContaining({ p_finalize: true, p_token: "claim" }));
+  expect(rpc).toHaveBeenCalledWith("admin_close_restaurant_v2", expect.objectContaining({ p_finalize: true, p_token: "claim" }));
 });
 it("leaves staff logins intact and records uncertainty when the final accounting copy fails", async () => {
   rpc.mockImplementation(async (_fn: string, args: { p_finalize?: boolean }) =>

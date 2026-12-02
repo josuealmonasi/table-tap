@@ -9335,6 +9335,14 @@ and the diner's bill must agree on the minimum and the amount),
 Checks: `digest-figures.spec.ts`, `digest-schema.spec.ts`,
 `collected-today.spec.ts`, `disputes/__tests__/report.spec.ts`,
 `report-currency.spec.ts` and `report-discounts.spec.ts`.
+### A failing kitchen ticket blocked newer tickets (2026-12-01)
+
+CloudPRNT kept serving the same pending job when its printer repeatedly
+reported a failure. Every third recorded failure now moves that ticket to
+the back of its restaurant's queue. It stays pending and can print after
+the other tickets. Repeated failure confirmations before another fetch
+count once. A successful confirmation or a manual reprint clears the streak.
+Checks: `cloudprnt-delivery.spec.ts`, `allocation-review.spec.ts`.
 ### One guard for every new order (2026-12-01)
 
 Step 2 of the structural hardening after the 2026-11-26 reviews. Each order
@@ -9396,3 +9404,45 @@ backstop: without the webhook, a payment waits for the next recovery run.
 Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
 `recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
 order" and "a card payment Stripe has not confirmed yet" cases.
+
+## Signup mail, staff reservations, old names and recovery sessions (bl63)
+
+- Legacy signup resend requires an unconfirmed Auth user linked to a pending
+  restaurant owner signup at that address. Hosted Auth must disable public
+  signup. Review any already confirmed Auth-only login individually before
+  clearing an address. `signup-verification.spec.ts` checks the owner lookup,
+  the generic response and the CI signup setting.
+- Staff creation sets a server-owned reservation on the Auth login before the
+  separate seat insert. Stale cleanup respects it for 24 hours, including when
+  older callers use the original function signature. `staff-invite-order.spec.ts`
+  and `stale-signup-login.spec.ts` check the marker and deletion guards.
+- Resend and recovery establish mail eligibility at the exact address before
+  spending the canonical inbox budget. Their responses stay generic while
+  the lookup and mail run after the response. `signup-mail-ceiling.spec.ts`
+  and the password-reset request spec check that no-op requests leave quota.
+- A verified signup with a legacy long name can submit a correction on the
+  same link. Existing restaurants can keep a long name through unrelated
+  updates. The signup verification, signup confirmation form and restaurant
+  name length specs cover the correction and the write guard.
+- A recovery or staff invite link binds the password form and write to its
+  user and Auth session. The callback and password-reset confirmation specs
+  cover verified links, a different user, another session for the same user
+  and a refreshed access token in the original session.
+### Restaurant deletion, digest ownership and missing support notes (2026-12-01)
+
+- A ready MX$500 table order still showed a balance, but the deletion guard
+  counted only completed orders. `admin_close_restaurant_v2` checks collectible
+  table and counter orders under the money and restaurant row locks before
+  entering Closing and again before final deletion. Both checks use the bill
+  reader's unpaid, unwritten-off predicate and exclude cancelled and
+  pending-payment orders. Checks: `admin-safety-schema.spec.ts`,
+  `admin-safety.spec.ts`, `restaurant-delete-refund-window.spec.ts`.
+- A digest add started by the outgoing owner could save a recipient after an
+  ownership transfer cleared the list. `add_digest_recipient_v2` rechecks the
+  verified caller's owner or co-owner role under the same restaurant lock as
+  the transfer. A refused add sends no confirmation email. Checks:
+  `digest-recipients.spec.ts` and `digest-recipients/__tests__/route.spec.ts`.
+- Support notes returned an empty success after the restaurant was deleted.
+  One query now reads the restaurant and its notes together. A missing
+  restaurant returns 404 and records `refused`. An existing restaurant with no
+  notes still returns an empty list. Check: `notes/__tests__/route.spec.ts`.

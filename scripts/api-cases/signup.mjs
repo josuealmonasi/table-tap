@@ -56,6 +56,9 @@ export function signupCases() {
       } },
     { name: "POST /api/password-reset (rejects an empty address)", as: "diner", method: "POST",
       path: "/api/password-reset", body: {}, expect: [400, 429] },
+    { name: "POST /api/password-reset/confirm (requires the verified recovery session)", as: "diner", method: "POST",
+      path: "/api/password-reset/confirm", headers: { "Sec-Fetch-Site": "same-origin" },
+      body: () => ({ binding: "0".repeat(64), password: loginSecret("TEST_PASSWORD") }), expect: [410] },
     // An address with no account: the answer must be the one a real account
     // gets, and Auth sends nothing, so the case leaves no mail behind.
     { name: "POST /api/password-reset (answers the same for an unknown address)", as: "diner", method: "POST",

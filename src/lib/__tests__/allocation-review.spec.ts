@@ -100,3 +100,18 @@ it("serializes kitchen reprints with cancellation and keeps the RPC server-only"
   expect(writer).toContain("delivery_token = excluded.delivery_token");
   expect(schema).toContain("revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;");
 });
+
+it("keeps CloudPRNT failure tracking atomic, scoped and server-only", () => {
+  const failure = definition(schema, "record_print_failure_v1");
+  expect(failure).toContain("consecutive_failures = consecutive_failures + 1");
+  expect(failure).toMatch(/case when \(consecutive_failures \+ 1\) % 3 = 0\s+then clock_timestamp\(\) else created_at end/);
+  expect(failure).toMatch(/where restaurant_id = p_restaurant and delivery_token = p_delivery\s+and printed_at is null and claimed_at is not null and not claim_failure_recorded;/);
+  const rearm = definition(schema, "rearm_kitchen_print_v2");
+  expect(rearm).toContain("public.rearm_kitchen_print_v1(p_restaurant, p_order)");
+  expect(rearm).toContain("consecutive_failures = 0, claim_failure_recorded = false");
+  for (const name of ["record_print_failure_v1", "rearm_kitchen_print_v2"]) {
+    expect(definition(schema, name)).toContain("security invoker");
+    expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid) from public, anon, authenticated;`);
+    expect(schema).toContain(`grant execute on function public.${name}(uuid, uuid) to service_role;`);
+  }
+});

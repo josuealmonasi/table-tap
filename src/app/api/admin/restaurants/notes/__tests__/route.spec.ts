@@ -7,15 +7,26 @@ import { beforeEach, expect, it, vi } from "vitest";
 const audit: Record<string, unknown>[] = [];
 const notes: Record<string, unknown>[] = [];
 let auditDown = false;
+let restaurantExists = true;
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/admin", () => ({ getPlatformAdmin: async () => ({ userId: "11111111-1111-4111-8111-111111111111", email: "admin@test.dev" }) }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   from: (table: string) => {
     let inserted: Record<string, unknown> | undefined;
+    let selection: string;
     const q = {
-      select: () => q, eq: () => q, order: () => q, limit: () => q,
-      maybeSingle: async () => ({ data: table === "restaurants" ? { id: ID, name: "Cafe", plan: "carta", plan_status: "active", owner_id: null } : null, error: null }),
+      select: (columns: string) => { selection = columns; return q; },
+      eq: () => q, order: () => q, limit: () => q,
+      maybeSingle: async () => {
+        if (table !== "restaurants") return { data: null, error: null };
+        if (selection === "notes:restaurant_admin_notes(id, author, body, created_at)") {
+          // The read happens only after its audit row: checked here, at the read.
+          readAfter.push(audit.map(row => row.outcome).join(","));
+          return { data: restaurantExists ? { notes } : null, error: null };
+        }
+        return { data: restaurantExists ? { id: ID, name: "Cafe", plan: "carta", plan_status: "active", owner_id: null } : null, error: null };
+      },
       insert: (value: Record<string, unknown>) => { inserted = value; return q; },
       then: (resolve: (value: unknown) => unknown) => {
         if (table === "platform_admin_audit" && inserted) {
@@ -23,11 +34,6 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
           audit.push(inserted);
         }
         if (table === "restaurant_admin_notes" && inserted) notes.push(inserted);
-        if (table === "restaurant_admin_notes" && !inserted) {
-          // The read happens only after its audit row: checked here, at the read.
-          readAfter.push(audit.map(row => row.outcome).join(","));
-          return Promise.resolve({ data: notes, error: null }).then(resolve);
-        }
         return Promise.resolve({ data: null, error: null }).then(resolve);
       },
     };
@@ -42,7 +48,7 @@ const add = (text: string) => POST(new NextRequest("https://test.dev/api/admin/r
   method: "POST", body: JSON.stringify({ id: ID, body: text }),
 }));
 
-beforeEach(() => { audit.length = 0; notes.length = 0; readAfter.length = 0; auditDown = false; });
+beforeEach(() => { audit.length = 0; notes.length = 0; readAfter.length = 0; auditDown = false; restaurantExists = true; });
 
 it("records a restaurant.note audit before the note, naming the restaurant and never the text", async () => {
   const response = await add("Owner called about a refund: card ending 4242");
@@ -89,6 +95,23 @@ it("reads no notes while the audit stream is down", async () => {
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual({ error: "apiErr.adminAuditUnavailable" });
   expect(readAfter).toEqual([]);
+});
+
+it("returns 404 and audits a refusal when the restaurant disappeared", async () => {
+  restaurantExists = false;
+  const response = await read();
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: "apiErr.restaurantNotFound" });
+  expect(readAfter).toEqual(["started"]);
+  expect(audit.map(row => row.outcome)).toEqual(["started", "refused"]);
+});
+
+it("returns an empty list and audits success when the restaurant exists without notes", async () => {
+  const response = await read();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ notes: [] });
+  expect(readAfter).toEqual(["started"]);
+  expect(audit.map(row => row.outcome)).toEqual(["started", "succeeded"]);
 });
 
 it("restaurant.view is an action the database's audit check accepts", () => {
