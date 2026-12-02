@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   queued: false,
   lost: false,
   reply: null as Record<string, unknown> | null,
+  catalogChanged: false,
 }));
 const id = "6b1f0c2e-0000-4000-8000-000000000001";
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
@@ -35,11 +36,12 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
       ...(state.ticket.account_id ? { onAccount: { name: "Guest" } } : {}),
     } };
     state.calls.push({ name, args });
+    if (state.catalogChanged) return { data: null, error: { code: "PT068", message: "order catalog changed" } };
     if (state.reply) return { data: state.reply, error: null };
-    state.ticket = { id: args.p_ref, total: 100, currency: "MXN", pay_method: args.p_method, paid: name !== "ring_pos_account_v3", status: "completed",
-      ...(name === "ring_pos_account_v3" ? { account_id: args.p_account, request_scope: (args.p_order as Record<string, unknown>)?.request_scope, charged_at: "now", customer_accounts: { name: "Guest" } } : {}) };
+    state.ticket = { id: args.p_ref, total: 100, currency: "MXN", pay_method: args.p_method, paid: name !== "ring_pos_account_v4", status: "completed",
+      ...(name === "ring_pos_account_v4" ? { account_id: args.p_account, request_scope: (args.p_order as Record<string, unknown>)?.request_scope, charged_at: "now", customer_accounts: { name: "Guest" } } : {}) };
     if (state.lost) return { data: null, error: { message: "response lost after commit" } };
-    return { data: { outcome: "settled", orderId: args.p_ref, total: 100, settled: true, ...(name === "ring_pos_account_v3" ? { onAccount: { name: "Guest", owed: 100 } } : {}) }, error: null };
+    return { data: { outcome: "settled", orderId: args.p_ref, total: 100, settled: true, ...(name === "ring_pos_account_v4" ? { onAccount: { name: "Guest", owed: 100 } } : {}) }, error: null };
   },
 }) }));
 vi.mock("@/lib/api-error", () => ({
@@ -58,7 +60,7 @@ vi.mock("@/lib/offline-pricing", async importOriginal => {
 });
 vi.mock("@/lib/promotions-on-sale", () => ({ promotionsOnSale: async () => [] }));
 vi.mock("@/lib/activity-log", () => ({ logEvent: async () => {} }));
-vi.mock("@/lib/checkout/orderable-now", () => ({ orderableNow: async () => ({ closedNow: false, onOpenMenu: () => true }) }));
+vi.mock("@/lib/checkout/orderable-now", () => ({ orderableNow: async () => ({ closedNow: false, onOpenMenu: () => true, catalogRevision: "quoted" }) }));
 vi.mock("@/lib/checkout/verified-lines", () => ({ verifiedLines: async () => ({ ok: true, lines: [{ itemId: "x", name: "Dish", price: 100, qty: 1 }] }) }));
 vi.mock("@/lib/stock-service", () => ({ reserveStock: async () => ({ ok: true, low: [], reservationId: null }), releaseStock: async () => {}, raiseStockNotifications: async () => {} }));
 vi.mock("@/lib/pos-receipt", () => ({ saleReceipt: async () => ({}) }));
@@ -69,7 +71,7 @@ const { ringOffline } = await import("@/lib/pos-offline");
 const { POST } = await import("@/app/api/pos/order/route");
 const actor = { restaurantId: "r1", email: "cashier", role: "owner" } as Parameters<typeof ringOffline>[0];
 const body = () => ({ collectorContext: issueOfflineContext("r1", "cashier", "MXN", Date.now() - 60_000), posRef: id, method: "cash" as const, items: [{ itemId: "x", name: "Dish", price: 100, qty: 1, mods: {}, emoji: "" }], offline: { at: new Date().toISOString(), subtotal: 100, serviceFee: 0, tip: 0, discount: 0, total: 100 } });
-beforeEach(() => { process.env.SUPABASE_SECRET_KEY = "test-offline-secret"; state.ops = []; state.calls = []; state.ticket = null; state.suspended = false; state.suspendedAt = "2026-11-17T00:00:00Z"; state.lost = false; state.reply = null; state.queued = false; });
+beforeEach(() => { process.env.SUPABASE_SECRET_KEY = "test-offline-secret"; state.ops = []; state.calls = []; state.ticket = null; state.suspended = false; state.suspendedAt = "2026-11-17T00:00:00Z"; state.lost = false; state.reply = null; state.queued = false; state.catalogChanged = false; });
 
 it("W1.1 keeps a committed offline sale when its response is lost", async () => {
   state.lost = true;
@@ -91,15 +93,15 @@ it("W1.6 commits offline stock and money in the same RPC", async () => {
 it("W1.5 uses the device reference as the online order identity", async () => {
   const { offline: _, ...online } = body(); void _;
   await POST(new NextRequest("http://localhost/api/pos/order", { method: "POST", body: JSON.stringify(online) }));
-  expect(state.calls.find(c => c.name === "ring_pos_sale_v3")?.args.p_ref).toBe(id);
+  expect(state.calls.find(c => c.name === "ring_pos_sale_v4")?.args.p_ref).toBe(id);
   // bl39 #2: the cash goes to the shift open when the sale arrived.
-  expect(state.calls.find(c => c.name === "ring_pos_sale_v3")?.args.p_cash_shift).toBe("open-shift");
+  expect(state.calls.find(c => c.name === "ring_pos_sale_v4")?.args.p_cash_shift).toBe("open-shift");
 });
 it("W1.7 never publishes an account ticket before atomic credit approval", async () => {
   const { offline: _, ...online } = body(); void _;
   await POST(new NextRequest("http://localhost/api/pos/order", { method: "POST", body: JSON.stringify({ ...online, method: "account", accountId: id }) }));
   expect(state.ops.filter(o => o.table === "orders" && o.op === "insert")).toEqual([]);
-  expect(state.calls.find(c => c.name === "ring_pos_account_v3")?.args.p_ref).toBe(id);
+  expect(state.calls.find(c => c.name === "ring_pos_account_v4")?.args.p_ref).toBe(id);
 });
 
 it("refuses an online collected amount that differs before recording money", async () => {
@@ -165,7 +167,7 @@ it("an atomic account refusal never causes a second cleanup request", async () =
   const res = await POST(new NextRequest("http://localhost/api/pos/order", { method: "POST", body: JSON.stringify({ ...online, method: "account", accountId: id }) }));
   expect(res.status).toBe(409);
   expect(state.ops).toEqual([]);
-  expect(state.calls.map(c => c.name)).toEqual(["ring_pos_account_v3"]);
+  expect(state.calls.map(c => c.name)).toEqual(["ring_pos_account_v4"]);
 });
 
 it("an account owing in another currency is a final refusal, not a held sale (cross-review 4)", async () => {
@@ -208,6 +210,16 @@ it("refuses a new POS sale while the restaurant is suspended", async () => {
   expect(state.calls).toEqual([]);
 });
 
+it("holds an already-collected till sale when its order quote becomes stale", async () => {
+  state.catalogChanged = true;
+  const { offline: collected, ...online } = body();
+  const res = await POST(new NextRequest("http://localhost/api/pos/order", { method: "POST", body: JSON.stringify({ ...online, collected }) }));
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "apiErr.orderCatalogChanged", held: true });
+  expect(state.calls[0]).toMatchObject({ name: "ring_pos_sale_v4", args: { p_revision: "quoted" } });
+  expect(state.ticket).toBeNull();
+});
+
 it("records a sale the till collected before the suspension started, when the server queued it before", async () => {
   state.suspended = true;
   state.queued = true;
@@ -215,7 +227,7 @@ it("records a sale the till collected before the suspension started, when the se
   state.suspendedAt = new Date(new Date((collected as { at: string }).at).getTime() + 60_000).toISOString();
   const res = await POST(new NextRequest("http://localhost/api/pos/order", { method: "POST", body: JSON.stringify({ ...online, collected }) }));
   expect(res.status).toBe(200);
-  expect(state.calls.some(call => call.name === "ring_pos_sale_v3")).toBe(true);
+  expect(state.calls.some(call => call.name === "ring_pos_sale_v4")).toBe(true);
 });
 
 it("holds a sale dated before the suspension that the server never saw before it (security sweep 2026-11-24)", async () => {

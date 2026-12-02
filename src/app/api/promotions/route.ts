@@ -19,6 +19,12 @@ const MAX_TIERS = 20;
 
 export const runtime = "nodejs";
 
+function positiveCentPrice(value: unknown): boolean {
+  const price = Number(value);
+  const cents = Math.round(price * 100);
+  return Number.isSafeInteger(cents) && cents > 0 && price === cents / 100;
+}
+
 // Promotion management for owners and managers: combo bundles and quantity
 // deals. Same shape as /api/coupons — role check, then write with the secret
 // key, always scoped to the caller's restaurant.
@@ -29,17 +35,16 @@ function validate(body: Body): { key: string } | null {
   if (!body.items?.length) return { key: "apiErr.promoPickProduct" };
 
   if (body.kind === "combo") {
-    const price = Number(body.comboPrice);
-    if (!Number.isFinite(price) || price <= 0) {
+    if (!positiveCentPrice(body.comboPrice)) {
       return { key: "apiErr.promoComboPrice" };
     }
     if (body.items.length < 2) {
       return { key: "apiErr.promoComboTwo" };
     }
   } else if (body.kind === "bogo") {
-    const buy = Math.floor(Number(body.buyQty));
-    const pay = Math.floor(Number(body.payQty));
-    if (!Number.isFinite(buy) || !Number.isFinite(pay) || buy < 2 || pay < 1) {
+    const buy = Number(body.buyQty);
+    const pay = Number(body.payQty);
+    if (!Number.isInteger(buy) || !Number.isInteger(pay) || buy < 2 || pay < 1) {
       return { key: "apiErr.promoBogoQty" };
     }
     if (pay >= buy) return { key: "apiErr.promoBogoLess" };
@@ -49,9 +54,11 @@ function validate(body: Body): { key: string } | null {
     // A price of nothing gives the dishes away: Number("") is 0, so a blank
     // field used to save "2 for MX$0".
     const tiers = body.tiers ?? [];
+    if (!Array.isArray(tiers)) return { key: "apiErr.promoTierInvalid" };
     const sound = (t: { qty?: unknown; price?: unknown }) =>
-      Number.isInteger(Number(t.qty)) && Number(t.qty) >= 1 && Number(t.qty) <= MAX_TIER_QTY &&
-      Number.isFinite(Number(t.price)) && Number(t.price) > 0;
+      t != null && typeof t.qty === "number" && typeof t.price === "number" &&
+      Number.isInteger(t.qty) && Number(t.qty) >= 1 && Number(t.qty) <= MAX_TIER_QTY &&
+      positiveCentPrice(t.price);
     if (tiers.length === 0) return { key: "apiErr.promoTierNeeded" };
     if (tiers.length > MAX_TIERS || !tiers.every(sound)) return { key: "apiErr.promoTierInvalid" };
   } else {
@@ -131,6 +138,7 @@ export async function PATCH(req: NextRequest) {
       .eq("id", body.id)
       .eq("restaurant_id", restaurantId);
     invalidatePublicMenu(restaurantId);
+    if (error?.message.includes("promotions_combo_review_required")) return await apiError("apiErr.promoComboReview", 409);
     if (error) return await apiError("apiErr.promoUpdate", 500);
     return NextResponse.json({ ok: true });
   }

@@ -7,7 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const rows = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (name: string, args: { p_ref: string; p_scope: string }) => {
-    if (name === "create_order_intent" && rows.get(args.p_ref) !== args.p_scope) return { data: { conflict: true }, error: null };
+    if (name === "create_online_order_intent_v1" && rows.get(args.p_ref) !== args.p_scope) return { data: { conflict: true }, error: null };
     const scope = rows.get(args.p_ref);
     if (scope === undefined) return { data: null, error: null };
     if (scope !== args.p_scope) return { data: { conflict: true }, error: null };
@@ -38,6 +38,6 @@ it("another phone's or table's old row is still a conflict", async () => {
 it("a row an older server saved during the write is still the same order", async () => {
   rows.set("race", "table-order:t1");
   const result = await writeOrderIntent({ restaurantId: "r", ref: "race", scope: "table-order:t1:abc", legacyScope: "table-order:t1" },
-    { order: {}, lines: [], inventory: false, threshold: 0 });
+    { order: {}, lines: [], inventory: false, threshold: 0, catalogRevision: "initial" });
   expect(result).toMatchObject({ orderId: "order-race", repeat: true });
 });

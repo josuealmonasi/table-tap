@@ -29,6 +29,7 @@ import { saleReceipt } from "@/lib/pos-receipt";
 import { existingTicket, otherRestaurant, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
 import { receiveOffline } from "@/lib/offline-intake";
 import { collectingShiftId } from "@/lib/collecting-shift";
+import { ORDER_CATALOG_CHANGED_CODE } from "@/lib/order-catalog";
 
 export const runtime = "nodejs";
 
@@ -186,6 +187,7 @@ export async function POST(req: NextRequest) {
     p_restaurant: actor.restaurantId, p_ref: posRef, p_actor: actor.email, p_status: finalStatus,
     p_threshold: Number(restaurant.low_stock_threshold) || 0,
     p_inventory: Boolean(plan && can(plan.limits, "inventory")),
+    p_revision: result.catalogRevision,
     p_demand: toDemandPayload(stockDemand(verified)),
     p_order: {
       loyalty_card_id: loyalty.cardId,
@@ -202,13 +204,14 @@ export async function POST(req: NextRequest) {
   // Nothing of this reaches Stripe, so there is no application fee to take:
   // the subscription is what pays for the till (`platform_fee` is 0 in SQL).
   const { data: ticket, error } = onAccount
-    ? await db.rpc("ring_pos_account_v3", { ...common, p_account: body.accountId })
-    : await db.rpc("ring_pos_sale_v3", {
-        ...common, p_method: method, p_at: null, p_cash_shift: cashShift,
+    ? await db.rpc("ring_pos_account_v4", { ...common, p_account: body.accountId })
+    : await db.rpc("ring_pos_sale_v4", {
+        ...common, p_method: method, p_cash_shift: cashShift,
         p_terminal: method === "card" ? terminalRef(body.terminalRef) : null,
       });
   // The transaction owns cleanup: a lost response may already have committed.
   if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
+  if (error?.code === ORDER_CATALOG_CHANGED_CODE) return await guard.refuseCatalogChanged();
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503);
   if (ticket.outcome === "stock") {
     return await guard.refuseShortStock(parseReserveResult(ticket).short);
