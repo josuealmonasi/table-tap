@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { orderCode, type Order } from "@/lib/types";
 import { matchesBill, openBills, billsWithOrders } from "@/lib/open-bills";
-import { orderCodeRange, paymentCodeRange } from "@/lib/order-code";
+import { orderCodeRange, paymentCode, paymentCodeRange } from "@/lib/order-code";
 import { CLOSED_STATUSES, statusMeta, stillOpen } from "@/lib/order-status";
 import { billsReturnPath, safeLoginNext } from "@/lib/login-next";
 import { ordersForPaymentCode } from "@/lib/payment-code-orders";
@@ -31,7 +31,7 @@ describe("1. an open table's bill is found by any of its orders' codes", () => {
   it("keeps every order's code on the bill, while the row still shows the table", () => {
     expect(table).toHaveLength(1);
     expect(table[0].code).toBeNull();
-    expect(table[0].codes).toEqual(["ORD-1960", "ORD-77AA"]);
+    expect(table[0].codes).toEqual(["ORD-1960AB", "ORD-77AA00"]);
   });
 
   it("matches the first and the second order's code, however it is typed", () => {
@@ -80,7 +80,8 @@ describe("3. a PAY- receipt code resolves through payments to its orders", () =>
   });
 
   it("the receipt still prints that shape", () => {
-    expect(readFileSync("src/lib/receipt.ts", "utf8")).toContain("`PAY-${payment.id.slice(0, 8).toUpperCase()}`");
+    expect(readFileSync("src/lib/receipt.ts", "utf8")).toContain("paymentCode(payment.id)");
+    expect(paymentCode("1a2b3c4d-0000-4000-8000-000000000000")).toBe("PAY-1A2B3C4D");
   });
 
   it("follows order_id, allocations and the sitting, every read scoped to the restaurant", async () => {

@@ -488,8 +488,14 @@ inserts, stages, station changes and completions. The page stamps the start of
 its read; rows received afterwards and pending optimistic or queued moves win
 over that snapshot, so a slow refresh cannot erase newer work.
 
-Finding a sale by its ticket code: `ORD-xxxx` is the first four hex characters
-of the order id and searches as an id range. On Cuentas it matches any order on
+Finding a sale by its ticket code: `ORD-xxxxxx` is the first six hex
+characters of the order id (four until 2026-12-02), built only by `orderCode`
+in `src/lib/order-code.ts`; the kitchen's `kitchen_tickets.code` is filled by
+SQL at the same length. Search takes either length, with or without `ORD-`, in
+any case, as an id prefix: old four-character tickets still find their order.
+When a code matches more than one order, Cuentas and history list every match
+with its full code and table, and the person picks; nothing opens the first
+match by itself. On Cuentas it matches any order on
 an open bill, a table's included. In Pedidos history a code search covers every
 status, and open rows are labelled "not closed yet". Split-share and
 part-payment receipts print `PAY-xxxxxxxx`, the payment's code. Both search

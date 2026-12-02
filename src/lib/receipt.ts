@@ -5,7 +5,8 @@ import { receiptReturnRows, type ReceiptReturn } from "@/lib/receipt-returns";
 import { receiptCents } from "@/lib/receipt-amount";
 import { formatMoney } from "@/lib/format";
 import { saleVatParts, type VatPart } from "@/lib/ticket-vat";
-import { lineUnitPrice, orderCode, type OrderLineItem } from "@/lib/types";
+import { lineUnitPrice, type OrderLineItem } from "@/lib/types";
+import { orderCode, paymentCode } from "@/lib/order-code";
 
 export interface ReceiptOrder extends ReceiptLoyalty {
   id: string;
@@ -113,7 +114,7 @@ export function receiptModel(
   const order = payment ?? orders[0];
   const cur = order.currency;
   const num = (v: number | string | null | undefined) => Number(v ?? 0);
-  const code = payment ? `PAY-${payment.id.slice(0, 8).toUpperCase()}` : orderCode(order.id);
+  const code = payment ? paymentCode(payment.id) : orderCode(order.id);
   const sum = (pick: (o: ReceiptOrder) => number) => orders.reduce((n, o) => n + pick(o), 0);
   const discount = sum(o => num(o.discount));
   const service = payment ? 0 : sum(o => num(o.forgiveness?.previous_service_fee ?? (num(o.service_fee) + num(o.return_components?.service_fee))));

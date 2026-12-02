@@ -42,7 +42,7 @@ describe("finding an order by its code", () => {
   });
 
   it("treats a bare short number as a table, not the start of a code", () => {
-    // Somebody typing 6 means table 6. Codes are four characters, and a
+    // Somebody typing 6 means table 6. Codes are at least four characters, and a
     // shorter search only counts as one when it is spelled out.
     expect(orderCodeRange("6")).toBeNull();
     expect(orderCodeRange("12")).toBeNull();

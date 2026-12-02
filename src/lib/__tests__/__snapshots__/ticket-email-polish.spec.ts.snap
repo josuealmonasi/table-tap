@@ -4,7 +4,7 @@ exports[`ticket email HTML in en > keeps the card footer inside the receipt with
 "<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111113">
   <h1 style="font-size:20px;margin:0">Demo</h1>
   <p style="margin:4px 0 0;color:#70707a;font-size:13px">
-    Receipt ORD-1960<br>November 10, 2026, 06:13 PM
+    Receipt ORD-1960AB<br>November 10, 2026, 06:13 PM
   </p>
   <table style="width:100%;border-collapse:collapse;margin-top:20px;font-size:14px">
     <tr><td style="padding:6px 0">1× Tea</td>
@@ -27,7 +27,7 @@ exports[`ticket email HTML in es > keeps the card footer inside the receipt with
 "<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111113">
   <h1 style="font-size:20px;margin:0">Demo</h1>
   <p style="margin:4px 0 0;color:#70707a;font-size:13px">
-    Recibo ORD-1960<br>10 de noviembre de 2026, 18:13
+    Recibo ORD-1960AB<br>10 de noviembre de 2026, 18:13
   </p>
   <table style="width:100%;border-collapse:collapse;margin-top:20px;font-size:14px">
     <tr><td style="padding:6px 0">1× Tea</td>

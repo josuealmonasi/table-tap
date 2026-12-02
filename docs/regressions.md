@@ -9540,3 +9540,35 @@ Deleting a dish pauses each combo that used it in the deletion transaction. A
 manager must save the reviewed combo before resuming it. The API and database
 require positive whole-cent combo and tier prices and at least one paid unit
 for buy-N deals. The promotion route and schema specs cover these rules.
+### Two orders with one ticket code (2026-12-02)
+
+Order codes were `ORD-` plus the first four hex characters of the order id:
+65,536 codes. A production audit found three pairs of orders sharing a code
+among 545, and a busy restaurant would print the same code twice in a week. A
+cashier searching that code found two sales and had nothing to tell them apart
+by.
+
+- Codes now show six characters (`ORD-F4CF5A`, 16.7 million codes). `orderCode`
+  and `paymentCode` live in `src/lib/order-code.ts`; `types.ts` re-exports
+  `orderCode` rather than keeping a copy. The PAY- receipt, the ticket preview,
+  the shift trail's refund line and the payment-attribution fallback label went
+  through their own `slice(0, 8)` before; all use the helpers now.
+- The kitchen board cannot read `orders.id`, so `kitchen_tickets.code` is
+  written by SQL (`sync_kitchen_ticket`, `_v2` and the backfill). It took four
+  characters and now takes six, or the pass and the till would print
+  different codes for one order. Needs `db:create` before merge.
+- Tickets already printed carry four characters. Search takes 4 to 8 bare hex
+  characters (fewer with `ORD-` in front), any case, as an id prefix. Cuentas
+  matched codes by substring, so the middle of a code (`CF5A`) found a bill; it
+  now matches the id prefix like history does.
+- A four-character code that matches more than one order shows
+  `AmbiguousCodeNotice` on Cuentas and history: every match with its full code
+  and table, as buttons. Nothing opens the first match. The till's scan reads a
+  full uuid from the QR, so it is never ambiguous.
+
+Checks: `order-code-length.spec.tsx` (display length, 4/5/6-character search,
+the ambiguity list, PAY- codes, thermal header width at 32 columns), and in
+`invariants/orders.spec.ts` "one order, one code": no `ORD-`/`PAY-` literal
+outside `order-code.ts` anywhere in `src`, no order id sliced into a label by
+hand, and every `kitchen_tickets` code length in `schema.sql` equal to
+`ORDER_CODE_LENGTH`.
