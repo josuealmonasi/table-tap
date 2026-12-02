@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return Response.json({ amount: 100, tip: 0, currency: "MXN", settled: true });
-    if (String(url).startsWith("/api/loyalty/attach")) return Response.json({ enabled: true, card: { email: "j***@hotmail.com" } });
+    if (String(url).startsWith("/api/loyalty/attach")) return Response.json({ enabled: true, card: { suffix: "1234", progress: 1, goal: 8, email: "j***@hotmail.com" } });
     return Response.json({ orders: [order], splits: [], outstanding: { owed: 100, ordered: 100, collected: 0, tips: 0, currency: "MXN" } });
   }));
   host = document.createElement("div"); root = createRoot(host);
@@ -55,6 +55,21 @@ it("the part calculator preserves the skip chosen on the collection sheet", asyn
   await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith(t("settle.cash")))!.click());
   const call = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/table-payment/part")!;
   expect(JSON.parse(call[1]!.body as string).skipTicketEmail).toBe(true);
+});
+it("shares the attachment read and leaves only the calculator polling the bill", async () => {
+  vi.useFakeTimers();
+  try {
+    await render(<SettleTableDialog open loyalty tableId="table" restaurantId="r" tableLabel="1" currency="MXN" canApprove={false} onSettled={vi.fn()} onClose={vi.fn()} />);
+    const reads = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith(path)).length;
+    expect(reads("/api/loyalty/attach")).toBe(1);
+    expect(reads("/api/table-bill")).toBe(1);
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === t("settle.parts"))!.click());
+    expect(reads("/api/table-bill")).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(reads("/api/table-bill")).toBe(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 it("a part-payment retry keeps the reviewed email choice after a lost reply", async () => {
   const original = vi.mocked(fetch).getMockImplementation()!;

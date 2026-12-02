@@ -1,7 +1,6 @@
 "use client";
 
-import AttachCard from "./loyalty/AttachCard.react-component";
-import BillTicketEmail from "@/components/loyalty/BillTicketEmail.react-component";
+import SettleBillLoyalty from "./SettleBillLoyalty.react-component";
 import { usePaymentCheck } from "@/hooks/usePaymentCheck";
 
 import { useEffect, useRef, useState } from "react";
@@ -107,7 +106,7 @@ export default function SettleTableDialog({
   useEffect(() => { setCardCode(null); setSkipTicketEmail(false); setOrders(null); setSplits([]); setUnread(false); setWritingOff(null); }, [open, restaurantId, tableId, orderId]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || inParts) return;
     let live = true;
     // The staff view: everything the table owes, not just this service. The
     // next read waits for this one to settle (or time out): a fixed 5 s tick
@@ -119,14 +118,16 @@ export default function SettleTableDialog({
         if (live) { setUnread(false); setOrders(d.orders ?? []); setSplits(d.splits ?? []); }
       })
       .catch(() => { if (live) setUnread(true); });
-    const poll = pollAfterSettle(read, SPLIT_POLL_MS);
+    const poll = pollAfterSettle(read, SPLIT_POLL_MS, {
+      pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true,
+    });
     reread.current = poll.refresh;
     return () => {
       live = false;
       poll.stop();
       reread.current = async () => {};
     };
-  }, [open, restaurantId, tableId, orderId]);
+  }, [open, inParts, restaurantId, tableId, orderId]);
 
   // The waiter is settling the whole table, so nothing here is "mine".
   const currencies = [...new Set(unpaidOrders(orders ?? []).map(o => o.currency))];
@@ -257,8 +258,10 @@ export default function SettleTableDialog({
       ) : (
         <>
           <SettleBillLines bill={{ ...bill, paid: tableBill(orders ?? [], []).paid }} currency={currency} />
-          {loyalty && <AttachCard key={`${tableId}:${orderId}`} active target={tableId ? { tableId } : { orderId: orderId! }} disabled={busy} onBusy={setAttachingCard} onCardCode={setCardCode} />}
-          {slotSplits.length === 0 && <BillTicketEmail code={cardCode} tableId={tableId} orderId={orderId} active={open} skip={skipTicketEmail} onSkip={setSkipTicketEmail} disabled={busy} />}
+          {open && !inParts && !asking && !writingOff && <SettleBillLoyalty key={`${tableId}:${orderId}`}
+            tableId={tableId} orderId={orderId} loyalty={loyalty} showTicketEmail={slotSplits.length === 0}
+            disabled={busy} code={cardCode} skip={skipTicketEmail} onAttachBusy={setAttachingCard}
+            onCode={setCardCode} onSkip={setSkipTicketEmail} />}
           {/* No box of its own (display: contents): a <fieldset> here broke the
               dialog's direct-child layout and pushed the cash amounts against
               its edge at 360px. inert still blocks every control below while
@@ -343,7 +346,7 @@ export default function SettleTableDialog({
           canApprove={canApprove}
           initialSkipTicketEmail={skipTicketEmail}
           cardCode={cardCode}
-          open={inParts}
+          open={open && inParts}
           onClose={() => {
             setInParts(false);
             onClose();

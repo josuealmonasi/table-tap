@@ -5,7 +5,7 @@ import { jsonBody } from "@/lib/json-body";
 import { actingFrontOfHouse } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { memberHash, memberToken, newMemberToken, hashMemberToken, keepMemberToken } from "@/lib/table-member-cookie";
-import { requestTableMember, tableMember } from "@/lib/table-membership";
+import { readTableAdmission, requestTableMember, tableMember, type JoinState } from "@/lib/table-membership";
 import { pendingPhones, type PendingPhone } from "@/lib/table-member-requests";
 import { tableOf } from "@/lib/table-guard";
 import { clientKey, forTheRoom, isRateLimited, isRoomLimited, isTableLimited } from "@/lib/rate-limit";
@@ -18,6 +18,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 interface Body { restaurantId?: string; tableId?: string; memberId?: string; approve?: boolean; code?: string }
 const CODE = /^[0-9a-f]{12}$/i;
 const valid = (id: unknown): id is string => typeof id === "string" && UUID.test(id);
+
+async function admissionDetails(restaurantId: string, tableId: string, state: JoinState) {
+  let pass = "";
+  let pending: PendingPhone[] | null = [];
+  if (state.status === "approved" && !state.provisional && state.sessionId) {
+    pass = issueVisitPass(restaurantId, { table: tableId, session: state.sessionId });
+    try { pending = await pendingPhones(restaurantId, state.sessionId); }
+    catch { pending = null; } // Keep admission when the secondary list fails.
+  }
+  return { ...state, pass, pending };
+}
 
 /** Joining never opens a sitting. The first real checkout does that atomically. */
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -52,18 +63,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (state.status === "full") {
       return keepMemberToken(await apiError("apiErr.tableJoinFull", 429, undefined, { ...state }), token);
     }
-    const pass = state.status === "approved" && !state.provisional && state.sessionId
-      ? issueVisitPass(restaurantId, { table: tableId, session: state.sessionId }) : "";
-    let pending: PendingPhone[] | null = [];
-    if (state.status === "approved" && !state.provisional && state.sessionId) {
-      try { pending = await pendingPhones(restaurantId, state.sessionId); }
-      catch {
-        // Admission already succeeded. Keep its credential even when the
-        // secondary read fails; null must not pretend that no phones wait.
-        pending = null;
-      }
-    }
-    return keepMemberToken(NextResponse.json({ ...state, pass, pending }), token);
+    return keepMemberToken(NextResponse.json(await admissionDetails(restaurantId, tableId, state)), token);
   } catch {
     return await apiError("apiErr.ordersLoad", 503);
   }
@@ -84,6 +84,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
   if (!wellFormed) return await apiError("apiErr.invalidRequest", 400);
   try {
+    if (req.nextUrl.searchParams.get("admission") === "1") {
+      if (!tableId) return await apiError("apiErr.invalidRequest", 400);
+      const state = await readTableAdmission(restaurantId, tableId, memberHash(req));
+      if (!state) return await apiError("apiErr.tableNotFound", 404);
+      return NextResponse.json(state.status === "join" ? state : await admissionDetails(restaurantId, tableId, state),
+        { headers: { "Cache-Control": "no-store" } });
+    }
     const member = tableId ? await tableMember(req, restaurantId, tableId) : null;
     if (member) return NextResponse.json({ pending: await pendingPhones(restaurantId, member.sessionId) });
     const actor = await actingFrontOfHouse();

@@ -2,7 +2,7 @@
 
 import AttachedCardEmail from "./AttachedCardEmail.react-component";
 import { useState } from "react";
-import { useCardRead } from "@/hooks/useCardEmail";
+import { useLoyaltyAttachment, type LoyaltyAttachmentReader } from "@/hooks/useLoyaltyAttachment";
 import { useT } from "@/lib/i18n/context";
 import QrScanner from "@/components/dashboard/QrScanner";
 import { codeFromScan, normalizeCode } from "@/lib/loyalty/code";
@@ -18,25 +18,18 @@ interface AttachCardProps {
   onSelection?: (card: SelectedCard | null) => void;
   onBusy?: (busy: boolean) => void;
   onCardCode?: (code: string | null) => void;
+  attachment?: LoyaltyAttachmentReader;
 }
-interface Availability { enabled: boolean; card: (AttachedCard & { code?: string; email?: string | null }) | null }
-const read = async (url: string): Promise<Availability> => {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("Could not read loyalty availability");
-    return await res.json();
-  } catch { throw new Error("Could not read loyalty availability"); }
-};
 
 /** One selector for the till, the floor and the diner's saved bearer card. */
-export default function AttachCard({ active, target, disabled = false, deviceCode, selection, onSelection, onBusy, onCardCode }: AttachCardProps) {
+export default function AttachCard({ active, target, disabled = false, deviceCode, selection, onSelection, onBusy, onCardCode, attachment }: AttachCardProps) {
   const t = useT();
   const [attachedCode, setAttachedCode] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const query = new URLSearchParams(Object.entries(target).map(([key, value]) => [key, String(value)])).toString();
-  const { data, error: readError, publish } = useCardRead(active ? `/api/loyalty/attach?${query}` : null, read, 10_000);
+  const localAttachment = useLoyaltyAttachment(active && !attachment ? target : null);
+  const { data, error: readError, publish } = attachment ?? localAttachment;
   const card = target.preview ? selection : data?.card;
 
   async function attach(code: string | null, remove = false): Promise<void> {

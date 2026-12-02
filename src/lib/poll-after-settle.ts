@@ -3,6 +3,7 @@ interface PollOptions {
   pauseWhenHidden?: boolean;
   refreshOnVisible?: boolean;
   refreshOnFocus?: boolean;
+  cancelOnStop?: boolean;
 }
 
 interface SettlingPoll {
@@ -20,8 +21,7 @@ export function readTimeoutMs(interval: number | null): number {
 /** Runs one read with an abort signal, and settles once the read does or its
  * time is up, whichever is first. A read that ignores the signal cannot
  * freeze the poll; one that passes it to `fetch` also frees the connection. */
-function boundedRead(read: (signal: AbortSignal) => Promise<unknown>, timeoutMs: number): Promise<unknown> {
-  const controller = new AbortController();
+function boundedRead(read: (signal: AbortSignal) => Promise<unknown>, timeoutMs: number, controller: AbortController): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -34,9 +34,13 @@ function boundedRead(read: (signal: AbortSignal) => Promise<unknown>, timeoutMs:
 
 /** A slow read must finish before the next wait starts, including after a
  * refusal. A read that never answers fails after `readTimeoutMs(interval)`. */
-export function pollAfterSettle(read: (signal: AbortSignal) => Promise<unknown>, interval: number | null, options: PollOptions = {}): SettlingPoll {
+export function pollAfterSettle(
+  read: (signal: AbortSignal) => Promise<unknown>, interval: number | null, options: PollOptions = {},
+  nextInterval?: () => number | null,
+): SettlingPoll {
   let stopped = false;
   let running: Promise<void> | undefined;
+  let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = (): Promise<void> => {
     if (stopped) return Promise.resolve();
@@ -46,19 +50,31 @@ export function pollAfterSettle(read: (signal: AbortSignal) => Promise<unknown>,
       schedule();
       return Promise.resolve();
     }
-    running = Promise.resolve().then(() => stopped ? undefined : boundedRead(read, readTimeoutMs(interval))).then(() => {}, () => {
+    const attempt = controller = new AbortController();
+    running = Promise.resolve().then(() => stopped ? undefined : boundedRead(read, readTimeoutMs(interval), attempt)).then(() => {}, () => {
       // A failed read still gets another try; callers keep their last good answer.
     }).finally(() => {
       running = undefined;
+      controller = undefined;
       schedule();
     });
     return running;
   };
   function schedule(): void {
-    if (!stopped && interval !== null) timer = setTimeout(() => void refresh(), interval);
+    clearTimeout(timer);
+    const delay = nextInterval ? nextInterval() : interval;
+    if (!stopped && delay !== null && (!options.pauseWhenHidden || document.visibilityState !== "hidden")) {
+      timer = setTimeout(() => void refresh(), delay);
+    }
   }
-  const visible = () => { if (document.visibilityState === "visible") void refresh(); };
-  if (options.refreshOnVisible) document.addEventListener("visibilitychange", visible);
+  const visible = () => { if (document.visibilityState !== "hidden") void refresh(); };
+  const visibility = () => {
+    if (document.visibilityState === "hidden") {
+      if (options.pauseWhenHidden) clearTimeout(timer);
+    } else if (options.refreshOnVisible) void refresh();
+    else if (options.pauseWhenHidden && !running) schedule();
+  };
+  if (options.pauseWhenHidden || options.refreshOnVisible) document.addEventListener("visibilitychange", visibility);
   if (options.refreshOnFocus) window.addEventListener("focus", visible);
   if (options.immediate === false) schedule();
   else void refresh();
@@ -67,7 +83,8 @@ export function pollAfterSettle(read: (signal: AbortSignal) => Promise<unknown>,
     stop(): void {
       stopped = true;
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", visible);
+      if (options.cancelOnStop) controller?.abort();
+      document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("focus", visible);
     },
   };

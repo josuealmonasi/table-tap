@@ -78,6 +78,7 @@ drop function if exists public.account_journal_expected_v1(uuid);
 drop function if exists public.assert_account_journal_v1(uuid);
 drop function if exists public.check_account_journal_v1() cascade;
 drop function if exists public.forget_account_journal_check_v1() cascade;
+drop function if exists public.recover_accounting_v1(timestamptz);
 drop function if exists public.purge_expired_accounting_records();
 drop table if exists restaurant_accounting_records cascade;
 drop table if exists platform_admin_audit cascade;
@@ -604,6 +605,7 @@ drop function if exists public.create_diner_order_intent_v2(uuid, uuid, text, js
 drop function if exists public.diner_pay_later_refusal_v2(uuid, uuid, uuid);
 drop function if exists public.decide_table_member_v3(uuid, uuid, uuid, boolean, text, text);
 drop function if exists public.request_table_member_v5(uuid, uuid, text, boolean, boolean, text);
+drop function if exists public.read_table_admission_v1(uuid, uuid, text);
 drop function if exists public.issue_table_admission_code_v1(uuid, uuid, text, text);
 drop function if exists public.open_table_session_v2(uuid, uuid, int, text);
 drop function if exists public.expire_table_sitting_v1(uuid, uuid, int);

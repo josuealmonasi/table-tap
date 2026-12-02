@@ -2,8 +2,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { MEMBER_COOKIE, newMemberToken, hashMemberToken } from "@/lib/table-member-cookie";
 
-const mocks = vi.hoisted(() => ({ join: vi.fn(), pending: vi.fn(), table: vi.fn(), limited: vi.fn() }));
-vi.mock("@/lib/table-membership", () => ({ requestTableMember: mocks.join, tableMember: vi.fn() }));
+const mocks = vi.hoisted(() => ({ join: vi.fn(), read: vi.fn(), pending: vi.fn(), table: vi.fn(), limited: vi.fn() }));
+vi.mock("@/lib/table-membership", () => ({ requestTableMember: mocks.join, readTableAdmission: mocks.read, tableMember: vi.fn() }));
 vi.mock("@/lib/table-member-requests", () => ({ pendingPhones: mocks.pending }));
 vi.mock("@/lib/table-guard", () => ({ tableOf: mocks.table }));
 vi.mock("@/lib/api-guard", () => ({ actingFrontOfHouse: vi.fn() }));
@@ -13,7 +13,7 @@ vi.mock("@/lib/rate-limit", () => ({
   forTheRoom: (n: number) => n, clientKey: () => "phone",
 }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number, _vars?: unknown, extra?: object) => NextResponse.json({ error, ...extra }, { status }) }));
-import { POST } from "@/app/api/table-membership/route";
+import { GET, POST } from "@/app/api/table-membership/route";
 
 const restaurantId = "11111111-1111-1111-1111-111111111111";
 const tableId = "22222222-2222-2222-2222-222222222222";
@@ -51,6 +51,19 @@ it("returns the approved phone's current sitting requests with its admission", a
   expect(mocks.join).toHaveBeenCalledWith(restaurantId, tableId, hashMemberToken(token));
   expect(mocks.pending).toHaveBeenCalledExactlyOnceWith(restaurantId, approved.sessionId);
   expect(response.cookies.get(MEMBER_COOKIE)?.value).toBe(token);
+});
+
+it("reads idle admission using the phone cookie and the scoped sitting, without calling the join writer", async () => {
+  mocks.read.mockResolvedValue(approved);
+  const response = await GET(new NextRequest(
+    `https://test/api/table-membership?restaurantId=${restaurantId}&tableId=${tableId}&admission=1&sessionId=foreign`,
+    { headers: { cookie: `${MEMBER_COOKIE}=${token}` } },
+  ));
+  expect(await response.json()).toEqual({ ...approved, pass: "visit-pass", pending: [phone] });
+  expect(mocks.read).toHaveBeenCalledExactlyOnceWith(restaurantId, tableId, hashMemberToken(token));
+  expect(mocks.pending).toHaveBeenCalledExactlyOnceWith(restaurantId, approved.sessionId);
+  expect(mocks.join).not.toHaveBeenCalled();
+  expect(response.cookies.get(MEMBER_COOKIE)).toBeUndefined();
 });
 
 it.each(["empty", "pending", "rejected"])("never lists other phones for %s admission", async status => {

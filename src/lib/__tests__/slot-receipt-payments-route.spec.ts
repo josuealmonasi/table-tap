@@ -30,7 +30,7 @@ it("groups only the approved sitting's paid parts, including after its last paym
     { restaurant_id: "other-restaurant", split_id: "split", share_no: 1, payment_id: "foreign" },
     { restaurant_id: "r", split_id: "split", share_no: 3, payment_id: null });
   const response = await request(); expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ split: true, splitOrderIds: ["order"], payments: [{ paymentId: "payment", splitId: "split", slots: [0, 2] }] });
+  expect(await response.json()).toEqual({ closed: true, split: true, splitOrderIds: ["order"], payments: [{ paymentId: "payment", splitId: "split", slots: [0, 2] }] });
   expect(state.member).toHaveBeenCalledWith(expect.any(NextRequest), "r", "table", "session", true);
 });
 it("withholds another diner's payment ID and unassigned cash receipts", async () => {
@@ -47,7 +47,7 @@ it("withholds another diner's payment ID and unassigned cash receipts", async ()
 it("still suppresses the ordinary receipt when a cancelled split has another diner's paid parts", async () => {
   state.tables.bill_splits[0].status = "cancelled";
   state.tables.diner_checkouts[0].payer_member_id = "other";
-  expect(await (await request()).json()).toEqual({ split: false, splitOrderIds: ["order"], payments: [] });
+  expect(await (await request()).json()).toEqual({ closed: true, split: false, splitOrderIds: ["order"], payments: [] });
 });
 it("refuses an unapproved phone before reading any payment ids", async () => {
   state.member.mockResolvedValue(null); expect((await request()).status).toBe(403); expect(state.reads).toEqual([]);
@@ -60,7 +60,7 @@ it.each(["bill_splits", "bill_split_slots", "payments", "diner_checkouts", "orde
 });
 it("does not invent a receipt for an unsplit or legacy bill", async () => {
   state.tables.bill_splits[0].model_version = 1;
-  expect(await (await request()).json()).toEqual({ split: false, splitOrderIds: [], payments: [] });
+  expect(await (await request()).json()).toEqual({ closed: true, split: false, splitOrderIds: [], payments: [] });
 });
 
 it("names the split's orders without labelling a later round as divided", async () => {

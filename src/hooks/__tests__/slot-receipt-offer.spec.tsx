@@ -71,10 +71,21 @@ it("keeps the last successful observation through a failed poll and does not off
   fail = true; rows.push(paid("new")); await poll(); expect(offer.paymentId).toBeNull();
   fail = false; await poll(); expect(offer.paymentId).toBe("new");
 });
-it("never offers the table's order receipt when its last parts close the bill", async () => {
+it("offers the final payment and stops reading the closed sitting", async () => {
+  let closed = false;
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ payments: rows, split: !closed, splitOrderIds: ["order"], closed }));
   bill = { ...tableBill([], []), settled: false, mine: { ...tableBill([], []).mine, orders: [{ id: "order" } as never] } };
-  await render(); rows = [paid("last")]; bill = tableBill([], []); await render(); await poll();
+  await render(); rows = [paid("last")]; closed = true; await poll();
+  const count = vi.mocked(fetch).mock.calls.length;
+  bill = tableBill([], []); await render();
   expect(offer.offering).toBeNull(); expect(offer.paymentId).toBe("last");
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(fetch).toHaveBeenCalledTimes(count);
+  await act(async () => offer.dismiss());
+  expect(offer.paymentId).toBeNull();
 });
 it("keeps an unshown payment across refresh without repeating the receipt that was open", async () => {
   await render(); rows = [paid("first"), paid("waiting", [1])]; await poll(); expect(offer.paymentId).toBe("first");

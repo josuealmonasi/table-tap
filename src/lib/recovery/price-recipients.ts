@@ -2,6 +2,28 @@ import { runBatch, type PendingItem, type RecoveryContext, type Snapshot } from 
 
 interface Change extends PendingItem { id: string; plan: string }
 
+async function billedRestaurantsByPrice(context: RecoveryContext): Promise<Map<string, Set<string>>> {
+  const byPrice = new Map<string, Set<string>>();
+  for (const status of ["active", "trialing", "past_due"] as const) {
+    for (let after: string | undefined, more = true; more;) {
+      const page = await context.client.subscriptions.list({ status, limit: 100, ...(after ? { starting_after: after } : {}) });
+      for (const sub of page.data) {
+        const price = sub.items.data.length === 1 ? sub.items.data[0].price.id : null;
+        const restaurant = sub.metadata?.restaurant_id;
+        if (!price || !restaurant) continue;
+        const restaurants = byPrice.get(price) ?? new Set<string>();
+        restaurants.add(restaurant);
+        byPrice.set(price, restaurants);
+      }
+      more = page.has_more;
+      const next = page.data.at(-1)?.id;
+      if (more && (!next || next === after)) throw new Error("subscription page has no continuation");
+      after = next;
+    }
+  }
+  return byPrice;
+}
+
 /**
  * Who a scheduled price change must notify, read from Stripe as well as from
  * `restaurants.plan`. Scheduling queues the restaurants whose local plan is
@@ -13,7 +35,8 @@ interface Change extends PendingItem { id: string; plan: string }
  * days, because the move counts from when THAT notice is sent.
  */
 export async function recoverPriceRecipients(context: RecoveryContext) {
-  const { db, client } = context;
+  const { db } = context;
+  let scan: ReturnType<typeof billedRestaurantsByPrice> | undefined;
   return runBatch("price recipients", context, async (limit, offset = 0) => {
     const result = await db.from("plan_price_changes")
       .select("id, created_at, plan", { count: "exact" }).is("applied_at", null)
@@ -22,25 +45,10 @@ export async function recoverPriceRecipients(context: RecoveryContext) {
   }, async change => {
     const { data: prices, error: priceError } = await db.from("restaurant_subscription_prices").select("price_id").eq("plan", change.plan);
     if (priceError) throw new Error("price registry unavailable");
-    const onPlan = new Set((prices ?? []).map(p => p.price_id as string));
+    if (!prices?.length) return true;
+    const byPrice = await (scan ??= billedRestaurantsByPrice(context));
     const restaurants = new Set<string>();
-    for (const status of ["active", "trialing", "past_due"] as const) {
-      // Paged here rather than through billing-state, which builds the Stripe
-      // client at import: the recovery route must not need a key to load.
-      const subs = [];
-      for (let after: string | undefined, more = true; more;) {
-        const page = await client.subscriptions.list({ status, limit: 100, ...(after ? { starting_after: after } : {}) });
-        subs.push(...page.data);
-        more = page.has_more;
-        after = page.data.at(-1)?.id;
-        if (more && !after) throw new Error("subscription page has no continuation");
-      }
-      for (const sub of subs) {
-        const price = sub.items.data.length === 1 ? sub.items.data[0].price.id : null;
-        const restaurant = sub.metadata?.restaurant_id;
-        if (price && restaurant && onPlan.has(price)) restaurants.add(restaurant);
-      }
-    }
+    for (const { price_id } of prices) for (const restaurant of byPrice.get(price_id) ?? []) restaurants.add(restaurant);
     if (!restaurants.size) return true;
     const { data: eligible, error: readError } = await db.from("restaurants")
       .select("id").in("id", [...restaurants]).is("founding_number", null);

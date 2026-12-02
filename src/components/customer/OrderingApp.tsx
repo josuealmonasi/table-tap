@@ -125,9 +125,6 @@ export default function OrderingApp({
 
   useEffect(() => { reloadBill(); }, [reloadBill, membership.state?.status, membership.state?.sessionId, provisional]);
 
-  // Re-asks the server what is being served, so a dish pulled while this page
-  // sat open stops being orderable here too.
-  useMenuFreshness();
   const cart = useCart(restaurant.id);
   // Back from Stripe with this order paid: what it paid for leaves the cart,
   // and anything added after stays (A4).
@@ -157,7 +154,8 @@ export default function OrderingApp({
 
   // The orders this phone can still watch, its sitting, and the tracker.
   const orders = useTrackedOrders(restaurant.id, table?.id ?? null, trackOrder);
-  const { trackIds, sittingSessionId, setSittingSessionId, tracking, setTracking, closeTracker } = orders;
+  const { trackIds, sittingSessionId, setSittingSessionId, tracking, setTracking, closeTracker, finishTracking } = orders;
+  useMenuFreshness(!tracking);
   useEffect(() => {
     // A phone can join without ordering. Keep its sitting when the last part
     // closes membership, or its receipt poll would stop just before the answer.
@@ -307,9 +305,11 @@ export default function OrderingApp({
           two Escapes to leave. The tracker is underneath it either way. */}
         {tracking && !receiptOpen && (
           <TrackerOverlay
+            key={tracking}
             orderId={tracking}
             initialOrder={trackOrder?.id === tracking ? trackOrder : null}
             onClose={closeTracker}
+            onFinished={finishTracking}
             loyalty={tableLoyalty}
             onTicket={setTicketFor}
           />

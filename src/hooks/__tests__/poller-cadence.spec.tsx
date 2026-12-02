@@ -9,6 +9,8 @@ import { useFinishedOrders } from "../useOrderFinished";
 import { useOnline } from "../useOnline";
 import { useOfflineSales } from "../useOfflineSales";
 import { useSlotReceiptOffer } from "../useSlotReceiptOffer";
+import { useMenuFreshness } from "../useMenuFreshness";
+import { useTrackedOrders } from "../useTrackedOrders";
 import TableCalculator from "@/components/dashboard/TableCalculator";
 import TrackerOverlay from "@/components/customer/TrackerOverlay";
 import { rememberSitting } from "@/lib/table-binding";
@@ -35,6 +37,13 @@ function OfflineSales() { useOfflineSales("restaurant"); return null; }
 function Receipt() { useSlotReceiptOffer({ restaurantId: "restaurant", tableId: "table", sessionId: "session" }); return null; }
 function Calculator() { return <TableCalculator open tableId="table" tableLabel="1" currency="MXN" onClose={state.toast} onCollected={state.toast} />; }
 function Tracker() { return <TrackerOverlay orderId="order" onClose={state.toast} />; }
+function Tracked({ initialOrder }: { initialOrder: Parameters<typeof useTrackedOrders>[2] }) {
+  const tracking = useTrackedOrders("restaurant", "table", initialOrder);
+  return <><p>{tracking.trackIds.join(",")}</p>
+    {tracking.tracking && <TrackerOverlay orderId={tracking.tracking} initialOrder={initialOrder}
+      onClose={tracking.closeTracker} onFinished={tracking.finishTracking} />}</>;
+}
+function Menu({ enabled }: { enabled: boolean }) { useMenuFreshness(enabled); return null; }
 const pollers = [
   { name: "useTableMembership", View: Membership, interval: 5_000, initial: 0 },
   { name: "useTableBill", View: Bill, interval: 10_000, initial: 0 },
@@ -55,6 +64,7 @@ const slow = (interval: number) => readTimeoutMs(interval) - 100;
 const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 beforeEach(() => {
   vi.useFakeTimers(); vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  state.router.refresh.mockClear();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   localStorage.clear(); sessionStorage.clear(); rememberSitting("restaurant", "session", "other-table");
@@ -79,15 +89,17 @@ it.each(pollers)("$name waits a full interval after a slow read", async ({ View,
     window.dispatchEvent(new Event("focus"));
   });
   expect(calls).toHaveBeenCalledTimes(1);
-  await act(async () => finish(name === "useOnline" || name === "useOfflineSales" ? Response.json({}, { status: 503 }) : reply()));
+  const result = () => name === "useOnline" || name === "useOfflineSales" ? Response.json({}, { status: 503 })
+    : name === "useTableMembership" ? Response.json({ status: "pending", sessionId: "session" }) : reply();
+  await act(async () => finish(result()));
   await advance(interval - 1);
   expect(calls).toHaveBeenCalledTimes(1);
   await advance(1);
   expect(calls).toHaveBeenCalledTimes(2);
   await advance(slow(interval));
   expect(calls).toHaveBeenCalledTimes(2);
-  await act(async () => finish(name === "useOnline" || name === "useOfflineSales" ? Response.json({}, { status: 503 }) : reply()));
-  await advance(interval - 1);
+  await act(async () => finish(result()));
+  await advance((name === "useTableMembership" ? interval * 2 : interval) - 1);
   expect(calls).toHaveBeenCalledTimes(2);
   await advance(1);
   expect(calls).toHaveBeenCalledTimes(3);
@@ -98,7 +110,7 @@ it.each(pollers)("$name waits a full interval after a slow read", async ({ View,
 });
 
 it.each(pollers)("$name keeps its hidden-tab behaviour", async ({ View, interval, initial, name }) => {
-  const paused = name === "useOrderFinished" || name === "useSlotReceiptOffer";
+  const paused = ["useTableMembership", "useOrderFinished", "useSlotReceiptOffer", "TableCalculator", "TrackerOverlay"].includes(name);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   if (name === "useOfflineSales") vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   await act(async () => root.render(<View />));
@@ -154,4 +166,38 @@ it.each([false, true])("keeps tracking delivered food until it is paid: %s", asy
   await advance(20_000);
   // A paid order asks about ratings once; only its status poll must stop.
   expect(calls.mock.calls.filter(([url]) => String(url).startsWith("/api/order-status"))).toHaveLength(paid ? 2 : 3);
+});
+
+it("the visible tracker owns its order read and retires it on completion", async () => {
+  const initialOrder = await reply().json();
+  calls.mockImplementation(async () => reply());
+  await act(async () => root.render(<Tracked initialOrder={initialOrder} />));
+  expect(calls).not.toHaveBeenCalled();
+  await advance(15_000);
+  expect(calls).toHaveBeenCalledTimes(3);
+  calls.mockImplementation(async () => Response.json({ ...initialOrder, status: "completed", paid: true }));
+  await advance(60_000);
+  expect(calls.mock.calls.filter(([url]) => String(url).startsWith("/api/order-status"))).toHaveLength(4);
+});
+
+it("retires a deleted remembered order after one definitive status read", async () => {
+  await act(async () => root.render(<Finished />));
+  await act(async () => finish(Response.json({}, { status: 404 })));
+  await advance(60_000);
+  expect(calls).toHaveBeenCalledOnce();
+});
+
+it("resumes a menu once after the tracker closes and only when the tab is visible", async () => {
+  await act(async () => root.render(<Menu enabled={false} />));
+  await advance(120_000);
+  expect(state.router.refresh).not.toHaveBeenCalled();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => root.render(<Menu enabled />));
+  await advance(90_000);
+  expect(state.router.refresh).not.toHaveBeenCalled();
+  visibility.mockReturnValue("visible");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(state.router.refresh).toHaveBeenCalledOnce();
+  await advance(45_000);
+  expect(state.router.refresh).toHaveBeenCalledTimes(2);
 });

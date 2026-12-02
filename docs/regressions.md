@@ -9670,6 +9670,30 @@ outside `order-code.ts` anywhere in `src`, no order id sliced into a label by
 hand, and every `kitchen_tickets` code length in `schema.sql` equal to
 `ORDER_CODE_LENGTH`.
 
+### Idle screens and recovery repeated work (backlog 73)
+
+- A visible diner waiting for admission renews its queue place after 5, 10,
+  then 20 seconds. Idle phones read admission every 30 seconds without taking
+  the join lock. A new sitting or available slot can still trigger a join.
+  The staff floor checks an empty queue every 15 seconds and a populated
+  queue every 5 seconds. Both screens pause while hidden and check on return.
+- Receipt discovery processes the final payment and split coverage before
+  stopping at a closed sitting. An open sitting can still produce another
+  receipt. The tracker owns its open order's status reads and the menu
+  heartbeat retires missing and finished orders. The tracker waits for
+  delivery and payment, and the menu refresh resumes when the tracker closes.
+- The partial-payment calculator takes over the table bill polling from the
+  whole-bill dialog. The whole-bill card selector and email consent share
+  one attachment reader for the life of that dialog.
+- Each recovery run shares one paginated Stripe subscription scan across all
+  pending price changes. An empty queue reuses the discovery count, and
+  accounting runs its bounded purge when an eligible archive exists. GitHub
+  skips recovery while the last successful database run is under 15 minutes
+  old. A stale or unreadable heartbeat still starts the backup.
+
+Checks cover admission and floor cadence, the final closed-sitting receipt,
+tracker and menu handoff, collection and attachment request counts, Stripe
+pagination, empty recovery batches, accounting, and the GitHub fallback.
 ### Checkout recovery and receipt lookup (2026-12-02)
 
 - An expired pay-now attempt and its pending order must be retired in the same
