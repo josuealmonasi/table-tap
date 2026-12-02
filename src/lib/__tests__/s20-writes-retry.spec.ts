@@ -21,7 +21,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     const key = args.p_ref ? `${name}:${args.p_shift ?? ""}:${args.p_ref}` : crypto.randomUUID();
     if (state.rows.has(key)) return { data: state.rows.get(key), error: null };
     if (name === "close_cash_shift" && args.p_shift !== state.current) return { data: null, error: null };
-    const data = name === "record_ingredient_counts" ? [{ ingredient_id: id, counted: 1000, expected: 1000 + state.movement, movement_cutoff: state.movement }]
+    const data = name === "record_ingredient_counts_v2" ? [{ ingredient_id: id, counted: 1000, expected: 1000 + state.movement, movement_cutoff: state.movement }]
       : name === "create_cash_withdrawal" ? { id: crypto.randomUUID(), currency: "MXN" }
       : name === "close_cash_shift" ? { id: args.p_shift, counted: args.p_counted, expected: 100, difference: 0, currency: "MXN" }
       : crypto.randomUUID();

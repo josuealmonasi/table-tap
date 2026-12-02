@@ -40,7 +40,8 @@ function IngredientForm({ ingredient, currency, onClose, onArchive }: Omit<Ingre
   const toast = useToast();
   const router = useRouter();
   const send = useCostsSend();
-  const start = ingredient ? packLabel(ingredient.pack_size, ingredient.unit) : null;
+  const [original] = useState(ingredient);
+  const start = original ? packLabel(original.pack_size, original.unit) : null;
   const [name, setName] = useState(ingredient?.name ?? "");
   const [unit, setUnit] = useState<IngredientUnit>(ingredient?.unit ?? "g");
   const [size, setSize] = useState(start ? amount(start.size) : "");
@@ -64,10 +65,16 @@ function IngredientForm({ ingredient, currency, onClose, onArchive }: Omit<Ingre
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const body = { name, packSize: size, packUnit, packPrice: price, supplier: supplier.trim() || undefined, leadDays: lead };
-    const failed = ingredient
-      ? await send("/api/costs/ingredients", "PATCH", { id: ingredient.id, ...body })
-      : await send("/api/costs/ingredients", "POST", { ...body, unit });
+    const body = { name, supplier: supplier.trim() || undefined, leadDays: lead };
+    const pack = { packSize: size, packUnit, packPrice: price };
+    const failed = original && start
+      ? await send("/api/costs/ingredients", "PATCH", {
+        id: original.id, ...body,
+        ...(size !== amount(start.size) || packUnit !== start.unit
+          ? { packSize: size, packUnit, originalPackSize: original.pack_size } : {}),
+        ...(price !== String(original.pack_price) ? { packPrice: price, originalPackPrice: original.pack_price } : {}),
+      })
+      : await send("/api/costs/ingredients", "POST", { ...body, ...pack, unit });
     setBusy(false);
     if (failed) return setError(failed);
     toast(t("costs.saved", { name: name.trim() }));

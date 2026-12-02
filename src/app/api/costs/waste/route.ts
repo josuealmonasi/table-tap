@@ -6,11 +6,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { actingManager, actingStaff } from "@/lib/api-guard";
-import { costsBlocks, uuidOf } from "@/lib/costs/guard";
+import { costsBlocks, costsWriteError, uuidOf } from "@/lib/costs/guard";
 import { dishCount, quantityRefusal, recipeQuantity, wasteNote } from "@/lib/costs/input";
 import { wasteProduct, type WasteProduct } from "@/lib/costs/waste-product";
-import { chargedCurrency } from "@/lib/costs/charged-currency";
-import { pricedIn } from "@/lib/costs/recipe-cost";
 import { PRODUCT_ONLY_REASONS, WASTE_REASONS, type WasteReason } from "@/lib/costs/usage";
 
 export const runtime = "nodejs";
@@ -29,14 +27,12 @@ export const runtime = "nodejs";
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const actor = await actingStaff();
   if (!actor) return await apiError("apiErr.forbidden", 403);
-  const blocked = await costsBlocks(actor.restaurantId);
-  if (blocked) return blocked;
   const body = await jsonBody<{ ingredientId?: unknown; itemId?: unknown; quantity?: unknown; reason?: unknown; note?: unknown; ref?: unknown; mods?: unknown; extras?: unknown }>(req);
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const ref = uuidOf(body?.ref);
   if (body?.ref !== undefined && !ref) return await apiError("apiErr.invalidRequest", 400);
-  const ingredientId = uuidOf(body.ingredientId);
-  const itemId = uuidOf(body.itemId);
+  const ingredientId = uuidOf(body.ingredientId)?.toLowerCase() ?? null;
+  const itemId = uuidOf(body.itemId)?.toLowerCase() ?? null;
   if (!ingredientId === !itemId) return await apiError("apiErr.wasteWhat", 400);
   // A dish goes in the bin whole; an ingredient by the gram.
   const quantity = itemId ? dishCount(body.quantity) : recipeQuantity(body.quantity);
@@ -46,49 +42,46 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // Only a dish can come back from a table; an ingredient never left the kitchen.
   if (ingredientId && PRODUCT_ONLY_REASONS.includes(reason)) return await apiError("apiErr.wasteReason", 400);
 
-  // A counted dish cannot lose more than it has: the writer stops the count at
-  // 0, and the units a pending checkout holds come back on top of that later,
-  // so the shelf read more than was on it. A retry of a saved entry is let
-  // through, because its units already left the count.
-  if (itemId && reason !== "returned") {
-    try {
-      const stock = await stockShortfall(actor.restaurantId, itemId, quantity, ref);
-      if (stock !== null) return await apiError("apiErr.wasteOverStock", 400, { n: stock });
-    } catch {
-      return await apiError("apiErr.generic", 503);
-    }
-  }
-
-  let cost: number | null = null;
-  let productChoices: WasteProduct["choices"] | undefined;
-  try {
-    if (itemId) {
-      const result = await wasteProduct(actor.restaurantId, itemId, quantity, body.mods, body.extras);
-      if ("refusal" in result) return await apiError(result.refusal === "missing" ? "apiErr.notFound" : "apiErr.wasteChoices", result.refusal === "missing" ? 404 : 400);
-      cost = result.value.cost;
-      productChoices = result.value.choices;
-    } else {
-      const { data, error } = await createAdminClient().from("ingredients").select("unit_cost, currency")
-        .eq("id", ingredientId!).eq("restaurant_id", actor.restaurantId).maybeSingle();
-      if (error) return await apiError("apiErr.generic", 503);
-      if (!data) return await apiError("apiErr.notFound", 404);
-      // A price typed in another currency than today's is no cost at all.
-      cost = pricedIn(data, await chargedCurrency(actor.restaurantId)) ? Math.round(Number(data.unit_cost) * quantity * 100) / 100 : null;
-    }
-  } catch {
-    return await apiError("apiErr.generic", 503);
-  }
-  const { data: id, error } = await createAdminClient().rpc(ref ? "record_waste_once_v2" : "record_waste_v2", {
-    ...(ref ? { p_ref: ref } : {}),
+  const db = createAdminClient();
+  const selection = itemId ? wasteSelection(body.mods, body.extras) : null;
+  if (itemId && !selection) return await apiError("apiErr.wasteChoices", 400);
+  const args = {
     p_restaurant: actor.restaurantId, p_ingredient: ingredientId, p_item: itemId, p_quantity: quantity,
-    p_choices: productChoices ?? null,
-    p_reason: reason, p_note: wasteNote(body.note), p_cost: cost, p_actor: actor.email,
-  });
-  invalidatePublicMenu(actor.restaurantId);
-  if (error?.code === "PT409") return await apiError("apiErr.retryConflict", 409);
-  if (error) return await apiError("apiErr.generic", 500);
-  if (!id) return await apiError("apiErr.notFound", 404);
-  const { data: entry } = await createAdminClient().from("waste_entries").select("name").eq("id", id).maybeSingle();
+    p_reason: reason, p_note: wasteNote(body.note), p_actor: actor.email, p_ref: ref, p_selection: selection,
+  };
+  // Resolve saved product references before looking at today's menu.
+  let id: string | null = null;
+  if (itemId && ref) {
+    const saved = await db.rpc("record_waste_v3", { ...args, p_choices: null });
+    if (saved.error?.code === "PT409") return await apiError("apiErr.retryConflict", 409);
+    if (saved.error) return await apiError("apiErr.generic", 503);
+    id = saved.data;
+  }
+  if (!id) {
+    if (!ref || itemId) {
+      const blocked = await costsBlocks(actor.restaurantId);
+      if (blocked) return blocked;
+    }
+    let choices: WasteProduct["choices"] | null = null;
+    if (itemId && selection) {
+      try {
+        const result = await wasteProduct(actor.restaurantId, itemId, selection.mods, selection.extras.map(extra => extra.id));
+        if ("refusal" in result) return await apiError(result.refusal === "missing" ? "apiErr.notFound" : "apiErr.wasteChoices", result.refusal === "missing" ? 404 : 400);
+        choices = result.value.choices;
+      } catch {
+        return await apiError("apiErr.generic", 503);
+      }
+    }
+    const result = await db.rpc("record_waste_v3", { ...args, p_choices: choices });
+    const error = result.error;
+    if (error?.code === "PT400") return await apiError("apiErr.wasteOverStock", 400, { n: Number(error.details) });
+    if (error?.code === "PT409") return await apiError("apiErr.retryConflict", 409);
+    if (error) return await costsWriteError(error.code, actor.restaurantId) ?? await apiError("apiErr.generic", 500);
+    id = result.data;
+    if (!id) return await apiError("apiErr.notFound", 404);
+    invalidatePublicMenu(actor.restaurantId);
+  }
+  const { data: entry } = await db.from("waste_entries").select("name").eq("restaurant_id", actor.restaurantId).eq("id", id).maybeSingle();
   await logEvent({
     operationKey: `waste:${id}`,
     restaurantId: actor.restaurantId, actor: actor.email, entity: "costs", action: "written_off",
@@ -97,23 +90,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   return NextResponse.json({ ok: true, id });
 }
 
-/**
- * The dish's count when `quantity` is more than it, else null. Null too for a
- * dish whose stock is not counted, and for a retry whose entry is saved.
- */
-async function stockShortfall(restaurantId: string, itemId: string, quantity: number, ref: string | null): Promise<number | null> {
-  const db = createAdminClient();
-  if (ref) {
-    const { data, error } = await db.from("waste_entries").select("id")
-      .eq("restaurant_id", restaurantId).eq("request_ref", ref).maybeSingle();
-    if (error) throw new Error(error.message);
-    if (data) return null;
-  }
-  const { data, error } = await db.from("menu_items").select("stock")
-    .eq("id", itemId).eq("restaurant_id", restaurantId).maybeSingle();
-  if (error) throw new Error(error.message);
-  const stock = data?.stock;
-  return typeof stock === "number" && Math.ceil(quantity) > stock ? stock : null;
+/** Keep only stable choice identifiers for a replay, even after a menu edit. */
+function wasteSelection(mods: unknown, extras: unknown) {
+  const groups = mods ?? {};
+  const ids = extras ?? [];
+  if (typeof groups !== "object" || Array.isArray(groups) || !Array.isArray(ids) || ids.length > 100) return null;
+  if (Object.values(groups).some(v => typeof v !== "string" &&
+    !(Array.isArray(v) && v.every(choice => typeof choice === "string")))) return null;
+  const normalized = ids.map(id => uuidOf(id)?.toLowerCase());
+  if (normalized.some(id => !id) || new Set(normalized).size !== normalized.length) return null;
+  return { mods: groups, extras: normalized.map(id => ({ id: id! })) };
 }
 
 export async function DELETE(req: NextRequest): Promise<NextResponse> {

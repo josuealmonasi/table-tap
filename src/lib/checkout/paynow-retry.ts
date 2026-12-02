@@ -12,7 +12,8 @@ interface PayNowRetry {
 
 /** Resume before taking stock or a coupon: the first order already owns them. */
 export async function resumePayNowCheckout(p: PayNowRetry): Promise<NextResponse | null> {
-  const { data: order, error } = await createAdminClient().from("orders")
+  const db = createAdminClient();
+  const { data: order, error } = await db.from("orders")
     .select("id, request_scope, status, stripe_session_id, session_id")
     .eq("restaurant_id", p.restaurantId).eq("request_ref", p.ref).maybeSingle();
   if (error) throw new Error(`Could not read checkout retry: ${error.message}`);
@@ -22,8 +23,16 @@ export async function resumePayNowCheckout(p: PayNowRetry): Promise<NextResponse
   }
   // The winner may still be opening Stripe. Taking another reservation here
   // would sell the same meal twice while its first page is on the way.
-  if (!order.stripe_session_id) return await apiError("apiErr.checkoutOpening", 409);
-  const session = await readCardSession(order.stripe_session_id, p.stripeAccount);
+  let sessionId = order.stripe_session_id;
+  if (!sessionId) {
+    const { data: attempt, error: readError } = await db.from("diner_checkouts")
+      .select("stripe_session_id, stripe_account_id").eq("id", order.id).eq("restaurant_id", p.restaurantId)
+      .eq("status", "open").maybeSingle();
+    if (readError) throw new Error(`Could not read checkout opening: ${readError.message}`);
+    if (attempt?.stripe_account_id === p.stripeAccount) sessionId = attempt.stripe_session_id;
+  }
+  if (!sessionId) return await apiError("apiErr.checkoutOpening", 409);
+  const session = await readCardSession(sessionId, p.stripeAccount);
   // Expiry deletes the unpaid order and frees its reference. Until that has
   // happened, a new page could race the return of its stock and coupon.
   if (session.status !== "open") return await apiError("apiErr.retryConflict", 409);

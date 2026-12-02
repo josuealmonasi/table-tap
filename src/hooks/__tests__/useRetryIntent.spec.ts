@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-vi.mock("react", () => ({ useRef: (value: unknown) => ({ current: value }), useState: (value: unknown) => [value, vi.fn()] }));
+vi.mock("react", () => ({ useEffect: vi.fn(), useRef: (value: unknown) => ({ current: value }), useState: (value: unknown) => [value, vi.fn()] }));
 const { useRetryIntent } = await import("@/hooks/useRetryIntent");
 
 it("says nothing is unconfirmed while the first send is still on its way", () => {

@@ -1423,26 +1423,32 @@ on the costs screen, and one screen for the whole team:
   barista who spilled the milk, the cook whose plate came back — as an
   ingredient (in kg, l or pieces) or a product (whole ones), with a reason:
   went off, not sold, made wrong, eaten by the staff. Its cost is fixed when
-  it is recorded, at that day's prices; a product with no recipe has none. A
-  product whose stock is counted loses the units in the same transaction
-  (`record_waste`): an unsold croissant in the bin must not stay on the menu.
+  it is recorded, from the same recipe snapshot as its ingredient movement.
+  A product whose stock is counted can lose only the units available under
+  its dish lock. Removing a dish from the menu preserves its recorded waste
+  and ingredient movement.
   The team sees what it recorded today; what it cost is the owner's and the
   managers', on the Merma tab, by reason. Recording waste returns no cost
   to the staff's browser. A manager can take back an
   entry made by mistake (the stock is not given back — it is corrected on the
   menu, where it is kept).
-- **A delivery** (`record_purchase_v2`) adds what came in, and the price per
+- **A delivery** adds what came in, and the price per
   pack it came at becomes the ingredient's price — so a supplier's rise is
   noticed where it happens, and the price trigger keeps it for the margins.
   The pack size the form showed rides with it and is compared under the
   ingredient row lock; changed meanwhile, the delivery is refused and the
-  manager is asked to reload.
+  manager is asked to reload. A delivery in a new currency stamps that
+  currency even when the pack price has the same number. Ingredient edits
+  compare changed pack fields against the values shown when the editor opened.
 - **A count** of the shelf is blind, like the drawer's: the counter sees the
   names and empty boxes, the expected figures are worked out at the moment
   the count lands and kept beside it, and only then shown. An ingredient's
   first count has nothing to compare with. `record_ingredient_counts` writes
   the expected figure, count and serial movement cutoff in one transaction.
-  Sales, deliveries, waste and corrections use the same restaurant lock.
+  Sales, deliveries, waste and corrections use the same ingredient movement
+  lock. New count, delivery and waste writes check the plan under a restaurant
+  row lock. Each form keeps its saved request on the browser per restaurant
+  and staff account until it is acknowledged or discarded.
 - **What the shelf should hold** is each ingredient's last count, plus the
   deliveries since, less what the orders made since and the waste since took
   (`src/lib/costs/stock.ts`). Each sale and waste entry freezes its ingredient
@@ -1453,8 +1459,11 @@ on the costs screen, and one screen for the whole team:
   deleting a pre-count entry does not move post-count stock. An order takes ingredients when it
   reaches a made state whether or not it is paid yet — the food was made.
   A pending checkout accepted after a count moves that count even if the
-  checkout started earlier. Never counted, the answer is unknown rather than
-  zero. New counts use a serial cutoff; older counts retain their date boundary.
+  checkout started earlier. A completed offline sale moves ingredients at
+  its confirmed sale time, so a later physical count already covers it.
+  Interrupted sales awaiting preparation move ingredients when recovered.
+  Offline ingredient costs are unknown when there is no trusted sale-time
+  valuation. Never counted, the shelf estimate is unknown. New counts use a serial cutoff; older counts retain their date boundary.
   The upgrade freezes legacy rows using the recipe still available then; it
   cannot recover recipes already overwritten before the upgrade.
 - **What to buy**: what a day took over the last 14 days, times the
@@ -3014,8 +3023,10 @@ settlement reduces totals and writes receipts atomically, once. Concurrently
 collected food cannot be discounted again. The redemption records the discount
 actually used, and any charge not used by the surviving debt is a separate
 refund liability. Receipts cannot exceed the verified charge. Confirmation and
-expiry affect only that attempt's reservation. A pay-now reservation is logged
-before its Stripe page exists and bound to the durable checkout.
+expiry affect only that attempt's reservation. Pay-now checkout commits the
+pending order, coupon and frozen opening attempt together before contacting
+Stripe. A verified completed single-order session with both totals zero goes
+to the kitchen without a payment entry or platform fee.
 
 Fee caps use remaining food principal, including service but excluding existing
 and newly added tips. Splits freeze `food_principal` with their order IDs and
@@ -3474,9 +3485,11 @@ Six isolated jobs use the admin client and the existing locked writers:
   alongside the other jobs within its own time budget.
 - Checkouts read every diner checkout still `open` more than two minutes
   after it was made from Stripe, on the connected account it was saved under.
-  A complete, paid session settles through the webhook's own `settleCheckout`
-  (provenance, fee, orders, coupon); an expired one is given back through
-  `abandonCheckout`. Both are safe beside a late webhook. A session still open
+  A complete, paid session or verified no-cost single order settles through
+  the webhook's own `settleCheckout`. An expired one is given back through
+  `abandonCheckout`. An unbound pay-now attempt replays its frozen key and
+  parameters. After its fixed expiry, an exhaustive provider history read
+  with no matching page frees it. These paths are safe beside a late webhook. A session still open
   or complete-but-unpaid waits for the next run. This runs alongside the other
   jobs: production once received no Connect webhook at all, and a diner who
   had paid online was shown "No encontrado" and a pay QR (2026-12-01).
@@ -4009,3 +4022,18 @@ addresses receive the digest in the owner's saved language under the same
 daily claim, even when the owner has opted out. A mail client can also submit
 the one-click unsubscribe form for that address. Privacy notice version
 2026-11-25.
+
+### Diner admission and preparation cycles
+
+The first phone to start a card checkout at an empty table is provisional. It
+can follow its own order and get its receipt. Staff approval or a verified
+positive payment on that phone's own order grants shared sitting access and
+permits pay-later orders. In the waiter pad, front of house can issue a
+one-use code that expires after five minutes and admits a diner directly to
+that sitting, including when the public waiting queue is full.
+
+A sitting stays open while a pay-now order remains unresolved. Both age-based
+openers serialize with order creation on that sitting. Order-board and pickup
+moves compare the status and preparation revision together. Sending a ticket
+back starts a new revision so a handoff queued in an earlier cycle cannot
+finish it.

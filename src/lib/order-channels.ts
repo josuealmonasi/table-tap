@@ -54,8 +54,8 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       menuOpen: { by: ["state"] }, itemAvailable: { by: ["lines"] }, standaloneDish: { by: ["lines"] },
       pricesVerified: { by: ["lines"] },
       catalogCurrent: { sql: "the order writer checks the quote revision and open menu hours" },
-      stockReserved: { sql: "the card and deferred order writers reserve stock inside the order transaction" },
-      sittingLocked: { sql: "the card and deferred order writers hold the sitting for share" },
+      stockReserved: { sql: "create_pay_now_order_v1 and create_online_order_intent_v2 reserve stock inside the order transaction" },
+      sittingLocked: { sql: "create_pay_now_order_v1 and create_diner_order_intent_v2 hold the sitting for share" },
     },
   },
   waiter: {

@@ -4,13 +4,15 @@ import { MARK } from "../api-fixtures.mjs";
 /**
  * A diner's pay-later order at a table (2026-11-26).
  *
- * The phone that opens an empty table with a card order is let in unaided. If
- * it never pays, it must not go on to send food to the kitchen on the bill:
- * only once the sitting has a paid order. And no sitting takes more than 15
+ * The phone that opens an empty table with a card order is let in unaided and
+ * stays provisional (`auto_approved`). It may not send food to the kitchen on
+ * the bill until staff vouch for it or its own card payment settles, which
+ * clears the flag (`settle_single_card_order_v1`). Somebody else's paid order
+ * on the sitting is not enough (bl59 review, finding 1). And no sitting takes more than 15
  * unpaid diner orders. Each case seats its own phone on its own table, so the
  * refusal is the one named and nothing else at the restaurant moves.
  */
-async function seat(f, state, { autoApproved, paidOrder = false, unpaidOrders = 0 }) {
+async function seat(f, state, { autoApproved, paidOrder = false, paidByOther = false, unpaidOrders = 0 }) {
   const r = f.restaurant.id;
   const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
   const table = must(await f.admin.from("restaurant_tables")
@@ -37,12 +39,12 @@ async function seat(f, state, { autoApproved, paidOrder = false, unpaidOrders = 
       auto_approved: autoApproved, decided_by: autoApproved ? null : `${MARK}@tabletap.shop`,
     }).select("id").single());
     state.cookie = `tt-table-member=${token}`;
-    const order = paid => ({
-      restaurant_id: r, table_id: table.id, table_label: MARK, session_id: session.id, diner: member.id,
+    const order = (paid, diner = member.id) => ({
+      restaurant_id: r, table_id: table.id, table_label: MARK, session_id: session.id, diner,
       subtotal: 10, total: 10, currency: "MXN", paid, pay_method: paid ? "cash" : null,
       status: "received", items: [], note: MARK,
     });
-    const rows = [...(paidOrder ? [order(true)] : []), ...Array.from({ length: unpaidOrders }, () => order(false))];
+    const rows = [...(paidOrder ? [order(true, paidByOther ? null : member.id)] : []), ...Array.from({ length: unpaidOrders }, () => order(false))];
     if (rows.length) must(await f.admin.from("orders").insert(rows));
     state.before = rows.length;
     return undo;
@@ -76,16 +78,23 @@ export function dinerPayLaterCases(fx) {
   };
   return [
     caseFor({ name: "an unpaid card opener asks for pay-later", setup: { autoApproved: true }, ip: "203.0.113.231",
-      expect: [409], expectError: /pedido pagado|paid order/i, effect: unchanged }),
+      expect: [409], expectError: /código|code/i, effect: unchanged }),
     caseFor({ name: "an unpaid card opener asks for pay-later with a reference", setup: { autoApproved: true }, ref: true,
-      ip: "203.0.113.232", expect: [409], expectError: /pedido pagado|paid order/i, effect: unchanged }),
-    // The other money direction: the diner who paid up front adds a round.
-    caseFor({ name: "a pay-later round after the opener paid", setup: { autoApproved: true, paidOrder: true },
+      ip: "203.0.113.232", expect: [409], expectError: /código|code/i, effect: unchanged }),
+    // The opener's own verified card payment vouches for it: settlement clears
+    // `auto_approved` in the same transaction that marks its order paid, so a
+    // paid opener is seated with the flag already cleared.
+    caseFor({ name: "a pay-later round after the opener paid", setup: { autoApproved: false, paidOrder: true },
       ip: "203.0.113.233", expect: [200],
       effect: state => async f => {
         const now = await ordersOn(f, state.session);
         return now === state.before + 1 || `the sitting went from ${state.before} orders to ${now}`;
       } }),
+    // A remote phone that abandoned its card page must not inherit the bill
+    // because a real guest at the table paid for their own order.
+    caseFor({ name: "an unpaid card opener asks for pay-later after another guest paid",
+      setup: { autoApproved: true, paidOrder: true, paidByOther: true }, ip: "203.0.113.235",
+      expect: [409], expectError: /código|code/i, effect: unchanged }),
     caseFor({ name: "a staff-approved phone at a sitting with 15 unpaid orders",
       setup: { autoApproved: false, unpaidOrders: 15 }, ip: "203.0.113.234",
       expect: [409], expectError: /sin pagar|unpaid orders/i, effect: unchanged }),

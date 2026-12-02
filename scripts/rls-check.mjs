@@ -64,7 +64,7 @@ for (const table of [
   "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
   "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
   // A customer's name and what they owe: read only through the routes.
-  "customer_accounts", "account_checkouts", "account_movements", "diner_checkouts", "table_session_members",
+  "customer_accounts", "account_checkouts", "account_movements", "diner_checkouts", "table_session_members", "table_admission_codes",
   // The drawer's shifts and what was taken out of it; the restaurant's costs.
   "cash_shifts", "cash_movements", "cash_withdrawal_retired_refs", "ingredients", "ingredient_prices", "recipe_lines",
   "waste_entries", "ingredient_purchases", "ingredient_counts", "ingredient_consumption", "ingredient_movements",

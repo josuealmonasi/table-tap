@@ -3,6 +3,7 @@ import { dinerCheckoutOrders } from "@/lib/diner-checkout-orders";
 import type Stripe from "stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isDinerCurrency } from "@/lib/diner-currency";
+import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { adoptSettledIntent } from "@/lib/settled-intent";
 
 export interface DinerCheckoutRecord {
@@ -59,7 +60,7 @@ async function checkScope(record: DinerCheckoutRecord, allowMissing = false): Pr
 export async function recordDinerCheckout(
   session: Stripe.Checkout.Session,
   expected: { restaurantId: string; stripeAccount: string; currency: string; amountCents: number; orderIds: string[]; attemptId?: string },
-  expire: () => Promise<unknown>,
+  expire?: () => Promise<unknown>,
 ): Promise<void> {
   try {
     const record: DinerCheckoutRecord = {
@@ -77,8 +78,9 @@ export async function recordDinerCheckout(
       : await db.from("diner_checkouts").insert(record);
     if (error) throw new Error(`Could not save checkout provenance: ${error.message}`);
   } catch (error) {
-    // Never expose a payable page whose money we cannot authenticate later.
-    await expire().catch(err => console.error("Unrecorded checkout could not be expired", err));
+    // A saved opening can recover its binding, including after an uncertain
+    // database response. Callers with no saved opening expire the page.
+    if (expire) await expire().catch(err => console.error("Unrecorded checkout could not be expired", err));
     throw error;
   }
 }
@@ -96,8 +98,12 @@ export async function verifyDinerCheckout(session: Stripe.Checkout.Session, cont
     || record.livemode !== context.livemode || !matchesDinerCheckout(session, record)) throw new Error("Checkout provenance does not match");
   // An earlier expiry may already have removed its pending order. The frozen
   // record still authenticates the retry; every surviving order must agree.
-  await checkScope(record, session.payment_status !== "paid");
-  if (session.payment_status === "paid") {
+  const freeOrder = completedNoCostOrder(session);
+  if (freeOrder && (record.order_ids.length !== 1 || record.order_ids[0] !== freeOrder)) {
+    throw new Error("No-cost checkout does not identify a single frozen order");
+  }
+  await checkScope(record, session.payment_status !== "paid" && !freeOrder);
+  if (session.payment_status === "paid" && !freeOrder) {
     const intent = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
     if (!intent) throw new Error("Paid checkout has no payment intent");
     // The receipt trigger reads the frozen currency/account from this row,

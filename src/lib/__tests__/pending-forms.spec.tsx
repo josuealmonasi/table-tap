@@ -2,7 +2,7 @@ import * as React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { pendingHarness } from "./pending-ui-harness";
 const state = vi.hoisted(() => ({ ui: null as unknown as ReturnType<typeof pendingHarness>, fetch: vi.fn() }));
-vi.mock("react", async original => ({ ...await original<typeof import("react")>(),
+vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: vi.fn(),
   useState: (v: unknown) => state.ui.useState(v), useRef: (v: unknown) => state.ui.useRef(v),
   useCallback: (fn: unknown) => fn,
 }));

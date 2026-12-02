@@ -1,6 +1,6 @@
 "use client";
 
-import { orderMovePatch } from "@/lib/order-flow";
+import { boardMovePatch } from "@/lib/order-flow";
 
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -156,7 +156,7 @@ export function useRestaurantOrders(restaurantId: string, initialOrders: BoardOr
         const res = await fetch("/api/orders", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: move.id, status: move.to, from: move.from }),
+          body: JSON.stringify({ id: move.id, status: move.to, from: move.from, revision: move.revision ?? 0 }),
         });
         answeredAt = orderReplyTime(res);
         // A server that is failing may answer differently later; one that
@@ -172,7 +172,8 @@ export function useRestaurantOrders(restaurantId: string, initialOrders: BoardOr
         } else {
           // A missed final event must not leave a sent ticket halfway along.
           // A later stage already received live must not be pulled back either.
-          setOrders(prev => prev.map(o => o.id === move.id && o.status === move.from ? { ...o, ...orderMovePatch(move.from, move.to) } : o));
+          setOrders(prev => prev.map(o => o.id === move.id && o.status === move.from && (o.prep_revision ?? 0) === (move.revision ?? 0)
+            ? { ...o, ...boardMovePatch(move.from, move.to, move.revision ?? 0) } : o));
         }
       } catch {
         stuck.push(move); // still no connection: keep it for next time
@@ -198,21 +199,23 @@ export function useRestaurantOrders(restaurantId: string, initialOrders: BoardOr
     const finish = protect(id);
     const previous = orders.find(o => o.id === id);
     const was = previous?.status;
-    setOrders(prev => prev.map(o => (o.id === id ? { ...o, ...orderMovePatch(was, status) } : o))); // optimistic
+    const revision = previous?.prep_revision ?? 0;
+    const patch = boardMovePatch(was, status, revision);
+    setOrders(prev => prev.map(o => (o.id === id ? { ...o, ...patch } : o))); // optimistic
 
     let res: Response;
     try {
       res = await fetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, status, from: was }),
+        body: JSON.stringify({ id, status, from: was, revision }),
       });
     } catch {
       // The tap used to be fired and forgotten: on a dropped connection the
       // ticket showed as moved to whoever moved it and untouched to everybody
       // else. Hold it instead, and say so on the board.
       if (was) {
-        const queue = enqueue(readQueue(), { id, from: was, to: status, at: Date.now(), by: await currentUserId() });
+        const queue = enqueue(readQueue(), { id, from: was, to: status, revision, at: Date.now(), by: await currentUserId() });
         writeQueue(queue);
         setPending(queue);
       }
@@ -227,13 +230,14 @@ export function useRestaurantOrders(restaurantId: string, initialOrders: BoardOr
     // and nowhere else, the move refused again on every reconnect. It goes
     // back to where it was, with the server's reason.
     if (!res.ok) {
-      if (was) setOrders(prev => prev.map(o => (o.id === id ? { ...o, status: was, stations_ready: previous?.stations_ready } : o)));
+      if (was) setOrders(prev => prev.map(o => (o.id === id && o.status === status && o.prep_revision === patch.prep_revision
+        ? { ...o, status: was, prep_revision: revision, stations_ready: previous?.stations_ready } : o)));
       const data = (await res.json().catch(() => ({}))) as { error?: string; inactive?: boolean };
       if (data.inactive === true) hideInactive(id);
       toast(data.error ?? t("orders.moveRefused"), "error");
     } else {
       // Realtime may have overwritten the optimistic move with its prior stage.
-      setOrders(prev => prev.map(o => o.id === id && o.status === was ? { ...o, ...orderMovePatch(was, status) } : o));
+      setOrders(prev => prev.map(o => o.id === id && o.status === was && (o.prep_revision ?? 0) === revision ? { ...o, ...patch } : o));
     }
 
     finish(orderReplyTime(res));

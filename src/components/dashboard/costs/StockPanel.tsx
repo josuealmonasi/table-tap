@@ -14,6 +14,7 @@ interface StockPanelProps {
   stock: StockView;
   currency: string;
   timeZone?: string;
+  retryScope?: string;
 }
 
 /**
@@ -21,7 +22,7 @@ interface StockPanelProps {
  * count came out. The count itself is blind: it opens with nothing but the
  * names, and what was expected appears only once it is saved.
  */
-export default function StockPanel({ stock, currency, timeZone }: StockPanelProps) {
+export default function StockPanel({ stock, currency, timeZone, retryScope }: StockPanelProps) {
   const t = useT();
   const when = useWhen(timeZone);
   const [counting, setCounting] = useState(false);
@@ -80,7 +81,7 @@ export default function StockPanel({ stock, currency, timeZone }: StockPanelProp
           })}
         </ul>
       )}
-      <CountDialog open={counting} ingredients={ingredients} currency={currency} onClose={() => setCounting(false)} />
+      <CountDialog storageKey={retryScope ? "tabletap:costs:count:" + retryScope : undefined} open={counting} ingredients={ingredients} currency={currency} onClose={() => setCounting(false)} />
     </section>
   );
 }

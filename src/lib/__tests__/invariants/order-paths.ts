@@ -106,49 +106,52 @@ const WAITER = "src/app/api/table-order/route.ts";
 const TILL = "src/app/api/pos/order/route.ts";
 const RECOVER = "src/app/api/pos/recover/route.ts";
 const INTENT = "src/lib/order-intent.ts";
-const DINER_ORDER = "src/lib/checkout/diner-order.ts";
+const PAY_NOW_WRITE = "src/lib/checkout/paynow-opening-write.ts";
 const OFFLINE = "src/lib/pos-offline.ts";
 export const INTAKE = "src/lib/offline-intake.ts";
 const UPLOAD = "src/app/api/pos/upload/route.ts";
 
 /** A receipt the till took offline: shared by the till's offline branch and its manager approval. */
 const offlineStock = [
-  sqlHas("record_offline_sale", /ring_pos_sale_v2\(/),
-  sqlHas("ring_pos_sale_v2", /take_stock_floor\(/, "an offline sale takes its stock down (floored at zero)"),
+  sqlHas("record_offline_sale_v4", /record_offline_receipt_v1\(/),
+  sqlHas("record_offline_receipt_v1", /ring_offline_ticket_v1\(/),
+  sqlHas("ring_offline_ticket_v1", /take_offline_stock_v1\(/),
+  sqlHas("take_offline_stock_v1", /take_stock_floor\(/, "an offline sale takes its stock down (floored at zero)"),
 ];
 const offlineClosing = [CLOSING_TRIGGER, has(OFFLINE, /RESTAURANT_CLOSING_CODE\) return await guard\.refuseClosing\(\)/)];
 
 export const ORDER_PATHS: OrderPath[] = [
   {
     id: "diner checkout (card, pay-later, counter or table)",
-    route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [INTENT, DINER_ORDER],
-    rpcs: ["create_online_order_intent_v1", "create_diner_card_order_v1"],
+    route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [INTENT, PAY_NOW_WRITE],
+    rpcs: ["create_online_order_intent_v2", "create_pay_now_order_v1"],
     sql: {
       catalogCurrent: [
         has(CHECKOUT, /catalogRevision: result\.catalogRevision/),
-        sqlHas("create_online_order_intent_v1", /check_online_order_catalog_v1\(/),
-        sqlHas("create_diner_card_order_v1", /check_online_order_catalog_v1\(/),
+        sqlHas("create_online_order_intent_v2", /check_online_order_catalog_v1\(/),
+        sqlHas("create_pay_now_order_v1", /check_online_order_catalog_v1\(/),
       ],
-      stockReserved: [sqlHas("create_diner_card_order_v1", /reserve_stock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
+      stockReserved: [sqlHas("create_pay_now_order_v1", /reserve_stock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
       sittingLocked: [
         has(CHECKOUT, /dinerMember: sessionId && member \? member : undefined/),
-        sqlHas("create_diner_card_order_v1", SITTING_LOCK),
-        sqlHas("create_online_order_intent_v1", /if p_member is not null then[\s\S]*?create_diner_order_intent_v1\(/),
-        sqlHas("create_diner_order_intent_v1", SITTING_LOCK),
+        has(PAY_NOW_WRITE, /rpc\("create_pay_now_order_v1"/),
+        sqlHas("create_pay_now_order_v1", SITTING_LOCK),
+        sqlHas("create_online_order_intent_v2", /if p_member is not null then[\s\S]*?create_diner_order_intent_v2\(/),
+        sqlHas("create_diner_order_intent_v2", SITTING_LOCK),
       ],
     },
   },
   {
     id: "waiter round at a table",
     route: WAITER, channel: "waiter", guardedIn: [WAITER], writes: [INTENT],
-    rpcs: ["create_online_order_intent_v1"],
+    rpcs: ["create_online_order_intent_v2"],
     sql: {
       catalogCurrent: [
         has(WAITER, /catalogRevision: result\.catalogRevision/),
-        sqlHas("create_online_order_intent_v1", /check_online_order_catalog_v1\(/),
+        sqlHas("create_online_order_intent_v2", /check_online_order_catalog_v1\(/),
       ],
       stockReserved: [sqlHas("create_order_intent", /reserve_stock\(/)],
-      sittingLocked: [sqlHas("create_online_order_intent_v1", /elsif p_order->>'table_id' is not null then[\s\S]*?create_table_order_intent_v2\(/),
+      sittingLocked: [sqlHas("create_online_order_intent_v2", /elsif p_order->>'table_id' is not null then[\s\S]*?create_table_order_intent_v2\(/),
         sqlHas("create_table_order_intent_v2", SITTING_LOCK)],
     },
   },
@@ -163,17 +166,17 @@ export const ORDER_PATHS: OrderPath[] = [
   },
   {
     id: "offline receipt sent by the till on reconnect",
-    route: TILL, channel: "offline", guardedIn: [INTAKE, OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v3"],
+    route: TILL, channel: "offline", guardedIn: [INTAKE, OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
     sql: { notClosing: offlineClosing, stockReserved: offlineStock },
   },
   {
     id: "offline upload (queue only, never rings)",
-    route: UPLOAD, channel: "upload", guardedIn: [INTAKE], writes: [OFFLINE], rpcs: ["record_offline_sale_v3"],
+    route: UPLOAD, channel: "upload", guardedIn: [INTAKE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
     sql: {},
   },
   {
     id: "manager approval of a held offline receipt",
-    route: RECOVER, channel: "recover", guardedIn: [OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v3"],
+    route: RECOVER, channel: "recover", guardedIn: [OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
     sql: { notClosing: offlineClosing, stockReserved: offlineStock },
   },
 ];
@@ -198,18 +201,24 @@ export const OPENS: Record<OrderChannel, RegExp> = {
  * nothing, kept for a deployed route during a rollout.
  */
 export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
-  create_online_order_intent_v1: "entry",
-  create_diner_card_order_v1: "entry",
+  create_online_order_intent_v1: "legacy",
+  create_online_order_intent_v2: "entry",
+  create_diner_card_order_v1: "legacy",
+  create_pay_now_order_v1: "entry",
   ring_pos_sale_v4: "entry",
   ring_pos_account_v4: "entry",
+  record_offline_sale_v4: "entry",
   create_order_intent: "internal",
   create_table_order_intent_v2: "internal",
   create_diner_order_intent_v1: "internal",
+  create_diner_order_intent_v2: "internal",
   create_diner_order_v1: "legacy",
   create_table_order_v2: "legacy",
   ring_pos_sale_v3: "internal",
   ring_pos_account_v3: "internal",
-  record_offline_sale_v3: "entry",
+  record_offline_sale_v3: "legacy",
+  record_offline_receipt_v1: "internal",
+  ring_offline_ticket_v1: "internal",
   pos_insert_order: "internal",
   ring_pos_sale_v2: "internal",
   ring_pos_account_v2: "internal",

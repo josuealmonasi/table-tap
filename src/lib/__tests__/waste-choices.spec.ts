@@ -44,9 +44,10 @@ const waste = (over: object = {}) => POST(new NextRequest("http://localhost/api/
 }));
 beforeEach(() => { state.calls = []; state.error = false; });
 
-it("R7-6 values two wasted oat lattes and their shots, and sends the actual choices", async () => {
+it("R7-6 passes two wasted oat lattes and their shots for transactional costing", async () => {
   expect((await waste()).status).toBe(200);
-  expect(state.calls[0]).toMatchObject({ p_cost: 36, p_choices: { mods: { Milk: "Oat" }, extras: [{ id: extra }] } });
+  expect(state.calls[0]).toMatchObject({ p_quantity: 2, p_choices: { mods: { Milk: "Oat" }, extras: [{ id: extra }] } });
+  expect(state.calls[0]).not.toHaveProperty("p_cost");
 });
 it.each([{ mods: {} }, { mods: { Milk: "Invented" } }, { extras: [item] }, { extras: [extra, extra] }])(
   "R7-6 refuses missing or invalid product choices before recording: %j", async over => {
@@ -54,8 +55,17 @@ it.each([{ mods: {} }, { mods: { Milk: "Invented" } }, { extras: [item] }, { ext
     expect(state.calls).toEqual([]);
   },
 );
-it("R7-6 does not record waste after a failed ingredient read", async () => {
+it("R7-6 does not record waste after a failed menu read", async () => {
   state.error = true;
   expect((await waste()).status).toBe(503);
   expect(state.calls).toEqual([]);
+});
+
+it("acknowledges saved waste with the original selections when its dish can no longer be read", async () => {
+  state.error = true;
+  const response = await waste({ ref: item });
+  expect(response.status).toBe(200);
+  expect(state.calls).toEqual([expect.objectContaining({
+    p_ref: item, p_choices: null, p_selection: { mods: { Milk: "Oat" }, extras: [{ id: extra }] },
+  })]);
 });

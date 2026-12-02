@@ -92,5 +92,20 @@ it("closes and inserts under the same sitting row lock in SQL", async () => {
     expect(body, writer).toContain("closed_at is null\n   for share;");
     expect(body.indexOf("for share;"), writer).toBeLessThan(body.search(/insert into orders|create_order_intent\(/));
   }
-  expect(readFileSync("src/lib/table-session.ts", "utf8")).toContain('rpc("close_session_if_clear_v2"');
+  expect(readFileSync("src/lib/table-session.ts", "utf8")).toContain('rpc("close_session_if_clear_v3"');
+});
+
+it("both age-expiry paths lock the sitting before checking for an unresolved pay-now order", async () => {
+  const { readFileSync } = await import("node:fs");
+  const schema = readFileSync("supabase/schema.sql", "utf8");
+  const definition = (name: string) => schema.split(`create or replace function public.${name}(`)[1]?.split("$$;")[0] ?? "";
+  for (const caller of ["open_table_session_v2", "request_table_member_v5"]) {
+    expect(definition(caller)).toContain("perform public.expire_table_sitting_v1(");
+    expect(definition(caller)).toMatch(/from restaurant_tables[^;]+for no key update;/);
+  }
+  const expire = definition("expire_table_sitting_v1");
+  expect(expire).toMatch(/from table_sessions[\s\S]*for update;\s+if found and not exists \(select 1 from orders where session_id = v_session and status = 'pending_payment'\)/);
+  expect(expire.indexOf("status = 'pending_payment'")).toBeLessThan(expire.indexOf("set closed_at ="));
+  expect(definition("create_pay_now_order_v1")).toMatch(/from table_sessions[\s\S]*closed_at is null for share;[\s\S]*insert into orders/);
+  expect(definition("close_session_if_clear_v3")).not.toContain("35 minutes");
 });

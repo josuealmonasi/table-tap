@@ -119,6 +119,7 @@ drop function if exists public.record_refund_due_coverage_v1(uuid, uuid, text, j
 drop function if exists public.start_refund_due_attempt_v2(uuid, uuid, int);
 drop function if exists public.guard_fee_return() cascade;
 drop function if exists public.refund_fee_proven_clear(uuid, text);
+drop table if exists table_admission_codes cascade;
 drop table if exists table_session_members cascade;
 drop function if exists public.recount_stock(uuid, uuid, int, int, int) cascade;
 drop function if exists public.request_table_member(uuid, uuid, text, boolean);
@@ -566,6 +567,22 @@ drop function if exists public.supersede_plan_price_moves_v1(uuid, text);
 
 drop function if exists public.guard_pos_order_during_suspension_v1() cascade;
 drop function if exists public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid);
+-- Inventory and offline recovery (bl66).
+drop function if exists public.record_ingredient_counts_v2(uuid, jsonb, text, uuid);
+drop function if exists public.record_purchase_v3(uuid, uuid, numeric, numeric, text, numeric, uuid);
+drop function if exists public.stamp_ingredient_currency_v1();
+drop function if exists public.record_waste_v3(uuid, uuid, uuid, numeric, text, text, text, uuid, jsonb, jsonb);
+drop function if exists public.waste_choice_keys_v1(jsonb);
+drop function if exists public.costs_write_currency_v1(uuid);
+drop function if exists public.record_offline_sale_v4(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);
+drop function if exists public.track_ingredient_movement_v2();
+drop function if exists public.offline_ingredient_position_v1(uuid, uuid, timestamptz);
+drop function if exists public.record_offline_receipt_v1(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text);
+drop function if exists public.ring_offline_ticket_v1(uuid, uuid, jsonb, text, text, timestamptz, text, jsonb, boolean);
+drop function if exists public.settle_offline_sale_v3(uuid, uuid, text, text, timestamptz, text);
+drop function if exists public.take_offline_stock_v1(uuid, uuid, jsonb, timestamptz, boolean);
+drop function if exists public.assert_waste_stock_v1(int, numeric, text);
+drop function if exists public.guard_waste_stock_v1();
 -- Backlog 68: transactional checkout and promotion rules.
 drop function if exists public.diner_bill_checkout_open_v1(jsonb, uuid);
 drop function if exists public.pause_changed_combos_v1();
@@ -581,3 +598,16 @@ drop function if exists public.online_stock_shortfall_v1(uuid, jsonb);
 drop function if exists public.order_menu_hours_v1(jsonb, timestamp);
 drop function if exists public.bump_order_catalog_v1();
 drop table if exists order_catalog_revisions cascade;
+
+drop function if exists public.settle_single_card_order_v1(uuid, text, text, boolean);
+drop function if exists public.create_diner_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid);
+drop function if exists public.diner_pay_later_refusal_v2(uuid, uuid, uuid);
+drop function if exists public.decide_table_member_v3(uuid, uuid, uuid, boolean, text, text);
+drop function if exists public.request_table_member_v5(uuid, uuid, text, boolean, boolean, text);
+drop function if exists public.issue_table_admission_code_v1(uuid, uuid, text, text);
+drop function if exists public.open_table_session_v2(uuid, uuid, int, text);
+drop function if exists public.expire_table_sitting_v1(uuid, uuid, int);
+drop function if exists public.close_session_if_clear_v3(uuid, text);
+drop function if exists public.abandon_pay_now_order_v1(uuid, uuid, text);
+drop function if exists public.create_pay_now_order_v1(uuid, jsonb, uuid, jsonb, jsonb, jsonb, boolean, int, text);
+drop function if exists public.create_online_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text);

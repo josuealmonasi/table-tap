@@ -9536,6 +9536,23 @@ and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
   reconciliation when ownership changes or the provider's deduplication
   window elapses. Checks are in `trial-reminders.spec.ts`,
   `price-notices.spec.ts` and `billing-review-schema.spec.ts`.
+## Inventory history and retries (bl60, backlog 66)
+
+| Finding | Invariant | Regression |
+| --- | --- | --- |
+| 1 | Deleting a menu dish keeps its historical waste identity, quantity and ingredient movement. | `inventory-sql.spec.ts` |
+| 2 | A served offline sale uses the confirmed sale time and the first later count's cutoff for each ingredient. Interrupted orders enter at recovery. | `inventory-sql.spec.ts` |
+| 3 | Offline deduction reads the dish and its count time under the same row lock. A later recount remains intact. | `inventory-sql.spec.ts` |
+| 4 | Interrupted offline orders carry a reservation for the quantity actually deducted and its generation. Cancelling releases that reservation once. | `inventory-sql.spec.ts` |
+| 5 | Every dish waste insert checks quantity under its dish lock. A saved reference returns without taking stock again. | `inventory-sql.spec.ts`, `waste-over-stock.spec.ts` |
+| 6 | Editing a supplier preserves the current pack price. Changing pack fields compares against the values shown when the editor opened. | `ingredient-pack-edit.spec.ts` |
+| 7 | An offline receipt's historical valuation stays unknown without a trusted sale-time cost in its currency. | `inventory-sql.spec.ts` |
+| 8 | Held approval keeps valid combo parts and extras beyond 20, and leaves oversized receipts in review. | `offline-sale.spec.ts`, `offline-exceptions.spec.ts` |
+| 9 | An unchanged waste retry acknowledges the saved row by its selections and IDs even if the menu changed. | `waste-choices.spec.ts`, `inventory-sql.spec.ts` |
+| 10 | Deliveries, counts and waste keep the frozen request and reference through reload, scoped to the signed-in staff member's restaurant. | `costs-retry-reload.react-component.spec.tsx` |
+| 11 | A same-number delivery in the new currency restamps the ingredient and records its price history. | `inventory-sql.spec.ts` |
+| 12 | New delivery, count and waste writes recheck the plan under the restaurant lock. Saved retries can still be acknowledged. | `inventory-sql.spec.ts` |
+| 13 | A waste entry's valuation and movement come from one recipe snapshot. | `inventory-sql.spec.ts` |
 ### An unenrolled platform admin had full power with the password alone (2026-12-02)
 
 `getPlatformAdmin` held back only a session whose admin had enrolled but not
@@ -9573,6 +9590,53 @@ Deleting a dish pauses each combo that used it in the deletion transaction. A
 manager must save the reviewed combo before resuming it. The API and database
 require positive whole-cent combo and tier prices and at least one paid unit
 for buy-N deals. The promotion route and schema specs cover these rules.
+
+### Provisional table admission, card checkout recovery and preparation cycles
+
+- A phone admitted provisionally for card checkout could still read the sitting
+  or order on someone else's payment after abandoning its page. Shared bill,
+  split, visit pass and admission access require staff approval or a verified
+  positive card payment on that phone's own order. A provisional phone keeps
+  access to its own order and receipt. The pay-later writers check the same flag
+  under lock. Expiring an abandoned card checkout closes a sitting that only a
+  provisional phone opened and that holds no other order, so the next party
+  starts a new one. Checks in `table-membership.spec.ts`,
+  `table-admission-code.spec.ts`, `diner-paylater-guard.spec.ts` and
+  `checkout-abandon-reclose.spec.ts`.
+- Waiter and diner sitting openers now lock the current sitting before checking
+  whether an age-based close would strand a pending payment. Checkout creation
+  locks the same row. The app's clear-bill closer also waits for checkout
+  settlement or expiry. Check in `open-sitting.spec.ts`.
+- A verified completed single-order checkout with an exact zero total sends the
+  order to the kitchen and confirms its coupon without a payment entry or
+  admission upgrade. Both the Connect webhook and recovery use that settlement
+  path. Checks in `stripe-provenance.spec.ts`, `checkout-settle.spec.ts` and
+  `recovery/__tests__/checkouts.spec.ts`.
+- The pay-now writer saves the pending order, coupon redemption and immutable
+  provider requests together before Stripe is called. Recovery can bind a
+  session with the saved idempotency key, then settle or expire it through the
+  normal path. It returns an unbound order's stock only after its fixed expiry
+  and a complete history read on the frozen Stripe account rules out a
+  payable or completed page. Preexisting orders with no saved opening or
+  provider session need manual reconciliation. Checks in the checkout route
+  tests and `card-openings.spec.ts`.
+- Stripe refusing the card page outright (the CI api gate runs with no Stripe
+  key) left the fee open and the coupon spent, because the frozen request had
+  already handed both to recovery. A definite refusal of the discount or the
+  page now retires the attempt in `abandon_pay_now_order_v1`, which deletes the
+  order (returning its stock) and releases the coupon redemption and the fee
+  together. The pending card order now reserves its stock and checks the menu
+  revision inside `create_pay_now_order_v1`, as `create_diner_card_order_v1`
+  did. Checks in the checkout route tests and the api gate's "card, reaches
+  Stripe" and "a failed charge gives back what it reserved" cases.
+- Board and pickup moves compare the status and preparation revision in the
+  write. A queued handoff can't complete a later preparation cycle. Older queue
+  entries can apply only in the first cycle. Checks in `status.spec.tsx` and
+  `useRestaurantOrders.spec.tsx`.
+- Front of house can issue a five-minute, one-use code for an open sitting from
+  the waiter pad. The diner can redeem it even when all five waiting slots are
+  occupied. Redemption consumes the hash for the locked sitting before it
+  vouches for the phone. Check in `table-admission-code.spec.ts`.
 ### Two orders with one ticket code (2026-12-02)
 
 Order codes were `ORD-` plus the first four hex characters of the order id:

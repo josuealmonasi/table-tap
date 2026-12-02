@@ -7,6 +7,7 @@ import type Stripe from "stripe";
 import { settleAccountCheckout } from "@/lib/account-checkout";
 import { charged, settleCardOrders } from "@/lib/card-settle";
 import { verifyDinerCheckout, type ConnectContext } from "@/lib/diner-checkout";
+import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { takeFee } from "@/lib/platform-fee";
 
 // Abandoning a checkout lives beside it; the webhooks import both from here.
@@ -43,6 +44,11 @@ export async function settleCheckout(session: Stripe.Checkout.Session, context: 
   // A browser proves nothing. Stripe's signature and our frozen checkout
   // must agree before any fee or food is marked paid.
   await verifyDinerCheckout(session, context);
+  if (completedNoCostOrder(session)) {
+    await settleOrder(session, true);
+    await finishDinerCheckout(session, true);
+    return;
+  }
   if (session.payment_status !== "paid") return;
 
   // Our fee on this charge is real now, whichever shape it settles. First,
@@ -205,16 +211,12 @@ async function settleBill(session: Stripe.Checkout.Session): Promise<void> {
 /**
  * A single order paid at the moment it was placed.
  */
-async function settleOrder(session: Stripe.Checkout.Session): Promise<void> {
+async function settleOrder(session: Stripe.Checkout.Session, noCost = false): Promise<void> {
   const orderId = session.metadata!.order_id!;
-
-  // Only an order still unpaid is touched, and only the delivery that settles
-  // it records it: a webhook Stripe repeats settles nothing the second time.
-  const settled = await settleCardOrders([orderId], session, "settling an order", { status: "received" });
-
-  // A pay-now order can be the only thing the table owed.
-  await closeSessionsFor(settled.sessions, "paid");
-
-  // The coupon use was reserved at checkout; this attempt's verified payment
-  // confirms only its own reservation in `finishDinerCheckout`.
+  const { data: sitting, error } = await createAdminClient().rpc("settle_single_card_order_v1", {
+    p_order: orderId, p_session: session.id, p_no_cost: noCost,
+    p_intent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? null,
+  });
+  if (error) throw new Error(`Could not settle single card order: ${error.message}`);
+  await closeSessionsFor([{ session_id: sitting }], "paid");
 }
