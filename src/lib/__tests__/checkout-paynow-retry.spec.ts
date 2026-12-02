@@ -5,11 +5,12 @@ import { orderRequestScope } from "@/lib/order-request";
 const state = vi.hoisted(() => ({
   orders: [] as Record<string, unknown>[],
   sessions: [] as { id: string; url: string; status: string }[],
-  creates: vi.fn(), retrieves: vi.fn(), reserve: vi.fn(), release: vi.fn(),
+  creates: vi.fn(), retrieves: vi.fn(), reserve: vi.fn(),
   claim: vi.fn(), releaseCoupon: vi.fn(), releaseFee: vi.fn(), fee: vi.fn(), logCoupon: vi.fn(), rpc: vi.fn(),
   insertError: null as { code: string; message: string } | null,
   readError: false, nextId: 0, inserts: 0, race: false,
   winnerSaved: Promise.resolve(), saveWinner: () => {},
+  writersReady: Promise.resolve(), readyWriters: () => {},
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: state.rpc,
@@ -23,17 +24,6 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
         service_enabled: false, stripe_account_id: "acct_r", stripe_charges_enabled: true,
       }, error: null };
       const matches = () => state.orders.filter(row => Object.entries(filters).every(([key, value]) => row[key] === value));
-      if (operation === "insert") {
-        state.inserts++;
-        if (state.insertError) return { data: null, error: state.insertError };
-        if (values.request_ref && state.orders.some(row => row.restaurant_id === values.restaurant_id && row.request_ref === values.request_ref)) {
-          if (state.race) await state.winnerSaved;
-          return { data: null, error: { code: "23505", message: 'duplicate key violates unique constraint "orders_request_once"' } };
-        }
-        const row = { ...values, id: `order-${++state.nextId}` };
-        state.orders.push(row);
-        return { data: row, error: null };
-      }
       if (operation === "update") {
         matches().forEach(row => Object.assign(row, values));
         state.saveWinner();
@@ -44,7 +34,6 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     };
     const query = {
       select: () => query, eq: (key: string, value: unknown) => { filters[key] = value; return query; },
-      insert: (row: Record<string, unknown>) => { values = row; operation = "insert"; return query; },
       update: (row: Record<string, unknown>) => { values = row; operation = "update"; return query; },
       delete: () => { operation = "delete"; return query; },
       single: execute, maybeSingle: execute,
@@ -69,7 +58,7 @@ vi.mock("@/lib/checkout/claim-coupon", () => ({ claimCheckoutCoupon: state.claim
 vi.mock("@/lib/coupon-service", async importOriginal => ({ ...await importOriginal<object>(), releaseCoupon: state.releaseCoupon }));
 vi.mock("@/lib/checkout/app-fee", () => ({ checkoutFee: state.fee }));
 vi.mock("@/lib/platform-fee", async importOriginal => ({ ...await importOriginal<object>(), releaseFee: state.releaseFee }));
-vi.mock("@/lib/stock-service", () => ({ reserveStock: state.reserve, releaseStock: state.release, raiseStockNotifications: async () => {} }));
+vi.mock("@/lib/stock-service", () => ({ raiseStockNotifications: async () => {} }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
 const { POST } = await import("@/app/api/checkout/route");
 const post = (changes: Record<string, unknown> = {}) => POST(new NextRequest("https://test/api/checkout", {
@@ -83,9 +72,26 @@ beforeEach(() => {
   state.race = false; state.readError = false; state.insertError = null;
   state.winnerSaved = new Promise<void>(resolve => { state.saveWinner = resolve; });
   state.claim.mockResolvedValue({ coupon: null });
-  state.rpc.mockResolvedValue({ data: null, error: null });
+  state.writersReady = new Promise<void>(resolve => { state.readyWriters = resolve; });
+  state.rpc.mockImplementation(async (name: string, args: { p_order: Record<string, unknown> }) => {
+    if (name !== "create_diner_card_order_v1") return { data: null, error: null };
+    state.inserts++;
+    if (state.race) {
+      if (state.inserts === 2) state.readyWriters();
+      await state.writersReady;
+    }
+    const values = args.p_order;
+    if (state.insertError) return { data: null, error: state.insertError };
+    if (values.request_ref && state.orders.some(row => row.restaurant_id === values.restaurant_id && row.request_ref === values.request_ref)) {
+      if (state.race) await state.winnerSaved;
+      return { data: null, error: { code: "23505", message: 'duplicate key violates unique constraint "orders_request_once"' } };
+    }
+    state.reserve();
+    const row = { ...values, id: `order-${++state.nextId}` };
+    state.orders.push(row);
+    return { data: { orderId: row.id }, error: null };
+  });
   state.fee.mockImplementation(async () => ({ id: `fee-${state.fee.mock.calls.length}`, cents: 0 }));
-  state.reserve.mockResolvedValue({ ok: true, reservationId: "stock", low: [] });
   state.retrieves.mockImplementation(async (id: string) => state.sessions.find(session => session.id === id));
   state.creates.mockImplementation(async () => {
     const id = `cs_${state.sessions.length + 1}`;
@@ -114,23 +120,14 @@ it.each([{ note: "No onions" }, { items: [{ itemId: "dish", qty: 2 }] }, { tipAm
   },
 );
 
-it("concurrent 23505 returns the winner and gives back only the losing stock, coupon and fee", async () => {
+it("concurrent 23505 returns the winner, reserves stock once and gives back the losing coupon and fee", async () => {
   state.race = true;
   state.claim.mockResolvedValue({ coupon: { id: "coupon", code: "SAVE", kind: "fixed", value: 0, min_subtotal: 0 } });
-  let bothReserved = () => {};
-  const ready = new Promise<void>(resolve => { bothReserved = resolve; });
-  let count = 0;
-  state.reserve.mockImplementation(async () => {
-    const reservationId = `stock-${++count}`;
-    if (count === 2) bothReserved();
-    await ready;
-    return { ok: true, reservationId, low: [] };
-  });
   const responses = await Promise.all([post({ couponCode: "SAVE" }), post({ couponCode: "SAVE" })]);
   expect(responses.map(response => response.status)).toEqual([200, 200]);
   expect(await responses[1].json()).toEqual(await responses[0].json());
   expect(state.inserts).toBe(2); expect(state.orders).toHaveLength(1); expect(state.creates).toHaveBeenCalledTimes(1);
-  expect(state.release).toHaveBeenCalledExactlyOnceWith("r", "stock-2");
+  expect(state.reserve).toHaveBeenCalledOnce();
   expect(state.releaseCoupon).toHaveBeenCalledExactlyOnceWith("coupon");
   expect(state.releaseFee).toHaveBeenCalledExactlyOnceWith("fee-2");
   expect(state.logCoupon).toHaveBeenCalledTimes(1);
@@ -179,7 +176,7 @@ it("deferred retry scopes stay byte-identical and differ from pay-now scopes", a
   const scope = orderRequestScope("checkout::", {
     items: [{ itemId: "dish", qty: 1, name: "Taco", emoji: "", price: 100, mods: {} }], tableId: null,
   });
-  state.rpc.mockResolvedValue({ data: { orderId: "deferred", sessionId: null }, error: null });
+  state.rpc.mockResolvedValueOnce({ data: { orderId: "deferred", sessionId: null }, error: null });
   expect((await post({ payLater: true })).status).toBe(200);
   expect(state.rpc).toHaveBeenCalledWith("order_intent_result", expect.objectContaining({ p_scope: scope }));
   await post(); expect(state.orders[0].request_scope).not.toBe(scope);
@@ -198,6 +195,5 @@ it.each(["read", "insert"])("a %s failure does not get mistaken for a winning re
   else state.insertError = { code: "23505", message: 'duplicate key violates unique constraint "another_index"' };
   const response = await post(); expect(response.status).toBe(500);
   expect(state.orders).toHaveLength(0); expect(state.creates).not.toHaveBeenCalled();
-  expect(state.reserve).toHaveBeenCalledTimes(failure === "read" ? 0 : 1);
-  expect(state.release).toHaveBeenCalledTimes(failure === "read" ? 0 : 1);
+  expect(state.reserve).not.toHaveBeenCalled();
 });

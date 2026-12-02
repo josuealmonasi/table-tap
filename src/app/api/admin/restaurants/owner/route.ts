@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { apiError } from "@/lib/api-error";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
@@ -23,7 +24,7 @@ const ANSWERS: Record<string, [string, number]> = {
 // cleared (the new owner re-adds them). Written in the restaurant's activity log.
 async function transfer(_req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
   if (!body || typeof body.id !== "string" || typeof body.userId !== "string" || !UUID.test(body.id) || !UUID.test(body.userId)) {
     return await apiError("apiErr.invalidRequest", 400);
   }

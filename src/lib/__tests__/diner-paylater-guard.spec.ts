@@ -73,8 +73,9 @@ describe("defect 2: a diner's order needs an open sitting", () => {
   });
 
   it("routes a diner's table order through the locked writers", () => {
-    expect(read("src/lib/order-intent.ts")).toContain('rpc("create_diner_order_intent_v1"');
-    expect(read("src/lib/checkout/diner-order.ts")).toContain('rpc("create_diner_order_v1"');
+    expect(read("src/lib/order-intent.ts")).toContain('rpc("create_online_order_intent_v1"');
+    expect(fn("create_online_order_intent_v1")).toContain("public.create_diner_order_intent_v1(");
+    expect(read("src/lib/checkout/diner-order.ts")).toContain('rpc("create_diner_card_order_v1"');
     expect(read("src/app/api/checkout/route.ts")).toContain("dinerMember: sessionId && member ? member : undefined");
   });
 });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { auditedAdminRead } from "@/lib/admin-read-audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -13,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // the notes' text; no audit, no notes.
 export async function GET(req: NextRequest) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
   const id = req.nextUrl.searchParams.get("id") ?? "";
   if (!UUID.test(id)) return await apiError("apiErr.invalidRequest", 400);
   let answer;
@@ -40,7 +41,7 @@ export async function GET(req: NextRequest) {
 // restaurant only, never the note's text (requestedFacts copies no `body`).
 async function addNote(_req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
   const text = typeof body?.body === "string" ? body.body.trim() : "";
   if (!body || typeof body.id !== "string" || !UUID.test(body.id) || !text || text.length > 2000) {
     return await apiError("apiErr.invalidRequest", 400);

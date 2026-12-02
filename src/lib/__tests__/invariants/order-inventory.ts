@@ -20,12 +20,16 @@ export interface SqlFunction {
 }
 
 /** Every `create function` in schema.sql, in file order (a later one replaces an earlier one). */
+let parsedSchema: SqlFunction[] | undefined;
+
 export function sqlFunctions(text = schema): SqlFunction[] {
+  if (text === schema && parsedSchema) return parsedSchema;
   const found: SqlFunction[] = [];
   const re = /create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?(\w+)\s*\(([\s\S]*?)\)\s*returns([\s\S]*?)\$(\w*)\$([\s\S]*?)\$\4\$/gi;
   for (const m of text.matchAll(re)) {
     found.push({ name: m[1], body: m[5], line: text.slice(0, m.index).split("\n").length });
   }
+  if (text === schema) parsedSchema = found;
   return found;
 }
 

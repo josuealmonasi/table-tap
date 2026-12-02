@@ -179,6 +179,20 @@ code and every admin API answers 403; the page offers sign-out, never a dead
 end. Until enrolled nothing changes except a banner on the console. `pnpm roles`
 accepts "asked for the code" as the console's guard and checks the API refuses.
 
+**Requiring two-step for every admin (`ADMIN_MFA_REQUIRED`).** A server-only
+switch, off by default. Off, an admin who never enrolled keeps full access with
+the password alone (the nudge banner asks them to enrol). With
+`ADMIN_MFA_REQUIRED=1`, `getPlatformAdmin()` treats "not enrolled" like "code
+not entered": every admin API answers 403 with `apiErr.adminMfaRequired` (ES/EN,
+naming `/dashboard/admin/mfa`; non-admins still get the plain "forbidden"), and
+every admin page redirects to `/dashboard/admin/mfa`, which stays open in enrol
+mode. A verified (aal2) admin is unaffected. `POST /api/admin/users` still
+creates admins; the new admin enrols on first sign-in before anything else
+opens. The console shows the switch's state ("Dos pasos: obligatorio /
+opcional"). To turn it on: once the owner's factor is enrolled and verified
+(they can sign in with the code), set `ADMIN_MFA_REQUIRED=1` in Vercel
+production and redeploy. Check: `admin-mfa-required.spec.ts`.
+
 **Owner transfer.** From a team member's edit dialog, a platform admin can make
 that login the restaurant's owner (`POST /api/admin/restaurants/owner`,
 `admin_transfer_ownership`). Only someone already on that restaurant's team
@@ -566,6 +580,13 @@ dishes on a bill the restaurant has just cancelled.
   switch alone (`openMenuIds` takes `{ schedules }`, which every caller must
   decide), and the schedule button opens the plan lock instead of the editor,
   with a way to remove hours saved on a tier that had them.
+- Online order writers check the priced menu revision, current menu hours and
+  dish availability in the order transaction. A pay-later coupon commits with
+  its order and redemption. Whole-bill checkout excludes locked splits and
+  spreads coupon cents over dishes, preserving service and gratuities.
+- Removing a dish pauses its combos. A manager reviews and saves each affected
+  combo before resuming it. Bundle and tier prices use positive whole cents.
+  A buy-N deal must charge for at least one unit and fewer than N.
 - **Trials.** Signing up opens thirty days of `servicio` with `plan_status`
   'trialing' and a `trial_ends_at`. Nothing runs at night to end it: `getPlan`
   drops a lapsed trial to `carta` the first time anybody asks, and changes the

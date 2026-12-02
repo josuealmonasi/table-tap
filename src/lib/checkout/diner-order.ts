@@ -1,6 +1,8 @@
 import type { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { parseReserveResult, stockDemand, toDemandPayload, type StockWarning, type StockShortfall } from "@/lib/stock";
+import type { OrderLineItem } from "@/lib/types";
 
 /** Why the database would not save a diner's table order. */
 export type DinerOrderRefusal = "sittingClosed" | "notMember" | "payLaterNeedsStaff" | "sittingPayLaterFull";
@@ -11,6 +13,8 @@ export interface DinerOrderInsert {
   id: string | null;
   refusal: DinerOrderRefusal | null;
   error: { code?: string; message: string } | null;
+  short?: StockShortfall[];
+  low?: StockWarning[];
 }
 
 /** The refusal named in a writer's answer, if any. */
@@ -20,23 +24,27 @@ export function dinerOrderRefusal(result: object | null | undefined): DinerOrder
 }
 
 /**
- * A diner's table order without a retry reference, saved only into an open
- * sitting. The route opened (or joined) the sitting in an earlier call, and a
- * cashier could close it in between: the insert holds the sitting FOR SHARE
- * and refuses a closed one. A pay-later order is also refused for a phone
- * nobody vouched for, or past the sitting's ceiling (2026-11-26).
+ * A pending card order. Its stock moves in the same transaction, and a table
+ * order is saved only while its sitting is open.
  */
-export async function insertDinerOrder(
-  restaurantId: string, order: object, member: string, deferred: boolean,
+export async function insertDinerCardOrder(
+  restaurantId: string, input: {
+    order: object; lines: OrderLineItem[];
+    inventory: boolean; threshold: number; catalogRevision: string;
+  },
 ): Promise<DinerOrderInsert> {
-  const { data, error } = await createAdminClient().rpc("create_diner_order_v1", {
-    p_restaurant: restaurantId, p_order: order, p_member: member, p_deferred: deferred,
+  const { data, error } = await createAdminClient().rpc("create_diner_card_order_v1", {
+    p_restaurant: restaurantId, p_order: input.order,
+    p_demand: toDemandPayload(stockDemand(input.lines)), p_inventory: input.inventory,
+    p_threshold: input.threshold, p_revision: input.catalogRevision,
   });
   if (error) return { id: null, refusal: null, error };
-  const result = data as { orderId?: string } | null;
+  const result = data as { orderId?: string; short?: unknown } | null;
   const refusal = dinerOrderRefusal(result);
   if (refusal) return { id: null, refusal, error: null };
-  return { id: result?.orderId ?? null, refusal: null, error: null };
+  const stock = parseReserveResult(data);
+  return { id: result?.orderId ?? null, refusal: null, error: null,
+    short: result?.short ? stock.short : undefined, low: stock.low };
 }
 
 /** The diner's answer for each refusal, in their language. */

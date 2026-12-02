@@ -15,6 +15,7 @@ import { orderItemsWithRevenue } from "@/lib/order-line-revenue";
 import { currentOfflinePrice, sameOfflinePrice } from "@/lib/offline-pricing";
 import { tableBill } from "@/lib/table-bill";
 import { billAmounts } from "@/lib/bill-amounts";
+import { billEntitlements } from "@/lib/bill-principal";
 import { sharesFor } from "@/lib/split";
 import { discountableOrders } from "@/lib/staff-discount";
 import { couponBase as staffCouponBase } from "@/lib/coupon-base";
@@ -136,6 +137,20 @@ describe.each(CARTS)("price parity: $name", c => {
 });
 
 describe("price parity: the fixtures exercise what they claim", () => {
+  it("allocates a whole-bill coupon on equal dish subtotals even when only one round has service", () => {
+    const orders = [
+      { id: "food", total: 100, service_fee: 0, tip: 0 },
+      { id: "service", total: 120, service_fee: 20, tip: 0 },
+      { id: "tip", total: 5, service_fee: 0, tip: 5 },
+    ];
+    const staffBase = staffCouponBase(orders);
+    const discount = applyCoupon({ kind: "percent", code: "HALF", value: 50, minSubtotal: 0 }, staffBase);
+    expect(discount).toBe(100);
+    expect(billEntitlements(orders, discount)).toEqual({
+      entitlements: { food: 50, service: 70, tip: 5 }, discounts: { food: 50, service: 50, tip: 0 },
+    });
+    expect(billEntitlements(orders, staffBase).entitlements).toEqual({ food: 0, service: 20, tip: 5 });
+  });
   it("covers extras, both promotion kinds, an item discount, a combo, coupons, service and tip", async () => {
     const priced = await Promise.all(CARTS.map(async c => {
       const r = await verifiedLines(fakeDb(), RESTAURANT, { items: c.items, promotions: PROMOTIONS, onOpenMenu: () => true });

@@ -12,6 +12,7 @@ export interface AttemptQuote {
   restaurantId: string; stripeAccount: string; currency: string; amountCents: number;
   orderIds: string[]; payableIds: string[]; scopeKey: string;
   payerMemberId?: string;
+  wholeBillSessionId?: string;
   entitlements?: Record<string, number>; discounts?: Record<string, number>; coupon?: CouponQuote;
   foodPrincipal: number;
 }
@@ -20,6 +21,7 @@ export class DinerAttemptRejected extends Error {}
 /** Another phone's page already holds these orders (`checkout_scope_busy`). */
 export class DinerScopeBusy extends DinerAttemptRejected {}
 export class DinerCouponChanged extends DinerAttemptRejected {}
+export class DinerSplitLocked extends DinerAttemptRejected {}
 class DinerAttemptExpired extends Error {}
 /** Stripe refused the saved request outright and the attempt was closed; `cause` is Stripe's answer. */
 class DinerAttemptRefused extends DinerAttemptExpired {}
@@ -116,9 +118,12 @@ export async function openDinerAttempt(stripe: Stripe, params: Stripe.Checkout.S
     coupon_id: quote.coupon?.id ?? null, coupon_quote: quote.coupon,
     food_principal: quote.foodPrincipal,
   };
-  const { data, error } = await checkoutPageRpc("diner_checkout_open", { p_record: record }, {
+  const scope = {
     orderIds: record.order_ids, includeParts: params.metadata?.split_model !== "2",
-  });
+  };
+  const { data, error } = quote.wholeBillSessionId
+    ? await checkoutPageRpc("diner_bill_checkout_open_v1", { p_record: record, p_session: quote.wholeBillSessionId }, scope)
+    : await checkoutPageRpc("diner_checkout_open", { p_record: record }, scope);
   if (data?.outcome === "paying") {
     // The quote acquired no scope. Sending it to Stripe would open a page
     // that the database refused to own, alongside the unresolved first one.
@@ -132,6 +137,7 @@ export async function openDinerAttempt(stripe: Stripe, params: Stripe.Checkout.S
     if (error.code === COUPON_CHANGED_SQLSTATE || /^(22|23|40|42|P0)/.test(error.code ?? "")) {
       await releaseFee(String(params.metadata?.fee_id ?? ""));
       if (error.code === COUPON_CHANGED_SQLSTATE) throw new DinerCouponChanged(`Could not open checkout attempt: ${error.message}`);
+      if (error.message === "checkout_split_locked") throw new DinerSplitLocked(error.message);
       const Rejection = error.message === "checkout_scope_busy" ? DinerScopeBusy : DinerAttemptRejected;
       throw new Rejection(`Could not open checkout attempt: ${error.message}`);
     }

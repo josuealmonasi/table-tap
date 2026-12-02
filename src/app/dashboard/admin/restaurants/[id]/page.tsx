@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { getPlatformAdmin } from "@/lib/admin";
+import { getPlatformAdmin, pendingPlatformAdmin } from "@/lib/admin";
 import { auditedOwnerView } from "@/lib/admin-owner-view";
 import AdminOwnerView from "@/components/dashboard/admin/AdminOwnerView";
 import { getLocale } from "@/lib/i18n/server";
@@ -14,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // is read; without that record, the view is not shown.
 export default async function AdminOwnerViewPage({ params }: { params: Promise<{ id: string }> }) {
   const admin = await getPlatformAdmin();
-  if (!admin) redirect("/dashboard");
+  if (!admin) redirect((await pendingPlatformAdmin()) ? "/dashboard/admin/mfa" : "/dashboard");
   const { id } = await params;
   if (!UUID.test(id)) notFound();
   const result = await auditedOwnerView(admin, id);

@@ -9520,3 +9520,40 @@ and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
 | 11 | A same-number delivery in the new currency restamps the ingredient and records its price history. | `inventory-sql.spec.ts` |
 | 12 | New delivery, count and waste writes recheck the plan under the restaurant lock. Saved retries can still be acknowledged. | `inventory-sql.spec.ts` |
 | 13 | A waste entry's valuation and movement come from one recipe snapshot. | `inventory-sql.spec.ts` |
+### An unenrolled platform admin had full power with the password alone (2026-12-02)
+
+`getPlatformAdmin` held back only a session whose admin had enrolled but not
+entered the code; an admin with no factor at all passed as "not-enrolled", and
+`POST /api/admin/users` could create more of them. Two places that had to
+agree: the guard and the policy the owner wants once enrolled. The server-only
+switch `ADMIN_MFA_REQUIRED=1` now makes "not-enrolled" refuse like "needs-code"
+(`grantsAdmin` in `src/lib/admin.ts`): admin APIs answer 403 with
+`apiErr.adminMfaRequired` through `adminForbidden()`, admin pages redirect to
+`/dashboard/admin/mfa`, and that page still opens in enrol mode, so enrolment is
+never locked out. Off (the default) nothing changes. The console banner shows
+which way it is set. Checks: `admin-mfa-required.spec.ts` (both states, enrol
+page reachable, aal2 admin unaffected, non-admin gets plain "forbidden"),
+`admin-mfa-policy.spec.tsx`.
+## A menu quote must still be valid when the order is saved
+
+Diner card and pay-later orders, waiter rounds and online till sales now check
+product availability under the stock locks. Their writers compare the catalog
+revision and check menu hours inside the same transaction that saves the order.
+A menu or deal edit that wins the race makes the order roll back. A replay
+retains its original ticket. The order-creation invariant covers each writer.
+
+## A coupon belongs to the ticket or payment that spent it
+
+A whole-bill checkout now checks for a locked split under the same money lock
+that freezes shares, before claiming a coupon. Every pay-later ticket commits
+its coupon use and redemption with the order, including requests without a
+client reference. Bill checkout spreads discount cents across dishes and
+leaves each order's service charge and tip intact. The checkout, diner-attempt
+and price-parity specs cover these cases.
+
+## A changed combo needs review, and promotions need valid prices
+
+Deleting a dish pauses each combo that used it in the deletion transaction. A
+manager must save the reviewed combo before resuming it. The API and database
+require positive whole-cent combo and tier prices and at least one paid unit
+for buy-N deals. The promotion route and schema specs cover these rules.
