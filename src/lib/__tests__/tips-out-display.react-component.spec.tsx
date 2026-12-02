@@ -5,7 +5,7 @@ import type { ShiftView } from "@/lib/cash-shift";
 import { pendingHarness } from "./pending-ui-harness";
 
 const state = vi.hoisted(() => ({ ui: null as unknown as ReturnType<typeof pendingHarness>, locale: "en" as "en" | "es" }));
-vi.mock("react", async original => ({ ...await original<typeof import("react")>(),
+vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: vi.fn(),
   useState: (v: unknown) => state.ui.useState(v), useRef: (v: unknown) => state.ui.useRef(v),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));

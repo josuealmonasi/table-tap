@@ -42,7 +42,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     if (name === "offline_pricing_revision_v1") return { data: "rev", error: null };
     state.calls.push({ name, args });
     if (name === "queue_offline_sale") return { data: { queued: true, orderId: args.p_ref, receipt: args.p_body }, error: null };
-    if (name === "record_offline_sale_v3" && state.outcome !== "settled") return { data: { outcome: state.outcome }, error: null };
+    if (name === "record_offline_sale_v4" && state.outcome !== "settled") return { data: { outcome: state.outcome }, error: null };
     return { data: { outcome: "settled", settled: true, orderId: args.p_ref, total: 80, method: "cash" }, error: null };
   },
 }) }));
@@ -77,7 +77,7 @@ it("a held cash sale carries the till's shift on replay and upload", () => {
 it("sends the till's shift to the writer, which binds the payment to it", async () => {
   const res = await POST(request(body()));
   expect(res.status).toBe(200);
-  expect(state.calls).toEqual([expect.objectContaining({ name: "record_offline_sale_v3", args: expect.objectContaining({ p_cash_shift: SHIFT, p_manager: null }) })]);
+  expect(state.calls).toEqual([expect.objectContaining({ name: "record_offline_sale_v4", args: expect.objectContaining({ p_cash_shift: SHIFT, p_manager: null }) })]);
 });
 
 it("a receipt from an older till, or a card sale, keeps today's behaviour: no shift", async () => {
@@ -91,7 +91,7 @@ it("a shift that closed before upload queues the sale for Held sales instead of 
     state.calls = []; state.outcome = outcome;
     const res = await POST(request(body()));
     expect(res.status).toBe(200);
-    expect(state.calls.map(c => c.name)).toEqual(["record_offline_sale_v3", "queue_offline_sale"]);
+    expect(state.calls.map(c => c.name)).toEqual(["record_offline_sale_v4", "queue_offline_sale"]);
     expect(state.calls[1]!.args).toMatchObject({ p_reason: "apiErr.offlineShiftClosed", p_body: { cashShiftId: SHIFT } });
   }
 });
@@ -108,7 +108,7 @@ it("approval of a sale that names a shift needs the shift the manager confirms, 
   expect((await approve({})).status).toBe(400);
   expect(state.calls).toEqual([]);
   expect((await approve({ cashShiftId: OPEN })).status).toBe(200);
-  expect(state.calls[0]).toMatchObject({ name: "record_offline_sale_v3", args: { p_cash_shift: OPEN, p_manager: "manager@example.com" } });
+  expect(state.calls[0]).toMatchObject({ name: "record_offline_sale_v4", args: { p_cash_shift: OPEN, p_manager: "manager@example.com" } });
   // A shift the writer refuses is said so, not queued again.
   state.outcome = "shift_mismatch";
   const refused = await approve({ cashShiftId: SHIFT });
@@ -143,7 +143,7 @@ it("intake treats the closed shift as a review reason, not a refusal", () => {
 });
 
 it("v3 checks the shift under the money lock, keeps v2, and never rebinds a receipt already rung", () => {
-  const v3 = fn("record_offline_sale_v3");
+  const v3 = fn("record_offline_sale_v4");
   expect(v3).toContain("p_pricing_revision text,\n  p_cash_shift uuid\n");
   expect(v3.indexOf("lock_restaurant_money")).toBeLessThan(v3.indexOf("from cash_shifts"));
   expect(v3).toContain("where restaurant_id = p_restaurant and id = p_cash_shift");
@@ -154,7 +154,7 @@ it("v3 checks the shift under the money lock, keeps v2, and never rebinds a rece
   expect(v3).toContain("if v_new and s.id is not null and v_ticket->>'outcome' = 'settled'");
   expect(v3).toContain("and cash_shift_id is null and currency = s.currency");
   expect(sql).toContain("create or replace function public.record_offline_sale_v2(");
-  expect(readFileSync("supabase/drop.sql", "utf8")).toContain("drop function if exists public.record_offline_sale_v3(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);");
+  expect(readFileSync("supabase/drop.sql", "utf8")).toContain("drop function if exists public.record_offline_sale_v4(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);");
 });
 
 it("a bound receipt from a fast device clock still counts in its shift, once", () => {

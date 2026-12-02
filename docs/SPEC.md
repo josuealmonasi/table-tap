@@ -1423,26 +1423,32 @@ on the costs screen, and one screen for the whole team:
   barista who spilled the milk, the cook whose plate came back — as an
   ingredient (in kg, l or pieces) or a product (whole ones), with a reason:
   went off, not sold, made wrong, eaten by the staff. Its cost is fixed when
-  it is recorded, at that day's prices; a product with no recipe has none. A
-  product whose stock is counted loses the units in the same transaction
-  (`record_waste`): an unsold croissant in the bin must not stay on the menu.
+  it is recorded, from the same recipe snapshot as its ingredient movement.
+  A product whose stock is counted can lose only the units available under
+  its dish lock. Removing a dish from the menu preserves its recorded waste
+  and ingredient movement.
   The team sees what it recorded today; what it cost is the owner's and the
   managers', on the Merma tab, by reason. Recording waste returns no cost
   to the staff's browser. A manager can take back an
   entry made by mistake (the stock is not given back — it is corrected on the
   menu, where it is kept).
-- **A delivery** (`record_purchase_v2`) adds what came in, and the price per
+- **A delivery** adds what came in, and the price per
   pack it came at becomes the ingredient's price — so a supplier's rise is
   noticed where it happens, and the price trigger keeps it for the margins.
   The pack size the form showed rides with it and is compared under the
   ingredient row lock; changed meanwhile, the delivery is refused and the
-  manager is asked to reload.
+  manager is asked to reload. A delivery in a new currency stamps that
+  currency even when the pack price has the same number. Ingredient edits
+  compare changed pack fields against the values shown when the editor opened.
 - **A count** of the shelf is blind, like the drawer's: the counter sees the
   names and empty boxes, the expected figures are worked out at the moment
   the count lands and kept beside it, and only then shown. An ingredient's
   first count has nothing to compare with. `record_ingredient_counts` writes
   the expected figure, count and serial movement cutoff in one transaction.
-  Sales, deliveries, waste and corrections use the same restaurant lock.
+  Sales, deliveries, waste and corrections use the same ingredient movement
+  lock. New count, delivery and waste writes check the plan under a restaurant
+  row lock. Each form keeps its saved request on the browser per restaurant
+  and staff account until it is acknowledged or discarded.
 - **What the shelf should hold** is each ingredient's last count, plus the
   deliveries since, less what the orders made since and the waste since took
   (`src/lib/costs/stock.ts`). Each sale and waste entry freezes its ingredient
@@ -1453,8 +1459,11 @@ on the costs screen, and one screen for the whole team:
   deleting a pre-count entry does not move post-count stock. An order takes ingredients when it
   reaches a made state whether or not it is paid yet — the food was made.
   A pending checkout accepted after a count moves that count even if the
-  checkout started earlier. Never counted, the answer is unknown rather than
-  zero. New counts use a serial cutoff; older counts retain their date boundary.
+  checkout started earlier. A completed offline sale moves ingredients at
+  its confirmed sale time, so a later physical count already covers it.
+  Interrupted sales awaiting preparation move ingredients when recovered.
+  Offline ingredient costs are unknown when there is no trusted sale-time
+  valuation. Never counted, the shelf estimate is unknown. New counts use a serial cutoff; older counts retain their date boundary.
   The upgrade freezes legacy rows using the recipe still available then; it
   cannot recover recipes already overwritten before the upgrade.
 - **What to buy**: what a day took over the last 14 days, times the

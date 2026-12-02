@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("react", () => ({ useState: (v: unknown) => [v, vi.fn()], useRef: (v: unknown) => ({ current: v }), useCallback: (fn: unknown) => fn }));
+vi.mock("react", () => ({ useEffect: vi.fn(), useState: (v: unknown) => [v, vi.fn()], useRef: (v: unknown) => ({ current: v }), useCallback: (fn: unknown) => fn }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (k: string) => k }));
 vi.mock("@/lib/usual", () => ({ rememberUsual: vi.fn() }));
 vi.mock("@/lib/my-orders", () => ({ rememberMyOrder: vi.fn() }));

@@ -11,11 +11,12 @@ import { capName, capNote } from "@/lib/notes";
 import { stockDemand, toDemandPayload } from "@/lib/stock";
 import { orderCode } from "@/lib/types";
 import { existingTicket, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
-import { heldApprovalCharge, offlineCharge, offlineDrift, offlineLines } from "@/lib/offline-sale";
+import { heldApprovalCharge, offlineCharge, offlineDrift, offlineLines, tooManyOfflineReferences } from "@/lib/offline-sale";
 import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority";
 import { offlineRevenueLines } from "@/lib/offline-pricing";
 import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
 import { guardOrder } from "@/lib/order-guard";
+import { MAX_CART_LINES } from "@/lib/cart-limits";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface OfflineApproval { reason: string; collector?: string; at?: string; currency?: string; cashShiftId?: string }
@@ -99,8 +100,14 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   // parts. Recorded as they are on approval, because the sale happened — today's
   // menu repriced every line and, once a promotion had ended, dropped a combo's
   // parts, so stock came off the deal instead of the burger and the fries.
+  if (body.items.length > MAX_CART_LINES) {
+    return await apiError("apiErr.offlineTooManyLines", 409, undefined, { held: true });
+  }
   const savedLines = offlineLines(body.items);
   if (!savedLines.length || savedLines.length !== body.items.length) return await apiError("apiErr.invalidRequest", 400);
+  if (tooManyOfflineReferences(savedLines)) {
+    return await apiError("apiErr.offlineTooManyRefs", 409, undefined, { held: true, reviewReason: "apiErr.offlineTooManyRefs" });
+  }
   // Repriced on today's menu (the guard's prices step): a changed price, or a
   // menu that cannot be read, sends the receipt to a manager.
   const priced = await guard.prices(db, { body, restaurant, charge, savedLines });
@@ -113,7 +120,7 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   const preparationPending = interrupted && (!plan || can(plan.limits, "kitchenBoard")) && stationsOf({ items: lines }).length > 0;
   const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, true);
   if (loyalty.error) return loyalty.error;
-  const { data: ticket, error } = await db.rpc("record_offline_sale_v3", {
+  const { data: ticket, error } = await db.rpc("record_offline_sale_v4", {
     p_pricing_revision: revision, p_cash_shift: cashShift,
     p_restaurant: actor.restaurantId, p_ref: posRef, p_method: body.method, p_actor: collector,
     p_at: charge.at, p_terminal: body.method === "card" ? terminalRef(body.terminalRef) : null,

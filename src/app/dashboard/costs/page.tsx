@@ -1,3 +1,4 @@
+import { currentUser } from "@/lib/current-user";
 import { requireManager } from "@/lib/page-guard";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
@@ -51,13 +52,14 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
       ? <MarginsPanel view={view} currency={currency} />
       : <IngredientsPanel ingredients={view.ingredients} recipes={view.recipes} currency={currency} />;
   } else {
-    const stock = await readStock(r.id);
+    const [stock, actor] = await Promise.all([readStock(r.id), currentUser()]);
+    const retryScope = `${r.id}:${actor!.id}`;
     const timeZone = r.timezone ?? undefined;
     panel = tab === "waste"
       ? <WastePanel stock={stock} currency={currency} timeZone={timeZone} />
       : tab === "stock"
-        ? <StockPanel stock={stock} currency={currency} timeZone={timeZone} />
-        : <BuyPanel stock={stock} currency={currency} timeZone={timeZone} />;
+        ? <StockPanel key={retryScope} retryScope={retryScope} stock={stock} currency={currency} timeZone={timeZone} />
+        : <BuyPanel key={retryScope} retryScope={retryScope} stock={stock} currency={currency} timeZone={timeZone} />;
   }
   return (
     <ConfirmProvider>

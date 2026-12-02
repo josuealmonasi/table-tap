@@ -20,7 +20,7 @@ describe("S18 ingredient SQL contracts", () => {
     expect(snapshot).toContain("-sum(r.quantity * d.quantity)");
     expect(fn("waste_ingredient_usage")).toContain("m->>'type' = 'single'");
     expect(fn("waste_ingredient_usage")).toContain("i.restaurant_id = p_restaurant");
-    const writer = fn("track_ingredient_movement");
+    const writer = fn("track_ingredient_movement_v2");
     expect(writer).toContain("v_usage := v_previous.usage");
     expect(writer).toContain("if v_usage is null or v_changed then");
     expect(writer).toContain("new.items is distinct from old.items");
@@ -28,9 +28,9 @@ describe("S18 ingredient SQL contracts", () => {
 
   it("serializes every source's insert, update and delete, including status changes", () => {
     for (const table of ["orders", "waste_entries", "ingredient_purchases"]) {
-      expect(sql).toContain(`after insert or update or delete on ${table} for each row execute function public.track_ingredient_movement()`);
+      expect(sql).toContain(`after insert or update or delete on ${table} for each row execute function public.track_ingredient_movement_v2()`);
     }
-    const writer = fn("track_ingredient_movement");
+    const writer = fn("track_ingredient_movement_v2");
     expect(writer.indexOf("lock_ingredient_movements")).toBeLessThan(writer.indexOf("insert into ingredient_movements"));
     expect(writer).toContain("'received', 'preparing', 'ready', 'completed'");
     expect(writer).toContain("-value::numeric");
@@ -40,7 +40,7 @@ describe("S18 ingredient SQL contracts", () => {
   it("takes no lock for an update that moves no ingredient", () => {
     // Paid flags and kitchen steps between counted statuses must not queue
     // behind a count or deadlock a payment that writes two orders.
-    const writer = fn("track_ingredient_movement");
+    const writer = fn("track_ingredient_movement_v2");
     const lock = writer.indexOf("perform public.lock_ingredient_movements");
     expect(writer.indexOf("is not distinct from (old.status in")).toBeGreaterThan(-1);
     expect(writer.indexOf("is not distinct from (old.status in")).toBeLessThan(lock);

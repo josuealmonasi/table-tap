@@ -24,7 +24,16 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     });
     return q;
   },
-  rpc: async (_: string, args: Record<string, unknown>) => { state.calls.push(args); return { data: "waste", error: null }; },
+  rpc: async (name: string, args: Record<string, unknown>) => {
+    if (name !== "record_waste_v3") throw new Error(name);
+    state.calls.push(args);
+    if (state.saved) return { data: "saved", error: null };
+    if (!args.p_choices) return { data: null, error: null };
+    if (args.p_reason !== "returned" && state.stock !== null && Number(args.p_quantity) > state.stock) {
+      return { data: null, error: { code: "PT400", details: String(state.stock) } };
+    }
+    return { data: "waste", error: null };
+  },
 }) }));
 const { POST } = await import("@/app/api/costs/waste/route");
 const waste = (over: object = {}) => POST(new NextRequest("http://localhost/api/costs/waste", {
@@ -37,7 +46,7 @@ it("refuses wasting more of a counted dish than its count, naming the count", as
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({ key: "apiErr.wasteOverStock" });
   expect(state.vars).toEqual({ n: 2 });
-  expect(state.calls).toEqual([]);
+  expect(state.calls).toHaveLength(1);
 });
 
 it("records up to the count, an uncounted dish, and a returned plate", async () => {

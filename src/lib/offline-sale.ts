@@ -1,7 +1,9 @@
 import { round2 } from "@/lib/money";
+import { referencedItemIds } from "@/lib/cart-references";
+import { MAX_LINE_QTY } from "@/lib/pricing";
 import { cashAmount } from "@/lib/cash-drawer";
 import type { ComboComponent, OrderExtra, OrderLineItem } from "@/lib/types";
-import { MAX_CART_LINES } from "@/lib/cart-limits";
+import { MAX_CART_LINES, MAX_CART_REFS } from "@/lib/cart-limits";
 
 /**
  * A sale the till rang without a connection, as it arrives once one returns.
@@ -113,7 +115,7 @@ function offlineMods(raw: unknown): OrderLineItem["mods"] {
 }
 
 function offlineExtras(raw: unknown): OrderExtra[] {
-  return Array.isArray(raw) ? (raw as Record<string, unknown>[]).slice(0, 20).map(e => ({
+  return Array.isArray(raw) ? (raw as Record<string, unknown>[]).map(e => ({
     id: text(e?.id, 64), name: text(e?.name, 80), emoji: text(e?.emoji, 8), price: price(e?.price),
   })) : [];
 }
@@ -133,17 +135,17 @@ export function offlineLines(items: unknown): OrderLineItem[] {
     if (!raw || typeof raw !== "object") return [];
     const l = raw as Record<string, unknown>;
     const qty = Math.trunc(Number(l.qty));
-    if (!Number.isFinite(qty) || qty < 1 || qty > 99) return [];
+    if (!Number.isFinite(qty) || qty < 1 || qty > MAX_LINE_QTY) return [];
     const mods = offlineMods(l.mods);
     const extras = offlineExtras(l.extras);
     // A combo keeps its parts: they are what the kitchen made and what stock
     // gives up, and the promotion that priced it may be gone by the time the
     // sale is sent.
     const components: ComboComponent[] = Array.isArray(l.components)
-      ? (l.components as Record<string, unknown>[]).slice(0, 20).flatMap(c => {
+      ? (l.components as Record<string, unknown>[]).flatMap(c => {
           const n = Math.trunc(Number(c?.qty));
           const itemId = text(c?.itemId, 64);
-          return itemId && Number.isFinite(n) && n >= 1 && n <= 99
+          return itemId && Number.isFinite(n) && n >= 1 && n <= 2_147_483_647
             ? [{ itemId, name: text(c?.name, 80) || "—", emoji: text(c?.emoji, 8), qty: n, mods: offlineMods(c?.mods), extras: offlineExtras(c?.extras), ...preparationOf(c) }]
             : [];
         })
@@ -162,4 +164,13 @@ export function offlineLines(items: unknown): OrderLineItem[] {
       ...(Number.isFinite(discountPct) && discountPct > 0 && discountPct <= 100 ? { discountPct } : {}),
     }];
   });
+}
+
+/** Include the saved combo parts even when the promotion no longer exists. */
+export function tooManyOfflineReferences(lines: OrderLineItem[]): boolean {
+  const ids = new Set(referencedItemIds(lines, []));
+  for (const line of lines) {
+    for (const part of line.components ?? []) ids.add(part.itemId);
+  }
+  return ids.size > MAX_CART_REFS;
 }

@@ -14,6 +14,7 @@ import { matchesIngredient } from "./stock-search";
 
 interface CountDialogProps {
   open: boolean;
+  storageKey?: string;
   ingredients: StockIngredient[];
   currency: string;
   onClose: () => void;
@@ -31,9 +32,9 @@ interface CountResult {
  * count stands — like the drawer's, a count made after seeing the answer is
  * not a count. Typed in kg, l or pieces, the way a shelf is counted.
  */
-export default function CountDialog({ open, onClose, ...rest }: CountDialogProps) {
+export default function CountDialog({ open, onClose, storageKey, ...rest }: CountDialogProps) {
   const t = useT();
-  const attempt = useRetryIntent();
+  const attempt = useRetryIntent(storageKey);
   const [reviewedIngredients, setReviewedIngredients] = useState(rest.ingredients);
   if (!attempt.pending() && reviewedIngredients !== rest.ingredients) setReviewedIngredients(rest.ingredients);
   return (
@@ -43,7 +44,7 @@ export default function CountDialog({ open, onClose, ...rest }: CountDialogProps
   );
 }
 
-function CountForm({ ingredients, onClose, attempt }: Omit<CountDialogProps, "open"> & { attempt: ReturnType<typeof useRetryIntent> }) {
+function CountForm({ ingredients, onClose, attempt }: Omit<CountDialogProps, "open" | "storageKey"> & { attempt: ReturnType<typeof useRetryIntent> }) {
   const t = useT();
   const router = useRouter();
   const inFlight = useRef(false);

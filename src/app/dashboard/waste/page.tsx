@@ -1,3 +1,4 @@
+import { currentUser } from "@/lib/current-user";
 import type { Modifier } from "@/lib/types";
 import { requireMembership } from "@/lib/page-guard";
 import { MANAGES } from "@/lib/membership";
@@ -41,7 +42,7 @@ export default async function WastePage() {
   const db = createAdminClient();
   const timeZone = r.timezone ?? DEFAULT_TIME_ZONE;
   const canSeeCost = MANAGES(membership.role);
-  const [ingredients, products, menus, today] = await Promise.all([
+  const [ingredients, products, menus, today, actor] = await Promise.all([
     everyRow<{ id: string; name: string; unit: "g" | "ml" | "pza" }>((a, b) => db.from("ingredients")
       .select("id, name, unit").eq("restaurant_id", r.id).is("archived_at", null).order("id").range(a, b), "the ingredients"),
     everyRow<{ id: string; name: string; emoji: string | null; menu_id: string | null; modifiers: Modifier[]; is_addon: boolean }>((a, b) => db.from("menu_items")
@@ -52,6 +53,7 @@ export default async function WastePage() {
       .select("id, name, ingredient_id, quantity, reason, recorded_by, created_at, cost")
       .eq("restaurant_id", r.id).gte("created_at", startOfLocalDay(new Date(), timeZone).toISOString())
       .order("id").range(a, b), "today's waste"),
+    currentUser(),
   ]);
   const links = await everyRowIn<{ product_id: string; addon_id: string }>(
     products.filter(p => !p.is_addon).map(p => p.id),
@@ -70,11 +72,14 @@ export default async function WastePage() {
     })),
   ].sort((a, b) => a.label.localeCompare(b.label));
 
+  const storageKey = `tabletap:costs:waste:${r.id}:${actor!.id}`;
   return (
     <div className="tt-dash">
       <div className="container">
         <header className="tt-dash-head"><Breadcrumb trail={crumbs} /></header>
         <WasteRecorder
+          key={storageKey}
+          storageKey={storageKey}
           choices={choices}
           today={today
             .map(e => ({ ...e, quantity: Number(e.quantity), cost: canSeeCost && e.cost !== null ? Number(e.cost) : null }))

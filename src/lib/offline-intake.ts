@@ -4,7 +4,7 @@ import { apiError } from "@/lib/api-error";
 import { guardOrder } from "@/lib/order-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readOfflineContext } from "@/lib/offline-authority";
-import { offlineCharge, offlineLines } from "@/lib/offline-sale";
+import { offlineCharge, offlineLines, tooManyOfflineReferences } from "@/lib/offline-sale";
 import type { PosSaleBody } from "@/lib/pos-sale";
 import { ringOffline } from "@/lib/pos-offline";
 import { MAX_CART_LINES, MAX_TILL_LINES } from "@/lib/cart-limits";
@@ -18,11 +18,12 @@ export async function receiveOffline(actor: Actor, body: PosSaleBody & { offline
   // stays in the immutable receipt; only a manager can supply a corrected one.
   const charge = original && typeof original.at === "string" && original.at.length <= 80
     ? offlineCharge({ ...original, at: new Date().toISOString() }) : null;
+  const lines = offlineLines(body.items);
   if (!charge || (body.note != null && typeof body.note !== "string")
     || (body.customerName != null && typeof body.customerName !== "string")
     || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.posRef ?? "")
     || !Array.isArray(body.items) || !body.items.length || body.items.length > MAX_CART_LINES
-    || offlineLines(body.items).length !== body.items.length) {
+    || lines.length !== body.items.length) {
     return await apiError("apiErr.offlineSale", 400, undefined, { held: true });
   }
   // Upload only ever queues; the till's own send may ring (ORDER_CHANNELS).
@@ -39,8 +40,9 @@ export async function receiveOffline(actor: Actor, body: PosSaleBody & { offline
   // cart. Never rung on its own; queued whole so a manager approves or
   // resolves it, instead of refused and stranded on the tablet (bl39 #4).
   const oversized = body.items!.length > MAX_TILL_LINES;
+  const tooManyRefs = tooManyOfflineReferences(lines);
   let reason = "";
-  if (guard.rings && !queued && !oversized && !blocked && !suspended && offlineCharge(body.offline)) {
+  if (guard.rings && !queued && !oversized && !tooManyRefs && !blocked && !suspended && offlineCharge(body.offline)) {
     const res = await ringOffline(actor, body);
     if (res.ok || res.status !== 409) return res;
     const data = await res.clone().json();
@@ -53,6 +55,7 @@ export async function receiveOffline(actor: Actor, body: PosSaleBody & { offline
   if (!offlineCharge(body.offline)) reason = offlineCharge(body.offline, Date.now(), true)
     ? "apiErr.offlineTooOld" : "recovery.clockCheck";
   if (oversized && !blocked && !suspended) reason = "apiErr.offlineTooManyLines";
+  if (tooManyRefs) reason = "apiErr.offlineTooManyRefs";
   const context = readOfflineContext(body.collectorContext, actor.restaurantId);
   const { data, error: writeError } = await db.rpc("queue_offline_sale", {
     p_restaurant: actor.restaurantId, p_ref: body.posRef, p_body: body,

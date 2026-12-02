@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
   cutoff: 0, calls: [] as string[], error: false, missing: false,
 }));
 vi.mock("@/lib/api-guard", () => ({ actingManager: async () => ({ restaurantId: "r", email: "owner" }) }));
-vi.mock("@/lib/costs/guard", () => ({ costsBlocks: async () => null, uuidOf: (v: unknown) => typeof v === "string" ? v : null }));
+vi.mock("@/lib/costs/guard", () => ({ costsBlocks: async () => null, costsWriteError: async () => null, uuidOf: (v: unknown) => typeof v === "string" ? v : null }));
 vi.mock("@/lib/activity-log", () => ({ logEvent: async () => {} }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (_: string, status: number) => new Response("{}", { status }) }));
 vi.mock("@/lib/costs/stock-server", () => ({ readStock: async () => ({
@@ -46,7 +46,7 @@ it("J13 includes a racing 1,000 ml purchase in both the expected figure and the 
   expect(response.status).toBe(200);
   expect((await response.json()).results[0].expected).toBe(2000);
   expect(state.counted + (state.cutoff === 0 ? state.purchase : 0)).toBe(1000);
-  expect(state.calls).toEqual(["record_ingredient_counts"]);
+  expect(state.calls).toEqual(["record_ingredient_counts_v2"]);
 });
 it("J13 adds the 1,000 ml purchase once when it lands after the count's cutoff", async () => {
   state.before = false;

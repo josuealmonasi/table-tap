@@ -558,6 +558,23 @@ drop function if exists public.change_staff_role_v1(uuid, uuid, uuid, text);
 drop function if exists public.reserve_staff_invite_v1(uuid, uuid, uuid, text, text);
 drop function if exists public.lock_staff_owner_v1(uuid, uuid);
 drop function if exists public.enforce_staff_owner_cap_v1();
+
+-- Inventory and offline recovery (bl66).
+drop function if exists public.record_ingredient_counts_v2(uuid, jsonb, text, uuid);
+drop function if exists public.record_purchase_v3(uuid, uuid, numeric, numeric, text, numeric, uuid);
+drop function if exists public.stamp_ingredient_currency_v1();
+drop function if exists public.record_waste_v3(uuid, uuid, uuid, numeric, text, text, text, uuid, jsonb, jsonb);
+drop function if exists public.waste_choice_keys_v1(jsonb);
+drop function if exists public.costs_write_currency_v1(uuid);
+drop function if exists public.record_offline_sale_v4(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);
+drop function if exists public.track_ingredient_movement_v2();
+drop function if exists public.offline_ingredient_position_v1(uuid, uuid, timestamptz);
+drop function if exists public.record_offline_receipt_v1(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text);
+drop function if exists public.ring_offline_ticket_v1(uuid, uuid, jsonb, text, text, timestamptz, text, jsonb, boolean);
+drop function if exists public.settle_offline_sale_v3(uuid, uuid, text, text, timestamptz, text);
+drop function if exists public.take_offline_stock_v1(uuid, uuid, jsonb, timestamptz, boolean);
+drop function if exists public.assert_waste_stock_v1(int, numeric, text);
+drop function if exists public.guard_waste_stock_v1();
 -- Backlog 68: transactional checkout and promotion rules.
 drop function if exists public.diner_bill_checkout_open_v1(jsonb, uuid);
 drop function if exists public.pause_changed_combos_v1();
