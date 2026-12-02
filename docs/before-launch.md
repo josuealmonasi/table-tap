@@ -51,15 +51,12 @@ Production is on `sk_test_`. Nothing charges a real card until that changes.
 
 ## 3. A mail provider
 
-Two separate things, both currently unset:
-
-- **Receipts, and a customer account's statement by email**, need a real
-  `RESEND_API_KEY` (production reads as a placeholder). Until then neither is
-  offered; the statement still prints and shows on the customer's phone.
-- **Staff invitations do not work at all.** Supabase has no SMTP configured, so
-  it refuses valid addresses or caps at a few an hour. An owner cannot add
-  their team today — the demo team exists only because the seed creates it
-  directly. `pnpm api` reports this as a known skip rather than a failure.
+Receipts, customer account statements, self-serve signup confirmations and
+staff invitations use the shared Resend sender. Verify that the deployment
+has a working `RESEND_API_KEY` and a verified `RECEIPT_FROM_EMAIL` address.
+Account statements can still be printed or opened on the customer's phone.
+In gate environments without mail, `pnpm api` records the staff invite case
+as a known failure and the demo seed creates staff directly.
 
 ## 4. Supabase Auth URLs
 

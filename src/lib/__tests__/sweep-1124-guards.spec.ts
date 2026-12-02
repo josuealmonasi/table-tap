@@ -7,7 +7,7 @@ const read = (p: string) => readFileSync(p, "utf8");
 it("a role change is frozen with a locked subscription, like an invitation", () => {
   const patch = read("src/app/api/staff/route.ts").split("export async function PATCH")[1].split("export async function")[0];
   expect(patch.indexOf("frozenBlocks(actor.restaurantId)")).toBeGreaterThan(-1);
-  expect(patch.indexOf("frozenBlocks(")).toBeLessThan(patch.indexOf('.update({ role })'));
+  expect(patch.indexOf("frozenBlocks(")).toBeLessThan(patch.indexOf('rpc("change_staff_role_v1"'));
 });
 
 it("verifying a legacy terminal deposit has the same guard as the deposit routes", () => {

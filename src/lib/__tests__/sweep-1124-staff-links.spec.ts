@@ -14,7 +14,8 @@ it("the account list carries no codes; one account's link is opened on purpose a
 it("removal resets the printer link and the opened accounts' links only when asked, after the login goes", () => {
   const staff = read("src/app/api/staff/route.ts");
   const del = staff.slice(staff.indexOf("export async function DELETE"));
-  expect(del.indexOf("deleteUser(")).toBeLessThan(del.indexOf("rotatePrintToken("));
+  expect(del.indexOf('rpc("remove_staff_login_v1"')).toBeGreaterThan(-1);
+  expect(del.indexOf('rpc("remove_staff_login_v1"')).toBeLessThan(del.indexOf("rotatePrintToken("));
   expect(del).toContain("body.resetPrinter === true ? await rotatePrintToken(");
   expect(del).toContain("accountsOpenedBy(actor.restaurantId, member.email)");
 });

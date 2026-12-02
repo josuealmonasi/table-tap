@@ -3,38 +3,42 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { apiError } from "@/lib/api-error";
 import { parsePlanLimit, planLimitText } from "@/lib/plan-error";
 import { planLabel } from "@/lib/plan";
-import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n";
+import { DEFAULT_LOCALE, messagesFor, type Locale } from "@/lib/i18n";
 import { normalizeEmail } from "@/lib/email";
+import { isStaffOwnerCap, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
+import { staffInviteMembership } from "@/lib/staff-invite-link";
+import { sendMail } from "@/lib/mail";
+import { escapeHtml } from "@/lib/html";
 
-/**
- * `locale` is the inviter's language: the invitation email is written in it
- * (the Supabase templates switch on `user_metadata.locale`).
- */
+interface InvitingOwner {
+  restaurantId: string;
+  userId: string;
+}
+
 export async function inviteStaff(
-  restaurantId: string, typedEmail: string, role: string, origin: string, locale: Locale = DEFAULT_LOCALE,
+  actor: InvitingOwner, typedEmail: string, role: string, origin: string, locale: Locale = DEFAULT_LOCALE,
 ): Promise<NextResponse | null> {
   const admin = createAdminClient();
-  // Auth keeps addresses lowercase; the staff row must hold the same one, or
-  // nothing that matches the log by address finds this person.
+  const { restaurantId, userId: actorId } = actor;
+  // Auth and the activity log use lowercase addresses.
   const email = normalizeEmail(typedEmail);
-
-  // Create the password-less login without sending mail. The staff insert
-  // reserves the seat before any link can reach somebody's inbox.
-  const { data: created, error: createErr } = await admin.auth.admin.createUser({
+  const { data: created, error: createError } = await admin.auth.admin.createUser({
     email, email_confirm: false, user_metadata: { locale },
-    app_metadata: { staff_invite_reserved: true },
+    // staff_invite_restaurant binds the seat (reserve_staff_invite_v1);
+    // staff_invite_reserved keeps stale-signup cleanup (#776) off this login.
+    app_metadata: { staff_invite_restaurant: restaurantId, staff_invite_reserved: true },
   });
-  if (createErr || !created.user) return await inviteError(createErr);
+  if (createError || !created.user) return await inviteError(createError);
 
-  const { error: staffErr } = await admin.from("staff").insert({
-    restaurant_id: restaurantId,
-    user_id: created.user.id,
-    email,
-    role,
+  const userId = created.user.id;
+  const { data: reserved, error: staffError } = await admin.rpc("reserve_staff_invite_v1", {
+    p_restaurant: restaurantId, p_actor: actorId, p_user: userId, p_email: email, p_role: role,
   });
-  if (staffErr) {
-    await admin.auth.admin.deleteUser(created.user.id); // No invitation has left yet.
-    const hit = parsePlanLimit(staffErr.message);
+  if (staffError || reserved !== "reserved") {
+    await discardInvite(admin, restaurantId, userId);
+    if (reserved === "forbidden") return await apiError("apiErr.forbidden", 403);
+    if (isStaffOwnerCap(staffError)) return await staffOwnerCapResponse();
+    const hit = parsePlanLimit(staffError?.message ?? "");
     if (hit) {
       const text = planLimitText(hit);
       return await apiError(text.key, 403, { ...text.vars, plan: planLabel(hit.plan) });
@@ -42,37 +46,44 @@ export async function inviteStaff(
     return await apiError("apiErr.staffAdd", 500);
   }
 
-  // The membership is committed before the invite leaves. They set their
-  // own password via the link → /auth/callback → /reset-password.
-  let inviteErr: { message: string } | null;
+  let mailUnconfigured = false;
   try {
-    const result = await admin.auth.admin.inviteUserByEmail(
-      email, { redirectTo: `${origin}/auth/callback?next=/reset-password` },
-    );
-    inviteErr = result.error ?? (result.data.user ? null : { message: "Invite returned no user" });
-  } catch (error) {
-    inviteErr = { message: error instanceof Error ? error.message : "Invite failed" };
+    // Recovery-link generation requires an existing login. Check its returned
+    // identity too, in case the address changed hands after the seat was reserved.
+    const { data, error } = await admin.auth.admin.generateLink({ type: "recovery", email });
+    const tokenHash = data.properties?.hashed_token;
+    if (!error && data.user?.id === userId && tokenHash
+      && await staffInviteMembership(admin, userId) === restaurantId) {
+      const url = new URL("/auth/confirm", origin);
+      url.searchParams.set("next", "/reset-password");
+      url.searchParams.set("lang", locale);
+      url.hash = new URLSearchParams({ token_hash: `${userId}_${tokenHash}`, type: "staff_invite" }).toString();
+      const copy = messagesFor(locale).authConfirm;
+      const mail = await sendMail({
+        to: email,
+        subject: copy.title.invite,
+        text: `${copy.body.invite}\n\n${copy.button.invite}: ${url.href}`,
+        html: `<p>${escapeHtml(copy.body.invite)}</p><p><a href="${escapeHtml(url.href)}">${escapeHtml(copy.button.invite)}</a></p>`,
+      });
+      if (mail.sent) return null;
+      mailUnconfigured = mail.reason === "unconfigured";
+    }
+  } catch {
+    // Network and provider failures use the same reserved-login cleanup.
   }
-  if (inviteErr) {
-    // Free the seat even if Auth cannot delete the new login just now. Deleting
-    // our own new login also cascades its membership away if that write failed.
-    const { error: seatError } = await admin.from("staff").delete()
-      .eq("restaurant_id", restaurantId).eq("user_id", created.user.id);
-    const { error: userError } = await admin.auth.admin.deleteUser(created.user.id);
-    if (seatError || userError) console.error("staff invite cleanup failed", seatError?.message, userError?.message);
-    if (seatError && userError) return await apiError("apiErr.staffAdd", 500);
-    return await inviteError(inviteErr);
-  }
-
-  return null;
+  if (!await discardInvite(admin, restaurantId, userId)) return await apiError("apiErr.staffAdd", 500);
+  return await apiError(mailUnconfigured ? "apiErr.inviteMailerOff" : "apiErr.inviteFailed", 400);
 }
 
-async function inviteError(error: { message: string } | null) {
+async function discardInvite(admin: ReturnType<typeof createAdminClient>, restaurantId: string, userId: string): Promise<boolean> {
+  const { error } = await admin.rpc("discard_staff_invite_v1", { p_restaurant: restaurantId, p_user: userId });
+  if (error) console.error("staff invite cleanup failed", error.message);
+  return !error;
+}
+
+async function inviteError(error: { message: string } | null): Promise<NextResponse> {
   const raw = error?.message?.toLowerCase() ?? "";
   const already = raw.includes("already");
-  // Supabase says "invalid" or "rate limit" when it is the one that cannot send
-  // the mail, not when the address is wrong. Telling the owner their waiter's
-  // email is invalid sends them to check the one thing that is actually fine.
   const mailer = raw.includes("rate limit") || raw.includes("invalid");
   console.error("staff invite failed", error?.message);
   return await apiError(
@@ -80,4 +91,3 @@ async function inviteError(error: { message: string } | null) {
     400,
   );
 }
-

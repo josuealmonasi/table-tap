@@ -2381,6 +2381,8 @@ badgesHint: "Shows how many things are waiting in each section. Applies to the w
     removeResetAccounts: "Reset the links of the {n} accounts they opened",
     removeResetAccountsHelp: "Their old QR codes stop working. Give those customers their new code.",
     removeChecking: "Checking which links they saw…",
+    removePreviewFailed: "We couldn't check which links they saw. Try again before removing their login.",
+    removeRetry: "Try again",
     removeDoneTitle: "Login removed",
     removeNewPrinterLink: "New printer link: paste it into the printer's settings.",
     removePrinterResetFailed: "The printer link could not be reset. Do it from Settings → Printing.",

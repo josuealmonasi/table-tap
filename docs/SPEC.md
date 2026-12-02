@@ -203,9 +203,10 @@ as refused. If an audit write fails, the page withholds the result.
 
 ## Auth emails
 
-Supabase sends legacy sign-up confirmations, staff invitations, password resets
-and email-change emails from `no-reply@tabletap.shop` through Resend. Their
-templates live in `docs/auth-email-templates/` and are pasted into the
+Supabase sends legacy sign-up confirmations, password resets and email-change
+emails from `no-reply@tabletap.shop` through Resend. Its legacy staff invitation
+links still work. The Supabase email templates live in
+`docs/auth-email-templates/` and are pasted into the
 Supabase dashboard. Each is written in Spanish and English, switched on
 `user_metadata.locale`, which signup, staff invites and admin-created logins
 save from the request's language cookie (`requestLocale`); without it,
@@ -217,8 +218,11 @@ redirect to a fragment on the confirmation page, whether they first land on
 the confirmation page or the callback. The callback still exchanges PKCE
 authorization codes when the browser opens it.
 
-New self-serve signup confirmations and existing-account notices use the
-app's shared Resend sender. See the self-serve signup flow below.
+New staff invitations, self-serve signup confirmations and existing-account
+notices use the app's shared Resend sender. Staff invitations use the inviter's
+language and a one-time Supabase recovery token bound to the reserved Auth
+user. The app verifies the live staff membership and the token's user before
+saving a session for password setup. See the self-serve signup flow below.
 The POST is accepted only from our own pages
 (`sameSitePost`), so another site cannot sign a visitor into its account.
 
@@ -563,6 +567,12 @@ dishes on a bill the restaurant has just cancelled.
   reads every insert into `restaurants`.
 - **Entitlements at the write boundary.** Tables, menus, counted dishes and
   invited staff share a restaurant row lock before a ceiling count and insert.
+  Owner invitations and promotions also count the founding owner and reserved
+  owner seats under that lock, up to three owners in total. Staff invitations,
+  role changes and removals recheck the acting owner's authority in the write
+  transaction. Staff removal deletes the Auth login and cascades the membership.
+  The removal dialog requires a successful preview before confirming the
+  removal and any chosen printer or customer-account link resets.
   Dish conversions and restaurant moves check the destination's ceiling too;
   ordinary edits and server stock changes do not allocate another place.
   Frozen restaurants cannot insert, edit or delete menus, dishes or tables

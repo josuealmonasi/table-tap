@@ -793,9 +793,8 @@ create policy "owner reads staff"
   on staff for select
   using (owns_restaurant(restaurant_id));
 drop policy if exists "owner deletes staff" on staff;
-create policy "owner deletes staff"
-  on staff for delete
-  using (owns_restaurant(restaurant_id));
+-- Removing just the membership would leave the login and its credentials.
+revoke delete on public.staff from public, anon, authenticated;
 drop policy if exists "staff reads own membership" on staff;
 create policy "staff reads own membership"
   on staff for select
@@ -18159,6 +18158,114 @@ end; $$;
 revoke all on function public.apply_bill_discount_v2(uuid, uuid[], uuid, numeric) from public, anon, authenticated;
 grant execute on function public.apply_bill_discount_v2(uuid, uuid[], uuid, numeric) to service_role;
 
+-- Staff writes share the ownership-transfer lock. Lock co-owner membership too:
+-- a platform admin can still update a role or delete a login through Auth.
+create or replace function public.lock_staff_owner_v1(p_restaurant uuid, p_actor uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare v_founder uuid;
+begin
+  select owner_id into v_founder from public.restaurants
+    where id = p_restaurant for no key update;
+  if not found or p_actor is null then return false; end if;
+  if p_actor = v_founder then return true; end if;
+
+  perform 1 from public.staff
+    where restaurant_id = p_restaurant and user_id = p_actor and role = 'owner' for share;
+  return found;
+end;
+$$;
+revoke all on function public.lock_staff_owner_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.lock_staff_owner_v1(uuid, uuid) to service_role;
+
+-- Count both the founding owner and reserved owner seats. This also covers
+-- the platform-admin paths and the previous app version during deployment.
+create or replace function public.enforce_staff_owner_cap_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_founder uuid;
+begin
+  if new.role <> 'owner' then return new; end if;
+  if tg_op = 'UPDATE' then
+    if old.role = 'owner' and old.restaurant_id = new.restaurant_id then return new; end if;
+  end if;
+
+  select owner_id into v_founder from public.restaurants
+    where id = new.restaurant_id for no key update;
+  if (select count(*) from public.staff where restaurant_id = new.restaurant_id and role = 'owner')
+      + (v_founder is not null)::int >= 3 then
+    raise exception 'tt_staff_owner_cap' using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.enforce_staff_owner_cap_v1() from public, anon, authenticated;
+drop trigger if exists staff_owner_cap on public.staff;
+create trigger staff_owner_cap before insert or update of role, restaurant_id on public.staff
+  for each row execute function public.enforce_staff_owner_cap_v1();
+
+create or replace function public.reserve_staff_invite_v1(
+  p_restaurant uuid, p_actor uuid, p_user uuid, p_email text, p_role text
+) returns text language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.lock_staff_owner_v1(p_restaurant, p_actor) then return 'forbidden'; end if;
+  insert into public.staff (restaurant_id, user_id, email, role)
+    select p_restaurant, id, email, p_role from auth.users
+    where id = p_user and email = p_email and email_confirmed_at is null
+      and raw_app_meta_data->>'staff_invite_restaurant' = p_restaurant::text;
+  if not found then return 'not_found'; end if;
+  return 'reserved';
+end;
+$$;
+revoke all on function public.reserve_staff_invite_v1(uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.reserve_staff_invite_v1(uuid, uuid, uuid, text, text) to service_role;
+
+create or replace function public.change_staff_role_v1(p_restaurant uuid, p_actor uuid, p_member uuid, p_role text)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare v_email text;
+begin
+  if not public.lock_staff_owner_v1(p_restaurant, p_actor) then return jsonb_build_object('outcome', 'forbidden'); end if;
+  update public.staff set role = p_role where id = p_member and restaurant_id = p_restaurant
+    returning email into v_email;
+  if not found then return jsonb_build_object('outcome', 'not_found'); end if;
+  return jsonb_build_object('outcome', 'updated', 'email', v_email);
+end;
+$$;
+revoke all on function public.change_staff_role_v1(uuid, uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.change_staff_role_v1(uuid, uuid, uuid, text) to service_role;
+
+-- Delete Auth, its sessions and its membership in the same transaction as
+-- the owner check. The Auth and staff foreign keys handle the cascades.
+create or replace function public.remove_staff_login_v1(p_restaurant uuid, p_actor uuid, p_member uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_member public.staff%rowtype;
+begin
+  if not public.lock_staff_owner_v1(p_restaurant, p_actor) then return jsonb_build_object('outcome', 'forbidden'); end if;
+  select * into v_member from public.staff where id = p_member and restaurant_id = p_restaurant;
+  if not found then return jsonb_build_object('outcome', 'not_found'); end if;
+  delete from auth.users where id = v_member.user_id;
+  if not found then return jsonb_build_object('outcome', 'not_found'); end if;
+  return jsonb_build_object('outcome', 'removed', 'role', v_member.role, 'email', v_member.email);
+end;
+$$;
+revoke all on function public.remove_staff_login_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.remove_staff_login_v1(uuid, uuid, uuid) to service_role;
+
+-- Compensation is limited to the exact, unconfirmed login created for this
+-- invitation. A failed send frees its seat via the Auth cascade as well.
+create or replace function public.discard_staff_invite_v1(p_restaurant uuid, p_user uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for no key update;
+  perform 1 from auth.users where id = p_user for update;
+  delete from auth.users u where u.id = p_user and u.email_confirmed_at is null and u.phone_confirmed_at is null
+    and u.raw_app_meta_data->>'staff_invite_restaurant' = p_restaurant::text
+    and not exists (select 1 from public.restaurants r where r.owner_id = u.id)
+    and not exists (select 1 from public.staff s where s.user_id = u.id and s.restaurant_id <> p_restaurant)
+    and not exists (select 1 from public.platform_admins a where a.user_id = u.id);
+  return found;
+end;
+$$;
+revoke all on function public.discard_staff_invite_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.discard_staff_invite_v1(uuid, uuid) to service_role;
 -- Analytics and digest discovery recognize tab sales on collection. The two
 -- candidate paths use the existing restaurant/date indexes. A qualifying
 -- receipt from outside the window still rules out the order's creation day.

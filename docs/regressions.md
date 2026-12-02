@@ -9417,6 +9417,17 @@ backstop: without the webhook, a payment waits for the next recovery run.
 Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
 `recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
 order" and "a card payment Stripe has not confirmed yet" cases.
+## Staff changes use current owner authority
+
+An owner can lose authority between opening the Staff page and saving a
+change. The invite reservation, role change and login removal check the acting
+owner under the restaurant lock. The same restaurant lock protects the
+three-owner ceiling on inserts and promotions. Clients remove staff through the
+full login-removal route. A failed removal preview blocks confirmation and
+offers a retry. Staff invitation emails use an existing Auth login and the
+callback checks that the reserved user still belongs to the team before saving
+their session. The staff write, removal dialog, invite ordering, Auth callback
+and schema tests cover these boundaries.
 
 ## Signup mail, staff reservations, old names and recovery sessions (bl63)
 

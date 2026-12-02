@@ -3,6 +3,7 @@ import type { EmailOtpType } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { sameSitePost } from "@/lib/same-site-post";
 import { authConfirmRedirect } from "@/lib/auth-confirm-redirect";
+import { redeemStaffInvite } from "@/lib/staff-invite-link";
 import { passwordResetBinding } from "@/lib/password-reset-binding";
 
 export const runtime = "nodejs";
@@ -22,8 +23,15 @@ async function confirm(
 ): Promise<NextResponse> {
   const code = params.get("code");
   const tokenHash = params.get("token_hash");
-  const rawType = params.get("type") as EmailOtpType | null;
-  const type = rawType && TYPES.has(rawType) ? rawType : null;
+  const rawType = params.get("type");
+  if (rawType === "staff_invite") {
+    const session = method === "POST" && tokenHash ? await redeemStaffInvite(tokenHash) : null;
+    const saved = session && await (await createClient()).auth.setSession({
+      access_token: session.access_token, refresh_token: session.refresh_token,
+    });
+    return NextResponse.redirect(`${origin}${saved && !saved.error ? "/reset-password" : "/forgot-password?error=expired"}`, 303);
+  }
+  const type = rawType && TYPES.has(rawType as EmailOtpType) ? rawType as EmailOtpType : null;
 
   // Only ever redirect to our own paths — never an attacker-supplied URL.
   const rawNext = params.get("next") ?? "/dashboard";
