@@ -42,7 +42,9 @@ const RESENDS_PER_ORDER = 4;
  * bother strangers.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRoomLimited(req, "receipt", 5)) {
+  // Confirmation reads have their own allowance for phones on shared Wi-Fi.
+  const statusOnly = req.nextUrl.searchParams.get("status") === "1";
+  if (await isRoomLimited(req, statusOnly ? "receipt-status" : "receipt", statusOnly ? 50 : 5)) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
 
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const { orderId, orderIds, email } = body;
   const printing = body.delivery === "print";
   const paymentId = canonicalReceiptId(body.paymentId);
-  if ((body.paymentId !== undefined && !paymentId)
+  if ((body.paymentId !== undefined && (!paymentId || statusOnly))
     || (orderIds !== undefined && !Array.isArray(orderIds))
     || (body.version !== undefined && (!body.version || !Array.isArray(body.version.adjustmentIds)))) {
     return await apiError("apiErr.invalidRequest", 400);
@@ -74,7 +76,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (canonical.some(id => id === null)) return await apiError("apiErr.invalidRequest", 400);
   const ids = [...new Set(canonical.filter((id): id is string => id !== null))];
   const address = normalizeEmail(String(email ?? ""));
-  if ((!paymentId && ids.length === 0) || (!printing && !isValidEmail(address))) {
+  if ((!paymentId && ids.length === 0) || (!statusOnly && !printing && !isValidEmail(address))) {
     return await apiError("receipt.badEmail", 400);
   }
 
@@ -85,13 +87,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       ? await readSlotReceipt(db, paymentId, undefined, body.version,
         (payment, splitId, tableId) => canReadSlotReceipt(req, db, payment, splitId, tableId))
       : await readOrderReceipt(db, ids, true, orderIds, body.version,
-        (restaurantId, orders) => canReadOrderReceipt(req, db, restaurantId, orders));
+        (restaurantId, orders) => canReadOrderReceipt(req, db, restaurantId, orders), statusOnly);
   } catch (error) {
     const status = error instanceof ReceiptReadError ? error.status : 503;
     // Paid by card a moment ago, not yet confirmed by Stripe: the phone waits and asks again.
     if (status === RECEIPT_SETTLING) return await apiError("receipt.confirming", 409, undefined, { settling: true });
     return await apiError(status === 403 ? "apiErr.forbidden" : status === 404 ? "apiErr.notFound" : "apiErr.generic", status);
   }
+  if (statusOnly) return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
   // The table is known only now; the room was counted before anything was read.
   if (await isTableLimited(req, "receipt", source.tableId, 5)) {
     return await apiError("apiErr.tooManyRequests", 429);

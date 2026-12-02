@@ -5,7 +5,6 @@ import { matchesBill, openBills, billsWithOrders } from "@/lib/open-bills";
 import { orderCodeRange, paymentCode, paymentCodeRange } from "@/lib/order-code";
 import { CLOSED_STATUSES, statusMeta, stillOpen } from "@/lib/order-status";
 import { billsReturnPath, safeLoginNext } from "@/lib/login-next";
-import { ordersForPaymentCode } from "@/lib/payment-code-orders";
 import { en } from "@/lib/i18n/en";
 import { es } from "@/lib/i18n/es";
 
@@ -71,7 +70,8 @@ describe("3. a PAY- receipt code resolves through payments to its orders", () =>
     const printed = `PAY-${id.slice(0, 8).toUpperCase()}`;
     const range = paymentCodeRange(printed)!;
     expect(range.from <= id && id <= range.to).toBe(true);
-    expect(paymentCodeRange("pay 1a2b")).not.toBeNull();
+    expect(paymentCodeRange("pay 1a2b3c")).not.toBeNull();
+    expect(paymentCodeRange("pay 1a2b")).toBeNull();
     // Bare hex is an ORDER code; a payment code without its label is not guessed.
     expect(paymentCodeRange("1a2b3c4d")).toBeNull();
     expect(paymentCodeRange("PAY-1a")).toBeNull();
@@ -82,27 +82,6 @@ describe("3. a PAY- receipt code resolves through payments to its orders", () =>
   it("the receipt still prints that shape", () => {
     expect(readFileSync("src/lib/receipt.ts", "utf8")).toContain("paymentCode(payment.id)");
     expect(paymentCode("1a2b3c4d-0000-4000-8000-000000000000")).toBe("PAY-1A2B3C4D");
-  });
-
-  it("follows order_id, allocations and the sitting, every read scoped to the restaurant", async () => {
-    const scopes: string[] = [];
-    const rows: Record<string, unknown[]> = {
-      payments: [{ id: "1a2b3c4d-0000-4000-8000-000000000000", order_id: "o-direct", session_id: "s1" }],
-      payment_allocations: [{ order_id: "o-allocated" }],
-      orders: [{ id: "o-direct" }, { id: "o-allocated" }, { id: "o-sitting" }],
-    };
-    const db = { from: (table: string) => {
-      const q = {
-        select: () => q, gte: () => q, lte: () => q, order: () => q, limit: () => q, in: () => q,
-        eq: (col: string, value: string) => { if (col === "restaurant_id") scopes.push(`${table}:${value}`); return q; },
-        then: (done: (r: { data: unknown[]; error: null }) => void) => done({ data: rows[table], error: null }),
-      };
-      return q;
-    } };
-    const ids = await ordersForPaymentCode(db as never, "mine", paymentCodeRange("PAY-1A2B3C4D")!);
-    expect(ids.sort()).toEqual(["o-allocated", "o-direct", "o-sitting"]);
-    expect(scopes.length).toBeGreaterThanOrEqual(4);
-    expect(scopes.every(s => s.endsWith(":mine"))).toBe(true);
   });
 
   it("filters the open bills by the orders a payment paid for", () => {

@@ -24,6 +24,7 @@ export const ORDER_CODE_LENGTH = 6;
 export const LEGACY_ORDER_CODE_LENGTH = 4;
 /** Hex characters a `PAY-` code shows. */
 export const PAYMENT_CODE_LENGTH = 8;
+const MIN_PAYMENT_CODE_LENGTH = 6;
 
 const hexOf = (id: string) => id.replace(/-/g, "").toLowerCase();
 
@@ -123,7 +124,7 @@ export function paymentCodeRange(query: string): { from: string; to: string } | 
   const match = /^pay[\s-]*([0-9a-f-]+)$/.exec(text);
   if (!match) return null;
   const hex = match[1].replace(/-/g, "");
-  if (!HEX.test(hex) || hex.length < LEGACY_ORDER_CODE_LENGTH) return null;
+  if (!HEX.test(hex) || hex.length < MIN_PAYMENT_CODE_LENGTH) return null;
   return { from: pad(hex, "0"), to: pad(hex, "f") };
 }
 
