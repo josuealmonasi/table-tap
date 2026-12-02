@@ -104,6 +104,7 @@ export default function TableCalculator({
     try {
       const res = await fetch(`/api/table-bill?tableId=${tableId}`, { signal });
       const data = res.ok ? await res.json() : null;
+      if (signal?.aborted) return false;
       setBill(data?.outstanding ?? null);
       setSplits(data?.splits ?? []);
       setOrders(data?.orders ?? []);
@@ -112,7 +113,7 @@ export default function TableCalculator({
     } catch {
       // Offline. Said plainly rather than left spinning: a waiter waiting on a
       // number that is never coming will collect from memory instead.
-      setLost(true);
+      if (!signal?.aborted) setLost(true);
       return false;
     }
   }, [tableId]);
@@ -128,7 +129,9 @@ export default function TableCalculator({
     setPlan([]);
     setDone(0);
     setTyped("");
-    const poll = pollAfterSettle(load, SPLIT_POLL_MS);
+    const poll = pollAfterSettle(load, SPLIT_POLL_MS, {
+      pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true,
+    });
     return () => poll.stop();
   }, [open, load, initialSkipTicketEmail]);
 

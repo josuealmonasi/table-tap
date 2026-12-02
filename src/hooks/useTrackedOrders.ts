@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useFinishedOrders } from "@/hooks/useOrderFinished";
 import { forgetOrder, recallActiveOrders } from "@/lib/recent-order";
 import { recallSitting } from "@/lib/table-binding";
@@ -18,6 +18,7 @@ export interface TrackedOrders {
   tracking: string | null;
   setTracking: (id: string | null) => void;
   closeTracker: () => void;
+  finishTracking: (id: string) => void;
 }
 
 /**
@@ -53,20 +54,23 @@ export function useTrackedOrders(
     );
   }, [restaurantId, tableId]);
 
-  // Each withdraws itself as it is delivered, and the others stay: a diner
-  // whose drink arrives before their food should keep watching the food. If
-  // the tracker is open it does not close — the diner deserves to see "ready".
-  const finished = useFinishedOrders(trackIds);
-  const finishedKey = finished.join(",");
-  useEffect(() => {
-    if (!finishedKey) return;
-    for (const id of finishedKey.split(",")) forgetOrder(restaurantId, tableId, id);
-    setTrackIds(prev => prev.filter(id => !finishedKey.split(",").includes(id)));
-  }, [finishedKey, restaurantId, tableId]);
-
   // Landing on /order/<id> opens the tracker straight away; from the menu the
   // banner opens it, over the menu, without going anywhere.
   const [tracking, setTracking] = useState<string | null>(trackOrder?.id ?? null);
+  const finishTracking = useCallback((id: string) => {
+    forgetOrder(restaurantId, tableId, id);
+    setTrackIds(prev => prev.includes(id) ? prev.filter(orderId => orderId !== id) : prev);
+  }, [restaurantId, tableId]);
+
+  // Each withdraws itself as it is delivered, and the others stay: a diner
+  // whose drink arrives before their food should keep watching the food. If
+  // the tracker is open it does not close — the diner deserves to see "ready".
+  const finished = useFinishedOrders(trackIds.filter(id => id !== tracking));
+  const finishedKey = finished.join(",");
+  useEffect(() => {
+    if (!finishedKey) return;
+    for (const id of finishedKey.split(",")) finishTracking(id);
+  }, [finishedKey, finishTracking]);
 
   function closeTracker(): void {
     setTracking(null);
@@ -92,5 +96,6 @@ export function useTrackedOrders(
     tracking,
     setTracking,
     closeTracker,
+    finishTracking,
   };
 }

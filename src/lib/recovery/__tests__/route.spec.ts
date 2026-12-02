@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { jobs, context, drain, githubAuth, expired } = vi.hoisted(() => ({ jobs: { stock: vi.fn(), refunds: vi.fn(), fees: vi.fn(), subscriptions: vi.fn(), disputes: vi.fn(), accounting: vi.fn(), price_notices: vi.fn(), price_moves: vi.fn(), price_catalogue: vi.fn(), price_recipients: vi.fn(), trial_reminders: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() }, context: vi.fn(), drain: vi.fn(), githubAuth: vi.fn(), expired: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ gte: expired }) }) }) }) }));
+const { jobs, context, drain, githubAuth, expired, heartbeat } = vi.hoisted(() => ({ jobs: { stock: vi.fn(), refunds: vi.fn(), fees: vi.fn(), subscriptions: vi.fn(), disputes: vi.fn(), accounting: vi.fn(), price_notices: vi.fn(), price_moves: vi.fn(), price_catalogue: vi.fn(), price_recipients: vi.fn(), trial_reminders: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() }, context: vi.fn(), drain: vi.fn(), githubAuth: vi.fn(), expired: vi.fn(), heartbeat: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => {
+  const q = { select: () => q, eq: () => q, order: () => q, limit: () => q, gte: expired, maybeSingle: heartbeat };
+  return q;
+} }) }));
 vi.mock("@/lib/github-cron-auth", () => ({ githubCronAuthorized: githubAuth }));
 vi.mock("@/lib/ticket-email", () => ({ drainTicketEmailQueue: drain }));
 vi.mock("../context", () => ({ recoveryContext: context }));
@@ -32,6 +35,7 @@ beforeEach(() => {
   Object.values(jobs).forEach(job => job.mockResolvedValue(clean));
   drain.mockResolvedValue(drained);
   expired.mockResolvedValue({ count: 0, error: null });
+  heartbeat.mockResolvedValue({ data: null, error: null });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -61,6 +65,25 @@ it("accepts the verified scheduler identity without a shared cron secret", async
   githubAuth.mockResolvedValue("authorized");
   expect((await GET(request("Bearer fixture-identity"))).status).toBe(200);
   expect(githubAuth).toHaveBeenCalledOnce();
+  expect(context).toHaveBeenCalledTimes(13);
+});
+it("skips every job on GitHub backup when the database recently succeeded", async () => {
+  vi.stubEnv("VERCEL_ENV", "production");
+  githubAuth.mockResolvedValue("authorized");
+  heartbeat.mockResolvedValue({ data: { at: new Date().toISOString() }, error: null });
+  const response = await GET(request("Bearer fixture-identity"));
+  expect(await response.json()).toMatchObject({ skipped: "database_healthy", scheduler: { ok: true } });
+  expect(heartbeat).toHaveBeenCalledOnce();
+  expect(context).not.toHaveBeenCalled();
+  expect(drain).not.toHaveBeenCalled();
+});
+it.each(["stale", "unreadable"])("runs the GitHub backup when the primary heartbeat is %s", async state => {
+  vi.stubEnv("VERCEL_ENV", "production");
+  githubAuth.mockResolvedValue("authorized");
+  heartbeat.mockResolvedValue(state === "stale"
+    ? { data: { at: new Date(Date.now() - 16 * 60_000).toISOString() }, error: null }
+    : { data: null, error: { message: "unavailable" } });
+  expect(await (await GET(request("Bearer fixture-identity"))).json()).toMatchObject({ scheduler: { ok: false } });
   expect(context).toHaveBeenCalledTimes(13);
 });
 it.each([

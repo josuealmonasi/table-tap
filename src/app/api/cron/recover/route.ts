@@ -26,6 +26,17 @@ export const maxDuration = 60;
 /** The ticket drain's own budget, run alongside the jobs (which take at most
  * 5 × 10 s): it once ran in `after()` and got only what the jobs left of 60 s. */
 const TICKET_DRAIN_MS = 40_000;
+const noStore = { headers: { "Cache-Control": "no-store" } };
+
+async function databaseSchedulerHealth(db: ReturnType<typeof createAdminClient>) {
+  try {
+    const { data, error } = await db.from("recovery_runs").select("at").eq("source", "database").eq("ok", true)
+      .order("at", { ascending: false }).limit(1).maybeSingle();
+    return schedulerHealth(true, data?.at ?? null, Boolean(error));
+  } catch {
+    return schedulerHealth(true, null, true);
+  }
+}
 
 /** The drain's counts, plus tickets the claim expired during this run: a
  * ticket a day old is finished as `expired` inside `claim_ticket_emails`. */
@@ -46,12 +57,16 @@ async function drainTickets(): Promise<TicketDrain & { expired: number }> {
  */
 async function recover(request: Request) {
   const scheduled = request.headers.has("x-recover-signature") && await signedRecoveryAuthorized(request, createAdminClient());
+  let backup = false;
   if (!scheduled && !cronAuthorized(request)) {
     const github = await githubCronAuthorized(request);
     if (github === "unavailable") return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
     if (github !== "authorized") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    backup = true;
   }
   const db = createAdminClient();
+  const backupHealth = backup && process.env.VERCEL_ENV === "production" ? await databaseSchedulerHealth(db) : null;
+  if (backupHealth?.ok) return NextResponse.json({ skipped: "database_healthy", scheduler: backupHealth }, noStore);
   // Ticket emails left waiting since the last payment request drained them:
   // claimed until the queue is empty or the budget runs out (Codex review of
   // #622). Never throws; it stops between groups and releases what it claimed.
@@ -101,13 +116,9 @@ async function recover(request: Request) {
     if (error) console.error("Could not record scheduled recovery", error.message);
     await db.from("recovery_runs").delete().lt("at", new Date(Date.now() - 7 * 86_400_000).toISOString());
   }
-  let health = schedulerHealth(false, null, false);
-  if (process.env.VERCEL_ENV === "production") {
-    const { data, error } = await db.from("recovery_runs").select("at").eq("source", "database").eq("ok", true)
-      .order("at", { ascending: false }).limit(1).maybeSingle();
-    health = schedulerHealth(true, data?.at ?? null, Boolean(error));
-  }
-  return NextResponse.json({ jobs: results, tickets: drained, scheduler: health }, { headers: { "Cache-Control": "no-store" } });
+  const health = backupHealth ?? (process.env.VERCEL_ENV === "production"
+    ? await databaseSchedulerHealth(db) : schedulerHealth(false, null, false));
+  return NextResponse.json({ jobs: results, tickets: drained, scheduler: health }, noStore);
 }
 
 export const GET = recover;

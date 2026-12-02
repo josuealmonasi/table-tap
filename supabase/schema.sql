@@ -11448,6 +11448,24 @@ $$;
 revoke all on function public.purge_expired_accounting_records() from public, anon, authenticated;
 grant execute on function public.purge_expired_accounting_records() to service_role;
 
+-- An empty retention queue only needs an indexed existence check. The old
+-- writer still handles locking, bounded deletion and the remaining count.
+create or replace function public.recover_accounting_v1(p_before timestamptz)
+returns jsonb language plpgsql volatile security invoker set search_path = '' as $$
+begin
+  if not exists (
+    select 1 from public.restaurant_accounting_records r
+    where r.retained_at < greatest(p_before, now()) - interval '10 years'
+      and not exists (select 1 from public.restaurants x where x.id = r.restaurant_id)
+  ) then
+    return jsonb_build_object('deleted', 0, 'pending', 0, 'oldest', null);
+  end if;
+  return public.purge_expired_accounting_records();
+end;
+$$;
+revoke all on function public.recover_accounting_v1(timestamptz) from public, anon, authenticated;
+grant execute on function public.recover_accounting_v1(timestamptz) to service_role;
+
 -- A missing fee row is not evidence of no fee. A saved checkout that asked
 -- for no application fee, or a fee returned in full, is. This also releases
 -- pre-field completed refunds without trusting today's menu or local rounding.
@@ -19609,6 +19627,40 @@ begin
 end; $$;
 revoke all on function public.request_table_member_v5(uuid, uuid, text, boolean, boolean, text) from public, anon, authenticated;
 grant execute on function public.request_table_member_v5(uuid, uuid, text, boolean, boolean, text) to service_role;
+
+-- Idle phones only read. The join RPC still owns all admission writes and
+-- rechecks the sitting and its capacity under the existing locks.
+create or replace function public.read_table_admission_v1(p_restaurant uuid, p_table uuid, p_hash text)
+returns jsonb language plpgsql stable security invoker set search_path = '' as $$
+declare
+  v_session uuid;
+  v_member public.table_session_members%rowtype;
+begin
+  if not exists (select 1 from public.restaurant_tables where id = p_table and restaurant_id = p_restaurant) then
+    return null;
+  end if;
+  select id into v_session from public.table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and (opened_at >= now() - interval '8 hours'
+        or exists (select 1 from public.orders where session_id = table_sessions.id and status = 'pending_payment'));
+  if v_session is null then
+    return jsonb_build_object('status', 'empty', 'sessionId', null, 'diner', null);
+  end if;
+  select * into v_member from public.table_session_members where session_id = v_session and token_hash = p_hash;
+  if found then
+    return jsonb_build_object('status', v_member.status, 'sessionId', v_session,
+      'diner', v_member.id, 'provisional', v_member.auto_approved);
+  end if;
+  if (select count(*) from public.table_session_members
+        where session_id = v_session and status = 'pending'
+          and coalesce(seen_at, created_at) >= now() - interval '10 minutes') >= 5 then
+    return jsonb_build_object('status', 'full', 'sessionId', v_session, 'diner', null);
+  end if;
+  return jsonb_build_object('status', 'join');
+end;
+$$;
+revoke all on function public.read_table_admission_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.read_table_admission_v1(uuid, uuid, text) to service_role;
 
 create or replace function public.decide_table_member_v3(
   p_member uuid, p_restaurant uuid, p_table uuid, p_approve boolean,

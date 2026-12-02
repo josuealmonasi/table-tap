@@ -58,9 +58,21 @@ it.each([false, true])("keeps one read in flight and waits a full interval after
   await act(async () => root.render(<Probe />));
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(maxInFlight).toBe(1);
-  // Each cycle is latency plus the interval: 60 s fits five reads, not twelve.
-  expect(starts.length).toBe(Math.ceil(60_000 / (LATENCY + MEMBER_POLL_MS)));
-  for (let i = 1; i < starts.length; i++) expect(starts[i] - settles[i - 1]).toBeGreaterThanOrEqual(MEMBER_POLL_MS);
+  const interval = fail ? MEMBER_POLL_MS : 15_000;
+  expect(starts.length).toBe(Math.ceil(60_000 / (LATENCY + interval)));
+  for (let i = 1; i < starts.length; i++) expect(starts[i] - settles[i - 1]).toBe(interval);
+});
+
+it("pauses the empty floor queue while hidden and checks immediately on return", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  calls.mockImplementation(async () => Response.json({ pending: [] }));
+  await act(async () => root.render(<Probe />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(calls).not.toHaveBeenCalled();
+  visibility.mockReturnValue("visible");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(calls).toHaveBeenCalledOnce();
+  visibility.mockRestore();
 });
 
 it("schedules nothing after unmount", async () => {

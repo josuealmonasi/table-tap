@@ -51,8 +51,21 @@ it("keeps both admission screens live by polling, without granting browsers the 
   expect(read("src/hooks/useTableMembership.ts")).toContain("pollAfterSettle(read, MEMBER_POLL_MS");
   expect(read("src/hooks/useTableMembership.ts")).toContain("poll.stop()");
   // The floor's poll is chained: the next read waits for the last to settle.
-  expect(read("src/hooks/usePendingPhones.ts")).toContain("timer = setTimeout(read, MEMBER_POLL_MS)");
-  expect(read("src/hooks/usePendingPhones.ts")).toContain("clearTimeout(timer)");
+  expect(read("src/hooks/usePendingPhones.ts")).toContain("pollAfterSettle(read, MEMBER_POLL_MS");
+  expect(read("src/hooks/usePendingPhones.ts")).toContain("poll.stop()");
   expect(read("src/components/dashboard/ServiceRequestsBar.tsx")).toContain("usePendingPhones(restaurantId, canSettle)");
   expect(read("src/app/api/table-membership/route.ts")).toContain("actingFrontOfHouse()");
+});
+
+it("scopes the read-only admission RPC to the table, its sitting and the caller's credential", () => {
+  const signature = "public.read_table_admission_v1(uuid, uuid, text)";
+  const reader = schema.split("create or replace function public.read_table_admission_v1(")[1]?.split("$$;")[0] ?? "";
+  expect(reader).toContain("stable security invoker");
+  expect(reader).toContain("table_id = p_table and restaurant_id = p_restaurant and closed_at is null");
+  expect(reader).toContain("session_id = v_session and token_hash = p_hash");
+  expect(reader).toContain("status = 'pending'");
+  expect(reader).not.toMatch(/\b(?:for update|insert into|delete from|update public)\b/i);
+  expect(schema).toContain(`revoke all on function ${signature} from public, anon, authenticated;`);
+  expect(schema).toContain(`grant execute on function ${signature} to service_role;`);
+  expect(read("supabase/drop.sql")).toContain(`drop function if exists ${signature};`);
 });

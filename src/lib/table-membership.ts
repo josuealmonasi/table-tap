@@ -21,6 +21,16 @@ export interface JoinState {
   diner: string | null;
 }
 
+export type AdmissionStatus = JoinState | { status: "join" };
+
+export async function readTableAdmission(restaurantId: string, tableId: string, hash: string | null): Promise<AdmissionStatus | null> {
+  const { data, error } = await createAdminClient().rpc("read_table_admission_v1", {
+    p_restaurant: restaurantId, p_table: tableId, p_hash: hash,
+  });
+  if (error) throw new Error("Could not check admission");
+  return data as AdmissionStatus | null;
+}
+
 /**
  * Only ordering opens a sitting; merely reading the menu never occupies it.
  * `firstApproved` is whether the phone that opens an empty table is let in

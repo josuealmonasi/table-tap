@@ -45,6 +45,7 @@ export default function TrackerOverlay({
   orderId,
   initialOrder = null,
   onClose,
+  onFinished,
   loyalty = null,
   onTicket,
 }: {
@@ -52,6 +53,7 @@ export default function TrackerOverlay({
   /** Present when the server already loaded it — the post-payment landing. */
   initialOrder?: TrackedOrder | null;
   onClose: () => void;
+  onFinished?: (id: string) => void;
   /** The visit card, offered on the tracker once the order is paid. */
   loyalty?: LoyaltyOfferInfo | null;
   /** Opens the receipt and ticket flow for this order once it is paid. */
@@ -60,6 +62,8 @@ export default function TrackerOverlay({
   const t = useT();
   const isDesktop = useIsDesktop();
   const [order, setOrder] = useState<TrackedOrder | null>(initialOrder);
+  const callbacks = useRef({ onClose, onFinished });
+  useEffect(() => { callbacks.current = { onClose, onFinished }; }, [onClose, onFinished]);
 
   // One fetch when opened from the menu, then a poll until the food is out.
   // Orders can't be read with the publishable key, so this route is the only
@@ -70,9 +74,18 @@ export default function TrackerOverlay({
     async function read(signal?: AbortSignal): Promise<TrackedOrder | null> {
       try {
         const res = await fetch(`/api/order-status?id=${orderId}`, { signal });
+        if (res.status === 404 && active) {
+          poll.stop();
+          callbacks.current.onFinished?.(orderId);
+          callbacks.current.onClose();
+          return null;
+        }
         if (!res.ok) return null;
         const next = (await res.json()) as TrackedOrder;
-        if (active) setOrder(next);
+        if (active) {
+          if (over(next)) poll.stop();
+          setOrder(next);
+        }
         return next;
       } catch {
         return null; // transient: keep what we have and try again next tick
@@ -80,7 +93,9 @@ export default function TrackerOverlay({
     }
 
     if (order && over(order)) return;
-    const poll = pollAfterSettle(read, TRACKER_POLL_MS, { immediate: !order });
+    const poll = pollAfterSettle(read, TRACKER_POLL_MS, {
+      immediate: !order, pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true,
+    });
 
     return () => {
       active = false;
@@ -124,7 +139,10 @@ export default function TrackerOverlay({
     if (!order) return;
     // Keyed by the table the order was placed at, so it is offered back only
     // at that table.
-    if (over(order)) forgetOrder(order.restaurant_id, order.table_id);
+    if (over(order) || order.status === "completed") {
+      if (callbacks.current.onFinished) callbacks.current.onFinished(order.id);
+      else forgetOrder(order.restaurant_id, order.table_id, order.id);
+    }
     else rememberRecentOrder(order.restaurant_id, order.id, order.table_id);
   }, [order]);
 

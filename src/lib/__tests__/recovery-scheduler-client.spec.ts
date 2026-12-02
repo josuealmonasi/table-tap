@@ -8,6 +8,12 @@ const jobs = Object.fromEntries(["stock", "refunds", "fees", "subscriptions", "d
 const tickets = { claimed: 2, sent: 1, retrying: 1, failed: 0, released: 0, errors: 0, expired: 0 };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+it("accepts a skipped backup after the endpoint confirms primary health", async () => {
+  const send = vi.fn().mockResolvedValueOnce(response({ value: "fixture-identity" }))
+    .mockResolvedValueOnce(response({ skipped: "database_healthy", scheduler: { ok: true } }));
+  await expect(recoverProduction(env, send)).resolves.toBeUndefined();
+});
+
 it("requests an exact-audience identity then calls only the protected production endpoint", async () => {
   const send = vi.fn().mockResolvedValueOnce(response({ value: "fixture-identity" })).mockResolvedValueOnce(response({ jobs, tickets }));
   await recoverProduction(env, send);

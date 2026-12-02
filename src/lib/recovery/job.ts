@@ -59,6 +59,7 @@ export async function runBatch<T extends PendingItem>(
     oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis: ageBasis };
   let batch = await load(BATCH_SIZE);
   if (batch.error) throw new Error(`${name} discovery failed: ${batch.error.message}`);
+  if (batch.count === 0 && batch.data?.length === 0) return { ...result, pending: 0 };
   // Persistently unpaid subscriptions and review-only fees stay queued, so a
   // fixed first page would hide everyone behind them. The page is drawn at
   // random: a clock-based rotation aligned with the schedule, and a daily run

@@ -44,7 +44,7 @@ it("retries a failure and never sends a delivered notice twice", async () => {
 it("does not invent a notice for a founder", async () => {
   const { recoverPriceNotices } = await import("../price-notices");
   const f = fixture(0); await recoverPriceNotices(f.context);
-  expect(send).not.toHaveBeenCalled(); expect(f.from).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled(); expect(f.from).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the same address and body when a delivery reply is lost", async () => {

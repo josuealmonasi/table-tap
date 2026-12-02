@@ -4,6 +4,15 @@ import { fixture, old } from "./fixtures";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
+it("returns a known-empty queue from discovery without another database read", async () => {
+  const load = vi.fn(async () => ({ data: [], count: 0, error: null }));
+  const recover = vi.fn(async () => true);
+  expect(await runBatch("test", fixture().context, load, recover))
+    .toMatchObject({ done: 0, pending: 0, failed: 0, oldest_pending_at: null });
+  expect(load).toHaveBeenCalledOnce();
+  expect(recover).not.toHaveBeenCalled();
+});
+
 it("rotates past a full batch that stays pending instead of starving later restaurants", async () => {
   vi.spyOn(Math, "random").mockReturnValue(0.75);
   const f = fixture();
