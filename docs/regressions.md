@@ -9536,6 +9536,28 @@ and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
   reconciliation when ownership changes or the provider's deduplication
   window elapses. Checks are in `trial-reminders.spec.ts`,
   `price-notices.spec.ts` and `billing-review-schema.spec.ts`.
+## Paid coverage after a tier move and at renewal (#779 follow-up, 2026-12-02)
+
+- An admin tier move bills the new price only from the next invoice
+  (`proration_behavior: "none"`). Coverage counted only paid lines at the
+  item's current price, so a paying restaurant was locked until that next
+  invoice was paid. A PAID recurring line whose period is still running now
+  counts whatever its price. Open, void and uncollectible invoices are never
+  read, so a voided renewal still grants no access with nothing collected.
+- At every period boundary Stripe reports the new period while its invoice is
+  a draft for about an hour. Sync read that as a failed payment and showed the
+  past-due banner. It now sets `past_due` only when Stripe says `past_due`, or
+  the latest invoice has a charge attempt, is void or uncollectible, or can't
+  be read. A draft or uncharged open invoice keeps `active` with the previous
+  paid period end. The three-day grace window still bounds both cases.
+- A card-opening replay refused late in its window (frozen `expires_at` under
+  30 minutes ahead, not yet passed) stays pending until the expiry instead of
+  failing the checkouts job and the GitHub backup check.
+
+Checks are in `subscription-sync.spec.ts` (tier move, draft and open renewal,
+failed charge, void and uncollectible renewal, locked voided renewal at an old
+price) and `card-openings.spec.ts`.
+
 ## Inventory history and retries (bl60, backlog 66)
 
 | Finding | Invariant | Regression |

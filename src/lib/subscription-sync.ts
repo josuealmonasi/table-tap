@@ -98,7 +98,10 @@ export async function applySubscription(
         const inGrace = recurringThrough > 0 && (latest.status === "past_due"
           || recurringThrough * 1000 + PERIOD_GRACE_MS > now);
         if (sameTier && inGrace && outcome.status !== "locked") {
-          outcome.status = "past_due";
+          // At a period boundary Stripe reports the new period while its
+          // invoice is still a draft for about an hour. That is a renewal in
+          // progress, not a failed payment.
+          if (latest.status === "past_due" || !await renewalPending(client, latest)) outcome.status = "past_due";
           periodEnd = recurringThrough;
         } else {
           outcome = linked ? { plan: current.plan, status: "locked" } : null;
@@ -128,6 +131,18 @@ export async function applySubscription(
     if (updated?.length) { invalidatePublicMenu(restaurantId); return; }
   }
   throw new Error(`Subscription ${sub.id} changed during synchronization; retry required`);
+}
+
+/**
+ * Is the latest invoice a renewal Stripe has not tried to charge yet?
+ * Any attempt, or a void or uncollectible invoice, means the renewal failed.
+ * An unreadable or missing invoice is treated as failed.
+ */
+async function renewalPending(client: Stripe, sub: Stripe.Subscription): Promise<boolean> {
+  const ref = sub.latest_invoice;
+  if (!ref) return false;
+  const invoice = typeof ref === "string" ? await client.invoices.retrieve(ref) : ref;
+  return (invoice.status === "draft" || invoice.status === "open") && !invoice.attempt_count;
 }
 
 function isEnded(sub: Stripe.Subscription): boolean {
