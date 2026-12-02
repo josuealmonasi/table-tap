@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { apiError } from "@/lib/api-error";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -10,7 +11,7 @@ const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\
 // Platform history has no browser policy. Page by both time and id so equal
 // timestamps and more than a thousand events never hide an action.
 export async function GET(req: NextRequest) {
-  if (!await getPlatformAdmin()) return await apiError("apiErr.forbidden", 403);
+  if (!await getPlatformAdmin()) return await adminForbidden();
   const cursor = req.nextUrl.searchParams.get("before");
   const [time, id, extra] = cursor?.split(",") ?? [];
   if (cursor !== null && (!TIME.test(time ?? "") || !Number.isFinite(Date.parse(time)) || !UUID.test(id ?? "") || extra !== undefined)) {

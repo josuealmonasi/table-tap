@@ -58,6 +58,21 @@ async function assurance(user: User): Promise<AdminMfa> {
   }
 }
 
+/**
+ * `ADMIN_MFA_REQUIRED=1` (server-only): an admin who never enrolled a factor is
+ * held at the enrol page like a session that has not entered its code. Off, an
+ * unenrolled admin keeps full access with the password alone, as before. Turn it
+ * on in production only after the owner's factor is verified.
+ */
+export function adminMfaRequired(): boolean {
+  return process.env.ADMIN_MFA_REQUIRED === "1";
+}
+
+/** Whether this assurance grants admin power under the current switch. */
+function grantsAdmin(mfa: AdminMfa): boolean {
+  return mfa === "verified" || (mfa === "not-enrolled" && !adminMfaRequired());
+}
+
 export async function platformAdminMfa(): Promise<AdminMfa> {
   return (await platformAdminSession())?.mfa ?? "not-enrolled";
 }
@@ -65,16 +80,21 @@ export async function platformAdminMfa(): Promise<AdminMfa> {
 /**
  * The logged-in user as a platform admin, or null. Once the admin has turned on
  * two-step verification, a session signed in with the password alone is NOT an
- * admin until it enters the code: every admin page and action asks this.
+ * admin until it enters the code: every admin page and action asks this. With
+ * `ADMIN_MFA_REQUIRED=1`, an admin who never enrolled is not one either.
  */
 export async function getPlatformAdmin(): Promise<PlatformAdmin | null> {
   const session = await platformAdminSession();
-  return session && session.mfa !== "needs-code" ? session.admin : null;
+  return session && grantsAdmin(session.mfa) ? session.admin : null;
 }
 
-/** A platform admin who still has to enter their code (sent to /dashboard/admin/mfa). */
+/**
+ * A platform admin held at /dashboard/admin/mfa: one who still has to enter
+ * their code, or (with `ADMIN_MFA_REQUIRED=1`) still has to enrol.
+ */
 export async function pendingPlatformAdmin(): Promise<boolean> {
-  return (await platformAdminSession())?.mfa === "needs-code";
+  const session = await platformAdminSession();
+  return !!session && !grantsAdmin(session.mfa);
 }
 
 /** The admin row, verified or not: for the page that asks for the code. */

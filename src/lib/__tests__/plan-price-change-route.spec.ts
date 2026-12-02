@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const { admin, plan, rpc, audit } = vi.hoisted(() => ({ admin: vi.fn(), plan: vi.fn(), rpc: vi.fn(), audit: vi.fn() }));
-vi.mock("@/lib/admin", () => ({ getPlatformAdmin: admin }));
+vi.mock("@/lib/admin", () => ({ getPlatformAdmin: admin, pendingPlatformAdmin: async () => false }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (key: string, status: number) => NextResponse.json({ error: key }, { status }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc, from: (table: string) => table === "plan_limits"

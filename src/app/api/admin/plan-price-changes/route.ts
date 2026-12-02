@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { apiError } from "@/lib/api-error";
 import { priceChangeDate } from "@/lib/price-change-date";
@@ -9,7 +10,7 @@ export const runtime = "nodejs";
 
 async function schedule(_req: NextRequest, { body }: AdminAuditContext): Promise<Response> {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
   const effectiveAt = priceChangeDate(body?.effectiveAt);
   if (!body || typeof body.plan !== "string" || typeof body.newPrice !== "number"
     || !Number.isFinite(body.newPrice) || body.newPrice <= 0 || !effectiveAt) {
