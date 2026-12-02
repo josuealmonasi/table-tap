@@ -46,14 +46,12 @@ describe("defect 1: only a vouched-for phone puts food on the bill", () => {
     expect(refusal).toContain("status = 'approved') then 'notMember'");
   });
 
-  it("judges pay-later in both diner writers and never a card order", () => {
+  it("judges pay-later in the diner writer and never a card order", () => {
     const intent = fn("create_diner_order_intent_v2");
     expect(intent.indexOf("diner_pay_later_refusal_v2")).toBeGreaterThan(intent.indexOf("for share;"));
-    const plain = fn("create_diner_order_v2");
-    expect(plain).toMatch(/if p_deferred then\s+v_refusal := public\.diner_pay_later_refusal_v2/);
     // The ceiling is counted under the restaurant's money lock.
-    expect(plain).toContain("if p_deferred then perform public.lock_restaurant_money(p_restaurant); end if;");
     expect(intent.indexOf("lock_restaurant_money")).toBeLessThan(intent.indexOf("diner_pay_later_refusal_v2"));
+    expect(fn("create_pay_now_order_v1")).not.toContain("diner_pay_later_refusal");
   });
 });
 
@@ -75,8 +73,9 @@ describe("defect 2: a diner's order needs an open sitting", () => {
   });
 
   it("routes a diner's table order through the locked writers", () => {
-    expect(read("src/lib/order-intent.ts")).toContain('rpc("create_diner_order_intent_v2"');
-    expect(read("src/lib/checkout/diner-order.ts")).toContain('rpc("create_diner_order_v2"');
+    expect(read("src/lib/order-intent.ts")).toContain('rpc("create_online_order_intent_v2"');
+    expect(fn("create_online_order_intent_v2")).toContain("public.create_diner_order_intent_v2(");
+    expect(read("src/lib/checkout/paynow-opening-write.ts")).toContain('rpc("create_pay_now_order_v1"');
     expect(read("src/app/api/checkout/route.ts")).toContain("dinerMember: sessionId && member ? member : undefined");
   });
 });

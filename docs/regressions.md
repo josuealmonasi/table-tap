@@ -9503,6 +9503,30 @@ gap was a code printed in one place and searched for in another.
 Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
 
+## A menu quote must still be valid when the order is saved
+
+Diner card and pay-later orders, waiter rounds and online till sales now check
+product availability under the stock locks. Their writers compare the catalog
+revision and check menu hours inside the same transaction that saves the order.
+A menu or deal edit that wins the race makes the order roll back. A replay
+retains its original ticket. The order-creation invariant covers each writer.
+
+## A coupon belongs to the ticket or payment that spent it
+
+A whole-bill checkout now checks for a locked split under the same money lock
+that freezes shares, before claiming a coupon. Every pay-later ticket commits
+its coupon use and redemption with the order, including requests without a
+client reference. Bill checkout spreads discount cents across dishes and
+leaves each order's service charge and tip intact. The checkout, diner-attempt
+and price-parity specs cover these cases.
+
+## A changed combo needs review, and promotions need valid prices
+
+Deleting a dish pauses each combo that used it in the deletion transaction. A
+manager must save the reviewed combo before resuming it. The API and database
+require positive whole-cent combo and tier prices and at least one paid unit
+for buy-N deals. The promotion route and schema specs cover these rules.
+
 ### Provisional table admission, card checkout recovery and preparation cycles
 
 - A phone admitted provisionally for card checkout could still read the sitting
@@ -9532,6 +9556,15 @@ and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
   payable or completed page. Preexisting orders with no saved opening or
   provider session need manual reconciliation. Checks in the checkout route
   tests and `card-openings.spec.ts`.
+- Stripe refusing the card page outright (the CI api gate runs with no Stripe
+  key) left the fee open and the coupon spent, because the frozen request had
+  already handed both to recovery. A definite refusal of the discount or the
+  page now retires the attempt in `abandon_pay_now_order_v1`, which deletes the
+  order (returning its stock) and releases the coupon redemption and the fee
+  together. The pending card order now reserves its stock and checks the menu
+  revision inside `create_pay_now_order_v1`, as `create_diner_card_order_v1`
+  did. Checks in the checkout route tests and the api gate's "card, reaches
+  Stripe" and "a failed charge gives back what it reserved" cases.
 - Board and pickup moves compare the status and preparation revision in the
   write. A queued handoff can't complete a later preparation cycle. Older queue
   entries can apply only in the first cycle. Checks in `status.spec.tsx` and

@@ -11,7 +11,7 @@
 
 export const ORDER_PRECONDITIONS = [
   "notSuspended", "notClosing", "planAllows", "menuOpen", "itemAvailable",
-  "standaloneDish", "pricesVerified", "stockReserved", "sittingLocked",
+  "standaloneDish", "pricesVerified", "catalogCurrent", "stockReserved", "sittingLocked",
 ] as const;
 export type OrderPrecondition = typeof ORDER_PRECONDITIONS[number];
 
@@ -53,8 +53,9 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       notSuspended: { by: ["state"] }, notClosing: { by: ["state"] }, planAllows: { by: ["state", "method"] },
       menuOpen: { by: ["state"] }, itemAvailable: { by: ["lines"] }, standaloneDish: { by: ["lines"] },
       pricesVerified: { by: ["lines"] },
-      stockReserved: { sql: "guard.reserveStock, or reserve_stock inside create_order_intent for a referenced order" },
-      sittingLocked: { sql: "create_pay_now_order_v1 / create_diner_order_v2 / create_diner_order_intent_v2 hold the sitting for share" },
+      catalogCurrent: { sql: "the order writer checks the quote revision and open menu hours" },
+      stockReserved: { sql: "create_pay_now_order_v1 and create_online_order_intent_v2 reserve stock inside the order transaction" },
+      sittingLocked: { sql: "create_pay_now_order_v1 and create_diner_order_intent_v2 hold the sitting for share" },
     },
   },
   waiter: {
@@ -63,8 +64,9 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       notSuspended: { by: ["state"] }, notClosing: { by: ["state"] }, planAllows: { by: ["access"] },
       menuOpen: { by: ["state"] }, itemAvailable: { by: ["lines"] }, standaloneDish: { by: ["lines"] },
       pricesVerified: { by: ["lines"] },
-      stockReserved: { sql: "guard.reserveStock, or reserve_stock inside create_order_intent for a referenced order" },
-      sittingLocked: { sql: "create_table_order_v2 / create_table_order_intent_v2 hold the sitting for share" },
+      catalogCurrent: { sql: "the order writer checks the quote revision and open menu hours" },
+      stockReserved: { sql: "the deferred order writer reserves stock inside the order transaction" },
+      sittingLocked: { sql: "the deferred order writer holds the sitting for share" },
     },
   },
   // The open-accounts tier is asked once the body names the method, before
@@ -75,6 +77,7 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       notSuspended: { by: ["state"] }, notClosing: { by: ["state"] }, planAllows: { by: ["access", "method"] },
       menuOpen: { by: ["state"] }, itemAvailable: { by: ["lines"] }, standaloneDish: { by: ["lines"] },
       pricesVerified: { by: ["lines"] },
+      catalogCurrent: { sql: "the order writer checks the quote revision and open menu hours" },
       stockReserved: { sql: "reserve_stock inside ring_pos_sale_v2 / ring_pos_account_v2" },
       sittingLocked: { exempt: COUNTER },
     },
@@ -88,6 +91,7 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       menuOpen: { exempt: "the sale already happened; currentOfflinePrice waives closed menus by design" },
       itemAvailable: { exempt: "the sale already happened; currentOfflinePrice waives sold-out by design" },
       standaloneDish: { by: ["prices"] }, pricesVerified: { by: ["prices"] },
+      catalogCurrent: { exempt: "offline receipt pricing uses its own acceptance revision" },
       stockReserved: { sql: "take_stock_floor inside ring_pos_sale_v2, called by record_offline_sale" },
       sittingLocked: { exempt: COUNTER },
     },
@@ -102,6 +106,7 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       itemAvailable: { exempt: "queue only: nothing is rung; a manager approves it through recover" },
       standaloneDish: { exempt: "queue only: nothing is rung; a manager approves it through recover" },
       pricesVerified: { exempt: "queue only: nothing is rung; a manager approves it through recover" },
+      catalogCurrent: { exempt: "queue only: nothing is rung; a manager approves it through recover" },
       stockReserved: { exempt: "queue only: nothing is rung; a manager approves it through recover" },
       sittingLocked: { exempt: COUNTER },
     },
@@ -118,6 +123,7 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       itemAvailable: { exempt: "the sale already happened" },
       standaloneDish: { exempt: "records the receipt's own lines as collected, never sells from today's menu" },
       pricesVerified: { exempt: "a manager accepts the collected price; the approval and reason are recorded" },
+      catalogCurrent: { exempt: "the manager records the collected price of a sale that already happened" },
       stockReserved: { sql: "take_stock_floor inside ring_pos_sale_v2, called by record_offline_sale" },
       sittingLocked: { exempt: COUNTER },
     },

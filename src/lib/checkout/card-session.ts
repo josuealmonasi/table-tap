@@ -71,11 +71,12 @@ export class CardSessionRefused extends Error {
 export async function openCardSession(client: Stripe, attempt: CardOpening): Promise<Stripe.Checkout.Session> {
   const { session: params, discount } = attempt.stripe_params;
   const options = { stripeAccount: attempt.stripe_account_id };
-  const coupon = discount ? await client.coupons.create(discount, {
-    ...options, idempotencyKey: `${attempt.idempotency_key}-discount`,
-  }) : null;
   let session: Stripe.Checkout.Session;
+  // A refused discount means no page was ever requested: the same as a refused page.
   try {
+    const coupon = discount ? await client.coupons.create(discount, {
+      ...options, idempotencyKey: `${attempt.idempotency_key}-discount`,
+    }) : null;
     session = await client.checkout.sessions.create(
       { ...params, ...(coupon ? { discounts: [{ coupon: coupon.id }] } : {}) },
       { ...options, idempotencyKey: attempt.idempotency_key },

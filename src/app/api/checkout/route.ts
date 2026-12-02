@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { ORDER_CATALOG_CHANGED_CODE } from "@/lib/order-catalog";
+import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
 import { orderRequestScope } from "@/lib/order-request";
 import { NextRequest, NextResponse } from "next/server";
@@ -11,11 +13,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { can } from "@/lib/plan";
 import { priceCart, type AppliedCoupon } from "@/lib/pricing";
 import { guardOrder } from "@/lib/order-guard";
-import { COUPON_CHANGED_SQLSTATE, couponQuote, releaseCoupon, toAppliedCoupon } from "@/lib/coupon-service";
+import { COUPON_CHANGED_SQLSTATE, couponQuote, toAppliedCoupon } from "@/lib/coupon-service";
 import { isRoomLimited, isTableLimited } from "@/lib/rate-limit";
 import { toCartPromos } from "@/lib/promotions";
-import { raiseStockNotifications, releaseStock } from "@/lib/stock-service";
-import { claimCheckoutCoupon, logCheckoutCoupon } from "@/lib/checkout/claim-coupon";
+import { raiseStockNotifications } from "@/lib/stock-service";
+import { claimCheckoutCoupon } from "@/lib/checkout/claim-coupon";
 import { checkoutLineItems } from "@/lib/checkout/line-items";
 import { cardOpening, CardSessionRefused, openCardSession } from "@/lib/checkout/card-session";
 import { cardOpeningRolledBack, writeCardOpening } from "@/lib/checkout/paynow-opening-write";
@@ -29,7 +31,7 @@ import { checkoutStockAlerts } from "@/lib/checkout/stock-alerts";
 import { checkoutHold } from "@/lib/checkout/hold";
 import { uuidOf } from "@/lib/costs/guard";
 import { readOrderIntent, writeOrderIntent } from "@/lib/order-intent";
-import { dinerOrderRefusal, insertDinerOrder, refuseDinerOrder } from "@/lib/checkout/diner-order";
+import { dinerOrderRefusal, refuseDinerOrder } from "@/lib/checkout/diner-order";
 import { getLocale } from "@/lib/i18n/server";
 import { siteOrigin } from "@/lib/site-origin";
 
@@ -161,9 +163,10 @@ export async function POST(req: NextRequest) {
     // rule is judged against.
     const base = priceWith(null);
 
-    // The code is re-checked here from the DB, and its use reserved
-    // (`claimCheckoutCoupon`); a refusal is answered as it is.
-    const claim = await claimCheckoutCoupon(restaurantId, couponCode, base.subtotal, deferred && !intent);
+    // Check the code from the DB. Its use is redeemed in the transaction that
+    // saves the order: the pay-later ticket, or the pending card order with its
+    // frozen Stripe request (create_pay_now_order_v1).
+    const claim = await claimCheckoutCoupon(restaurantId, couponCode, base.subtotal, false);
     if ("refused" in claim) return claim.refused;
     const coupon = claim.coupon;
 
@@ -173,25 +176,19 @@ export async function POST(req: NextRequest) {
     // rise showed MX$80 and a pay-later order went to the kitchen at MX$100
     // (A2, end-to-end review). Refused with today's prices, so the cart can
     // show them; nothing is reserved yet but the coupon, which goes back.
-    const changed = await guard.reviewedTotal(pricing.total, body.reviewedTotal, async () => {
-      if (coupon && deferred && !intent) await releaseCoupon(coupon.id);
-    });
+    const changed = await guard.reviewedTotal(pricing.total, body.reviewedTotal, async () => {});
     if (changed) return changed;
 
-    /** Set once the stock is ours, so the undo below knows to hand it back. */
-    let stockReservationId: string | null = null;
     /** Our fee, reserved under the month's ceiling: given back with the rest. */
     let fee: FeeHold = NO_FEE;
 
     /** Give back what this checkout reserved when it doesn't complete. */
     const undoClaim = async () => {
-      if (coupon && deferred && !intent) await releaseCoupon(coupon.id);
-      if (stockReservationId) await releaseStock(restaurantId, stockReservationId);
       await releaseFee(fee.id);
     };
-    held.hold(undoClaim);
+    if (!deferred) held.hold(undoClaim);
 
-    if (pricing.total > 0) fee = await checkoutFee(restaurantId, plan, deferred, pricing.subtotal);
+    if (!deferred && pricing.total > 0) fee = await checkoutFee(restaurantId, plan, deferred, pricing.subtotal);
 
     // Which sitting this order belongs to. A dine-in order needs admission;
     // a counter order has no table and no sitting.
@@ -208,182 +205,115 @@ export async function POST(req: NextRequest) {
       return await apiError("apiErr.sessionGone", 409);
     }
 
-    if (intent) {
-      const result = await writeOrderIntent(intent, {
-        order: checkoutOrderRow({
-          restaurantId,
-          table,
-          sessionId,
-          diner: admission?.diner ?? body.diner,
-          deferred,
-          pricing,
-          taxPct: Number(restaurant.tax_pct) || 0,
-          couponCode: coupon?.code ?? null,
-          currency: restaurant.currency,
-          verified,
-          note: body.note,
-          customerName: body.customerName,
-        }),
-        lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
-        // The minimum spend is judged on the subtotal before the coupon, as
-        // claimCheckoutCoupon judged it: the order's own subtotal is after it,
-        // and a MX$10 coupon with a MX$100 minimum on MX$100 was refused.
-        threshold: Number(restaurant.low_stock_threshold) || 0,
+    const orderRow = checkoutOrderRow({
+      restaurantId,
+      table,
+      sessionId,
+      diner: admission?.diner ?? body.diner,
+      deferred,
+      pricing,
+      taxPct: Number(restaurant.tax_pct) || 0,
+      couponCode: coupon?.code ?? null,
+      currency: restaurant.currency,
+      verified,
+      note: body.note,
+      customerName: body.customerName,
+    });
+    const stock = {
+      lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
+      threshold: Number(restaurant.low_stock_threshold) || 0, catalogRevision: result.catalogRevision,
+    };
+
+    if (deferred) {
+      // Older phones can send without a client reference. They still use the
+      // transactional writer, so a lost reply cannot return a spent coupon.
+      const order = await writeOrderIntent(intent ?? { restaurantId, ref: randomUUID(), scope: surface }, {
+        ...stock, order: orderRow,
         coupon: coupon ? couponQuote(coupon, base.subtotal) : null,
-        // A table order is saved only into its open sitting, and only while
-        // this phone may order on the bill (2026-11-26).
         dinerMember: sessionId && member ? member : undefined,
       });
-      if ("closing" in result) {
-        await held.giveBack();
-        return await guard.refuseClosing();
-      }
-      const refused = dinerOrderRefusal(result);
-      if (refused) {
-        await held.giveBack();
-        return await refuseDinerOrder(refused);
-      }
-      if (result.conflict) return await apiError("apiErr.retryConflict", 409);
-      if (result.counterFull) {
-        await held.giveBack();
-        return await apiError("apiErr.counterPayLaterFull", 409);
-      }
-      if (result.couponChanged) return NextResponse.json({ couponReason: "changed" }, { status: 409 });
-      if (result.couponReason) return NextResponse.json({ couponReason: result.couponReason }, { status: 409 });
-      if (result.short) return await guard.refuseShortStock(result.short);
+      if ("closing" in order) return await guard.refuseClosing();
+      if ("catalogChanged" in order) return await guard.refuseCatalogChanged();
+      const refused = dinerOrderRefusal(order);
+      if (refused) return await refuseDinerOrder(refused);
+      if (order.conflict) return await apiError("apiErr.retryConflict", 409);
+      if (order.counterFull) return await apiError("apiErr.counterPayLaterFull", 409);
+      if (order.couponChanged) return NextResponse.json({ couponReason: "changed" }, { status: 409 });
+      if (order.couponReason) return NextResponse.json({ couponReason: order.couponReason }, { status: 409 });
+      if (order.short) return await guard.refuseShortStock(order.short);
       held.handOver();
-      if (!result.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(restaurantId, result.low ?? []);
-      return NextResponse.json({ orderId: result.orderId, sessionId: result.sessionId, deferred: true });
+      if (order.low?.some(w => w.stock === 0)) invalidatePublicMenu(restaurantId);
+      if (!order.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(restaurantId, order.low ?? []);
+      return NextResponse.json({ orderId: order.orderId, sessionId: order.sessionId, deferred: true });
     }
 
-    // Take the stock this order needs before asking anyone for money.
-    //
-    // Counting down only once the payment lands would let two tables each be
-    // sold the last portion while both sit on a Stripe page — so the count
-    // moves here, and the webhook's abandon handler gives it back when the
-    // payment never happens.
-    const reservation = await guard.reserveStock(Number(restaurant.low_stock_threshold) || 0);
-    if (!reservation.ok) {
-      await held.giveBack();
-      return await guard.refuseShortStock(reservation.short);
-    }
-    stockReservationId = reservation.reservationId;
-
-    // Older phones have no reference and insert here. This last count bounds
-    // abuse; referenced orders count atomically under the restaurant lock.
-    if (deferred && !tableId) {
-      const { data: full, error } = await supabase.rpc("counter_pay_later_full", { p_restaurant: restaurantId });
-      if (error || typeof full !== "boolean") throw new Error("Could not check unpaid counter orders");
-      if (full) {
-        await held.giveBack();
-        return await apiError("apiErr.counterPayLaterFull", 409);
-      }
-    }
-
-    // Create the pending order first so the webhook can find it.
-    const row = {
-      stock_managed: true,
-      stock_reservation_id: stockReservationId,
-      ...(cardRetry ? { request_ref: ref, request_scope: cardScope } : {}),
-      ...checkoutOrderRow({
-        restaurantId,
-        table,
-        sessionId,
-        diner: admission?.diner ?? body.diner,
-        deferred,
-        pricing,
-        taxPct: Number(restaurant.tax_pct) || 0,
-        couponCode: coupon?.code ?? null,
-        currency: restaurant.currency,
-        verified,
-        note: body.note,
-        customerName: body.customerName,
+    const cur = restaurant.currency.toLowerCase();
+    const attempt = cardOpening({
+      stripeAccount: restaurant.stripe_account_id!,
+      lineItems: checkoutLineItems({
+        verified, currency: cur, serviceFee: pricing.serviceFee,
+        servicePct: restaurant.service_enabled ? restaurant.service_pct : 0,
+        tip: pricing.tip, locale: await getLocale(), tipPct: tipAmount !== null ? 0 : tipPct,
       }),
-    };
-    if (!deferred) {
-      const cur = restaurant.currency.toLowerCase();
-      const attempt = cardOpening({
-        stripeAccount: restaurant.stripe_account_id!,
-        lineItems: checkoutLineItems({
-          verified, currency: cur, serviceFee: pricing.serviceFee,
-          servicePct: restaurant.service_enabled ? restaurant.service_pct : 0,
-          tip: pricing.tip, locale: await getLocale(), tipPct: tipAmount !== null ? 0 : tipPct,
-        }),
-        amountCents: Math.round(pricing.total * 100),
-        amountOffCents: Math.round((pricing.couponDiscount + pricing.promoDiscount) * 100),
-        couponCode: coupon?.code ?? null,
-        currency: cur, origin: siteOrigin(req), orderId: randomUUID(), restaurantId, tableId: tableId ?? null, fee,
-      });
+      amountCents: Math.round(pricing.total * 100),
+      amountOffCents: Math.round((pricing.couponDiscount + pricing.promoDiscount) * 100),
+      couponCode: coupon?.code ?? null,
+      currency: cur, origin: siteOrigin(req), orderId: randomUUID(), restaurantId, tableId: tableId ?? null, fee,
+    });
 
-      // Once sent, only a definite refusal lets this request give its holds
-      // back. A timeout might have committed and handed them to recovery.
-      let keepHolds = true;
-      held.hold(async () => { if (!keepHolds) await undoClaim(); });
-      const written = await writeCardOpening(row, member, attempt,
-        coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null);
-      if (!written.id || written.error) {
-        keepHolds = !written.refusal && !written.couponUnavailable && !written.retry && !cardOpeningRolledBack(written.error?.code);
-        await held.giveBack();
-        if (written.refusal) return await refuseDinerOrder(written.refusal);
-        if (written.error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
-        if (written.error?.code === COUPON_CHANGED_SQLSTATE || written.couponUnavailable) {
-          return NextResponse.json({ couponReason: written.couponUnavailable ? "limitReached" : "changed" }, { status: 409 });
-        }
-        if (cardRetry && (written.retry ||
-          (written.error?.code === "23505" && written.error.message.includes("orders_request_once")))) {
-          return (await resumePayNowCheckout(cardRetry)) ?? await apiError("apiErr.retryConflict", 409);
-        }
-        return await apiError("apiErr.orderCreate", 500);
-      }
-      held.handOver();
-
-      const alerts = checkoutStockAlerts(restaurantId, restaurant.low_stock_alerts_enabled ? reservation.low : []);
-      await alerts.raise();
-      try {
-        const { stripe } = await import("@/lib/stripe");
-        const session = await openCardSession(stripe, attempt);
-        if (session.status !== "open" || !session.url) return await apiError("apiErr.checkoutOpening", 409);
-        return NextResponse.json({ url: session.url, orderId: written.id, sessionId });
-      } catch (error) {
-        const cause = error instanceof CardSessionRefused ? error.cause : null;
-        if (stripeRefusedOutright(cause) && typeof cause === "object" && cause !== null
-          && "code" in cause && cause.code === "amount_too_small") {
-          // An immutable total below Stripe's minimum cannot open a page.
-          await retirePayNowAttempt(attempt.id, written.id, null);
-          await alerts.clear();
-          return await apiError("apiErr.belowCardMinimum", 400);
-        }
-        throw error;
-      }
-    }
-
-    // Older pay-later phones have no reference. The table insert still holds
-    // its sitting while it writes, and the counter has no sitting to lock.
-    let order: { id: string } | null = null;
-    let oErr: { code?: string; message: string } | null = null;
-    if (sessionId && member) {
-      const inserted = await insertDinerOrder(restaurantId, row, member, true);
-      if (inserted.refusal) {
-        await held.giveBack();
-        return await refuseDinerOrder(inserted.refusal);
-      }
-      order = inserted.id ? { id: inserted.id } : null;
-      oErr = inserted.error;
-    } else {
-      const counter = await supabase.from("orders").insert(row).select("id").single();
-      order = counter.data;
-      oErr = counter.error;
-    }
-
-    if (oErr || !order) {
+    // The pending order, its stock, its coupon redemption and the frozen
+    // Stripe request commit together before Stripe is called. Once sent, only
+    // a definite refusal lets this request give its fee back: a timeout might
+    // have committed and handed everything to recovery.
+    let keepHolds = true;
+    held.hold(async () => { if (!keepHolds) await undoClaim(); });
+    const written = await writeCardOpening(
+      { ...orderRow, ...(cardRetry ? { request_ref: ref, request_scope: cardScope } : {}) }, member, attempt,
+      coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null, stock);
+    if (!written.id || written.error) {
+      keepHolds = !written.refusal && !written.short && !written.couponUnavailable && !written.retry
+        && !cardOpeningRolledBack(written.error?.code);
       await held.giveBack();
-      if (oErr?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
+      if (written.refusal) return await refuseDinerOrder(written.refusal);
+      if (written.short) return await guard.refuseShortStock(written.short);
+      if (written.error?.code === ORDER_CATALOG_CHANGED_CODE) return await guard.refuseCatalogChanged();
+      if (written.error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
+      if (written.error?.code === COUPON_CHANGED_SQLSTATE || written.couponUnavailable) {
+        return NextResponse.json({ couponReason: written.couponUnavailable ? "limitReached" : "changed" }, { status: 409 });
+      }
+      // Both requests can see no order. The unique reference picks one;
+      // this loser's fee went back above before resuming the winner.
+      if (cardRetry && (written.retry ||
+        (written.error?.code === "23505" && written.error.message.includes("orders_request_once")))) {
+        return (await resumePayNowCheckout(cardRetry)) ?? await apiError("apiErr.retryConflict", 409);
+      }
       return await apiError("apiErr.orderCreate", 500);
     }
     held.handOver();
-    if (restaurant.low_stock_alerts_enabled) await raiseStockNotifications(restaurantId, reservation.low);
-    await logCheckoutCoupon(restaurantId, coupon, order.id, pricing.couponDiscount, true);
-    return NextResponse.json({ orderId: order.id, deferred: true, sessionId });
+
+    const low = written.low ?? [];
+    if (low.some(w => w.stock === 0)) invalidatePublicMenu(restaurantId);
+    const alerts = checkoutStockAlerts(restaurantId, restaurant.low_stock_alerts_enabled ? low : []);
+    await alerts.raise();
+    try {
+      const { stripe } = await import("@/lib/stripe");
+      const session = await openCardSession(stripe, attempt);
+      if (session.status !== "open" || !session.url) return await apiError("apiErr.checkoutOpening", 409);
+      return NextResponse.json({ url: session.url, orderId: written.id, sessionId });
+    } catch (error) {
+      const cause = error instanceof CardSessionRefused ? error.cause : null;
+      if (stripeRefusedOutright(cause)) {
+        // Stripe made no page, so none can be paid: the order, its stock, the
+        // coupon use and the fee go back together, as before the frozen request.
+        await retirePayNowAttempt(attempt.id, written.id, null);
+        if (low.some(w => w.stock === 0)) invalidatePublicMenu(restaurantId);
+        await alerts.clear();
+        if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "amount_too_small") {
+          return await apiError("apiErr.belowCardMinimum", 400);
+        }
+      }
+      throw error;
+    }
   } catch (err) {
     console.error("checkout error", err);
     await held.giveBack();
