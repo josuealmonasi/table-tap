@@ -9737,3 +9737,12 @@ pagination, empty recovery batches, accounting, and the GitHub fallback.
 - The GitHub backup treats a failed or missing checkout recovery result as a
   failed check even when the endpoint returns HTTP 200. Check in
   `recovery-scheduler-client.spec.ts`.
+
+## Test-mode events on the live Connect endpoint (2026-12-02)
+
+A live Connect webhook also receives connected accounts' test-mode events.
+A test checkout event failed provenance on a live server and answered 500, so
+Stripe retried each one for three days and could disable the endpoint real
+payments depend on. The Connect route now acknowledges any event whose mode
+differs from the secret key's with 200 and does nothing. Check in
+`stripe-provenance.spec.ts` ("acknowledges another mode's event").

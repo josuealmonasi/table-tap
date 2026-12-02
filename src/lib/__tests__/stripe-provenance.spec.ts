@@ -114,6 +114,20 @@ it("accepts live events only when the secret key and durable record are live", a
   await deliver({ livemode: true }, { livemode: true });
   expect(state.writes).toContain("settle_single_card_order_v1");
 });
+it("acknowledges another mode's event with 200 so Stripe stops retrying it", async () => {
+  // A live Connect endpoint also receives connected accounts' test events.
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_provenance");
+  for (const type of ["checkout.session.completed", "checkout.session.expired"]) {
+    const body = JSON.stringify({ id: "evt_test", object: "event", type, account: "acct_a",
+      livemode: false, data: { object: session } });
+    const signature = Stripe.webhooks.generateTestHeaderString({ payload: body, secret: "whsec_provenance" });
+    const res = await POST(new NextRequest("http://localhost/api/webhooks/stripe/connect", {
+      method: "POST", headers: { "stripe-signature": signature }, body,
+    }));
+    expect(res.status).toBe(200);
+  }
+  expect(state.writes).toEqual([]);
+});
 it("cannot settle directly through an exported helper without provenance", async () => {
   const { settleCardOrders } = await import("@/lib/card-settle");
   const { settleAccountCheckout, abandonAccountCheckout } = await import("@/lib/account-checkout");
