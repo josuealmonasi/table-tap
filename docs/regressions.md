@@ -9503,6 +9503,20 @@ gap was a code printed in one place and searched for in another.
 Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
 
+### An unenrolled platform admin had full power with the password alone (2026-12-02)
+
+`getPlatformAdmin` held back only a session whose admin had enrolled but not
+entered the code; an admin with no factor at all passed as "not-enrolled", and
+`POST /api/admin/users` could create more of them. Two places that had to
+agree: the guard and the policy the owner wants once enrolled. The server-only
+switch `ADMIN_MFA_REQUIRED=1` now makes "not-enrolled" refuse like "needs-code"
+(`grantsAdmin` in `src/lib/admin.ts`): admin APIs answer 403 with
+`apiErr.adminMfaRequired` through `adminForbidden()`, admin pages redirect to
+`/dashboard/admin/mfa`, and that page still opens in enrol mode, so enrolment is
+never locked out. Off (the default) nothing changes. The console banner shows
+which way it is set. Checks: `admin-mfa-required.spec.ts` (both states, enrol
+page reachable, aal2 admin unaffected, non-admin gets plain "forbidden"),
+`admin-mfa-policy.spec.tsx`.
 ## A menu quote must still be valid when the order is saved
 
 Diner card and pay-later orders, waiter rounds and online till sales now check

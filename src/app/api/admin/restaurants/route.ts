@@ -3,6 +3,7 @@ import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { assignTier, TIER_BILLING, type TierBilling } from "@/lib/admin-tier";
 import { siteOrigin } from "@/lib/site-origin";
@@ -19,7 +20,7 @@ export const runtime = "nodejs";
 // The founding owner's LOGIN survives; delete it separately if wanted.
 async function deleteRestaurant(_req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { id } = body;
@@ -86,7 +87,7 @@ async function deletionRefusal(data: { outcome: string; unlock_at?: unknown }): 
 // gets by email, or free. Without it, free — the move this route always made.
 async function movePlan(req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
   if (!body || typeof body.id !== "string" || typeof body.plan !== "string") {
     return await apiError("apiErr.invalidRequest", 400);

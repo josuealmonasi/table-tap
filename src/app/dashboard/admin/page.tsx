@@ -2,8 +2,9 @@ import { everyRow } from "@/lib/paged";
 import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import { everyLogin } from "@/lib/logins";
 import { redirect } from "next/navigation";
-import { getPlatformAdmin, pendingPlatformAdmin, platformAdminMfa } from "@/lib/admin";
+import { adminMfaRequired, getPlatformAdmin, pendingPlatformAdmin, platformAdminMfa } from "@/lib/admin";
 import AdminMfaNudge from "@/components/dashboard/admin/AdminMfaNudge";
+import AdminMfaPolicy from "@/components/dashboard/admin/AdminMfaPolicy";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allPlans } from "@/lib/plan-server";
 import { readPlatformHealth } from "@/lib/admin-health";
@@ -107,6 +108,7 @@ export default async function AdminPage() {
 
   return (
     <ConfirmProvider>
+      <AdminMfaPolicy required={adminMfaRequired()} />
       {!mfaOn && <AdminMfaNudge />}
       <AdminPanel
         adminUserId={admin.userId}

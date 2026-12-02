@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { apiError } from "@/lib/api-error";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { siteOrigin } from "@/lib/site-origin";
 
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 // admin never sees or sets the password; the owner picks a new one.
 async function reset(req: NextRequest, { targetId }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
   if (targetId === undefined) return await apiError("apiErr.invalidRequest", 400);
   const db = createAdminClient();
   const { data: restaurant } = await db.from("restaurants").select("owner_id").eq("id", targetId).maybeSingle();

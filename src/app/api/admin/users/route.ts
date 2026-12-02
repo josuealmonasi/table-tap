@@ -5,6 +5,7 @@ import { apiError } from "@/lib/api-error";
 import { passwordTooShort } from "@/lib/password";
 import { cleanRestaurantName, RESTAURANT_NAME_MAX } from "@/lib/restaurant-name";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logUserChange } from "@/lib/user-log";
 import { isStaffOwnerCap, MAX_STAFF_OWNERS, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
@@ -15,7 +16,9 @@ const ROLES: readonly string[] = ["admin", "owner", "manager", "waiter", "cashie
 
 // POST /api/admin/users — a platform admin creates any kind of login:
 // another admin, a founding owner (with a new restaurant), or a team member
-// (owner/manager/kitchen) of an existing restaurant.
+// (owner/manager/kitchen) of an existing restaurant. A new admin has no
+// second factor yet: with ADMIN_MFA_REQUIRED=1 their first sign-in lands on
+// /dashboard/admin/mfa, and no admin page or action opens until they enrol.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function createUser(req: NextRequest, audit: AdminAuditContext<{
@@ -26,7 +29,7 @@ async function createUser(req: NextRequest, audit: AdminAuditContext<{
   restaurantName?: string;
 }>) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
   const { body } = audit;
   if (!body) return await apiError("apiErr.invalidRequest", 400);
@@ -144,7 +147,7 @@ async function updateUser(_req: NextRequest, { body }: AdminAuditContext<{
   role?: string;
 }>) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { userId, fullName, email, password, role } = body;
@@ -237,7 +240,7 @@ async function updateUser(_req: NextRequest, { body }: AdminAuditContext<{
 // owners must have their restaurant deleted (or transferred) first.
 async function deleteUser(_req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { userId } = body;
