@@ -19,16 +19,19 @@ export async function GET(req: NextRequest) {
   let answer;
   try {
     answer = await auditedAdminRead(admin, id, "notes", async () => {
-      const { data, error } = await createAdminClient().from("restaurant_admin_notes")
-        .select("id, author, body, created_at").eq("restaurant_id", id).order("created_at", { ascending: false }).limit(100);
+      const { data, error } = await createAdminClient().from("restaurants")
+        .select("notes:restaurant_admin_notes(id, author, body, created_at)").eq("id", id)
+        .order("created_at", { referencedTable: "notes", ascending: false })
+        .limit(100, { referencedTable: "notes" }).maybeSingle();
       if (error) throw error;
-      return data ?? [];
+      return data?.notes ?? null;
     });
   } catch {
     return await apiError("apiErr.generic", 500);
   }
   if (!answer.audited) return await apiError("apiErr.adminAuditUnavailable", 503);
-  return NextResponse.json({ notes: answer.value ?? [] }, { headers: { "Cache-Control": "no-store" } });
+  if (answer.value === null) return await apiError("apiErr.restaurantNotFound", 404);
+  return NextResponse.json({ notes: answer.value }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST /api/admin/restaurants/notes { id, body } — adds one, signed by the

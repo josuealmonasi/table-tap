@@ -11520,6 +11520,47 @@ $$;
 revoke all on function public.admin_close_restaurant_v1(uuid, uuid, boolean) from public, anon, authenticated;
 grant execute on function public.admin_close_restaurant_v1(uuid, uuid, boolean) to service_role;
 
+-- Preserve collectible bills at every kitchen stage, including when resuming
+-- an existing closure. Keep the original refund, provider and archive checks.
+create or replace function public.admin_close_restaurant_v2(p_restaurant uuid, p_token uuid, p_finalize boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_closing_at timestamptz;
+  v_result jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurant_billing_operations
+    where restaurant_id = p_restaurant and token = p_token
+      and started_at > now() - interval '15 minutes' for update;
+  if not found then return jsonb_build_object('outcome', 'billingBusy'); end if;
+
+  select closing_at into v_closing_at from public.restaurants where id = p_restaurant for update;
+  if not found then return jsonb_build_object('outcome', 'gone'); end if;
+  if p_finalize is true and v_closing_at is null then
+    return jsonb_build_object('outcome', 'notClosing');
+  end if;
+
+  -- Match the table and counter bill readers' unpaid order predicate.
+  if exists (select 1 from public.orders where restaurant_id = p_restaurant and account_id is null
+      and not paid and not written_off and status not in ('cancelled', 'pending_payment')) then
+    return jsonb_build_object('outcome', 'ordersOwed');
+  end if;
+
+  if p_finalize is true then
+    return public.admin_delete_restaurant(p_restaurant, false);
+  end if;
+
+  v_result := public.admin_delete_restaurant(p_restaurant, true);
+  if v_result->>'outcome' = 'ready' then
+    update public.restaurants set closing_at = coalesce(closing_at, clock_timestamp())
+      where id = p_restaurant;
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.admin_close_restaurant_v2(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.admin_close_restaurant_v2(uuid, uuid, boolean) to service_role;
+
 create or replace function public.admin_cleanup_restaurant_logins_v1(p_restaurant uuid, p_token uuid)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_staff jsonb;
@@ -16620,10 +16661,10 @@ grant execute on function public.request_pending_signup_v1(text, text, text, tex
 -- somebody else's address, and v1 counted it as an account, so the real owner
 -- could never sign up. A login is stale when nothing vouches for it: never
 -- confirmed, never invited, no staff seat, no restaurant, not a platform admin,
--- and older than a minute (a staff invite creates its login a moment before
--- its seat). Under a lock on the address, the row lock is taken first and the
--- delete reads a fresh snapshot, so a seat committed meanwhile keeps the login.
-create or replace function public.release_stale_signup_login_v1(p_email text)
+-- and older than a minute. The server's staff reservation covers the gap
+-- before a seat commits and expires after a day if the worker never finishes.
+-- Lock the address and the user before checking for a newly committed seat.
+create or replace function public.release_stale_signup_login_v2(p_email text)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_id uuid;
 begin
@@ -16634,11 +16675,23 @@ begin
         and u.email_confirmed_at is null
         and u.invited_at is null
         and u.created_at < clock_timestamp() - interval '1 minute'
+        and (u.raw_app_meta_data->>'staff_invite_reserved' is distinct from 'true'
+          or u.created_at < clock_timestamp() - interval '24 hours')
         and not exists (select 1 from public.staff s where s.user_id = u.id)
         and not exists (select 1 from public.restaurants r where r.owner_id = u.id)
         and not exists (select 1 from public.platform_admins a where a.user_id = u.id);
   end loop;
   return not exists (select 1 from auth.users u where u.email = p_email);
+end;
+$$;
+revoke all on function public.release_stale_signup_login_v2(text) from public, anon, authenticated;
+grant execute on function public.release_stale_signup_login_v2(text) to service_role;
+
+-- The deployed signup route also honors staff reservations during rollout.
+create or replace function public.release_stale_signup_login_v1(p_email text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  return public.release_stale_signup_login_v2(p_email);
 end;
 $$;
 revoke all on function public.release_stale_signup_login_v1(text) from public, anon, authenticated;
@@ -16662,11 +16715,45 @@ $$;
 revoke all on function public.request_pending_signup_v2(text, text, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.request_pending_signup_v2(text, text, text, text, text, text) to service_role;
 
--- A restaurant's name is printed on tickets, mail subjects and the menu header.
--- NOT VALID: existing rows are neither scanned nor rejected, new writes are.
+-- Resolve the exact destination before spending the canonical inbox budget.
+-- Legacy confirmation belongs only to the Auth user of a pending owner signup.
+create or replace function public.auth_mail_destination_v1(p_email text, p_kind text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from auth.users u
+    where lower(u.email) = p_email
+      and u.instance_id = '00000000-0000-0000-0000-000000000000'
+      and u.aud = 'authenticated' and not u.is_sso_user
+      and (p_kind = 'password-reset' or (
+        p_kind = 'legacy-signup' and u.email_confirmed_at is null
+        and exists (select 1 from public.restaurants r where r.owner_id = u.id
+          and r.owner_signup_pending and lower(r.terms_accepted_email) = p_email)
+      ))
+  );
+$$;
+revoke all on function public.auth_mail_destination_v1(text, text) from public, anon, authenticated;
+grant execute on function public.auth_mail_destination_v1(text, text) to service_role;
+
+-- Enforce the limit on inserts and actual name changes. Existing names may
+-- exceed the limit and must remain usable when other fields are updated.
 alter table restaurants drop constraint if exists restaurants_name_length;
-alter table restaurants add constraint restaurants_name_length
-  check (char_length(btrim(name)) between 1 and 80) not valid;
+create or replace function public.check_restaurant_name_length_v1()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' then
+    if new.name is not distinct from old.name then return new; end if;
+  end if;
+  if char_length(btrim(new.name)) not between 1 and 80 then
+    raise check_violation using message = 'Restaurant name must be between 1 and 80 characters',
+      constraint = 'restaurants_name_length';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.check_restaurant_name_length_v1() from public, anon, authenticated;
+create or replace trigger restaurants_name_length
+  before insert or update of name on public.restaurants
+  for each row execute function public.check_restaurant_name_length_v1();
 
 -- Only the Auth admin can set this app metadata. GoTrue confirms the email
 -- before committing user creation, so a failed provision rolls back Auth too.
@@ -16696,11 +16783,45 @@ begin
 end;
 $$;
 revoke all on function public.provision_pending_signup_v1() from public, anon, authenticated;
-drop trigger if exists provision_pending_signup on auth.users;
-create trigger provision_pending_signup
+
+-- Confirmation can carry a corrected legacy name alongside the pending ID.
+-- The exact token row, corrected name and Auth user commit together.
+create or replace function public.provision_pending_signup_v2()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_signup public.pending_signups; v_name text;
+begin
+  if tg_op = 'UPDATE' then
+    if old.email_confirmed_at is not null then return new; end if;
+  end if;
+  delete from public.pending_signups
+    where id = (new.raw_app_meta_data->>'pending_signup_id')::uuid
+      and email_hash = encode(sha256(convert_to(new.email, 'UTF8')), 'hex')
+      and expires_at > clock_timestamp()
+    returning * into v_signup;
+  if not found then raise exception 'Signup link invalid or expired'; end if;
+
+  v_name := v_signup.payload->>'restaurantName';
+  if v_name is null or char_length(btrim(v_name)) not between 1 and 80 then
+    v_name := new.raw_app_meta_data->>'pending_signup_restaurant_name';
+  end if;
+  perform public.signup_restaurant_with_terms_v1(
+    v_name, new.id, new.email,
+    v_signup.payload->>'termsVersion', v_signup.payload->>'termsTextHash',
+    'servicio', clock_timestamp() + interval '30 days'
+  );
+  perform public.complete_owner_signup_v1(new.id);
+  delete from public.pending_signups where email_hash = v_signup.email_hash;
+  update auth.users
+    set raw_app_meta_data = raw_app_meta_data - 'pending_signup_id' - 'pending_signup_restaurant_name'
+    where id = new.id;
+  return new;
+end;
+$$;
+revoke all on function public.provision_pending_signup_v2() from public, anon, authenticated;
+create or replace trigger provision_pending_signup
   after insert or update of email_confirmed_at on auth.users
   for each row when (new.email_confirmed_at is not null and new.raw_app_meta_data ? 'pending_signup_id')
-  execute function public.provision_pending_signup_v1();
+  execute function public.provision_pending_signup_v2();
 
 select cron.schedule('tabletap-expire-pending-signups', '0 * * * *',
   'delete from public.pending_signups where expires_at <= now()');
@@ -16746,6 +16867,25 @@ begin
 end; $$;
 revoke all on function public.add_digest_recipient_v1(uuid, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.add_digest_recipient_v1(uuid, text, text, text, text) to service_role;
+
+-- Ownership transfer and recipient creation must agree on who owns the
+-- restaurant under the same row lock before an outside address can be added.
+create or replace function public.add_digest_recipient_v2(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text, p_actor_id uuid
+) returns text language plpgsql security definer set search_path = '' as $$
+declare v_owner uuid;
+begin
+  select owner_id into v_owner from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if v_owner is null or v_owner is distinct from p_actor_id then
+    perform 1 from public.staff
+      where restaurant_id = p_restaurant and user_id = p_actor_id and role = 'owner' for share;
+    if not found then return 'forbidden'; end if;
+  end if;
+  return public.add_digest_recipient_v1(p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
+end; $$;
+revoke all on function public.add_digest_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.add_digest_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
 
 -- admin_transfer_ownership plus the restaurant's extra digest addresses. Those
 -- were added and confirmed by the former owner, so after a transfer they kept

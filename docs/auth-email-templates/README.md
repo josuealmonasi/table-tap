@@ -32,3 +32,11 @@ subject arrives with `{{ if …` written in it, the subject field does not run
 conditions: use the Spanish subject alone.
 
 Magic link and Reauthentication are not used by the app; leave them.
+
+## Auth signup setting
+
+Turn off **Allow new users to sign up** in **Authentication → Sign In /
+Providers** on each hosted project. Keep the Email provider enabled for
+sign-in, existing confirmations, staff invitations and password recovery.
+TableTap's verified restaurant signup and staff invites use the Auth admin
+API. The CI Supabase configuration already disables public signup.

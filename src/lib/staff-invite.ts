@@ -20,7 +20,10 @@ export async function inviteStaff(
 
   // Create the password-less login without sending mail. The staff insert
   // reserves the seat before any link can reach somebody's inbox.
-  const { data: created, error: createErr } = await admin.auth.admin.createUser({ email, email_confirm: false, user_metadata: { locale } });
+  const { data: created, error: createErr } = await admin.auth.admin.createUser({
+    email, email_confirm: false, user_metadata: { locale },
+    app_metadata: { staff_invite_reserved: true },
+  });
   if (createErr || !created.user) return await inviteError(createErr);
 
   const { error: staffErr } = await admin.from("staff").insert({
