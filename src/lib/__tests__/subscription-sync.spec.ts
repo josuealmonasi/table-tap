@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 vi.mock("@/lib/subscription-price", () => ({ subscriptionPlan: async () => "casa" }));
 const retrieve = vi.fn();
 const invoices = vi.fn();
+const invoiceRead = vi.fn();
 const end = 1800000000;
 const paidInvoice = (through = end) => ({ status: "paid", customer: customerId, lines: { data: [{
   amount: 149900, currency: "mxn", period: { start: through - 30 * 86400, end: through },
@@ -16,7 +17,7 @@ const writes: unknown[] = [];
 const patches: Record<string, unknown>[] = [];
 const filters: unknown[][] = [];
 const customerId = "cus_r1";
-vi.mock("@/lib/stripe", () => ({ stripe: { invoices: { list: invoices }, subscriptions: { retrieve: (...args: unknown[]) => retrieve(...args) } } }));
+vi.mock("@/lib/stripe", () => ({ stripe: { invoices: { list: invoices, retrieve: (...args: unknown[]) => invoiceRead(...args) }, subscriptions: { retrieve: (...args: unknown[]) => retrieve(...args) } } }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: (...args: unknown[]) => rpc(...args),
   from: () => {
@@ -249,11 +250,83 @@ it("does not link an active first subscription while its payment is still proces
   expect(rpc).not.toHaveBeenCalled();
 });
 
-it("keeps the previous paid period during the renewal grace window", async () => {
-  const through = Math.floor(Date.now() / 1000) - 86400;
-  reads.push(current());
-  invoices.mockResolvedValue({ data: [paidInvoice(through)] });
+describe("renewal boundary (#779 follow-up)", () => {
+  const renewing = (invoice: Record<string, unknown>, status = "active") => {
+    const through = Math.floor(Date.now() / 1000) - 600;
+    reads.push(current());
+    invoices.mockResolvedValue({ data: [paidInvoice(through)] });
+    retrieve.mockResolvedValue({ ...sub("sub_new", 200, status), latest_invoice: "in_renewal" });
+    invoiceRead.mockResolvedValue({ id: "in_renewal", ...invoice });
+    return through;
+  };
+
+  it("stays active while the renewal invoice is still a draft", async () => {
+    const through = renewing({ status: "draft", attempt_count: 0 });
+    await applySubscription(sub());
+    expect(invoiceRead).toHaveBeenCalledWith("in_renewal");
+    expect(patches[0]).toMatchObject({ plan: "casa", plan_status: "active",
+      plan_period_ends_at: new Date(through * 1000).toISOString() });
+  });
+
+  it("stays active while the renewal invoice is open and not yet charged", async () => {
+    renewing({ status: "open", attempt_count: 0 });
+    await applySubscription(sub());
+    expect(patches[0]).toMatchObject({ plan_status: "active" });
+  });
+
+  it("keeps the previous paid period as past due once the renewal charge failed", async () => {
+    const through = renewing({ status: "open", attempt_count: 1 });
+    await applySubscription(sub());
+    expect(patches[0]).toMatchObject({ plan: "casa", plan_status: "past_due",
+      plan_period_ends_at: new Date(through * 1000).toISOString() });
+  });
+
+  it("is past due when Stripe says so, whatever the invoice", async () => {
+    renewing({ status: "draft", attempt_count: 0 }, "past_due");
+    await applySubscription(sub());
+    expect(patches[0]).toMatchObject({ plan_status: "past_due" });
+  });
+
+  it.each(["void", "uncollectible"])("a %s renewal grants no free access while Stripe reports active", async status => {
+    renewing({ status, attempt_count: 0 });
+    await applySubscription(sub());
+    expect(patches[0]).toMatchObject({ plan_status: "past_due" });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("is past due when the subscription has no readable latest invoice", async () => {
+    const through = Math.floor(Date.now() / 1000) - 86400;
+    reads.push(current());
+    invoices.mockResolvedValue({ data: [paidInvoice(through)] });
+    await applySubscription(sub());
+    expect(invoiceRead).not.toHaveBeenCalled();
+    expect(patches[0]).toMatchObject({ plan_status: "past_due",
+      plan_period_ends_at: new Date(through * 1000).toISOString() });
+  });
+});
+
+it("an admin tier move with no proration keeps the paid period on the new tier", async () => {
+  // The period was paid at the old price; the next invoice is the first at the new one.
+  reads.push({ ...current(), data: { ...current().data, plan: "carta" } });
+  retrieve.mockResolvedValue({ ...sub(), items: { data: [{ id: "si_1",
+    price: { id: "price_casa_new", unit_amount: 149900, currency: "mxn" }, current_period_end: end }] } });
+  const old = paidInvoice();
+  old.lines.data[0].pricing.price_details.price = "price_carta";
+  invoices.mockResolvedValue({ data: [old] });
   await applySubscription(sub());
-  expect(patches[0]).toMatchObject({ plan: "casa", plan_status: "past_due",
-    plan_period_ends_at: new Date(through * 1000).toISOString() });
+  expect(patches[0]).toMatchObject({ plan: "casa", plan_status: "active",
+    plan_period_ends_at: new Date(end * 1000).toISOString() });
+});
+
+it("a paid line at another price that already ended does not cover a voided renewal", async () => {
+  const old = end - 30 * 86400;
+  reads.push({ ...current(), data: { ...current().data, plan_status: "locked" } });
+  const invoice = paidInvoice(old);
+  invoice.lines.data[0].pricing.price_details.price = "price_carta";
+  invoices.mockResolvedValue({ data: [invoice] });
+  retrieve.mockResolvedValue({ ...sub(), latest_invoice: "in_void" });
+  invoiceRead.mockResolvedValue({ id: "in_void", status: "void", attempt_count: 0 });
+  await applySubscription(sub());
+  expect(patches[0]).toMatchObject({ plan_status: "locked" });
+  expect(rpc).not.toHaveBeenCalled();
 });

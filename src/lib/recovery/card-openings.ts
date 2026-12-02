@@ -4,6 +4,7 @@ import { hasTime, runBatch, type PendingItem, type RecoveryContext } from "./job
 
 type UnboundOpening = CardOpening & PendingItem;
 const KEY_WINDOW_MS = 23 * 60 * 60 * 1000;
+const MIN_PAGE_LIFETIME_MS = 30 * 60 * 1000;
 
 /**
  * Only a full listing on the frozen account can rule out a payable or completed page.
@@ -37,6 +38,11 @@ export function recoverCardOpenings(context: RecoveryContext, cutoff: string, li
         // The normal checkout scan now owns its settlement and expiry.
         return false;
       } catch (error) {
+        // Stripe refuses a page that expires in under 30 minutes, so a replay
+        // late in the window fails while the original page may still be
+        // payable. Wait for the frozen expiry instead of reporting a failure.
+        const expiresMs = row.stripe_params.session.expires_at * 1000;
+        if (Date.now() < expiresMs && expiresMs - Date.now() < MIN_PAGE_LIFETIME_MS) return false;
         if (!await noPayablePageExists(context, row)) throw error;
       }
     } else if (!await noPayablePageExists(context, row)) return false;
