@@ -23,7 +23,7 @@ vi.mock("../accounts/AccountPicker", () => ({ default: ({ onPick }: { onPick: (a
 let root: Root, host: HTMLDivElement;
 const changed = vi.fn(), close = vi.fn();
 const order = { id: "order", session_id: "session", total: 100, subtotal: 100, collected: 0, currency: "MXN", paid: false, status: "received", items: [] } as unknown as Order;
-const bill = { key: "bill", tableId: "table", tableLabel: "1", code: null, customerName: null, orderIds: ["order"], items: [], total: 100, discount: 0, discounted: false, since: "2026-10-29" };
+const bill = { key: "bill", tableId: "table", tableLabel: "1", code: null, codes: [], customerName: null, orderIds: ["order"], items: [], total: 100, discount: 0, discounted: false, since: "2026-10-29" };
 const split: StaffSlotSplit = { proposedBy: "phone", joined: 0, mine: null, ownSince: 0, id: "split", restaurantId: "restaurant", tableId: "table", sessionId: "session", modelVersion: 2, revision: 1, status: "locked", currency: "MXN", shares: 2, amount: 100, outstanding: 100, frozen: false, orderIds: ["order"], slots: [] };
 const t = (key: string) => translate(messagesFor(s.locale), key);
 const find = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text);

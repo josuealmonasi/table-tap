@@ -20,6 +20,12 @@ export interface OpenBill {
   tableLabel: string | null;
   /** Short code shown for a to-go order, so it can be searched for. */
   code: string | null;
+  /**
+   * The ticket code of every order on the bill. A table's row shows its label,
+   * not a code, but each of its orders printed one: a waiter holding ORD-1960
+   * from a table's kitchen ticket must still find that table here.
+   */
+  codes: string[];
   /** What a walk-in gave at the counter, when they gave one. */
   customerName: string | null;
   orderIds: string[];
@@ -85,6 +91,7 @@ export function openBills(
     const found = bills.get(key);
     if (found) {
       found.orderIds.push(order.id);
+      found.codes.push(orderCode(order.id));
       found.items.push(...(order.items ?? []));
       found.total = (receiptCents(found.total) + receiptCents(order.total)) / 100;
       found.writeOffCents = (found.writeOffCents ?? 0) + owedCents([order], paid);
@@ -99,6 +106,7 @@ export function openBills(
       tableId: order.table_id,
       tableLabel: order.table_label,
       code: order.table_id ? null : orderCode(order.id),
+      codes: [orderCode(order.id)],
       customerName: order.customer_name ?? null,
       orderIds: [order.id],
       items: [...(order.items ?? [])],
@@ -113,18 +121,36 @@ export function openBills(
   return [...bills.values()].sort((a, b) => a.since.localeCompare(b.since));
 }
 
+/** A code as typed or printed, without the dash or spaces: the printed code and the typed one, with or without its dash, are one code. */
+const bareCode = (text: string) => text.toLowerCase().replace(/[\s-]/g, "");
+
 /** Matches a bill by table label or order code, however the staff type it. */
 export function matchesBill(bill: OpenBill, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
+  const code = bareCode(q);
   return (
     (bill.tableLabel ?? "").toLowerCase().includes(q) ||
-    (bill.code ?? "").toLowerCase().includes(q) ||
+    // Every order's code, not only a to-go order's: a table's orders are
+    // unpaid too, and their tickets carry codes (owner report 2026-12-01).
+    (code.length > 0 && bill.codes.some(c => bareCode(c).includes(code))) ||
     // A cashier looking for a walk-in searches the name they were given, not
     // the code the diner's phone shows.
     (bill.customerName ?? "").toLowerCase().includes(q) ||
     bill.items.some(i => i.name.toLowerCase().includes(q))
   );
+}
+
+/**
+ * The bills holding any of the orders a payment code resolved to.
+ *
+ * A split share or a part payment prints `PAY-…`, the payment's own code. It
+ * names money, not an order, so the server turns it into the orders it paid
+ * for (`/api/orders/by-payment`) and the list is filtered by those.
+ */
+export function billsWithOrders(bills: OpenBill[], orderIds: readonly string[]): OpenBill[] {
+  const wanted = new Set(orderIds);
+  return bills.filter(b => b.orderIds.some(id => wanted.has(id)));
 }
 
 /** Orders stay unpaid until the last part: the ledger has already covered some of their total. */

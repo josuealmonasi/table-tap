@@ -501,7 +501,7 @@ async function seedDemo(pg, production) {
   // backfill skips these, because it only inserts where none exists.
   const takers = DEMO_TEAM.filter(m => m.role === "cashier" || m.role === "waiter").map(m => m.email);
   const { rows: settled } = await pg.query(
-    `select id, restaurant_id, session_id, total, pay_method, created_at
+    `select id, restaurant_id, session_id, total, tip, pay_method, created_at
        from orders where restaurant_id = $1 and account_id is null and paid and total > 0`,
     [rid],
   );
@@ -509,11 +509,14 @@ async function seedDemo(pg, production) {
     await bulkInsert(
       pg,
       "payments",
-      ["restaurant_id", "order_id", "session_id", "amount", "method", "actor_email", "created_at", "recorded_at"],
+      // With its tip: a payment whose tip disagrees with its order's is
+      // flagged breakdown_unknown, and money-check then reported every seeded
+      // sale with a tip as "breakdown unknown" (audit 2026-12-01).
+      ["restaurant_id", "order_id", "session_id", "amount", "tip", "method", "actor_email", "created_at", "recorded_at"],
       settled.map((o, i) => {
         const cash = o.pay_method === "cash";
         return [
-          o.restaurant_id, o.id, o.session_id, o.total, cash ? "cash" : "card",
+          o.restaurant_id, o.id, o.session_id, o.total, o.tip ?? 0, cash ? "cash" : "card",
           // Card is taken by the diner's own phone; nobody is holding it.
           // Chosen by position rather than at random, so the log written below
           // can name the same person without a second roll of the dice.
@@ -694,8 +697,8 @@ async function seedDemo(pg, production) {
   // it was taken: a seed that left `recorded_at` at the moment it ran made
   // every past card sale look like it arrived after its deposit.
   await pg.query(
-    `insert into payments (restaurant_id, order_id, session_id, amount, method, created_at, recorded_at)
-     select o.restaurant_id, o.id, o.session_id, o.total,
+    `insert into payments (restaurant_id, order_id, session_id, amount, tip, method, created_at, recorded_at)
+     select o.restaurant_id, o.id, o.session_id, o.total, coalesce(o.tip, 0),
             case when coalesce(o.pay_method, '') = 'cash' then 'cash' else 'card' end,
             o.created_at, o.created_at
        from orders o

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { formatMoney, dateLocale } from "@/lib/format";
 import { orderCode, type Order } from "@/lib/types";
-import { statusMeta } from "@/lib/order-status";
+import { statusMeta, stillOpen } from "@/lib/order-status";
 import { useOrderHistory } from "@/hooks/useOrderHistory";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { LogRowsSkeleton } from "@/components/ui/DashSkeletons";
@@ -111,7 +111,13 @@ export default function OrderHistory({
                   {order.table_label && `${SEP}${t("dash.tableN", { label: order.table_label })}`}
                 </span>
               </span>
-              <span className="tt-log-detail">{summarise(order)}</span>
+              <span className="tt-log-detail">
+                {/* Only a code search reaches these: say so, or an order still
+                    being eaten reads as one that was closed. On the detail
+                    line, which wraps, so the status line never gets squeezed. */}
+                {stillOpen(order.status) && <><strong>{t("orders.historyStillOpen")}</strong>{SEP}</>}
+                {summarise(order)}
+              </span>
             </span>
             <span className="tt-hist-right">
               <strong>{formatMoney(order.total, order.currency ?? currency)}</strong>

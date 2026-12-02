@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
-import { getMembership, MANAGES, SETTLES, type Membership } from "@/lib/membership";
+import { getMember, MANAGES, SETTLES, type Membership } from "@/lib/membership";
+import { safeLoginNext } from "@/lib/login-next";
 
 /**
  * Who may be on each dashboard screen, said once.
@@ -18,10 +19,19 @@ import { getMembership, MANAGES, SETTLES, type Membership } from "@/lib/membersh
  * request and costs no extra round trip.
  */
 
-/** Session and restaurant. Without those there is no dashboard to show. */
-export async function requireMembership(): Promise<Membership> {
-  const membership = await getMembership();
-  if (!membership) redirect("/login");
+/**
+ * Session and restaurant. Without those there is no dashboard to show.
+ *
+ * `next` is where sign-in should bring a signed-OUT visitor back to, and only
+ * if `safeLoginNext` allows it. Someone signed in without a restaurant gets
+ * plain `/login`: sign-in would send them straight back here, and round again.
+ */
+export async function requireMembership(next: string | null = null): Promise<Membership> {
+  const { user, membership } = await getMember();
+  if (!membership) {
+    const back = user ? null : safeLoginNext(next);
+    redirect(back ? `/login?next=${encodeURIComponent(back)}` : "/login");
+  }
   return membership;
 }
 
@@ -33,8 +43,8 @@ export async function requireManager(): Promise<Membership> {
 }
 
 /** Collecting and seeing bills: the whole floor, nobody from the kitchen. */
-export async function requireSettles(): Promise<Membership> {
-  const membership = await requireMembership();
+export async function requireSettles(next: string | null = null): Promise<Membership> {
+  const membership = await requireMembership(next);
   if (!SETTLES(membership.role)) redirect("/dashboard/orders");
   return membership;
 }

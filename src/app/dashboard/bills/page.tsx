@@ -10,6 +10,7 @@ import { getPlan } from "@/lib/plan-server";
 import { loyaltyOn } from "@/lib/loyalty/server";
 import { can } from "@/lib/plan";
 import { requireSettles } from "@/lib/page-guard";
+import { billsReturnPath } from "@/lib/login-next";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 import BillsPanel from "@/components/dashboard/BillsPanel";
 import UserLogs from "@/components/dashboard/staff/UserLogs";
@@ -34,8 +35,10 @@ export const dynamic = "force-dynamic";
  * searched. The kitchen has no business here; everyone else on the floor does,
  * because a waiter can ask for a discount even though only a manager grants it.
  */
-export default async function BillsPage() {
-  const membership = await requireSettles();
+export default async function BillsPage({ searchParams }: { searchParams: Promise<{ order?: string | string[] }> }) {
+  // A ticket's QR opened by a phone camera, signed out: sign-in brings them
+  // back to that order instead of the dashboard (owner report 2026-12-01).
+  const membership = await requireSettles(billsReturnPath((await searchParams).order));
   const r = membership.restaurant;
   const plan = await getPlan(r.id);
 
@@ -190,6 +193,7 @@ export default async function BillsPage() {
         currency={r.currency}
         canApprove={MANAGES(membership.role)}
         restaurantId={r.id}
+        restaurantName={r.name}
         canSettle={SETTLES(membership.role)}
         canCollectInParts={Boolean(plan && can(plan.limits, "waiterService"))}
         canDiscount={Boolean(plan && can(plan.limits, "staffDiscounts"))}

@@ -15,6 +15,20 @@ export function orderBoardCases(fx) {
       path: "/api/orders/takings", expect: [403], expectError: /sin permiso|forbidden/i },
     { name: "GET  /api/orders/takings (cashier refused)", as: "cashier", method: "GET",
       path: "/api/orders/takings", expect: [403], expectError: /sin permiso|forbidden/i },
+    // A split share's or part payment's receipt prints PAY-<payment id>; the
+    // search boxes send it here to learn which orders that money paid for.
+    { name: "GET  /api/orders/by-payment (a receipt's PAY- code finds its order)", as: "waiter", method: "GET",
+      arrange: async f => {
+        const { data } = await f.admin.from("payments").select("id")
+          .eq("restaurant_id", f.restaurant.id).eq("order_id", f.cashPaidOrder).limit(1).single();
+        f.payCode = `PAY-${String(data?.id ?? "").slice(0, 8).toUpperCase()}`;
+        return null;
+      },
+      path: f => `/api/orders/by-payment?code=${f.payCode ?? "PAY-0000"}`, expect: [200],
+      check: (d, f) => Array.isArray(d.orderIds) && d.orderIds.includes(f.cashPaidOrder)
+        || `did not resolve ${f.payCode} to its order (${JSON.stringify(d)})` },
+    { name: "GET  /api/orders/by-payment (not a payment code)", as: "cashier", method: "GET",
+      path: "/api/orders/by-payment?code=ORD-1960", expect: [400], expectError: /inválida|invalid/i },
     { name: "GET  /api/table-bill (table)", as: "waiter", method: "GET",
       path: `/api/table-bill?tableId=${table.id}`, expect: [200] },
     { name: "GET  /api/table-bill (counter)", as: "cashier", method: "GET",

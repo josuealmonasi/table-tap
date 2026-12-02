@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 vi.stubGlobal("React", React);
 const state = vi.hoisted(() => ({ frozen: false, pos: false, role: "cashier" }));
 vi.mock("@/lib/membership", () => ({ getMembership: async () => ({ role: state.role, restaurant: { id: "r", currency: "MXN" } }),
+  getMember: async () => ({ user: { id: "u" }, membership: { role: state.role, restaurant: { id: "r", currency: "MXN" } } }),
   TAKES_COUNTER_ORDERS: (role: string) => ["owner", "manager", "cashier"].includes(role), MANAGES: (role: string) => ["owner", "manager"].includes(role) }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => ({ status: state.frozen ? "frozen" : "active", limits: {} }), allPlans: async () => [] }));
 vi.mock("@/lib/plan", () => ({ can: () => state.pos, dashboardFrozen: (status: string) => status === "frozen", cheapestWith: () => null }));

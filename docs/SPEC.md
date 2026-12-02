@@ -474,6 +474,17 @@ inserts, stages, station changes and completions. The page stamps the start of
 its read; rows received afterwards and pending optimistic or queued moves win
 over that snapshot, so a slow refresh cannot erase newer work.
 
+Finding a sale by its ticket code: `ORD-xxxx` is the first four hex characters
+of the order id and searches as an id range. On Cuentas it matches any order on
+an open bill, a table's included. In Pedidos history a code search covers every
+status, and open rows are labelled "not closed yet". Split-share and
+part-payment receipts print `PAY-xxxxxxxx`, the payment's code. Both search
+boxes resolve it through `GET /api/orders/by-payment`, which reads the
+member's own restaurant's ledger and returns order ids only. A ticket's QR
+(`/dashboard/bills?order=<uuid>`) opened signed out comes back to that order
+after sign-in; `safeLoginNext` allows that exact pattern and the billing link,
+nothing else.
+
 An order paid for while it is `ready` ("Listos") moves to `completed` by
 itself, whichever way the money came (card, cash, the till, a split's last
 share, a customer account): the trigger `orders_complete_when_paid` does it
