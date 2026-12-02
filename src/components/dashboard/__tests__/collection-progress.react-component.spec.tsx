@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "en", setLocale: () => {} }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useLiveOrders", () => ({ useLiveOrders: vi.fn() }));
+vi.mock("@/hooks/usePaymentCodeOrders", () => ({ usePaymentCodeOrders: () => null }));
 vi.mock("@/hooks/usePendingPhones", () => ({ usePendingPhones: () => ({ pending: [] }) }));
 vi.mock("@/hooks/useServiceRequests", () => ({ useServiceRequests: () => ({ requests: state.requests, markDone: state.markDone }) }));
 vi.mock("@/components/dashboard/SettleTableDialog", () => ({ default: (props: typeof state.dialog) => { state.dialog = props; return null; } }));
@@ -34,7 +35,7 @@ vi.mock("@/components/layout/Breadcrumb", () => ({ default: () => null }));
 import BillsPanel from "@/components/dashboard/BillsPanel";
 import ServiceRequestsBar from "@/components/dashboard/ServiceRequestsBar";
 const bill = (table: string): OpenBill => ({
-  key: `${table}:MXN`, tableId: table, tableLabel: table, currency: "MXN", code: null,
+  key: `${table}:MXN`, tableId: table, tableLabel: table, currency: "MXN", code: null, codes: [],
   customerName: null, orderIds: [`order-${table}`], items: [], total: 100,
   discount: 0, discounted: false, since: "2026-10-22T12:00:00Z",
 });

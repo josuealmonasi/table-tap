@@ -43,6 +43,26 @@ export function orderCodeRange(query: string): { from: string; to: string } | nu
 }
 
 /**
+ * The payment id range a `PAY-` code covers, or null when the text isn't one.
+ *
+ * A split share or a part payment prints its PAYMENT's code — the first eight
+ * hex characters of `payments.id` — because that money belongs to no single
+ * order. It is resolved to orders on the server (`/api/orders/by-payment`),
+ * since the ledger is never readable from a browser.
+ *
+ * The `PAY` label is required: four bare hex characters already mean an order
+ * code, and guessing which one somebody meant would find the wrong sale.
+ */
+export function paymentCodeRange(query: string): { from: string; to: string } | null {
+  const text = query.trim().toLowerCase();
+  const match = /^pay[\s-]*([0-9a-f-]+)$/.exec(text);
+  if (!match) return null;
+  const hex = match[1].replace(/-/g, "");
+  if (!HEX.test(hex) || hex.length < 4) return null;
+  return { from: pad(hex, "0"), to: pad(hex, "f") };
+}
+
+/**
  * What somebody means when they type a table.
  *
  * Labels are stored as the restaurant wrote them — "6", "Patio 3" — but the

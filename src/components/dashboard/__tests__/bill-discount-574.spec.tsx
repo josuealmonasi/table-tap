@@ -11,7 +11,7 @@ vi.mock("@/components/ui/Modal", () => ({ Modal: ({ open, children }: { open: bo
 vi.mock("@/hooks/useCouponOptions", () => ({ useCouponOptions: () => ({ options: [], loading: false, failed: false }) }));
 import BillDiscountDialog from "../BillDiscountDialog";
 let host: HTMLDivElement, root: Root;
-const bill: OpenBill = { key: "t", tableId: "t", tableLabel: "1", code: null, customerName: null,
+const bill: OpenBill = { key: "t", tableId: "t", tableLabel: "1", code: null, codes: [], customerName: null,
   orderIds: ["o"], items: [], total: 100, collected: 80, discount: 0, discounted: false, since: "2026-10-28", currency: "MXN" };
 function text(key: string) { return translate(messagesFor(state.locale), key); }
 async function render(canApprove: boolean, value = bill) {

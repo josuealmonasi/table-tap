@@ -9470,3 +9470,35 @@ and schema tests cover these boundaries.
   One query now reads the restaurant and its notes together. A missing
   restaurant returns 404 and records `refused`. An existing restaurant with no
   notes still returns an empty list. Check: `notes/__tests__/route.spec.ts`.
+
+### A ticket's code that led nowhere (2026-12-01)
+
+The owner could not find sales from the codes printed on their tickets. Each
+gap was a code printed in one place and searched for in another.
+
+- An unpaid table's bill kept no order code, so searching `ORD-xxxx` on
+  Cuentas never matched an order still on a table. `openBills` now keeps
+  `codes` for every order on the bill, and `matchesBill` matches any of them.
+- Pedidos history searched only completed and cancelled orders, so a code from
+  an open or card-pending order found nothing anywhere. A code search
+  (`ORD-` or `PAY-`) now covers every status. Rows that are not closed say
+  "Aún sin cerrar / Not closed yet", and `pending_payment` reads as awaiting
+  card payment.
+- Split-share and part-payment receipts print `PAY-XXXXXXXX`, the payment's
+  code, which no search box accepted. `GET /api/orders/by-payment` resolves it
+  through `payments` (order, allocations and sitting) to order ids. It is
+  scoped to the caller's restaurant and returns ids only. Cuentas and history
+  both take it.
+- A ticket's QR opened signed out went to `/login` and lost the order.
+  `requireSettles` now passes `next=/dashboard/bills?order=<uuid>`, which
+  `safeLoginNext` allows by exact pattern. Someone signed in without a
+  restaurant still gets plain `/login`, so sign-in cannot loop.
+- A scan of another location's sale, or one a demo reset deleted, said "not
+  for a bill open here". It now names the restaurant and both likely causes. A
+  scan of a settled or cancelled sale opens its detail and says it is closed.
+- The seed inserted payments without `tip`. The ledger flagged every tipped
+  demo sale `breakdown_unknown`, and money-check filled with REVIEW lines. Both
+  seed inserts now copy the order's tip.
+
+Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
+and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.

@@ -6,7 +6,8 @@ import Breadcrumb from "@/components/layout/Breadcrumb";
 import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
 import { balancesLabel, currencyBalances } from "@/lib/currency-balances";
-import { remainingBill, matchesBill, type OpenBill } from "@/lib/open-bills";
+import { remainingBill, matchesBill, billsWithOrders, type OpenBill } from "@/lib/open-bills";
+import { usePaymentCodeOrders } from "@/hooks/usePaymentCodeOrders";
 import BillDiscountDialog from "./BillDiscountDialog";
 import SettleTableDialog from "./SettleTableDialog";
 import { SearchIcon } from "@/components/ui/icons";
@@ -23,6 +24,21 @@ import { createClient } from "@/lib/supabase/client";
 import OrderDetailDialog from "./OrderDetailDialog";
 import type { BoardOrder } from "@/lib/kitchen-ticket";
 
+/** A scanned sale with no open bill because it is done with, not because it is missing. */
+function isClosedSale(order: BoardOrder): boolean {
+  const o = order as BoardOrder & { paid?: boolean; written_off?: boolean };
+  // Not "completed": a served sale charged to a customer account is completed
+  // and still owed, just not on this list.
+  return o.status === "cancelled" || Boolean(o.paid) || Boolean(o.written_off);
+}
+
+/** What an empty list says, so a payment code that matched a closed sale doesn't read as "nothing owed". */
+function emptyKey(byPayment: ReturnType<typeof usePaymentCodeOrders>): string {
+  if (!byPayment || byPayment.loading) return "dash.billsEmpty";
+  if (byPayment.failed) return "done.networkError";
+  return byPayment.orderIds.length ? "dash.billsPaymentClosed" : "dash.billsPaymentNone";
+}
+
 /**
  * Open bills, searchable, with the promotion a manager may apply to one.
  *
@@ -38,6 +54,7 @@ export default function BillsPanel({
   currency,
   canApprove,
   restaurantId,
+  restaurantName = "",
   canSettle,
   canCollectInParts,
   canDiscount,
@@ -52,6 +69,8 @@ export default function BillsPanel({
   currency: string;
   canApprove: boolean;
   restaurantId: string;
+  /** Named when a scanned code is not one of this restaurant's sales. */
+  restaurantName?: string;
   /** Front of house can take the money; the kitchen cannot. */
   canSettle: boolean;
   /** The plan carries waiter service — without it /api/table-payment/part
@@ -116,11 +135,19 @@ export default function BillsPanel({
           // A failed read is not "not here": that would send the cashier
           // hunting for a sale that exists.
           if (error) toast(t("done.networkError"), "error");
-          else if (data) setScannedOrder(data as BoardOrder);
-          else toast(t("scan.notHere"), "error");
+          else if (data) {
+            // Found, but no open bill: it was settled or cancelled. Say so,
+            // rather than leaving the cashier to wonder why it isn't listed.
+            if (isClosedSale(data as BoardOrder)) toast(t("scan.closed"));
+            setScannedOrder(data as BoardOrder);
+          }
+          // Not one of this restaurant's sales at all: another location's,
+          // or one the demo reset deleted. Named, so the cashier knows where
+          // they are looking.
+          else toast(t("scan.notHere", { restaurant: restaurantName }), "error");
         });
     },
-    [bills, toast, t, restaurantId],
+    [bills, toast, t, restaurantId, restaurantName],
   );
 
   const consumedScan = useRef<string | null>(null);
@@ -142,7 +169,13 @@ export default function BillsPanel({
     return () => clearInterval(tick);
   }, []);
 
-  const shown = useMemo(() => bills.filter(b => matchesBill(b, query)), [bills, query]);
+  // A `PAY-` code (a split share's or part payment's receipt) names money,
+  // not an order: the server says which orders it paid for.
+  const byPayment = usePaymentCodeOrders(query);
+  const shown = useMemo(
+    () => byPayment ? billsWithOrders(bills, byPayment.orderIds) : bills.filter(b => matchesBill(b, query)),
+    [bills, query, byPayment],
+  );
   const owed = currencyBalances(shown.map(b => ({ currency: b.currency ?? currency, amount: remainingBill(b) })));
 
   // Having a balance and asking for the bill are not the same: the first is
@@ -222,7 +255,7 @@ export default function BillsPanel({
 
           {shown.length === 0 ? (
             <p className="tt-muted" style={{ marginTop: 16, marginBottom: 4 }}>
-              {t("dash.billsEmpty")}
+              {t(emptyKey(byPayment))}
             </p>
           ) : (
             <div className="tt-bill-list">
