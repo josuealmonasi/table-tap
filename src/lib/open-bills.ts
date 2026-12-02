@@ -1,4 +1,5 @@
-import { orderCode, type Order, type OrderLineItem } from "@/lib/types";
+import { type Order, type OrderLineItem } from "@/lib/types";
+import { idMatchesCode, orderCode } from "@/lib/order-code";
 import { unpaidOrders } from "@/lib/table-bill";
 import { receiptCents } from "@/lib/receipt-amount";
 import { owedCents } from "@/lib/write-off-cents";
@@ -22,7 +23,7 @@ export interface OpenBill {
   code: string | null;
   /**
    * The ticket code of every order on the bill. A table's row shows its label,
-   * not a code, but each of its orders printed one: a waiter holding ORD-1960
+   * not a code, but each of its orders printed one: a waiter holding ORD-1960AB
    * from a table's kitchen ticket must still find that table here.
    */
   codes: string[];
@@ -121,19 +122,17 @@ export function openBills(
   return [...bills.values()].sort((a, b) => a.since.localeCompare(b.since));
 }
 
-/** A code as typed or printed, without the dash or spaces: the printed code and the typed one, with or without its dash, are one code. */
-const bareCode = (text: string) => text.toLowerCase().replace(/[\s-]/g, "");
-
 /** Matches a bill by table label or order code, however the staff type it. */
 export function matchesBill(bill: OpenBill, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  const code = bareCode(q);
   return (
     (bill.tableLabel ?? "").toLowerCase().includes(q) ||
     // Every order's code, not only a to-go order's: a table's orders are
     // unpaid too, and their tickets carry codes (owner report 2026-12-01).
-    (code.length > 0 && bill.codes.some(c => bareCode(c).includes(code))) ||
+    // Matched as a prefix of the id, like the history search, so a ticket
+    // printed with four characters and one printed with six both find it.
+    bill.orderIds.some(id => idMatchesCode(id, q)) ||
     // A cashier looking for a walk-in searches the name they were given, not
     // the code the diner's phone shows.
     (bill.customerName ?? "").toLowerCase().includes(q) ||

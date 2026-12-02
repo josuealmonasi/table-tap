@@ -23,9 +23,9 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 async function mount() { await act(async () => root.render(<SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}><HeldSales restaurantId="r" currency="MXN" /></SWRConfig>)); }
 async function click(text: string) { await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent?.includes(text))!.click(); }); }
 it("opens pending only, keeps its count, and paginates history without polling it", async () => {
-  await mount(); expect(host.textContent).toContain("ORD-1111"); expect(host.textContent).not.toContain("ORD-2222");
+  await mount(); expect(host.textContent).toContain("ORD-1111PE"); expect(host.textContent).not.toContain("ORD-2222AP");
   expect(host.textContent).toContain("heldSalesView.pending 1");
-  await click("heldSalesView.history"); expect(host.textContent).toContain("ORD-2222"); expect(host.textContent).not.toContain("ORD-1111");
+  await click("heldSalesView.history"); expect(host.textContent).toContain("ORD-2222AP"); expect(host.textContent).not.toContain("ORD-1111PE");
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(state.fetch.mock.calls.filter(([url]) => url.includes("view=history"))).toHaveLength(1);
   expect(state.fetch.mock.calls.filter(([url]) => !url.includes("view=history"))).toHaveLength(3);
@@ -43,7 +43,7 @@ it("does not replace a history page with a late response from the previous page"
   state.fetch.mockImplementationOnce(() => new Promise<Response>(resolve => { answer = resolve; }));
   await click("heldSalesView.history"); await click("heldSalesView.pending");
   await act(async () => { answer(Response.json({ restaurantId: "r", sales: [approved], hasMore: true })); });
-  expect(host.textContent).toContain("ORD-1111"); expect(host.textContent).not.toContain("ORD-2222");
+  expect(host.textContent).toContain("ORD-1111PE"); expect(host.textContent).not.toContain("ORD-2222AP");
 });
 
 it("refuses a reply for another restaurant and clears this one's list (Codex's review)", async () => {

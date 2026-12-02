@@ -33,6 +33,7 @@ interface CartOverlayProps
   pendingOrder?: PendingCheckout | null;
   onDiscardOrder?: () => void;
   admissionBlocked?: boolean;
+  cardOnly?: boolean;
   admissionNotice?: React.ReactNode;
   restaurant: Restaurant;
   identity?: Identity | null;
@@ -58,6 +59,7 @@ export default function CartOverlay({
   totals,
   onClose,
   admissionBlocked = false,
+  cardOnly = false,
   pendingOrder,
   onDiscardOrder,
   admissionNotice,
@@ -109,7 +111,7 @@ export default function CartOverlay({
         // One switch for both: at a table the bill stays open, on the
         // general QR the till holds the order. The cart has the table, so
         // it is the one that turns this into the right offer.
-        deferredAllowed={Boolean(restaurant.allow_pay_later)}
+        deferredAllowed={!cardOnly && Boolean(restaurant.allow_pay_later)}
         cardsEnabled={Boolean(restaurant.cards_enabled)}
       />
     </DetailOverlay>

@@ -75,3 +75,13 @@ it("counts a failed Stripe read or a refused provenance as failed and keeps goin
   settle.mockRejectedValueOnce(new Error("Checkout provenance does not match"));
   expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, failed: 2, pending: 2 });
 });
+
+it("uses the same settlement path for a no-cost session when Stripe's webhook never arrived", async () => {
+  const { recoverCheckouts } = await import("../checkouts");
+  const { f } = setup([open()], {
+    status: "complete", payment_status: "no_payment_required", amount_total: 0,
+    payment_intent: null, metadata: { order_id: "order" },
+  });
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0 });
+  expect(settle).toHaveBeenCalledOnce();
+});

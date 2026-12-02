@@ -16,13 +16,13 @@ let reading: Promise<void> = Promise.resolve();
  * could erase the credential whose order just reached the kitchen. Serialize
  * within this page, and across tabs where the browser provides Web Locks.
  */
-export function requestPhoneMembership(restaurantId: string, tableId: string, signal?: AbortSignal): Promise<PhoneMembership> {
+export function requestPhoneMembership(restaurantId: string, tableId: string, signal?: AbortSignal, code?: string): Promise<PhoneMembership> {
   async function read(signal: AbortSignal): Promise<PhoneMembership> {
     try {
       const res = await fetch("/api/table-membership", {
         signal,
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ restaurantId, tableId }),
+        method: "POST", headers: { "Content-Type": "application/json", ...(code ? { "X-Table-Admission": "code" } : {}) },
+        body: JSON.stringify({ restaurantId, tableId, code }),
       });
       if (res.status === 429) {
         const refusal = await res.json() as Partial<JoinState>;

@@ -8,7 +8,10 @@ import type { writeOrderIntent } from "@/lib/order-intent";
  *
  * What it holds the route to: whatever the request had claimed — the coupon's
  * use, the stock, the pending order — goes back exactly once when the request
- * dies, and nothing goes back once somebody else owns it.
+ * dies, and nothing goes back once somebody else owns it. A card order's stock
+ * and coupon commit with its frozen Stripe request (`create_pay_now_order_v1`),
+ * so after a definite refusal the database gives them back, and after an
+ * uncertain answer recovery does.
  */
 
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "es" }));
@@ -25,10 +28,11 @@ const step = {
     error: null,
   })),
   notify: vi.fn(async () => undefined),
-  openCard: vi.fn(async () => ({ id: "cs_1", url: "https://stripe.test/cs_1" })),
+  openCard: vi.fn(async (): Promise<unknown> => ({ id: "cs_1", status: "open", url: "https://stripe.test/cs_1" })),
   logCoupon: vi.fn(async () => undefined),
-  saveSession: vi.fn(async () => ({ error: null })),
-  /** The card writer holds its table sitting and moves stock with the pending order. */
+  /** `abandon_pay_now_order_v1`: the order, stock, coupon and fee go back together. */
+  retirement: vi.fn(async () => ({ data: null, error: null })),
+  /** `create_pay_now_order_v1`: the pending card order, its stock, coupon and frozen request. */
   dinerInsert: vi.fn<(args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>>(async (): Promise<{ data: unknown; error: unknown }> => {
     const r: { data: { id: string } | null; error: unknown } = await step.insertOrder();
     return { data: r.data ? { orderId: r.data.id } : null, error: r.error };
@@ -36,6 +40,7 @@ const step = {
 };
 const dinerInsertDefault = step.dinerInsert.getMockImplementation()!;
 const releaseCoupon = vi.fn<(id: string) => Promise<void>>(async () => undefined);
+const releaseFee = vi.fn<(id: string | null | undefined) => Promise<void>>(async () => undefined);
 const deleteOrder = vi.fn(async () => ({ error: null }));
 const notices: Record<string, unknown>[] = [];
 const soldOut = { item_id: "t1", name: "Taco", stock: 0, kind: "out_of_stock" as const };
@@ -92,14 +97,18 @@ vi.mock("@/lib/stock-service", () => ({
     notices.push({ id: "attempt", restaurant_id: "r1", data: { itemId: "t1" } });
   },
 }));
-vi.mock("@/lib/checkout/app-fee", () => ({ checkoutFee: async () => ({ id: null, cents: 0 }) }));
-vi.mock("@/lib/platform-fee", () => ({
-  NO_FEE: { id: null, cents: 0 },
-  releaseFee: async () => {},
+vi.mock("@/lib/checkout/app-fee", () => ({ checkoutFee: async () => ({ id: "fee-1", cents: 0 }) }));
+vi.mock("@/lib/platform-fee", async original => ({
+  ...await original<typeof import("@/lib/platform-fee")>(),
+  releaseFee: (id: string | null | undefined) => releaseFee(id),
   feeMetadata: () => ({}),
-  stripeRefusedOutright: () => true,
 }));
-vi.mock("@/lib/checkout/card-session", () => ({ openCardSession: () => step.openCard() }));
+vi.mock("@/lib/stripe", () => ({ stripe: {} }));
+vi.mock("@/lib/diner-checkout", () => ({ stripeLiveMode: () => false }));
+vi.mock("@/lib/checkout/card-session", async original => ({
+  ...await original<typeof import("@/lib/checkout/card-session")>(),
+  openCardSession: () => step.openCard(),
+}));
 vi.mock("@/lib/checkout/cart-error", () => ({
   refuseCart: async () => NextResponse.json({ error: "cart" }, { status: 400 }),
   refuseShortStock: async () => NextResponse.json({ error: "short" }, { status: 409 }),
@@ -107,7 +116,9 @@ vi.mock("@/lib/checkout/cart-error", () => ({
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     rpc: (name: string, args: Record<string, unknown>) =>
-      name === "create_diner_card_order_v1" ? step.dinerInsert(args) : Promise.reject(new Error(`Unexpected RPC: ${name}`)),
+      name === "create_pay_now_order_v1" ? step.dinerInsert(args)
+        : name === "abandon_pay_now_order_v1" ? step.retirement()
+        : Promise.reject(new Error(`Unexpected RPC: ${name}`)),
     from: (table: string) => {
       if (table === "notifications") {
         const filters: Record<string, unknown> = {};
@@ -131,7 +142,6 @@ vi.mock("@/lib/supabase/admin", () => ({
       }
       return {
         delete: () => ({ eq: () => deleteOrder() }),
-        update: () => ({ eq: () => step.saveSession() }),
       };
     },
   }),
@@ -169,9 +179,9 @@ beforeEach(() => {
   step.openSession.mockImplementation(async () => "sitting-1");
   step.insertOrder.mockImplementation(async () => ({ data: { id: "order-1" }, error: null }));
   step.notify.mockImplementation(async () => undefined);
-  step.openCard.mockImplementation(async () => ({ id: "cs_1", url: "https://stripe.test/cs_1" }));
+  step.openCard.mockImplementation(async () => ({ id: "cs_1", status: "open", url: "https://stripe.test/cs_1" }));
   step.logCoupon.mockImplementation(async () => undefined);
-  step.saveSession.mockImplementation(async () => ({ error: null }));
+  step.retirement.mockResolvedValue({ data: null, error: null });
   step.dinerInsert.mockImplementation(dinerInsertDefault);
 });
 
@@ -193,12 +203,13 @@ describe("a closing restaurant", () => {
     expect(step.openCard).not.toHaveBeenCalled();
   });
 
-  it("returns the card coupon when closing wins the final insert", async () => {
+  it("returns the fee when closing wins the final insert; the rolled-back write kept no coupon", async () => {
     step.insertOrder.mockResolvedValueOnce({ data: null, error: { code: "PT423" } });
     const response = await checkout();
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "apiErr.restaurantClosing" });
-    expect(releaseCoupon).toHaveBeenCalledOnce();
+    expect(releaseFee).toHaveBeenCalledExactlyOnceWith("fee-1");
+    expect(releaseCoupon).not.toHaveBeenCalled();
     expect(step.openCard).not.toHaveBeenCalled();
   });
 });
@@ -254,33 +265,48 @@ describe("a checkout that dies halfway gives back what it had claimed", () => {
     expect(releaseCoupon).not.toHaveBeenCalled();
   });
 
-  it("hands back the card coupon when the order cannot be written", async () => {
+  it("returns the fee when the card write definitely rolled back", async () => {
+    step.insertOrder.mockResolvedValueOnce({ data: null, error: { code: "23514", message: "constraint" } });
+    expect((await checkout()).status).toBe(500);
+    expect(releaseFee).toHaveBeenCalledExactlyOnceWith("fee-1");
+    expect(releaseCoupon).not.toHaveBeenCalled();
+    expect(step.openCard).not.toHaveBeenCalled();
+  });
+
+  it("leaves everything with recovery when the card write may have committed", async () => {
     step.insertOrder.mockImplementation(async () => boom());
     expect((await checkout()).status).toBe(500);
-    expect(releaseCoupon).toHaveBeenCalledTimes(1);
+    expect(releaseFee).not.toHaveBeenCalled();
+    expect(releaseCoupon).not.toHaveBeenCalled();
+    expect(step.openCard).not.toHaveBeenCalled();
   });
 
-  it("removes a card order that died before Stripe was asked", async () => {
-    step.logCoupon.mockImplementation(async () => boom());
-    expect((await checkout()).status).toBe(500);
-    expect(deleteOrder).toHaveBeenCalledTimes(1);
-    expect(releaseCoupon).toHaveBeenCalledTimes(1);
+  it("freezes the Stripe request with the order before Stripe is asked", async () => {
+    expect((await checkout()).status).toBe(200);
+    expect(step.dinerInsert.mock.invocationCallOrder[0]).toBeLessThan(step.openCard.mock.invocationCallOrder[0]);
+    expect(step.dinerInsert).toHaveBeenCalledWith(expect.objectContaining({
+      p_attempt: expect.objectContaining({ idempotency_key: expect.stringMatching(/^checkout-/), stripe_params: expect.any(Object) }),
+      p_coupon: expect.objectContaining({ id: "c1" }),
+    }));
+    expect(claimCoupon).toHaveBeenCalledWith("r1", "TACO10", 100, false);
   });
 
-  it("gives the coupon back once, not twice, when Stripe refuses the session", async () => {
+  it("retires the order, stock, coupon and fee together when Stripe refuses outright (CI api gate, no Stripe key)", async () => {
+    const { CardSessionRefused } = await import("@/lib/checkout/card-session");
+    step.openCard.mockRejectedValue(new CardSessionRefused({ statusCode: 401, type: "StripeAuthenticationError" }));
+    const res = await checkout();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "apiErr.checkoutFailed" });
+    expect(step.retirement).toHaveBeenCalledOnce();
+    expect(deleteOrder).not.toHaveBeenCalled();
+  });
+
+  it("keeps a card order with recovery when Stripe's answer is unknown", async () => {
     step.openCard.mockImplementation(async () => boom());
     expect((await checkout()).status).toBe(500);
-    expect(releaseCoupon).toHaveBeenCalledTimes(1);
-    expect(deleteOrder).toHaveBeenCalledTimes(1);
-  });
-
-  it("gives back a card order whose coupon could not be written down", async () => {
-    // Stripe's expiry only returns a use it finds written down, so until then
-    // the use is this request's to return.
-    step.logCoupon.mockImplementation(async () => boom());
-    expect((await checkout()).status).toBe(500);
-    expect(releaseCoupon).toHaveBeenCalledTimes(1);
-    expect(deleteOrder).toHaveBeenCalledTimes(1);
+    expect(step.retirement).not.toHaveBeenCalled();
+    expect(releaseFee).not.toHaveBeenCalled();
+    expect(releaseCoupon).not.toHaveBeenCalled();
   });
 });
 
@@ -288,13 +314,6 @@ describe("what is somebody else's is left alone", () => {
   it("keeps a pay-later order that the kitchen already has", async () => {
     step.notify.mockImplementation(async () => boom());
     expect((await checkout({ payLater: true })).status).toBe(500);
-    expect(releaseCoupon).not.toHaveBeenCalled();
-    expect(deleteOrder).not.toHaveBeenCalled();
-  });
-
-  it("leaves a card order with Stripe once its session is open and its coupon recorded", async () => {
-    step.saveSession.mockImplementation(async () => boom());
-    expect((await checkout()).status).toBe(500);
     expect(releaseCoupon).not.toHaveBeenCalled();
     expect(deleteOrder).not.toHaveBeenCalled();
   });
@@ -347,9 +366,10 @@ it("removes only this failed card attempt's stock alert after returning its stoc
   notices.push({ id: "committed-sale", restaurant_id: "r1", data: { itemId: "t1" } },
     { id: "other-restaurant", restaurant_id: "r2", data: { itemId: "t1" } });
   step.dinerInsert.mockResolvedValueOnce({ data: { orderId: "order-1", low: [soldOut] }, error: null });
-  step.openCard.mockRejectedValue({ code: "amount_too_small" });
+  const { CardSessionRefused } = await import("@/lib/checkout/card-session");
+  step.openCard.mockRejectedValue(new CardSessionRefused({ statusCode: 400, code: "amount_too_small" }));
   expect((await checkout()).status).toBe(400);
-  expect(deleteOrder).toHaveBeenCalledOnce();
+  expect(step.retirement).toHaveBeenCalledOnce();
   expect(notices.map(n => n.id)).toEqual(["committed-sale", "other-restaurant"]);
 });
 
@@ -360,13 +380,13 @@ it("keeps the stock alert when Stripe takes responsibility for the card order", 
 });
 
 describe("never charges more than the diner reviewed (A2, end-to-end review)", () => {
-  it("refuses a higher total with today's prices, gives the coupon back and writes nothing", async () => {
+  it("refuses a higher total with today's prices and writes nothing", async () => {
     const res = await checkout({ reviewedTotal: 0.01 });
     expect(res.status).toBe(409);
     const data = await res.json();
     expect(data.code).toBe("prices_changed");
     expect(typeof data.prices[taco.itemId]).toBe("number");
-    expect(releaseCoupon).toHaveBeenCalledTimes(1);
+    expect(releaseCoupon).not.toHaveBeenCalled();
     expect(step.insertOrder).not.toHaveBeenCalled();
   });
 
@@ -385,10 +405,11 @@ describe("a diner's table order goes in under its sitting's lock (2026-11-26)", 
       order: expect.objectContaining({ session_id: "sitting-1", status: "received" }),
     }));
   });
-  it("passes the sitting and quote revision to the card writer", async () => {
+  it("passes the member, sitting and quote revision to the card writer", async () => {
     expect((await checkout()).status).toBe(200);
     expect(step.dinerInsert).toHaveBeenCalledWith(expect.objectContaining({
-      p_revision: "from-menu", p_order: expect.objectContaining({ session_id: "sitting-1", status: "pending_payment" }),
+      p_member: "member-1", p_revision: "from-menu",
+      p_order: expect.objectContaining({ session_id: "sitting-1", status: "pending_payment" }),
     }));
   });
   it.each([
@@ -412,7 +433,7 @@ describe("a diner's table order goes in under its sitting's lock (2026-11-26)", 
     expect(await response.json()).toEqual({ error: "apiErr.tableBillClosedScan" });
     expect(step.openCard).not.toHaveBeenCalled();
     expect(deleteOrder).not.toHaveBeenCalled();
-    expect(releaseCoupon).toHaveBeenCalledOnce();
+    expect(releaseFee).toHaveBeenCalledExactlyOnceWith("fee-1");
   });
   it("refuses a stale card quote before opening Stripe", async () => {
     step.dinerInsert.mockResolvedValueOnce({ data: null, error: { code: "PT068" } });

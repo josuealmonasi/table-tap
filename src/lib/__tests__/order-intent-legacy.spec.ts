@@ -7,7 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const rows = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (name: string, args: { p_ref: string; p_scope: string }) => {
-    if (name === "create_online_order_intent_v1" && rows.get(args.p_ref) !== args.p_scope) return { data: { conflict: true }, error: null };
+    if (name === "create_online_order_intent_v2" && rows.get(args.p_ref) !== args.p_scope) return { data: { conflict: true }, error: null };
     const scope = rows.get(args.p_ref);
     if (scope === undefined) return { data: null, error: null };
     if (scope !== args.p_scope) return { data: { conflict: true }, error: null };

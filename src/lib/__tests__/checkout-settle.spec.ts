@@ -82,16 +82,16 @@ beforeEach(() => {
 
 describe("a pay-now order", () => {
   it("throws when settling it fails, so Stripe sends the event again", async () => {
-    script["rpc:settle_card_orders_v2"] = [down];
-    await expect(settleCheckout(session({ order_id: "o1" }))).rejects.toThrow("could not mark it paid");
+    script["rpc:settle_single_card_order_v1"] = [down];
+    await expect(settleCheckout(session({ order_id: "o1" }))).rejects.toThrow("Could not settle single card order");
     expect(ops.filter(o => o.op !== "select")).toEqual([]);
   });
 
   it("settles it and records its payment in one call, stamped with the payment", async () => {
-    script["rpc:settle_card_orders_v2"] = [settledAs(["o1"])];
+    script["rpc:settle_single_card_order_v1"] = [{ data: "s1", error: null }];
     await settleCheckout(session({ order_id: "o1" }));
-    expect(rpcs).toEqual([{ fn: "settle_card_orders_v2", args: expect.objectContaining({
-      p_orders: ["o1"], p_intent: "pi_test", p_status: "received",
+    expect(rpcs).toEqual([{ fn: "settle_single_card_order_v1", args: expect.objectContaining({
+      p_order: "o1", p_intent: "pi_test", p_no_cost: false,
     }) }]);
     // Nothing marks it paid or writes the ledger outside that call.
     expect(writes("orders")).toEqual([]);
@@ -261,4 +261,16 @@ it("E4 a split records its share, tip and later orders without counting or losin
 it("E4 account settlement keeps its original frozen checkout and payment", async () => {
   await settleCheckout({ ...session({ account_checkout: "account1" }), amount_total: 10750 });
   expect(rpcs).toEqual([{ fn: "account_checkout_settle_v2", args: { p_checkout: "account1", p_intent: "pi_test" } }]);
+});
+
+it("routes a complete no-cost single order without taking a fee or writing a card receipt", async () => {
+  takeFee.mockClear();
+  await settleCheckout({
+    ...session({ order_id: "o1" }), id: "cs_free", amount_total: 0, status: "complete",
+    payment_status: "no_payment_required", payment_intent: null,
+  });
+  expect(rpcs).toEqual([{ fn: "settle_single_card_order_v1", args: {
+    p_session: "cs_free", p_order: "o1", p_no_cost: true, p_intent: null,
+  } }]);
+  expect(takeFee).not.toHaveBeenCalled();
 });

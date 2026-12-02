@@ -488,8 +488,14 @@ inserts, stages, station changes and completions. The page stamps the start of
 its read; rows received afterwards and pending optimistic or queued moves win
 over that snapshot, so a slow refresh cannot erase newer work.
 
-Finding a sale by its ticket code: `ORD-xxxx` is the first four hex characters
-of the order id and searches as an id range. On Cuentas it matches any order on
+Finding a sale by its ticket code: `ORD-xxxxxx` is the first six hex
+characters of the order id (four until 2026-12-02), built only by `orderCode`
+in `src/lib/order-code.ts`; the kitchen's `kitchen_tickets.code` is filled by
+SQL at the same length. Search takes either length, with or without `ORD-`, in
+any case, as an id prefix: old four-character tickets still find their order.
+When a code matches more than one order, Cuentas and history list every match
+with its full code and table, and the person picks; nothing opens the first
+match by itself. On Cuentas it matches any order on
 an open bill, a table's included. In Pedidos history a code search covers every
 status, and open rows are labelled "not closed yet". Split-share and
 part-payment receipts print `PAY-xxxxxxxx`, the payment's code. Both search
@@ -3017,8 +3023,10 @@ settlement reduces totals and writes receipts atomically, once. Concurrently
 collected food cannot be discounted again. The redemption records the discount
 actually used, and any charge not used by the surviving debt is a separate
 refund liability. Receipts cannot exceed the verified charge. Confirmation and
-expiry affect only that attempt's reservation. A pay-now reservation is logged
-before its Stripe page exists and bound to the durable checkout.
+expiry affect only that attempt's reservation. Pay-now checkout commits the
+pending order, coupon and frozen opening attempt together before contacting
+Stripe. A verified completed single-order session with both totals zero goes
+to the kitchen without a payment entry or platform fee.
 
 Fee caps use remaining food principal, including service but excluding existing
 and newly added tips. Splits freeze `food_principal` with their order IDs and
@@ -3477,9 +3485,11 @@ Six isolated jobs use the admin client and the existing locked writers:
   alongside the other jobs within its own time budget.
 - Checkouts read every diner checkout still `open` more than two minutes
   after it was made from Stripe, on the connected account it was saved under.
-  A complete, paid session settles through the webhook's own `settleCheckout`
-  (provenance, fee, orders, coupon); an expired one is given back through
-  `abandonCheckout`. Both are safe beside a late webhook. A session still open
+  A complete, paid session or verified no-cost single order settles through
+  the webhook's own `settleCheckout`. An expired one is given back through
+  `abandonCheckout`. An unbound pay-now attempt replays its frozen key and
+  parameters. After its fixed expiry, an exhaustive provider history read
+  with no matching page frees it. These paths are safe beside a late webhook. A session still open
   or complete-but-unpaid waits for the next run. This runs alongside the other
   jobs: production once received no Connect webhook at all, and a diner who
   had paid online was shown "No encontrado" and a pay QR (2026-12-01).
@@ -3999,3 +4009,18 @@ addresses receive the digest in the owner's saved language under the same
 daily claim, even when the owner has opted out. A mail client can also submit
 the one-click unsubscribe form for that address. Privacy notice version
 2026-11-25.
+
+### Diner admission and preparation cycles
+
+The first phone to start a card checkout at an empty table is provisional. It
+can follow its own order and get its receipt. Staff approval or a verified
+positive payment on that phone's own order grants shared sitting access and
+permits pay-later orders. In the waiter pad, front of house can issue a
+one-use code that expires after five minutes and admits a diner directly to
+that sitting, including when the public waiting queue is full.
+
+A sitting stays open while a pay-now order remains unresolved. Both age-based
+openers serialize with order creation on that sitting. Order-board and pickup
+moves compare the status and preparation revision together. Sending a ticket
+back starts a new revision so a handoff queued in an earlier cycle cannot
+finish it.

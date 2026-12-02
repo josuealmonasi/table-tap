@@ -71,6 +71,6 @@ it("opens a held legacy receipt with no currency, string total and malformed lin
   await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "recovery.review")!.click(); });
   expect({ summary, lines: host.querySelectorAll('[role="dialog"] li').length,
     total: host.querySelector('[role="dialog"] dd:last-child')?.textContent, raw: JSON.stringify(state.rows) }).toEqual({
-    summary: "ORD-C7AB · 12.50 ", lines: 2, total: "MX$12.50", raw: before,
+    summary: "ORD-C7AB30 · 12.50 ", lines: 2, total: "MX$12.50", raw: before,
   });
 });

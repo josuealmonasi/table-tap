@@ -65,7 +65,7 @@ export function useCounterPickup(restaurantId: string, initial: Order[]): {
         const res = await fetch("/api/orders", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id, status: "completed", from: "ready" }),
+          body: JSON.stringify({ id, status: "completed", from: "ready", revision: orders.find(o => o.id === id)?.prep_revision ?? 0 }),
         });
         ok = res.ok;
       } catch {

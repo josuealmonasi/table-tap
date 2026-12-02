@@ -24,34 +24,34 @@ const fn = (name: string): string => {
 describe("defect 1: only a vouched-for phone puts food on the bill", () => {
   it("marks only the phone that opened the sitting unaided as auto-approved", () => {
     expect(schema).toContain("alter table table_session_members add column if not exists auto_approved boolean not null default false;");
-    const v4 = fn("request_table_member_v4");
+    const v4 = fn("request_table_member_v5");
     expect(v4).toContain("insert into table_session_members(session_id, token_hash, status, decided_at, seen_at, auto_approved)");
     expect(v4).toContain("now(), v_created and p_first_approved)");
-    expect(read("src/lib/table-membership.ts")).toContain('rpc("request_table_member_v4"');
+    expect(read("src/lib/table-membership.ts")).toContain('rpc("request_table_member_v5"');
   });
 
-  it("lets a phone admitted by an unvouched phone inherit the flag, and staff clear it", () => {
-    const v2 = fn("decide_table_member_v2");
-    expect(v2).toContain("select auto_approved into v_unvouched from table_session_members");
-    expect(v2).toContain("auto_approved = coalesce(v_unvouched, false)");
-    expect(read("src/app/api/table-membership/route.ts")).toContain('rpc("decide_table_member_v2"');
+  it("only a vouched-for phone can decide another admission; staff can vouch for a provisional phone", () => {
+    const decision = fn("decide_table_member_v3");
+    expect(decision).toContain("status = 'approved' and not auto_approved");
+    expect(decision).toContain("p_staff is not null and p_approve and auto_approved");
+    expect(decision).toContain("auto_approved = false");
+    expect(read("src/app/api/table-membership/route.ts")).toContain('rpc("decide_table_member_v3"');
   });
 
-  it("refuses an unvouched phone until the sitting has a paid order, and caps the sitting at 15", () => {
-    const refusal = fn("diner_pay_later_refusal_v1");
-    expect(refusal).toMatch(/auto_approved\)\s+and not exists \(select 1 from orders where restaurant_id = p_restaurant and session_id = p_session\s+and paid and status <> 'cancelled'\) then 'payLaterNeedsStaff'/);
+  it("refuses a provisional phone even when other diners have paid, and caps the sitting at 15", () => {
+    const refusal = fn("diner_pay_later_refusal_v2");
+    expect(refusal).toMatch(/auto_approved\)\s+then 'payLaterNeedsStaff'/);
+    expect(fn("settle_single_card_order_v1")).toMatch(/stripe_payment_intent = p_intent and method = 'card' and amount > 0[\s\S]*id::text = v_order.diner/);
     expect(refusal).toMatch(/diner is not null and not paid and not written_off[\s\S]*>= 15 then 'sittingPayLaterFull'/);
     expect(refusal).toContain("status = 'approved') then 'notMember'");
   });
 
-  it("judges pay-later in both diner writers and never a card order", () => {
-    const intent = fn("create_diner_order_intent_v1");
-    expect(intent.indexOf("diner_pay_later_refusal_v1")).toBeGreaterThan(intent.indexOf("for share;"));
-    const plain = fn("create_diner_order_v1");
-    expect(plain).toMatch(/if p_deferred then\s+v_refusal := public\.diner_pay_later_refusal_v1/);
+  it("judges pay-later in the diner writer and never a card order", () => {
+    const intent = fn("create_diner_order_intent_v2");
+    expect(intent.indexOf("diner_pay_later_refusal_v2")).toBeGreaterThan(intent.indexOf("for share;"));
     // The ceiling is counted under the restaurant's money lock.
-    expect(plain).toContain("if p_deferred then perform public.lock_restaurant_money(p_restaurant); end if;");
-    expect(intent.indexOf("lock_restaurant_money")).toBeLessThan(intent.indexOf("diner_pay_later_refusal_v1"));
+    expect(intent.indexOf("lock_restaurant_money")).toBeLessThan(intent.indexOf("diner_pay_later_refusal_v2"));
+    expect(fn("create_pay_now_order_v1")).not.toContain("diner_pay_later_refusal");
   });
 });
 
@@ -66,16 +66,16 @@ describe("defect 2: a diner's order needs an open sitting", () => {
   });
 
   it("answers a replay before the sitting, as the waiter's writer does", () => {
-    const intent = fn("create_diner_order_intent_v1");
+    const intent = fn("create_diner_order_intent_v2");
     expect(intent.indexOf("order_intent_result")).toBeLessThan(intent.indexOf("for share;"));
     // The coupon goes with it: the waiter's writer passes null.
     expect(intent).toContain("p_threshold, p_coupon);");
   });
 
   it("routes a diner's table order through the locked writers", () => {
-    expect(read("src/lib/order-intent.ts")).toContain('rpc("create_online_order_intent_v1"');
-    expect(fn("create_online_order_intent_v1")).toContain("public.create_diner_order_intent_v1(");
-    expect(read("src/lib/checkout/diner-order.ts")).toContain('rpc("create_diner_card_order_v1"');
+    expect(read("src/lib/order-intent.ts")).toContain('rpc("create_online_order_intent_v2"');
+    expect(fn("create_online_order_intent_v2")).toContain("public.create_diner_order_intent_v2(");
+    expect(read("src/lib/checkout/paynow-opening-write.ts")).toContain('rpc("create_pay_now_order_v1"');
     expect(read("src/app/api/checkout/route.ts")).toContain("dinerMember: sessionId && member ? member : undefined");
   });
 });

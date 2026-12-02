@@ -25,6 +25,8 @@ export interface QueuedMove {
   /** What it was when the person moved it — the server checks this. */
   from: OrderStatus;
   to: OrderStatus;
+  /** Older entries without a revision may only apply to cycle zero. */
+  revision?: number;
   /** When they moved it, for showing how long the board has been waiting. */
   at: number;
   /**
@@ -36,7 +38,7 @@ export interface QueuedMove {
 }
 
 /** One move's identity in the queue: a flush removes exactly what it sent. */
-export const moveKey = (m: QueuedMove): string => `${m.id}:${m.from}:${m.to}:${m.at}`;
+export const moveKey = (m: QueuedMove): string => `${m.id}:${m.from}:${m.to}:${m.revision ?? 0}:${m.at}`;
 
 /**
  * What is left once a flush has answered: everything stored now, minus the

@@ -15,7 +15,7 @@ export function fixture() {
     let limit = Infinity;
     let offset = 0;
     const sort: string[] = [];
-    const value = (row: Row, key: string): unknown => key.split(".").reduce<unknown>((v, k) => (v as Row)?.[k], row);
+    const value = (row: Row, key: string): unknown => key.split(/\.|->>?/).reduce<unknown>((v, k) => (v as Row)?.[k], row);
     const all = () => (tables[table] ?? []).filter(r => filters.every(f => f(r)))
       .sort((a, b) => sort.map(key => String(value(a, key)).localeCompare(String(value(b, key)))).find(n => n !== 0) ?? 0);
     const result = () => ({ data: all().slice(offset, offset + limit), count: all().length,

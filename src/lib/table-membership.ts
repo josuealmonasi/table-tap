@@ -11,10 +11,12 @@ export interface TableMember {
   closed: boolean;
   /** Private order links from before phone credentials existed: payment only. */
   legacyOrderIds?: string[];
+  provisional?: boolean;
 }
 
 export interface JoinState {
-  status: "empty" | "pending" | "approved" | "rejected" | "full";
+  provisional?: boolean;
+  status: "empty" | "pending" | "approved" | "rejected" | "full" | "invalidCode";
   sessionId: string | null;
   diner: string | null;
 }
@@ -30,15 +32,14 @@ export interface JoinState {
  * `PENDING_PHONE_MINUTES` is purged, so a copied QR cannot hold the five
  * slots of the queue for the rest of the sitting (Codex review bl40, finding 2).
  *
- * v4: the phone let in that way is marked `auto_approved`. Its card order may
- * never be paid, so it may not put food on the bill until the sitting has a
- * paid order (`diner_pay_later_refusal_v1`, 2026-11-26).
+ * The first phone stays provisional until staff or its own paid checkout
+ * vouches for it. A staff code can admit a phone without using a waiting slot.
  */
 export async function requestTableMember(
-  restaurantId: string, tableId: string, hash: string, open = false, firstApproved = true,
+  restaurantId: string, tableId: string, hash: string, open = false, firstApproved = true, codeHash: string | null = null,
 ): Promise<JoinState> {
-  const { data, error } = await createAdminClient().rpc("request_table_member_v4", {
-    p_restaurant: restaurantId, p_table: tableId, p_hash: hash, p_open: open, p_first_approved: firstApproved,
+  const { data, error } = await createAdminClient().rpc("request_table_member_v5", {
+    p_restaurant: restaurantId, p_table: tableId, p_hash: hash, p_open: open, p_first_approved: firstApproved, p_code_hash: codeHash,
   });
   if (error || !data) throw new Error("Could not join the table");
   return data as JoinState;
@@ -52,7 +53,7 @@ export async function requestTableMember(
  */
 export async function tableMember(
   req: NextRequest, restaurantId: string, tableId: string,
-  sessionId?: string | null, historical = false,
+  sessionId?: string | null, historical = false, allowProvisional = false,
 ): Promise<TableMember | null> {
   const hash = memberHash(req);
   if (!hash) return null;
@@ -65,10 +66,10 @@ export async function tableMember(
   if (!session || (session.closed_at && !historical)) return null;
   if (!historical && Date.parse(session.opened_at) < Date.now() - OPEN_BILL_HOURS * 3600000) return null;
   const { data: member, error: memberError } = await db.from("table_session_members")
-    .select("id, status").eq("session_id", session.id).eq("token_hash", hash).maybeSingle();
+    .select("id, status, auto_approved").eq("session_id", session.id).eq("token_hash", hash).maybeSingle();
   if (memberError) throw new Error("Could not check table membership");
-  if (member?.status !== "approved") return null;
-  return { id: member.id, sessionId: session.id, restaurantId, tableId, closed: Boolean(session.closed_at) };
+  if (member?.status !== "approved" || (member.auto_approved && !allowProvisional)) return null;
+  return { id: member.id, sessionId: session.id, restaurantId, tableId, closed: Boolean(session.closed_at), provisional: Boolean(member.auto_approved) };
 }
 
 /**
