@@ -9503,6 +9503,20 @@ gap was a code printed in one place and searched for in another.
 Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
 
+### An unenrolled platform admin had full power with the password alone (2026-12-02)
+
+`getPlatformAdmin` held back only a session whose admin had enrolled but not
+entered the code; an admin with no factor at all passed as "not-enrolled", and
+`POST /api/admin/users` could create more of them. Two places that had to
+agree: the guard and the policy the owner wants once enrolled. The server-only
+switch `ADMIN_MFA_REQUIRED=1` now makes "not-enrolled" refuse like "needs-code"
+(`grantsAdmin` in `src/lib/admin.ts`): admin APIs answer 403 with
+`apiErr.adminMfaRequired` through `adminForbidden()`, admin pages redirect to
+`/dashboard/admin/mfa`, and that page still opens in enrol mode, so enrolment is
+never locked out. Off (the default) nothing changes. The console banner shows
+which way it is set. Checks: `admin-mfa-required.spec.ts` (both states, enrol
+page reachable, aal2 admin unaffected, non-admin gets plain "forbidden"),
+`admin-mfa-policy.spec.tsx`.
 ## A menu quote must still be valid when the order is saved
 
 Diner card and pay-later orders, waiter rounds and online till sales now check
@@ -9573,3 +9587,35 @@ for buy-N deals. The promotion route and schema specs cover these rules.
   the waiter pad. The diner can redeem it even when all five waiting slots are
   occupied. Redemption consumes the hash for the locked sitting before it
   vouches for the phone. Check in `table-admission-code.spec.ts`.
+### Two orders with one ticket code (2026-12-02)
+
+Order codes were `ORD-` plus the first four hex characters of the order id:
+65,536 codes. A production audit found three pairs of orders sharing a code
+among 545, and a busy restaurant would print the same code twice in a week. A
+cashier searching that code found two sales and had nothing to tell them apart
+by.
+
+- Codes now show six characters (`ORD-F4CF5A`, 16.7 million codes). `orderCode`
+  and `paymentCode` live in `src/lib/order-code.ts`; `types.ts` re-exports
+  `orderCode` rather than keeping a copy. The PAY- receipt, the ticket preview,
+  the shift trail's refund line and the payment-attribution fallback label went
+  through their own `slice(0, 8)` before; all use the helpers now.
+- The kitchen board cannot read `orders.id`, so `kitchen_tickets.code` is
+  written by SQL (`sync_kitchen_ticket`, `_v2` and the backfill). It took four
+  characters and now takes six, or the pass and the till would print
+  different codes for one order. Needs `db:create` before merge.
+- Tickets already printed carry four characters. Search takes 4 to 8 bare hex
+  characters (fewer with `ORD-` in front), any case, as an id prefix. Cuentas
+  matched codes by substring, so the middle of a code (`CF5A`) found a bill; it
+  now matches the id prefix like history does.
+- A four-character code that matches more than one order shows
+  `AmbiguousCodeNotice` on Cuentas and history: every match with its full code
+  and table, as buttons. Nothing opens the first match. The till's scan reads a
+  full uuid from the QR, so it is never ambiguous.
+
+Checks: `order-code-length.spec.tsx` (display length, 4/5/6-character search,
+the ambiguity list, PAY- codes, thermal header width at 32 columns), and in
+`invariants/orders.spec.ts` "one order, one code": no `ORD-`/`PAY-` literal
+outside `order-code.ts` anywhere in `src`, no order id sliced into a label by
+hand, and every `kitchen_tickets` code length in `schema.sql` equal to
+`ORDER_CODE_LENGTH`.

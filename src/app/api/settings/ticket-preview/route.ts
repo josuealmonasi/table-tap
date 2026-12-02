@@ -11,6 +11,7 @@ import { isTicketFont } from "@/lib/ticket-font-ids";
 import { ticketPdf } from "@/lib/ticket-pdf";
 import { ticketPlace, ticketText } from "@/lib/ticket-place";
 import type { ReceiptModel } from "@/lib/receipt";
+import { orderCode } from "@/lib/order-code";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,7 +46,8 @@ export async function GET(req: NextRequest) {
     const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
     const tip = Math.round(subtotal * 0.1);
     const model: ReceiptModel = {
-      code: "ORD-0000",
+      // A sample, at the length a real ticket prints.
+      code: orderCode("00000000-0000-0000-0000-000000000000"),
       when: new Date().toLocaleString(locale === "en" ? "en-US" : "es-MX", {
         dateStyle: "medium", timeStyle: "short", timeZone: (r.timezone as string | null) ?? DEFAULT_TIME_ZONE,
       }),

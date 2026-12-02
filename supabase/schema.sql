@@ -10338,6 +10338,11 @@ $$;
 revoke all on function public.kitchen_items(jsonb) from public, anon, authenticated;
 grant execute on function public.kitchen_items(jsonb) to service_role;
 
+-- `code` is the first six hex characters of the order id: the same code
+-- orderCode (src/lib/order-code.ts) prints on every ticket, so the pass and the
+-- till read one code. It was four until 2026-12-02; the backfill below rewrites
+-- live tickets on the next apply.
+--
 -- Atomic with the order: status, station readiness, edits and cancellation all
 -- reach the same feed. Terminal updates remain readable so the board removes
 -- finished tickets; pending checkouts never reach the pass.
@@ -10347,7 +10352,7 @@ begin
   if new.status <> 'pending_payment' then
     insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
       status, stations_ready, items, note, created_at)
-    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 4),
+    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
       new.table_label, new.customer_name,
       case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
       kitchen_items(new.items), new.note, new.created_at)
@@ -10369,7 +10374,7 @@ begin
   if new.status <> 'pending_payment' then
     insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
       status, stations_ready, prep_revision, items, note, created_at)
-    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 4),
+    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
       new.table_label, new.customer_name,
       case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
       new.prep_revision, kitchen_items(new.items), new.note, new.created_at)
@@ -10393,7 +10398,7 @@ do $$ begin
   lock table orders in share row exclusive mode;
   insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
     status, stations_ready, items, note, created_at)
-  select kitchen_ticket_id, restaurant_id, left(replace(id::text, '-', ''), 4),
+  select kitchen_ticket_id, restaurant_id, left(replace(id::text, '-', ''), 6),
     table_label, customer_name, case when written_off then 'cancelled' else status end,
     stations_ready, kitchen_items(items), note, created_at
   from orders where status in ('received', 'preparing', 'ready')

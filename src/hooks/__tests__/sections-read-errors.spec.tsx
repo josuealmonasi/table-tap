@@ -60,7 +60,7 @@ it("history shows an error and retry rather than no sales on an initial failed r
   expect(container.textContent).not.toContain("orders.noPast");
   queue({ data: [order], count: 1, error: null }); await retry();
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(container.textContent).toContain("ORD-A123");
+  expect(container.textContent).toContain("ORD-A12345");
 });
 it("history keeps the last rows and total when the next page fails, then retries that page", async () => {
   queue({ data: [order], count: 11, error: null });
@@ -68,10 +68,10 @@ it("history keeps the last rows and total when the next page fails, then retries
   queue(failed);
   await act(async () => Array.from(container.querySelectorAll("button")).find(b => b.textContent === "dash.older")!.click());
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
-  expect(container.textContent).toContain("ORD-A123");
+  expect(container.textContent).toContain("ORD-A12345");
   expect(container.textContent).not.toContain("orders.noPast");
   queue({ data: [{ ...order, id: "b1234567-0000-0000-0000-000000000000" }], count: 11, error: null }); await retry();
-  expect(container.textContent).toContain("ORD-B123");
+  expect(container.textContent).toContain("ORD-B12345");
   expect(from.mock.results.at(-1)!.value.range).toHaveBeenCalledWith(10, 19);
 });
 it.each(["staff", "profiles"])("a failed %s read is an error with retry, never an empty team", async table => {
@@ -107,7 +107,7 @@ it("never carries another restaurant's previous history rows into a failed read"
   queue({ data: [order], count: 1, error: null });
   await render(<OrderHistory restaurantId="r1" currency="MXN" />);
   queue(failed); await render(<OrderHistory restaurantId="r2" currency="USD" />);
-  expect(container.textContent).not.toContain("ORD-A123");
+  expect(container.textContent).not.toContain("ORD-A12345");
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
 });
 it("an actual empty team stays distinct from failure and skips the profile query", async () => {

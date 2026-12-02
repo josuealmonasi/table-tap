@@ -2,7 +2,7 @@
 
 exports[`plain-text emails in en > separates POS and diner receipt paragraphs and keeps each item and total on one line 1`] = `
 "Demo Bistro
-Receipt ORD-1960
+Receipt ORD-1960AB
 Table 6
 November 10, 2026, 12:13 PM
 
@@ -18,7 +18,7 @@ This receipt is not a tax invoice (CFDI). If you need one, ask the restaurant."
 
 exports[`plain-text emails in en > separates card ticket paragraphs and puts the unsubscribe link on its own line 1`] = `
 "Demo Bistro
-Receipt ORD-1960
+Receipt ORD-1960AB
 Table 6
 November 10, 2026, 12:13 PM
 
@@ -54,7 +54,7 @@ https://tabletap.test/cuenta/code"
 
 exports[`plain-text emails in es > separates POS and diner receipt paragraphs and keeps each item and total on one line 1`] = `
 "Demo Bistro
-Recibo ORD-1960
+Recibo ORD-1960AB
 Mesa 6
 10 de noviembre de 2026, 12:13 p.m.
 
@@ -70,7 +70,7 @@ Este recibo no es un comprobante fiscal (CFDI). Si necesitas factura, pídesela 
 
 exports[`plain-text emails in es > separates card ticket paragraphs and puts the unsubscribe link on its own line 1`] = `
 "Demo Bistro
-Recibo ORD-1960
+Recibo ORD-1960AB
 Mesa 6
 10 de noviembre de 2026, 12:13 p.m.
 

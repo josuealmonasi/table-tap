@@ -22,6 +22,8 @@ import { useLiveOrders } from "@/hooks/useLiveOrders";
 import { SEP } from "@/lib/separator";
 import { createClient } from "@/lib/supabase/client";
 import OrderDetailDialog from "./OrderDetailDialog";
+import AmbiguousCodeNotice from "./AmbiguousCodeNotice";
+import { ambiguousCodes, idMatchesCode, orderCode } from "@/lib/order-code";
 import type { BoardOrder } from "@/lib/kitchen-ticket";
 
 /** A scanned sale with no open bill because it is done with, not because it is missing. */
@@ -176,6 +178,16 @@ export default function BillsPanel({
     () => byPayment ? billsWithOrders(bills, byPayment.orderIds) : bills.filter(b => matchesBill(b, query)),
     [bills, query, byPayment],
   );
+  // An old four-character code can name orders on two bills: each one is
+  // listed with its full code, and the cashier picks — never the first match.
+  const choices = useMemo(() => {
+    if (byPayment) return [];
+    const ambiguous = new Set(ambiguousCodes(query, shown.flatMap(b => b.orderIds)));
+    return shown.flatMap(b => b.orderIds
+      .filter(id => idMatchesCode(id, query) && ambiguous.has(orderCode(id)))
+      .map(id => ({ key: id, code: orderCode(id),
+        where: b.tableLabel ? t("dash.tableN", { label: b.tableLabel }) : b.customerName })));
+  }, [byPayment, query, shown, t]);
   const owed = currencyBalances(shown.map(b => ({ currency: b.currency ?? currency, amount: remainingBill(b) })));
 
   // Having a balance and asking for the bill are not the same: the first is
@@ -191,6 +203,11 @@ export default function BillsPanel({
     [shown, waiting],
   );
 
+  const openBill = (bill: OpenBill) => {
+    if (bill.split && canSettle) setSettling(bill);
+    else setChosen(bill);
+  };
+
   const row = (bill: OpenBill) => (
     <OpenBillRow
       key={bill.key}
@@ -199,10 +216,7 @@ export default function BillsPanel({
       now={now}
       canSettle={canSettle}
       updating={refreshing && refreshingBills.has(bill.tableId ?? bill.key)}
-      onOpen={bill => {
-        if (bill.split && canSettle) setSettling(bill);
-        else setChosen(bill);
-      }}
+      onOpen={openBill}
       onCollect={setSettling}
     />
   );
@@ -252,6 +266,14 @@ export default function BillsPanel({
             <ScanToCollect onFound={openScanned} />
             {loyalty && canSettle && <StampCard canOverride={canApprove} />}
           </div>
+
+          <AmbiguousCodeNotice
+            choices={choices}
+            onPick={id => {
+              const bill = shown.find(b => b.orderIds.includes(id));
+              if (bill) openBill(bill);
+            }}
+          />
 
           {shown.length === 0 ? (
             <p className="tt-muted" style={{ marginTop: 16, marginBottom: 4 }}>
