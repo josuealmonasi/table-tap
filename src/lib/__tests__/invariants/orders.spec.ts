@@ -17,7 +17,7 @@ describe("an order stores only verified choices and a validated destination", ()
           writesOrder = true;
         }
         // Checkout and waiter build order rows passed to their typed writers.
-        if (ts.isCallExpression(node) && /^(writeOrderIntent|insertDinerCardOrder)$/.test(node.expression.getText(source))) {
+        if (ts.isCallExpression(node) && /^(writeOrderIntent|writeCardOpening)$/.test(node.expression.getText(source))) {
           writesOrder = true;
         }
         if (ts.isPropertyAssignment(node) && node.name.getText(source) === "p_order" &&

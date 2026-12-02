@@ -189,7 +189,7 @@ describe("every fact sent to Stripe is read back", () => {
   function keysWritten(file: string): string[] {
     const source = read(file);
     const keys = new Set<string>();
-    for (const at of [...source.matchAll(/metadata:\s*\{/g)]) {
+    for (const at of [...source.matchAll(/metadata\s*[:=]\s*\{/g)]) {
       let depth = 1;
       let i = (at.index ?? 0) + at[0].length;
       const from = i;
@@ -225,7 +225,9 @@ describe("every fact sent to Stripe is read back", () => {
         ? read("supabase/schema.sql").split("create or replace function public.settle_card_orders_v2(")[1]?.split("$$;")[0] ?? "" : "";
       const quoteSql = fn === "settleBill"
         ? read("supabase/schema.sql").split("create or replace function public.diner_checkout_open(")[1]?.split("$$;")[0] ?? "" : "";
-      const body = bodyOf(settle, fn) + everyShape + couponSql + quoteSql;
+      const singleSql = fn === "settleOrder"
+        ? read("supabase/schema.sql").split("create or replace function public.settle_single_card_order_v1(")[1]?.split("$$;")[0] ?? "" : "";
+      const body = bodyOf(settle, fn) + everyShape + couponSql + quoteSql + singleSql;
       // A file that writes no metadata would pass this by saying nothing.
       expect(keysWritten(route).length, `${route} writes no Stripe metadata — has the session moved?`).toBeGreaterThan(0);
       for (const key of keysWritten(route)) {

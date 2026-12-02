@@ -26,7 +26,7 @@ export async function openSession(
   tableId: string,
   openedBy?: string | null,
 ): Promise<string | null> {
-  const { data, error } = await createAdminClient().rpc("open_table_session", {
+  const { data, error } = await createAdminClient().rpc("open_table_session_v2", {
     p_restaurant: restaurantId,
     p_table: tableId,
     p_max_hours: OPEN_BILL_HOURS,
@@ -101,7 +101,7 @@ export async function closeSessionIfClear(
 ): Promise<void> {
   if (!sessionId) return;
   const db = createAdminClient();
-  await db.rpc("close_session_if_clear_v2", { p_session: sessionId, p_reason: reason });
+  await db.rpc("close_session_if_clear_v3", { p_session: sessionId, p_reason: reason });
 
   // If that closed it, nothing is owed on this sitting any more — so a
   // division of it is over too, however it was going. Left locked, the shares

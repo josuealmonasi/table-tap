@@ -13,14 +13,15 @@ export const runtime = "nodejs";
 // cancelled or written-off order, and never `pending_payment`, which only a
 // payment moves. Cancelling has its own route, so a paid order is refunded.
 export async function PATCH(req: NextRequest) {
-  const body = await jsonBody<{ id?: string; status?: string; from?: string }>(req);
+  const body = await jsonBody<{ id?: string; status?: string; from?: string; revision?: number }>(req);
   if (!body) return await apiError("apiErr.invalidRequest", 400);
-  const { id, status, from } = body;
+  const { id, status, from, revision = 0 } = body;
 
   // "cancelled" is deliberately NOT here: cancelling must go through
   // /api/orders/cancel so a paid order is always refunded first.
   const allowed = ["received", "preparing", "ready", "completed"];
-  if (!id || !status || !allowed.includes(status) || (from !== undefined && typeof from !== "string")) {
+  if (!id || !status || !allowed.includes(status) || (from !== undefined && typeof from !== "string")
+      || !Number.isSafeInteger(revision) || revision < 0) {
     return await apiError("apiErr.invalidRequest", 400);
   }
 
@@ -38,7 +39,7 @@ export async function PATCH(req: NextRequest) {
   // to move it — the move must be one the board itself would offer.
   const readOrder = () => createAdminClient()
     .from("orders")
-    .select("id, status, written_off")
+    .select("id, status, written_off, prep_revision")
     .eq(actor.role === "kitchen" ? "kitchen_ticket_id" : "id", id)
     .eq("restaurant_id", actor.restaurantId)
     .maybeSingle();
@@ -49,7 +50,7 @@ export async function PATCH(req: NextRequest) {
   if (order.written_off || ["cancelled", "completed", "pending_payment"].includes(order.status)) {
     return await apiError("apiErr.orderInactive", 409, undefined, { inactive: true });
   }
-  if ((from !== undefined && from !== order.status) ||
+  if (revision !== (order.prep_revision ?? 0) || (from !== undefined && from !== order.status) ||
       !canMoveOrder(order.status, status, MOVES_ORDERS(actor.role))) {
     return await apiError("apiErr.orderMoveChanged", 409);
   }
@@ -65,7 +66,7 @@ export async function PATCH(req: NextRequest) {
   const { data: moved, error } = await createAdminClient()
     .from("orders").update(orderMovePatch(order.status, status))
     .eq("id", order.id).eq("restaurant_id", actor.restaurantId)
-    .eq("status", order.status).eq("written_off", false)
+    .eq("status", order.status).eq("prep_revision", revision).eq("written_off", false)
     .select("id");
   if (error) return await apiError("apiErr.orderData", 500);
   if (moved?.length !== 1) {

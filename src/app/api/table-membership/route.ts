@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
@@ -14,7 +15,8 @@ import { issueVisitPass } from "@/lib/loyalty/pass";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-interface Body { restaurantId?: string; tableId?: string; memberId?: string; approve?: boolean }
+interface Body { restaurantId?: string; tableId?: string; memberId?: string; approve?: boolean; code?: string }
+const CODE = /^[0-9a-f]{12}$/i;
 const valid = (id: unknown): id is string => typeof id === "string" && UUID.test(id);
 
 /** Joining never opens a sitting. The first real checkout does that atomically. */
@@ -24,26 +26,36 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return await apiError("apiErr.invalidRequest", 400);
   }
-  if (await isRoomLimited(req, "table-member", forTheRoom(perMinute(MEMBER_POLL_MS)))) {
+  const redeeming = req.headers.get("x-table-admission") === "code";
+  const bucket = redeeming ? "table-member-code" : "table-member";
+  const limit = redeeming ? 10 : forTheRoom(perMinute(MEMBER_POLL_MS));
+  if (await isRoomLimited(req, bucket, limit)) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
   const body = await jsonBody<Body>(req);
+  const code = body?.code;
+  if (redeeming ? typeof code !== "string" || !CODE.test(code) : code !== undefined) {
+    return await apiError("join.invalidCode", 400);
+  }
   if (!valid(body?.restaurantId) || !valid(body?.tableId)) return await apiError("apiErr.invalidRequest", 400);
   const { restaurantId, tableId } = body;
-  if (await isTableLimited(req, "table-member", tableId, forTheRoom(perMinute(MEMBER_POLL_MS)))) {
+  if (!code && await isTableLimited(req, "table-member", tableId, limit)) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
   if (!await tableOf(restaurantId, tableId)) return await apiError("apiErr.tableNotFound", 404);
   const token = memberToken(req) ?? newMemberToken();
   try {
-    const state = await requestTableMember(restaurantId, tableId, hashMemberToken(token));
+    const state = code
+      ? await requestTableMember(restaurantId, tableId, hashMemberToken(token), false, true, hashMemberToken(code.toLowerCase()))
+      : await requestTableMember(restaurantId, tableId, hashMemberToken(token));
+    if (state.status === "invalidCode") return await apiError("join.invalidCode", 409);
     if (state.status === "full") {
       return keepMemberToken(await apiError("apiErr.tableJoinFull", 429, undefined, { ...state }), token);
     }
-    const pass = state.status === "approved" && state.sessionId
+    const pass = state.status === "approved" && !state.provisional && state.sessionId
       ? issueVisitPass(restaurantId, { table: tableId, session: state.sessionId }) : "";
     let pending: PendingPhone[] | null = [];
-    if (state.status === "approved" && state.sessionId) {
+    if (state.status === "approved" && !state.provisional && state.sessionId) {
       try { pending = await pendingPhones(restaurantId, state.sessionId); }
       catch {
         // Admission already succeeded. Keep its credential even when the
@@ -98,8 +110,7 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     const member = await tableMember(req, restaurantId, tableId);
     const actor = member ? null : await actingFrontOfHouse();
     if (!member && (!actor || actor.restaurantId !== restaurantId)) return await apiError("apiErr.forbidden", 403);
-    const { data, error } = await createAdminClient().rpc("decide_table_member_v2", {
-      // v2: a phone admitted by an unvouched phone stays unvouched (2026-11-26).
+    const { data, error } = await createAdminClient().rpc("decide_table_member_v3", {
       p_member: memberId, p_restaurant: restaurantId, p_table: tableId, p_approve: approve,
       p_staff: actor?.email ?? null, p_hash: member ? memberHash(req) : null,
     });
@@ -109,4 +120,25 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
   } catch {
     return await apiError("apiErr.generic", 503);
   }
+}
+
+/** Front of house can vouch for a phone even when no public queue place remains. */
+export async function PUT(req: NextRequest): Promise<NextResponse> {
+  if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return await apiError("apiErr.invalidRequest", 400);
+  }
+  const body = await jsonBody<Body>(req);
+  if (!valid(body?.restaurantId) || !valid(body?.tableId)) return await apiError("apiErr.invalidRequest", 400);
+  const actor = await actingFrontOfHouse();
+  if (!actor || actor.restaurantId !== body.restaurantId) return await apiError("apiErr.forbidden", 403);
+  if (await isRateLimited(`table-member-issue:${actor.restaurantId}:${body.tableId}`, 10, 60)) {
+    return await apiError("apiErr.tooManyRequests", 429);
+  }
+  const code = randomBytes(6).toString("hex");
+  const { data, error } = await createAdminClient().rpc("issue_table_admission_code_v1", {
+    p_restaurant: actor.restaurantId, p_table: body.tableId, p_code_hash: hashMemberToken(code), p_staff: actor.email,
+  });
+  if (error) return await apiError("apiErr.generic", 503);
+  if (!data) return await apiError("apiErr.sessionGone", 409);
+  return NextResponse.json({ code: code.toUpperCase() }, { headers: { "Cache-Control": "no-store" } });
 }

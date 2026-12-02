@@ -76,7 +76,9 @@ describe("a column exists before the grant that names it", () => {
     expect(sql).toMatch(/create trigger return_order_stock after update or delete on orders/);
     expect(sql).toContain("perform release_stock_reservation(old.restaurant_id, old.stock_reservation_id)");
     expect(sql).toContain("perform release_stock_reservation(new.restaurant_id, new.stock_reservation_id)");
-    expect(read("src/lib/checkout-abandon.ts")).toContain('rpc("abandon_checkout"');
+    expect(read("src/lib/checkout-abandon.ts")).toContain("retirePayNowAttempt(null, orderId, session.id)");
+    expect(read("src/lib/checkout/paynow-attempt.ts")).toContain('rpc("abandon_pay_now_order_v1"');
+    expect(sql).toContain("perform public.abandon_checkout(p_order, true, '[]'::jsonb);");
   });
 
   it("creates every granted column earlier in schema.sql than its grant", () => {

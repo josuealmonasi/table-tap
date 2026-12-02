@@ -93,12 +93,13 @@ export default function OrderingApp({
 }) {
   const t = useT();
   const membership = useTableMembership(restaurant.id, table?.id ?? null);
+  const provisional = membership.state?.provisional === true;
   const canOrder = !table || membership.state?.status === "empty" || membership.state?.status === "approved";
   // The visit card at a table: a phone let in carries its sitting's pass; at
   // an empty table the page's own pass, so a party sitting down finds the card
   // before ordering. A phone waiting to be let in, or declined, is not offered it.
   const tableLoyalty = !table || !loyalty ? loyalty
-    : membership.state?.status === "approved" ? { ...loyalty, pass: membership.state.pass }
+    : membership.state?.status === "approved" && !provisional ? { ...loyalty, pass: membership.state.pass }
     : membership.state?.status === "empty" && loyalty.pass ? loyalty
     : null;
   const [orderNote, setOrderNote] = useState("");
@@ -122,7 +123,7 @@ export default function OrderingApp({
     dividing,
   } = useTableBill(restaurant.id, table?.id ?? null, billOpen);
 
-  useEffect(() => { reloadBill(); }, [reloadBill, membership.state?.status, membership.state?.sessionId]);
+  useEffect(() => { reloadBill(); }, [reloadBill, membership.state?.status, membership.state?.sessionId, provisional]);
 
   // Re-asks the server what is being served, so a dish pulled while this page
   // sat open stops being orderable here too.
@@ -261,13 +262,13 @@ export default function OrderingApp({
           }}
           onForgetUsual={forgetUsualOrder}
           onTrack={id => setTracking(id ?? trackIds[0] ?? null)}
-          billDue={Boolean(table && bill && !bill.settled)}
+          billDue={Boolean(table && bill && !bill.settled && !provisional)}
           // The visit card, offered once the money is settled — after the
           // receipt question, never on top of it, and not behind the tracker,
           // which offers it itself.
           notice={<>
             {frozen && <PendingAttempt message={t("pending.order")} />}
-            {table && <TableJoinNotice restaurantId={restaurant.id} {...membership} />}
+            {table && <TableJoinNotice restaurantId={restaurant.id} tableId={table.id} {...membership} />}
             {tableLoyalty && paidNow && !receiptOpen && !tracking ? <LoyaltyOffer offer={tableLoyalty} /> : null}
           </>}
           onOpenBill={() => {
@@ -295,7 +296,8 @@ export default function OrderingApp({
             orderAtRegister={orderAtRegister}
             onEditItem={editLine}
             admissionBlocked={!canOrder}
-            admissionNotice={!canOrder && table ? <TableJoinNotice restaurantId={restaurant.id} {...membership} /> : null}
+            cardOnly={provisional}
+            admissionNotice={(!canOrder || provisional) && table ? <TableJoinNotice restaurantId={restaurant.id} tableId={table.id} {...membership} /> : null}
             onCheckout={canOrder || frozen ? checkout : async () => { membership.refresh(); setNotice(t("apiErr.tableJoin")); }}
             onClose={() => setScreen("menu")}
           />
@@ -312,7 +314,7 @@ export default function OrderingApp({
             onTicket={setTicketFor}
           />
         )}
-        {table && bill && !bill.settled && (
+        {table && bill && !bill.settled && !provisional && (
           <BillSheet
             open={billOpen && !receiptOpen}
             onClose={() => setBillOpen(false)}
