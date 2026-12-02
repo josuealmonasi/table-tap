@@ -1,6 +1,8 @@
 import { abandonCheckout, settleCheckout } from "@/lib/checkout-settle";
 import { stripeLiveMode } from "@/lib/diner-checkout";
-import { runBatch, type PendingItem, type RecoveryContext } from "./job";
+import { completedNoCostOrder } from "@/lib/checkout-completion";
+import { recoverCardOpenings } from "./card-openings";
+import { combineResults, isolateJob, runBatch, type PendingItem, type RecoveryContext } from "./job";
 
 interface OpenCheckout extends PendingItem {
   id: string;
@@ -32,7 +34,8 @@ export async function recoverCheckouts(context: RecoveryContext) {
   const cutoff = new Date(Date.now() - WEBHOOK_GRACE_MS).toISOString();
   // A checkout made under the other key's mode can never verify here.
   const livemode = stripeLiveMode();
-  return runBatch("checkouts", context, (limit, offset = 0) => db.from("diner_checkouts")
+  const openings = isolateJob("checkout openings", () => recoverCardOpenings(context, cutoff, livemode));
+  const bound = isolateJob("bound checkouts", () => runBatch("checkouts", context, (limit, offset = 0) => db.from("diner_checkouts")
     .select("id, restaurant_id, created_at, stripe_session_id, stripe_account_id, livemode", { count: "exact" })
     .eq("status", "open").eq("livemode", livemode).not("stripe_session_id", "is", null).lt("created_at", cutoff)
     .order("created_at").order("id").range(offset, offset + limit - 1).returns<OpenCheckout[]>(), async row => {
@@ -40,7 +43,7 @@ export async function recoverCheckouts(context: RecoveryContext) {
     // Read from Stripe with our own key on the account it was saved under:
     // that is what the webhook's signature and `event.account` vouch for.
     const origin = { account: row.stripe_account_id, livemode: row.livemode };
-    if (session.status === "complete" && session.payment_status === "paid") {
+    if (session.status === "complete" && (session.payment_status === "paid" || completedNoCostOrder(session))) {
       await settleCheckout(session, origin);
       return true;
     }
@@ -49,5 +52,6 @@ export async function recoverCheckouts(context: RecoveryContext) {
       return true;
     }
     return false;
-  });
+  }));
+  return combineResults(await Promise.all([openings, bound]), "created_at");
 }

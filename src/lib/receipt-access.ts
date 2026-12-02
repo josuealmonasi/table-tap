@@ -25,9 +25,10 @@ export async function canReadOrderReceipt(
     || tableOrders.length !== orders.length) return false;
 
   for (const sessionId of new Set(tableOrders.map(o => o.session_id as string))) {
-    const member = await tableMember(req, restaurantId, tableId, sessionId, true);
+    const member = await tableMember(req, restaurantId, tableId, sessionId, true, true);
     if (!member) return false;
     const otherIds = tableOrders.filter(o => o.session_id === sessionId && o.diner !== member.id).map(o => o.id);
+    if (member.provisional && otherIds.length) return false;
     const paid = await ownPaidOrderIds(db, restaurantId, sessionId, member.id, otherIds);
     if (otherIds.some(id => !paid.has(id))) return false;
   }

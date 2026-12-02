@@ -54,7 +54,7 @@ export const ORDER_CHANNELS: Record<OrderChannel, ChannelPolicy> = {
       menuOpen: { by: ["state"] }, itemAvailable: { by: ["lines"] }, standaloneDish: { by: ["lines"] },
       pricesVerified: { by: ["lines"] },
       stockReserved: { sql: "guard.reserveStock, or reserve_stock inside create_order_intent for a referenced order" },
-      sittingLocked: { sql: "create_diner_order_v1 / create_diner_order_intent_v1 hold the sitting for share" },
+      sittingLocked: { sql: "create_pay_now_order_v1 / create_diner_order_v2 / create_diner_order_intent_v2 hold the sitting for share" },
     },
   },
   waiter: {

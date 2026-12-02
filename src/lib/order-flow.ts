@@ -77,3 +77,9 @@ export function orderMovePatch<S extends string>(from: string | undefined, to: S
   const after = LIVE_FLOW.findIndex(stage => stage === to);
   return { status: to, ...(after >= 0 && after < before ? { stations_ready: [] } : {}) };
 }
+
+/** Optimistic equivalent of bump_prep_revision_v1 and the server's move patch. */
+export function boardMovePatch(from: OrderStatus | undefined, to: OrderStatus, revision: number) {
+  const patch = orderMovePatch(from, to);
+  return { ...patch, prep_revision: revision + (patch.stations_ready ? 1 : 0) };
+}

@@ -4,6 +4,7 @@ import { orderRequestScope } from "@/lib/order-request";
 
 const state = vi.hoisted(() => ({
   orders: [] as Record<string, unknown>[],
+  attempts: [] as Record<string, unknown>[],
   sessions: [] as { id: string; url: string; status: string }[],
   creates: vi.fn(), retrieves: vi.fn(), reserve: vi.fn(), release: vi.fn(),
   claim: vi.fn(), releaseCoupon: vi.fn(), releaseFee: vi.fn(), fee: vi.fn(), logCoupon: vi.fn(), rpc: vi.fn(),
@@ -12,7 +13,19 @@ const state = vi.hoisted(() => ({
   winnerSaved: Promise.resolve(), saveWinner: () => {},
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
-  rpc: state.rpc,
+  rpc: async (name: string, args: { p_attempt: Record<string, unknown>; p_order: Record<string, unknown> }) => {
+    if (name !== "create_pay_now_order_v1") return await state.rpc(name, args);
+    state.inserts++;
+    if (state.insertError) return { data: null, error: state.insertError };
+    const row = args.p_order;
+    if (row.request_ref && state.orders.some(order => order.restaurant_id === row.restaurant_id && order.request_ref === row.request_ref)) {
+      if (state.race) await state.winnerSaved;
+      return { data: null, error: { code: "23505", message: 'duplicate key violates unique constraint "orders_request_once"' } };
+    }
+    state.orders.push(row);
+    state.attempts.push({ ...args.p_attempt, status: "open" });
+    return { data: { orderId: row.id }, error: null };
+  },
   from: (table: string) => {
     let operation = "select";
     let values: Record<string, unknown> = {};
@@ -22,7 +35,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
         id: "r", accepting_orders: true, currency: "MXN", service_pct: 0,
         service_enabled: false, stripe_account_id: "acct_r", stripe_charges_enabled: true,
       }, error: null };
-      const matches = () => state.orders.filter(row => Object.entries(filters).every(([key, value]) => row[key] === value));
+      const matches = () => (table === "diner_checkouts" ? state.attempts : state.orders).filter(row => Object.entries(filters).every(([key, value]) => row[key] === value));
       if (operation === "insert") {
         state.inserts++;
         if (state.insertError) return { data: null, error: state.insertError };
@@ -54,7 +67,14 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   },
 }) }));
 vi.mock("@/lib/stripe", () => ({ stripe: { checkout: { sessions: { create: state.creates, retrieve: state.retrieves } } } }));
-vi.mock("@/lib/diner-checkout", () => ({ recordDinerCheckout: async () => {} }));
+vi.mock("@/lib/diner-checkout", () => ({
+  stripeLiveMode: () => false,
+  recordDinerCheckout: async (session: { id: string }, expected: { attemptId: string }) => {
+    const attempt = state.attempts.find(a => a.id === expected.attemptId);
+    if (attempt) attempt.stripe_session_id = session.id;
+    state.saveWinner();
+  },
+}));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
 vi.mock("@/lib/rate-limit", () => ({ isRoomLimited: async () => false, isTableLimited: async () => false }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => ({ limits: {} }) }));
@@ -79,7 +99,7 @@ const post = (changes: Record<string, unknown> = {}) => POST(new NextRequest("ht
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state.orders = []; state.sessions = []; state.nextId = 0; state.inserts = 0;
+  state.orders = []; state.attempts = []; state.sessions = []; state.nextId = 0; state.inserts = 0;
   state.race = false; state.readError = false; state.insertError = null;
   state.winnerSaved = new Promise<void>(resolve => { state.saveWinner = resolve; });
   state.claim.mockResolvedValue({ coupon: null });
@@ -114,7 +134,7 @@ it.each([{ note: "No onions" }, { items: [{ itemId: "dish", qty: 2 }] }, { tipAm
   },
 );
 
-it("concurrent 23505 returns the winner and gives back only the losing stock, coupon and fee", async () => {
+it("concurrent 23505 returns the winner and gives back only the losing stock and fee", async () => {
   state.race = true;
   state.claim.mockResolvedValue({ coupon: { id: "coupon", code: "SAVE", kind: "fixed", value: 0, min_subtotal: 0 } });
   let bothReserved = () => {};
@@ -131,9 +151,9 @@ it("concurrent 23505 returns the winner and gives back only the losing stock, co
   expect(await responses[1].json()).toEqual(await responses[0].json());
   expect(state.inserts).toBe(2); expect(state.orders).toHaveLength(1); expect(state.creates).toHaveBeenCalledTimes(1);
   expect(state.release).toHaveBeenCalledExactlyOnceWith("r", "stock-2");
-  expect(state.releaseCoupon).toHaveBeenCalledExactlyOnceWith("coupon");
+  expect(state.releaseCoupon).not.toHaveBeenCalled();
   expect(state.releaseFee).toHaveBeenCalledExactlyOnceWith("fee-2");
-  expect(state.logCoupon).toHaveBeenCalledTimes(1);
+  expect(state.logCoupon).not.toHaveBeenCalled();
 });
 
 it("expired session conflicts until deletion, then the reference creates one new order", async () => {
@@ -150,7 +170,7 @@ it("expired session conflicts until deletion, then the reference creates one new
 });
 
 it("a retry while its session is opening asks to retry without taking anything else", async () => {
-  await post(); delete state.orders[0].stripe_session_id;
+  await post(); delete state.attempts[0].stripe_session_id;
   const retry = await post();
   expect(retry.status).toBe(409); expect(await retry.json()).toEqual({ error: "apiErr.checkoutOpening" });
   expect(state.reserve).toHaveBeenCalledTimes(1); expect(state.creates).toHaveBeenCalledTimes(1);

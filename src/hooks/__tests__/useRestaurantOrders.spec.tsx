@@ -58,9 +58,9 @@ it("drops stale steps and still tries the step that starts at the current stage"
 it("sends the stage shown by a live tap too", async () => {
   const send = vi.fn().mockResolvedValue({ ok: true, status: 200 });
   vi.stubGlobal("fetch", send);
-  const hook = useRestaurantOrders("r1", [{ id: "o1", status: "ready" } as Order]);
+  const hook = useRestaurantOrders("r1", [{ id: "o1", status: "ready", prep_revision: 3 } as Order]);
   await hook.updateStatus("o1", "completed");
-  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ id: "o1", status: "completed", from: "ready" });
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ id: "o1", status: "completed", from: "ready", revision: 3 });
 });
 it("never sends another login's stored moves (sweep 3, finding 3)", async () => {
   saved = JSON.stringify([{ id: "o2", from: "received", to: "preparing", at: 5, by: "cashier" }, { ...queue[0], by: "u1" }]);

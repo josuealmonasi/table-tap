@@ -1,22 +1,14 @@
 import type { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { dinerOrderRefusal, type DinerOrderRefusal } from "./diner-order-refusal";
 
-/** Why the database would not save a diner's table order. */
-export type DinerOrderRefusal = "sittingClosed" | "notMember" | "payLaterNeedsStaff" | "sittingPayLaterFull";
-
-const REFUSALS: DinerOrderRefusal[] = ["sittingClosed", "notMember", "payLaterNeedsStaff", "sittingPayLaterFull"];
+export { dinerOrderRefusal, type DinerOrderRefusal };
 
 export interface DinerOrderInsert {
   id: string | null;
   refusal: DinerOrderRefusal | null;
   error: { code?: string; message: string } | null;
-}
-
-/** The refusal named in a writer's answer, if any. */
-export function dinerOrderRefusal(result: object | null | undefined): DinerOrderRefusal | null {
-  if (!result) return null;
-  return REFUSALS.find(key => (result as Record<string, unknown>)[key] === true) ?? null;
 }
 
 /**
@@ -29,7 +21,7 @@ export function dinerOrderRefusal(result: object | null | undefined): DinerOrder
 export async function insertDinerOrder(
   restaurantId: string, order: object, member: string, deferred: boolean,
 ): Promise<DinerOrderInsert> {
-  const { data, error } = await createAdminClient().rpc("create_diner_order_v1", {
+  const { data, error } = await createAdminClient().rpc("create_diner_order_v2", {
     p_restaurant: restaurantId, p_order: order, p_member: member, p_deferred: deferred,
   });
   if (error) return { id: null, refusal: null, error };

@@ -107,6 +107,7 @@ const WAITER = "src/app/api/table-order/route.ts";
 const TILL = "src/app/api/pos/order/route.ts";
 const RECOVER = "src/app/api/pos/recover/route.ts";
 const INTENT = "src/lib/order-intent.ts";
+const PAY_NOW_WRITE = "src/lib/checkout/paynow-opening-write.ts";
 const DINER_ORDER = "src/lib/checkout/diner-order.ts";
 const OFFLINE = "src/lib/pos-offline.ts";
 export const INTAKE = "src/lib/offline-intake.ts";
@@ -122,21 +123,24 @@ const offlineClosing = [CLOSING_TRIGGER, has(OFFLINE, /RESTAURANT_CLOSING_CODE\)
 export const ORDER_PATHS: OrderPath[] = [
   {
     id: "diner checkout (card, pay-later, counter or table)",
-    route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [CHECKOUT, INTENT, DINER_ORDER],
-    rpcs: ["create_order_intent", "create_diner_order_intent_v1", "create_diner_order_v1"],
+    route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [CHECKOUT, INTENT, DINER_ORDER, PAY_NOW_WRITE],
+    rpcs: ["create_order_intent", "create_diner_order_intent_v2", "create_diner_order_v2", "create_pay_now_order_v1"],
     sql: {
       stockReserved: [has(CHECKOUT, /await guard\.reserveStock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
-      // A table order (card or pay-later) goes in under the sitting's lock
-      // (#767): without a reference through create_diner_order_v1, with one
-      // through create_diner_order_intent_v1. Only a counter order, which has
+      // Table card orders hold the sitting while saving the checkout attempt
+      // (create_pay_now_order_v1). Pay-later without a reference uses
+      // create_diner_order_v2, with one create_diner_order_intent_v2. Only a
+      // deferred counter order, which has
       // no sitting, uses the plain insert or create_order_intent.
       sittingLocked: [
         has(CHECKOUT, /if \(sessionId && member\) \{\s*const inserted = await insertDinerOrder\(/),
         has(CHECKOUT, /dinerMember: sessionId && member \? member : undefined/),
-        has(DINER_ORDER, /rpc\("create_diner_order_v1"/),
-        has(INTENT, /input\.dinerMember\s*\?\s*await createAdminClient\(\)\.rpc\("create_diner_order_intent_v1"/),
-        sqlHas("create_diner_order_v1", SITTING_LOCK),
-        sqlHas("create_diner_order_intent_v1", SITTING_LOCK),
+        has(DINER_ORDER, /rpc\("create_diner_order_v2"/),
+        has(PAY_NOW_WRITE, /rpc\("create_pay_now_order_v1"/),
+        sqlHas("create_pay_now_order_v1", SITTING_LOCK),
+        has(INTENT, /input\.dinerMember\s*\?\s*await createAdminClient\(\)\.rpc\("create_diner_order_intent_v2"/),
+        sqlHas("create_diner_order_v2", SITTING_LOCK),
+        sqlHas("create_diner_order_intent_v2", SITTING_LOCK),
       ],
     },
   },
@@ -196,8 +200,11 @@ export const OPENS: Record<OrderChannel, RegExp> = {
 export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
   create_order_intent: "entry",
   create_table_order_intent_v2: "entry",
-  create_diner_order_intent_v1: "entry",
-  create_diner_order_v1: "entry",
+  create_diner_order_intent_v1: "legacy",
+  create_diner_order_v1: "legacy",
+  create_diner_order_intent_v2: "entry",
+  create_diner_order_v2: "entry",
+  create_pay_now_order_v1: "entry",
   create_table_order_v2: "entry",
   ring_pos_sale_v3: "entry",
   ring_pos_account_v3: "entry",

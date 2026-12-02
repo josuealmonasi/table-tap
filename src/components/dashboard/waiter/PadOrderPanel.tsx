@@ -1,5 +1,6 @@
 "use client";
 
+import IssueAdmissionCode from "@/components/table-membership/issue-admission-code.react-component";
 import PendingAttempt from "@/components/ui/PendingAttempt";
 import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
@@ -95,6 +96,8 @@ export default function PadOrderPanel(p: PadOrderPanelProps) {
       </label>
 
       {p.tableId && p.onBill && <button type="button" className="tt-btn tt-btn-outline" disabled={p.sending} onClick={p.onBill}>{t("bill.open")}</button>}
+
+      {p.tableId && !p.sending && <IssueAdmissionCode key={p.tableId} restaurantId={p.restaurantId} tableId={p.tableId} />}
 
       {p.lines.length === 0 ? (
         <p className="tt-muted">{t("pos.empty")}</p>

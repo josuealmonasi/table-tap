@@ -1614,6 +1614,13 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     shortNone: "{name} (none left)",
   },
   join: {
+    provisional: "Ask your waiter for a code to join the table, or pay for your order now.",
+    staffCode: "Code from your waiter",
+    useCode: "Join with code",
+    invalidCode: "This code could not be used. Ask your waiter for a new code.",
+    issueCode: "Get a diner code",
+    shareCode: "Give the diner this one-time code. It expires in five minutes. {code}",
+    issueFailed: "Could not get a diner code. Try again.",
     checking: "Checking this table…",
     waiting: "Waiting to be let in",
     explain: "A waiter or someone already at the table needs to let this phone in. You can keep reading the menu and call the waiter.",

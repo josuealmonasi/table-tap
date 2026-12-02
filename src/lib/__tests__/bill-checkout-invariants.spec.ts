@@ -17,7 +17,11 @@ it("E7 expiry and confirmation address only their checkout's coupon reservation"
   expect(read("src/lib/checkout-abandon.ts")).toContain("finishDinerCheckout(session, false)");
   expect(fn("abandon_checkout")).toContain("checkout_attempt_id is null");
   const cart = read("src/app/api/checkout/route.ts").split("const cur =")[1];
-  expect(cart.indexOf("await logCheckoutCoupon(")).toBeLessThan(cart.indexOf("await openCardSession("));
+  expect(cart.indexOf("await writeCardOpening(")).toBeLessThan(cart.indexOf("await openCardSession("));
+  expect(fn("create_pay_now_order_v1")).toContain("amount, checkout_attempt_id");
+  expect(fn("abandon_pay_now_order_v1").indexOf("finish_diner_checkout")).toBeLessThan(
+    fn("abandon_pay_now_order_v1").indexOf("abandon_checkout("),
+  );
 });
 it("E8 all pooled payment paths use the same fee-independent checkout exclusion", () => {
   for (const kind of ["bill", "split", "account"]) {

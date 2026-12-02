@@ -9502,3 +9502,41 @@ gap was a code printed in one place and searched for in another.
 
 Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
+
+### Provisional table admission, card checkout recovery and preparation cycles
+
+- A phone admitted provisionally for card checkout could still read the sitting
+  or order on someone else's payment after abandoning its page. Shared bill,
+  split, visit pass and admission access require staff approval or a verified
+  positive card payment on that phone's own order. A provisional phone keeps
+  access to its own order and receipt. The pay-later writers check the same flag
+  under lock. Expiring an abandoned card checkout closes a sitting that only a
+  provisional phone opened and that holds no other order, so the next party
+  starts a new one. Checks in `table-membership.spec.ts`,
+  `table-admission-code.spec.ts`, `diner-paylater-guard.spec.ts` and
+  `checkout-abandon-reclose.spec.ts`.
+- Waiter and diner sitting openers now lock the current sitting before checking
+  whether an age-based close would strand a pending payment. Checkout creation
+  locks the same row. The app's clear-bill closer also waits for checkout
+  settlement or expiry. Check in `open-sitting.spec.ts`.
+- A verified completed single-order checkout with an exact zero total sends the
+  order to the kitchen and confirms its coupon without a payment entry or
+  admission upgrade. Both the Connect webhook and recovery use that settlement
+  path. Checks in `stripe-provenance.spec.ts`, `checkout-settle.spec.ts` and
+  `recovery/__tests__/checkouts.spec.ts`.
+- The pay-now writer saves the pending order, coupon redemption and immutable
+  provider requests together before Stripe is called. Recovery can bind a
+  session with the saved idempotency key, then settle or expire it through the
+  normal path. It returns an unbound order's stock only after its fixed expiry
+  and a complete history read on the frozen Stripe account rules out a
+  payable or completed page. Preexisting orders with no saved opening or
+  provider session need manual reconciliation. Checks in the checkout route
+  tests and `card-openings.spec.ts`.
+- Board and pickup moves compare the status and preparation revision in the
+  write. A queued handoff can't complete a later preparation cycle. Older queue
+  entries can apply only in the first cycle. Checks in `status.spec.tsx` and
+  `useRestaurantOrders.spec.tsx`.
+- Front of house can issue a five-minute, one-use code for an open sitting from
+  the waiter pad. The diner can redeem it even when all five waiting slots are
+  occupied. Redemption consumes the hash for the locked sitting before it
+  vouches for the phone. Check in `table-admission-code.spec.ts`.

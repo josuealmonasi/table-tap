@@ -47,7 +47,7 @@ describe("handing a counter order over", () => {
     expect(state.orders.map(o => o.id)).toEqual(["two"]);
     expect(state.toast).toHaveBeenCalledExactlyOnceWith("pos.pickedUp");
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({
-      id: "one", status: "completed", from: "ready",
+      id: "one", status: "completed", from: "ready", revision: 0,
     });
   });
 

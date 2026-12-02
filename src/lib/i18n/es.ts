@@ -1611,6 +1611,13 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     shortNone: "{name} (ya no queda)",
   },
   join: {
+    provisional: "Pídele a tu mesero un código para entrar a la mesa o paga tu pedido ahora.",
+    staffCode: "Código de tu mesero",
+    useCode: "Entrar con código",
+    invalidCode: "No se pudo usar este código. Pídele uno nuevo a tu mesero.",
+    issueCode: "Generar código para un comensal",
+    shareCode: "Dale al comensal este código de un solo uso. Vence en cinco minutos. {code}",
+    issueFailed: "No se pudo generar el código. Intenta de nuevo.",
     checking: "Revisando esta mesa…",
     waiting: "Esperando que te dejen entrar",
     explain: "Un mesero o alguien que ya está en la mesa debe dejar entrar a este teléfono. Puedes seguir viendo el menú y llamar al mesero.",

@@ -7,7 +7,7 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     // A table order is written by the locked diner writer (2026-11-26).
     rpc: async (name: string, args: { p_order?: Record<string, unknown> }) => {
-      if (name !== "create_diner_order_v1") return { data: false, error: null };
+      if (name !== "create_diner_order_v2") return { data: false, error: null };
       writes.push(args.p_order ?? {});
       return { data: { orderId: "order" }, error: null };
     },

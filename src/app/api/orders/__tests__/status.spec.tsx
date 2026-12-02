@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readFileSync } from "node:fs";
 
 const { state } = vi.hoisted(() => ({ state: {
-  role: "kitchen", status: "cancelled", written_off: false, restaurant_id: "r1", race: "", writes: 0,
+  role: "kitchen", status: "cancelled", written_off: false, revision: 0, restaurant_id: "r1", race: "", writes: 0,
   patch: {} as { status?: string; stations_ready?: string[] },
   filters: [] as [string, unknown][],
 } }));
@@ -18,9 +18,10 @@ function database() {
     const answer = () => {
       if (updating && state.race) {
         if (state.race === "write-off") state.written_off = true;
+        else if (state.race === "new-cycle") state.revision++;
         else state.status = state.race;
       }
-      const row: Record<string, unknown> = { id: "o1", status: state.status, written_off: state.written_off, kitchen_ticket_id: "t1", restaurant_id: state.restaurant_id };
+      const row: Record<string, unknown> = { id: "o1", status: state.status, written_off: state.written_off, prep_revision: state.revision, kitchen_ticket_id: "t1", restaurant_id: state.restaurant_id };
       const matches = filters.every(([key, value]) => row[key] === value);
       if (updating) {
         state.filters = filters;
@@ -43,10 +44,10 @@ function database() {
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => database() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => database() }));
 const { PATCH } = await import("../route");
-const send = (status: string, from?: string) => PATCH(new NextRequest("http://localhost/api/orders", {
-  method: "PATCH", body: JSON.stringify({ id: state.role === "kitchen" ? "t1" : "o1", status, from }),
+const send = (status: string, from?: string, revision?: number) => PATCH(new NextRequest("http://localhost/api/orders", {
+  method: "PATCH", body: JSON.stringify({ id: state.role === "kitchen" ? "t1" : "o1", status, from, revision }),
 }));
-beforeEach(() => Object.assign(state, { role: "kitchen", status: "cancelled", written_off: false, restaurant_id: "r1", race: "", writes: 0, filters: [] }));
+beforeEach(() => Object.assign(state, { role: "kitchen", status: "cancelled", written_off: false, revision: 0, restaurant_id: "r1", race: "", writes: 0, filters: [] }));
 describe("ordinary order status moves", () => {
   it.each(["kitchen", "waiter", "cashier"])("%s cannot revive or complete a cancelled refunded order", async role => {
     state.role = role;
@@ -116,4 +117,17 @@ it("B8: advancing a partially made order preserves the other station's completio
   state.status = "preparing";
   expect((await send("ready", "preparing")).status).toBe(200);
   expect(state.patch).toEqual({ status: "ready" });
+});
+
+it("refuses a delayed handoff after a second prep cycle reaches ready", async () => {
+  Object.assign(state, { role: "waiter", status: "ready", revision: 1 });
+  expect((await send("completed", "ready", 0)).status).toBe(409);
+  expect(state.writes).toBe(0);
+  expect((await send("completed", "ready", 1)).status).toBe(200);
+});
+
+it("compares the prep revision in the update even when the status never appears to change", async () => {
+  Object.assign(state, { role: "waiter", status: "ready", race: "new-cycle" });
+  expect((await send("completed", "ready", 0)).status).toBe(409);
+  expect(state.writes).toBe(0);
 });
