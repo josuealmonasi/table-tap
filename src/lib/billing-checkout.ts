@@ -5,22 +5,33 @@ import { applySubscription } from "@/lib/subscription-sync";
 import { BillingError, withRestaurantBilling } from "@/lib/billing-operation";
 import { restaurantBilling } from "@/lib/billing-state";
 import { BILLING_CURRENCY, checkoutPrice } from "@/lib/billing-price";
-import type { PlanLimits } from "@/lib/plan";
+import type { PlanName } from "@/lib/plan";
+import { foundersTaken, allPlans } from "@/lib/plan-server";
+import { currentPrice, foundingOpen } from "@/lib/founding";
+import { detachPriceMove } from "@/lib/billing-price-schedule";
+import { subscriptionCoverage } from "@/lib/subscription-coverage";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { assignmentCheckoutExpiry, checkoutAssignment } from "@/lib/billing-assigned";
+
+type CheckoutConsent = { shownCents: unknown; founding: unknown } | { assignmentId: string };
 
 export async function startRestaurantBilling(
   db: ReturnType<typeof createAdminClient>,
   owner: { restaurantId: string; email: string },
-  limits: PlanLimits, taken: number, origin: string,
-  /** Set by the emailed pay link: only the exact assignment it was sent for may open Checkout. */
-  requestedAssignmentId?: string,
+  plan: PlanName, origin: string, consent: CheckoutConsent,
 ): Promise<{ url: string }> {
   const result = await withRestaurantBilling(db, owner.restaurantId, async operation => {
+    const limits = (await allPlans()).find(tier => tier.plan === plan);
+    if (!limits) throw new BillingError("apiErr.pickPlan", 400);
+    const taken = await foundersTaken();
+    if ("shownCents" in consent && (consent.founding !== foundingOpen(taken)
+      || consent.shownCents !== Math.round(currentPrice(limits, taken) * 100))) {
+      throw new BillingError("apiErr.billingPriceChanged");
+    }
     const { restaurant, live, sessions, snapshot, exists } = await restaurantBilling(db, owner.restaurantId);
     if (!exists) throw new BillingError("apiErr.restaurantNotFound", 404);
     await operation.record(snapshot);
-    const assignment = await checkoutAssignment(db, owner.restaurantId, limits.plan, live.length, requestedAssignmentId);
+    const assignment = await checkoutAssignment(db, owner.restaurantId, limits.plan, live.length, "assignmentId" in consent ? consent.assignmentId : undefined);
     if (assignment && assignmentCheckoutExpiry(assignment.payBy) === null) return null;
     if (!restaurant.stripe_customer_id && snapshot.customers.length === 1) {
       const recovered = snapshot.customers[0];
@@ -38,7 +49,9 @@ export async function startRestaurantBilling(
       if (subscription.items.data[0].price.currency !== BILLING_CURRENCY) throw new BillingError("apiErr.billingConflict");
       // First-payment failures and overdue invoices need settling before a
       // tier change. Prorating unpaid time can otherwise give unearned credit.
-      if (!["active", "trialing"].includes(subscription.status)) {
+      const canProrate = subscription.status === "trialing" || (subscription.status === "active"
+        && (await subscriptionCoverage(stripe, subscription)).paidThrough * 1000 > Date.now());
+      if (!canProrate) {
         const invoiceId = typeof subscription.latest_invoice === "string" ? subscription.latest_invoice : subscription.latest_invoice?.id;
         if (invoiceId) {
           const invoice = await stripe.invoices.retrieve(invoiceId);
@@ -52,7 +65,8 @@ export async function startRestaurantBilling(
       }
       // Old open sessions could create another contract even after this update.
       for (const session of sessions) await operation.write(() => stripe.checkout.sessions.expire(session.id));
-      if (await subscriptionPlan(subscription) !== limits.plan) {
+      const previousPlan = await subscriptionPlan(subscription, db);
+      if (previousPlan !== limits.plan) {
         const line = await checkoutPrice(limits, taken);
         let item: Stripe.SubscriptionUpdateParams.Item = { id: subscription.items.data[0].id, quantity: 1 };
         if (line.price) item.price = line.price;
@@ -68,11 +82,16 @@ export async function startRestaurantBilling(
             recurring: { interval: "month" },
           } };
         }
+        await detachPriceMove(db, stripe, operation, owner.restaurantId, subscription);
         await operation.write(() => stripe.subscriptions.update(subscription.id, {
           items: [item], metadata: { restaurant_id: owner.restaurantId, plan: limits.plan },
           // A declined upgrade leaves both the old price and tier intact.
           payment_behavior: "error_if_incomplete", proration_behavior: "always_invoice",
         }, { timeout: 30000, maxNetworkRetries: 1, idempotencyKey: `billing-change-${operation.token}` }));
+        const { error } = await db.rpc("supersede_plan_price_moves_v1", {
+          p_restaurant: owner.restaurantId, p_plan: previousPlan,
+        });
+        if (error) throw new Error(`Price move invalidation failed: ${error.message}`);
       }
       await applySubscription(subscription);
       return { url: `${origin}/dashboard?subscribed=1` };

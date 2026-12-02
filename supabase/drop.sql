@@ -253,6 +253,10 @@ drop table if exists plan_limits         cascade;
 -- recreates both, guarded against already existing.
 drop policy if exists "menu images are public to read" on storage.objects;
 drop policy if exists "team manages its own menu images" on storage.objects;
+drop policy if exists "menu media insert requires writable restaurant" on storage.objects;
+drop policy if exists "menu media update requires writable restaurant" on storage.objects;
+drop policy if exists "menu media delete requires writable restaurant" on storage.objects;
+drop function if exists public.menu_media_writable_v1(text);
 
 -- Policy and service functions (schema.sql recreates them). Dropped after the
 -- tables and the storage policies, because anything that mentions one of these
@@ -559,6 +563,10 @@ drop function if exists public.reserve_staff_invite_v1(uuid, uuid, uuid, text, t
 drop function if exists public.lock_staff_owner_v1(uuid, uuid);
 drop function if exists public.enforce_staff_owner_cap_v1();
 
+drop function if exists public.supersede_plan_price_moves_v1(uuid, text);
+
+drop function if exists public.guard_pos_order_during_suspension_v1() cascade;
+drop function if exists public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid);
 -- Inventory and offline recovery (bl66).
 drop function if exists public.record_ingredient_counts_v2(uuid, jsonb, text, uuid);
 drop function if exists public.record_purchase_v3(uuid, uuid, numeric, numeric, text, numeric, uuid);

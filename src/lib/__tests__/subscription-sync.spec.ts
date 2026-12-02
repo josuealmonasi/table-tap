@@ -3,13 +3,20 @@ import type Stripe from "stripe";
 
 vi.mock("@/lib/subscription-price", () => ({ subscriptionPlan: async () => "casa" }));
 const retrieve = vi.fn();
+const invoices = vi.fn();
+const end = 1800000000;
+const paidInvoice = (through = end) => ({ status: "paid", customer: customerId, lines: { data: [{
+  amount: 149900, currency: "mxn", period: { start: through - 30 * 86400, end: through },
+  parent: { subscription_item_details: { subscription_item: "si_1", proration: false } },
+  pricing: { price_details: { price: "price_casa" } },
+}] } });
 const rpc = vi.fn();
 const reads: unknown[] = [];
 const writes: unknown[] = [];
 const patches: Record<string, unknown>[] = [];
 const filters: unknown[][] = [];
 const customerId = "cus_r1";
-vi.mock("@/lib/stripe", () => ({ stripe: { subscriptions: { retrieve: (...args: unknown[]) => retrieve(...args) } } }));
+vi.mock("@/lib/stripe", () => ({ stripe: { invoices: { list: invoices }, subscriptions: { retrieve: (...args: unknown[]) => retrieve(...args) } } }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: (...args: unknown[]) => rpc(...args),
   from: () => {
@@ -27,10 +34,10 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
 const { applySubscription } = await import("@/lib/subscription-sync");
 const sub = (id = "sub_new", created = 200, status = "active") => ({
   id, created, status, customer: customerId, metadata: { restaurant_id: "r1", plan: "casa" },
-  items: { data: [{ price: { unit_amount: 149900 } }] },
+  items: { data: [{ id: "si_1", price: { id: "price_casa", unit_amount: 149900, currency: "mxn" }, current_period_end: end }] },
 }) as unknown as Stripe.Subscription;
 const current = (id: string | null = "sub_new", revision = 0) => ({
-  data: { stripe_subscription_id: id, stripe_customer_id: customerId, subscription_sync_revision: revision }, error: null,
+  data: { plan: "casa", plan_status: "active", stripe_subscription_id: id, stripe_customer_id: customerId, subscription_sync_revision: revision }, error: null,
 });
 const down = { data: null, error: { message: "database unavailable" } };
 
@@ -39,6 +46,8 @@ beforeEach(() => {
   reads.length = writes.length = patches.length = filters.length = 0;
   rpc.mockResolvedValue({ data: 1, error: null });
   retrieve.mockResolvedValue(sub());
+  invoices.mockResolvedValue({ data: [paidInvoice()] });
+  vi.spyOn(Date, "now").mockReturnValue((end - 10 * 86400) * 1000);
   writes.push({ data: [{ id: "r1" }], error: null });
 });
 
@@ -162,13 +171,12 @@ it("does not replace a live contract with a newer duplicate", async () => {
 it("stores a scheduled cancellation date in the same revision as the price", async () => {
   reads.push(current());
   retrieve.mockResolvedValue({ ...sub(), cancel_at_period_end: true,
-    items: { data: [{ current_period_end: 1800000000, price: { unit_amount: 149900 } }] } });
+  });
   await applySubscription(sub());
   expect(patches[0]).toMatchObject({ plan_ends_at: new Date(1800000000000).toISOString(), subscribed_price: 1499, subscription_sync_revision: 1 });
 });
 it("stores a renewing subscription's period end, which recovery checks once it has passed", async () => {
   reads.push(current());
-  retrieve.mockResolvedValue({ ...sub(), items: { data: [{ current_period_end: 1800000000, price: { unit_amount: 149900 } }] } });
   await applySubscription(sub());
   expect(patches[0]).toMatchObject({ plan_ends_at: null, plan_period_ends_at: new Date(1800000000000).toISOString() });
 });
@@ -221,4 +229,31 @@ describe("a Checkout opened for an admin's tier assignment (review bl26, finding
     await applySubscription(assigned("as_now"));
     expect(patches[0]).toMatchObject({ plan: "casa", plan_status: "active", stripe_subscription_id: "sub_new" });
   });
+});
+
+it("keeps the tier locked after a voided renewal even when Stripe reports active", async () => {
+  const old = end - 30 * 86400;
+  reads.push({ ...current(), data: { ...current().data, plan_status: "locked" } });
+  invoices.mockResolvedValue({ data: [paidInvoice(old)] });
+  await applySubscription(sub());
+  expect(invoices).toHaveBeenCalledWith({ subscription: "sub_new", status: "paid", limit: 12 });
+  expect(patches[0]).toMatchObject({ plan_status: "locked", plan_period_ends_at: new Date(old * 1000).toISOString() });
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it("does not link an active first subscription while its payment is still processing", async () => {
+  reads.push(current(null));
+  invoices.mockResolvedValue({ data: [] });
+  await applySubscription(sub());
+  expect(patches).toEqual([{ subscription_sync_revision: 1 }]);
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it("keeps the previous paid period during the renewal grace window", async () => {
+  const through = Math.floor(Date.now() / 1000) - 86400;
+  reads.push(current());
+  invoices.mockResolvedValue({ data: [paidInvoice(through)] });
+  await applySubscription(sub());
+  expect(patches[0]).toMatchObject({ plan: "casa", plan_status: "past_due",
+    plan_period_ends_at: new Date(through * 1000).toISOString() });
 });

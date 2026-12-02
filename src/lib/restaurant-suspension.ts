@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { apiError } from "@/lib/api-error";
 
 export const RESTAURANT_CLOSING_CODE = "PT423";
+export const RESTAURANT_SUSPENDED_CODE = "PT424";
 
 /**
  * A suspended restaurant (a platform admin's decision: non-payment, abuse, an

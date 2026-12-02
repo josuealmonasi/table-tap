@@ -181,15 +181,18 @@ export function adminOwnerCases(fx) {
       // The price the Plan page shows rides with the choice (E3): founding while places are left.
       body: async f => {
         const { count } = await f.admin.from("restaurants").select("id", { count: "exact", head: true }).not("founding_number", "is", null);
-        return { plan: "servicio", founding: (count ?? 0) < 50 };
+        const choice = { plan: "servicio", founding: (count ?? 0) < 50 };
+        const { data: tier } = await f.admin.from("plan_limits").select("monthly_price, list_price").eq("plan", choice.plan).single();
+        const amount = choice.founding ? tier.monthly_price : tier.list_price ?? tier.monthly_price;
+        return { ...choice, shownCents: Math.round(amount * 100) };
       },
       expect: [200, 400, 409, 502] },
     { name: "POST /api/billing/checkout (a price the page no longer shows)", as: "owner", method: "POST", path: "/api/billing/checkout",
       body: async f => {
         const { count } = await f.admin.from("restaurants").select("id", { count: "exact", head: true }).not("founding_number", "is", null);
-        return { plan: "servicio", founding: (count ?? 0) >= 50 };
+        return { plan: "servicio", founding: (count ?? 0) < 50, shownCents: 1 };
       },
-      expect: [409], expectError: /fundador|founding/i },
+      expect: [409], expectError: /el precio de este plan cambió|this plan’s price has changed/i },
 
     // ── the routes that destroy things: checked by their refusal ─────────
     //

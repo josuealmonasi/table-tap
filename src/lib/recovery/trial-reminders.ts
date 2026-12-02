@@ -28,7 +28,7 @@ export async function recoverTrialReminders(context: RecoveryContext) {
     // Check the trial and claim its end in one write before a worker can send.
     const { data: claimed, error: claimError } = await db.from("restaurants")
       .update({ trial_reminded_for: row.trial_ends_at })
-      .eq("id", row.restaurant_id).eq("trial_ends_at", row.trial_ends_at)
+      .eq("id", row.restaurant_id).eq("owner_id", row.owner_id).eq("trial_ends_at", row.trial_ends_at)
       .eq("plan_status", "trialing").is("stripe_subscription_id", null).is("tier_assignment_id", null)
       .or(`trial_reminded_for.is.null,trial_reminded_for.neq."${row.trial_ends_at}"`)
       .select("plan");

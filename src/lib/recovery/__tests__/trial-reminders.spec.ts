@@ -9,6 +9,7 @@ const send = vi.mocked(sendMail);
 const due = { restaurant_id: "r1", owner_id: "u1", trial_ends_at: "2026-11-21T17:57:18Z", created_at: "2026-11-18T17:57:18Z" };
 const eligible = {
   id: due.restaurant_id,
+  owner_id: due.owner_id,
   plan: "servicio",
   trial_ends_at: due.trial_ends_at,
   plan_status: "trialing",
@@ -92,6 +93,7 @@ it.each([
   ["the owner subscribed", { stripe_subscription_id: "sub_1" }],
   ["an admin assigned a tier", { tier_assignment_id: "assignment_1" }],
   ["the trial was extended", { trial_ends_at: "2026-11-28T17:57:18Z" }],
+  ["ownership transferred after discovery", { owner_id: "u2" }],
 ] satisfies [string, Partial<Restaurant>][])("skips a stale due row when %s", async (_reason, change) => {
   const d = db();
   Object.assign(d.restaurant, change);
