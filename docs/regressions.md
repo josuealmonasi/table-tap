@@ -9502,3 +9502,21 @@ gap was a code printed in one place and searched for in another.
 
 Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
+
+## Inventory history and retries (bl60, backlog 66)
+
+| Finding | Invariant | Regression |
+| --- | --- | --- |
+| 1 | Deleting a menu dish keeps its historical waste identity, quantity and ingredient movement. | `inventory-sql.spec.ts` |
+| 2 | A served offline sale uses the confirmed sale time and the first later count's cutoff for each ingredient. Interrupted orders enter at recovery. | `inventory-sql.spec.ts` |
+| 3 | Offline deduction reads the dish and its count time under the same row lock. A later recount remains intact. | `inventory-sql.spec.ts` |
+| 4 | Interrupted offline orders carry a reservation for the quantity actually deducted and its generation. Cancelling releases that reservation once. | `inventory-sql.spec.ts` |
+| 5 | Every dish waste insert checks quantity under its dish lock. A saved reference returns without taking stock again. | `inventory-sql.spec.ts`, `waste-over-stock.spec.ts` |
+| 6 | Editing a supplier preserves the current pack price. Changing pack fields compares against the values shown when the editor opened. | `ingredient-pack-edit.spec.ts` |
+| 7 | An offline receipt's historical valuation stays unknown without a trusted sale-time cost in its currency. | `inventory-sql.spec.ts` |
+| 8 | Held approval keeps valid combo parts and extras beyond 20, and leaves oversized receipts in review. | `offline-sale.spec.ts`, `offline-exceptions.spec.ts` |
+| 9 | An unchanged waste retry acknowledges the saved row by its selections and IDs even if the menu changed. | `waste-choices.spec.ts`, `inventory-sql.spec.ts` |
+| 10 | Deliveries, counts and waste keep the frozen request and reference through reload, scoped to the signed-in staff member's restaurant. | `costs-retry-reload.react-component.spec.tsx` |
+| 11 | A same-number delivery in the new currency restamps the ingredient and records its price history. | `inventory-sql.spec.ts` |
+| 12 | New delivery, count and waste writes recheck the plan under the restaurant lock. Saved retries can still be acknowledged. | `inventory-sql.spec.ts` |
+| 13 | A waste entry's valuation and movement come from one recipe snapshot. | `inventory-sql.spec.ts` |

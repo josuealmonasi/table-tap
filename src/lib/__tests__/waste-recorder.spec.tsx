@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }))
 vi.mock("@/hooks/useWhen", () => ({ useWhen: () => () => "today" }));
 vi.mock("@/hooks/useCostsSend", () => ({ useCostsSend: () => Object.assign(
   async (_: string, _method: string, body: Record<string, unknown>) => { state.bodies.push(body); return null; },
-  { pending: () => false, unconfirmed: () => false },
+  { pending: () => false, unconfirmed: () => false, frozen: () => null },
 ) }));
 vi.stubGlobal("React", React);
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

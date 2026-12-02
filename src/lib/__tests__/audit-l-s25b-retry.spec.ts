@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("react", () => ({ useRef: (value: unknown) => ({ current: value }), useState: (value: unknown) => [value, vi.fn()], useCallback: (fn: unknown) => fn }));
+vi.mock("react", () => ({ useEffect: vi.fn(), useRef: (value: unknown) => ({ current: value }), useState: (value: unknown) => [value, vi.fn()], useCallback: (fn: unknown) => fn }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 const { useCostsSend } = await import("@/hooks/useCostsSend");
 beforeEach(() => { state.fetch.mockReset(); vi.stubGlobal("fetch", state.fetch); });

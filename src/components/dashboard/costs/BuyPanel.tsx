@@ -18,13 +18,14 @@ interface BuyPanelProps {
   stock: StockView;
   currency: string;
   timeZone?: string;
+  retryScope: string;
 }
 
 /**
  * What to buy, by supplier, ready to send; the days it should cover; and the
  * deliveries that came in, which is where a supplier's new price is noticed.
  */
-export default function BuyPanel({ stock, currency, timeZone }: BuyPanelProps) {
+export default function BuyPanel({ stock, currency, timeZone, retryScope }: BuyPanelProps) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
@@ -137,7 +138,7 @@ export default function BuyPanel({ stock, currency, timeZone }: BuyPanelProps) {
           </ul>
         )}
       </section>
-      <PurchaseDialog open={recording} ingredients={stock.ingredients} currency={currency} onClose={() => setRecording(false)} />
+      <PurchaseDialog storageKey={"tabletap:costs:purchase:" + retryScope} open={recording} ingredients={stock.ingredients} currency={currency} onClose={() => setRecording(false)} />
     </>
   );
 }

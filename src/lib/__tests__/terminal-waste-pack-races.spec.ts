@@ -105,13 +105,13 @@ describe("a pack-size edit during a delivery is refused under the row lock", () 
 
   it("passes the form's pack size to the writer instead of comparing a read taken before it", async () => {
     expect((await send()).status).toBe(200);
-    expect(state.calls).toEqual([{ name: "record_purchase_v2", args: expect.objectContaining({ p_pack_size: 1000, p_packs: 2 }) }]);
+    expect(state.calls).toEqual([{ name: "record_purchase_v3", args: expect.objectContaining({ p_pack_size: 1000, p_packs: 2 }) }]);
     // Only the activity log's name lookup, after the write: no pack-size read before it.
     expect(state.reads).toBe(1);
     state.reads = 0;
     await send({ ref: body.ingredientId });
     expect(state.reads).toBe(0);
-    expect(state.calls[1]).toMatchObject({ name: "record_purchase_once_v3", args: { p_pack_size: 1000, p_ref: body.ingredientId } });
+    expect(state.calls[1]).toMatchObject({ name: "record_purchase_v3", args: { p_pack_size: 1000, p_ref: body.ingredientId } });
   });
 
   it("answers the writer's mismatch with the reload copy", async () => {
@@ -127,7 +127,7 @@ describe("a pack-size edit during a delivery is refused under the row lock", () 
     expect((await send({ packSize: undefined })).status).toBe(409);
     expect(state.calls).toEqual([]);
     expect((await send({ packSize: undefined, ref: body.ingredientId })).status).toBe(200);
-    expect(state.calls[0]).toMatchObject({ name: "record_purchase_once_v3", args: { p_pack_size: null } });
+    expect(state.calls[0]).toMatchObject({ name: "record_purchase_v3", args: { p_pack_size: null } });
   });
 
   it("compares under the ingredient row lock, after resolving a saved retry", () => {

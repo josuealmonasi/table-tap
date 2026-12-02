@@ -114,8 +114,10 @@ const UPLOAD = "src/app/api/pos/upload/route.ts";
 
 /** A receipt the till took offline: shared by the till's offline branch and its manager approval. */
 const offlineStock = [
-  sqlHas("record_offline_sale", /ring_pos_sale_v2\(/),
-  sqlHas("ring_pos_sale_v2", /take_stock_floor\(/, "an offline sale takes its stock down (floored at zero)"),
+  sqlHas("record_offline_sale_v4", /record_offline_receipt_v1\(/),
+  sqlHas("record_offline_receipt_v1", /ring_offline_ticket_v1\(/),
+  sqlHas("ring_offline_ticket_v1", /take_offline_stock_v1\(/),
+  sqlHas("take_offline_stock_v1", /take_stock_floor\(/, "an offline sale takes its stock down (floored at zero)"),
 ];
 const offlineClosing = [CLOSING_TRIGGER, has(OFFLINE, /RESTAURANT_CLOSING_CODE\) return await guard\.refuseClosing\(\)/)];
 
@@ -159,17 +161,17 @@ export const ORDER_PATHS: OrderPath[] = [
   },
   {
     id: "offline receipt sent by the till on reconnect",
-    route: TILL, channel: "offline", guardedIn: [INTAKE, OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v3"],
+    route: TILL, channel: "offline", guardedIn: [INTAKE, OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
     sql: { notClosing: offlineClosing, stockReserved: offlineStock },
   },
   {
     id: "offline upload (queue only, never rings)",
-    route: UPLOAD, channel: "upload", guardedIn: [INTAKE], writes: [OFFLINE], rpcs: ["record_offline_sale_v3"],
+    route: UPLOAD, channel: "upload", guardedIn: [INTAKE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
     sql: {},
   },
   {
     id: "manager approval of a held offline receipt",
-    route: RECOVER, channel: "recover", guardedIn: [OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v3"],
+    route: RECOVER, channel: "recover", guardedIn: [OFFLINE], writes: [OFFLINE], rpcs: ["record_offline_sale_v4"],
     sql: { notClosing: offlineClosing, stockReserved: offlineStock },
   },
 ];
@@ -201,7 +203,10 @@ export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
   create_table_order_v2: "entry",
   ring_pos_sale_v3: "entry",
   ring_pos_account_v3: "entry",
-  record_offline_sale_v3: "entry",
+  record_offline_sale_v4: "entry",
+  record_offline_sale_v3: "legacy",
+  record_offline_receipt_v1: "internal",
+  ring_offline_ticket_v1: "internal",
   pos_insert_order: "internal",
   ring_pos_sale_v2: "internal",
   ring_pos_account_v2: "internal",

@@ -38,6 +38,7 @@ export interface TodayEntry {
 }
 
 interface WasteRecorderProps {
+  storageKey?: string;
   choices: WasteChoice[];
   today: TodayEntry[];
   canSeeCost: boolean;
@@ -50,11 +51,11 @@ interface WasteRecorderProps {
  * counted the way a shelf is — kg, l or pieces — and a product in whole
  * ones; a product whose stock is counted loses them from the count too.
  */
-export default function WasteRecorder({ choices, today, canSeeCost, currency, timeZone }: WasteRecorderProps) {
+export default function WasteRecorder({ choices, today, canSeeCost, currency, timeZone, storageKey }: WasteRecorderProps) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
-  const send = useCostsSend(true);
+  const send = useCostsSend(true, storageKey);
   const when = useWhen(timeZone);
   const pending = send.pending();
   const [reviewedChoices, setReviewedChoices] = useState(choices);
@@ -68,24 +69,31 @@ export default function WasteRecorder({ choices, today, canSeeCost, currency, ti
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const choice = formChoices.find(c => `${c.kind}:${c.id}` === picked) ?? null;
+  const frozen = send.frozen<{
+    ingredientId?: string; itemId?: string; quantity: number | string;
+    reason: WasteReason; note?: string; mods?: Choices; extras?: string[];
+  }>();
+  const selected = frozen ? (frozen.ingredientId ? `ingredient:${frozen.ingredientId}` : `product:${frozen.itemId}`) : picked;
+  const choice = formChoices.find(c => `${c.kind}:${c.id}` === selected) ?? null;
+  const shownQuantity = frozen ? String(choice?.kind === "ingredient" && typeof frozen.quantity === "number"
+    ? inShown(frozen.quantity, choice.unit).amount : frozen.quantity) : quantity;
   const shownUnit = choice ? (choice.kind === "product" ? "pza" : inShown(0, choice.unit).unit) : null;
   const unitOf = new Map(choices.filter(c => c.kind === "ingredient").map(c => [c.id, c.unit]));
 
   async function save(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!choice || !reason) return;
+    if (!frozen && (!choice || !reason)) return;
     setBusy(true);
     setError(null);
     const typed = decimal(quantity, 100_000, 3);
-    const sent = choice.kind === "ingredient" && typed !== null ? fromShown(typed, choice.unit) : quantity;
-    const failed = await send("/api/costs/waste", "POST", {
-      [choice.kind === "ingredient" ? "ingredientId" : "itemId"]: choice.id, quantity: sent, reason, note: note.trim() || undefined,
-      ...(choice.kind === "product" ? { mods, extras: extraIds } : {}),
+    const sent = choice?.kind === "ingredient" && typed !== null ? fromShown(typed, choice.unit) : quantity;
+    const failed = await send("/api/costs/waste", "POST", frozen ?? {
+      [choice?.kind === "ingredient" ? "ingredientId" : "itemId"]: choice?.id, quantity: sent, reason, note: note.trim() || undefined,
+      ...(choice?.kind === "product" ? { mods, extras: extraIds } : {}),
     });
     setBusy(false);
     if (failed) return setError(failed);
-    toast(t("waste.saved", { name: choice.label }));
+    if (choice) toast(t("waste.saved", { name: choice.label }));
     setPicked("");
     setMods({});
     setExtraIds([]);
@@ -109,11 +117,12 @@ export default function WasteRecorder({ choices, today, canSeeCost, currency, ti
           {send.unconfirmed() && <PendingAttempt message={t("pending.waste")} busy={busy} onDiscard={send.discard} />}
           <label className="tt-field">
             <span className="tt-mod-label">{t("waste.what")}</span>
-            <select disabled={busy || pending} className="tt-input" value={picked} onChange={e => {
+            <select disabled={busy || pending} className="tt-input" value={selected} onChange={e => {
               setPicked(e.target.value); setMods({}); setExtraIds([]);
               if (e.target.value.startsWith("ingredient:") && reason && PRODUCT_ONLY_REASONS.includes(reason)) setReason(null);
             }} required>
               <option value="">{t("waste.choose")}</option>
+              {frozen && !choice && <option value={selected}>{selected.split(":")[1]}</option>}
               <optgroup label={t("waste.ingredients")}>
                 {formChoices.filter(c => c.kind === "ingredient").map(c => <option key={c.id} value={`ingredient:${c.id}`}>{c.label}</option>)}
               </optgroup>
@@ -123,13 +132,13 @@ export default function WasteRecorder({ choices, today, canSeeCost, currency, ti
             </select>
           </label>
           {choice?.kind === "product" && ((choice.modifiers?.length ?? 0) > 0 || (choice.extras?.length ?? 0) > 0) && (
-            <WasteProductChoices modifiers={choice.modifiers ?? []} extras={choice.extras ?? []} mods={mods} extraIds={extraIds}
+            <WasteProductChoices modifiers={choice.modifiers ?? []} extras={choice.extras ?? []} mods={frozen?.mods ?? mods} extraIds={frozen?.extras ?? extraIds}
               disabled={busy || pending} onMods={setMods} onExtras={setExtraIds} />
           )}
           <label className="tt-field">
             <span className="tt-mod-label">{t("waste.quantity")}</span>
             <span className="tt-costs-count-input">
-              <input disabled={busy || pending} className="tt-input" inputMode="decimal" value={quantity} onChange={e => setQuantity(e.target.value)} required />
+              <input disabled={busy || pending} className="tt-input" inputMode="decimal" value={shownQuantity} onChange={e => setQuantity(e.target.value)} required />
               <span className="tt-muted">{shownUnit ? t(`costs.unitShort.${shownUnit}`) : ""}</span>
             </span>
           </label>
@@ -137,9 +146,9 @@ export default function WasteRecorder({ choices, today, canSeeCost, currency, ti
             <legend className="tt-mod-label">{t("waste.why")}</legend>
             <div className="tt-station-filter" role="radiogroup" aria-label={t("waste.why")}>
               {/* An ingredient never left the kitchen, so it cannot be sent back. */}
-              {WASTE_REASONS.filter(r => !picked.startsWith("ingredient:") || !PRODUCT_ONLY_REASONS.includes(r)).map(r => (
-                <button type="button" disabled={busy || pending} key={r} role="radio" aria-checked={reason === r}
-                  className={`tt-chip${reason === r ? " tt-chip-on" : ""}`} onClick={() => setReason(r)}>
+              {WASTE_REASONS.filter(r => !selected.startsWith("ingredient:") || !PRODUCT_ONLY_REASONS.includes(r)).map(r => (
+                <button type="button" disabled={busy || pending} key={r} role="radio" aria-checked={(frozen?.reason ?? reason) === r}
+                  className={`tt-chip${(frozen?.reason ?? reason) === r ? " tt-chip-on" : ""}`} onClick={() => setReason(r)}>
                   {t(`costs.reason.${r}`)}
                 </button>
               ))}
@@ -147,12 +156,12 @@ export default function WasteRecorder({ choices, today, canSeeCost, currency, ti
           </fieldset>
           <label className="tt-field">
             <span className="tt-mod-label">{t("waste.note")} <span className="tt-muted">{t("common.optional")}</span></span>
-            <input disabled={busy || pending} className="tt-input" value={note} onChange={e => setNote(e.target.value)} maxLength={140} />
+            <input disabled={busy || pending} className="tt-input" value={frozen ? frozen.note ?? "" : note} onChange={e => setNote(e.target.value)} maxLength={140} />
           </label>
           <p className="tt-muted tt-costs-hint">{t("waste.stockNote")}</p>
           {error && <p className="tt-field-error" role="alert">{error}</p>}
           <div>
-            <button type="submit" className="tt-btn tt-btn-primary" disabled={busy || !choice || !quantity || !reason || !satisfiesRequired(choice.modifiers ?? [], mods)}>
+            <button type="submit" className="tt-btn tt-btn-primary" formNoValidate={pending} disabled={busy || (!pending && (!choice || !quantity || !reason || !satisfiesRequired(choice.modifiers ?? [], mods)))}>
               {busy ? t("common.saving") : pending ? t("pending.sendAgain") : t("waste.save")}
             </button>
           </div>

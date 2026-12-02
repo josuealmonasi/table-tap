@@ -23,29 +23,37 @@ export const runtime = "nodejs";
 
 interface IngredientBody {
   id?: unknown; name?: unknown; unit?: unknown; packSize?: unknown; packUnit?: unknown; packPrice?: unknown; supplier?: unknown;
-  leadDays?: unknown;
+  leadDays?: unknown; originalPackSize?: unknown; originalPackPrice?: unknown;
 }
 
-type Fields = { name: string; pack_size: number; pack_price: number; supplier: string | null; lead_days?: number };
+interface Fields {
+  name: string;
+  pack_size?: number;
+  pack_price?: number;
+  supplier: string | null;
+  lead_days?: number;
+}
 
-async function fieldsOf(body: IngredientBody, unit: IngredientUnit, storedPrice?: number): Promise<Fields | NextResponse> {
+async function fieldsOf(body: IngredientBody, unit: IngredientUnit, current?: { pack_size: number; pack_price: number }): Promise<Fields | NextResponse> {
   const name = ingredientName(body.name);
   if (!name) return await apiError("apiErr.ingredientName", 400);
-  const size = packSize(body.packSize, body.packUnit, unit);
+  const size = body.packSize === undefined && current ? undefined : packSize(body.packSize, body.packUnit, unit);
   if (size === null) return await apiError(quantityRefusal(body.packSize, "apiErr.packSize"), 400);
-  // A purchase can leave a finer price than anyone types (10,000 one-piece
-  // packs for MX$149 is MX$0.0149 each). Sent back unchanged by the dialog, it
-  // is kept as it is rather than refused for its third decimal (sweep 7, finding 8).
-  const unchanged = storedPrice !== undefined && String(body.packPrice) === String(storedPrice);
-  const price = unchanged ? storedPrice : packPrice(body.packPrice);
+  // Old forms also send back the six-place price a purchase may have saved.
+  const price = body.packPrice === undefined && current ? undefined
+    : current && String(body.packPrice) === String(current.pack_price) ? current.pack_price : packPrice(body.packPrice);
   if (price === null) return await apiError("apiErr.packPrice", 400);
+  const pack = {
+    ...(size !== undefined && size !== current?.pack_size ? { pack_size: size } : {}),
+    ...(price !== undefined && price !== current?.pack_price ? { pack_price: price } : {}),
+  };
   const supplier = supplierName(body.supplier);
   if (supplier === "bad") return await apiError("apiErr.supplierName", 400);
   // Absent keeps what it was (2 days for a new one).
-  if (body.leadDays === undefined) return { name, pack_size: size, pack_price: price, supplier };
+  if (body.leadDays === undefined) return { name, ...pack, supplier };
   const lead = leadDays(body.leadDays);
   if (lead === null) return await apiError("apiErr.leadDays", 400);
-  return { name, pack_size: size, pack_price: price, supplier, lead_days: lead };
+  return { name, ...pack, supplier, lead_days: lead };
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -87,17 +95,35 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
   if (!body || !id) return await apiError("apiErr.invalidRequest", 400);
 
   const db = createAdminClient();
-  const { data: current } = await db.from("ingredients").select("unit, pack_price")
+  const { data: current } = await db.from("ingredients").select("unit, pack_size, pack_price")
     .eq("id", id).eq("restaurant_id", actor.restaurantId).is("archived_at", null).maybeSingle();
   if (!current) return await apiError("apiErr.notFound", 404);
-  const fields = await fieldsOf(body, current.unit as IngredientUnit, Number(current.pack_price));
+  const fields = await fieldsOf(body, current.unit as IngredientUnit, { pack_size: Number(current.pack_size), pack_price: Number(current.pack_price) });
   if (fields instanceof NextResponse) return fields;
 
-  const { data, error } = await db.from("ingredients").update({ ...fields, updated_by: actor.email })
-    .eq("id", id).eq("restaurant_id", actor.restaurantId).is("archived_at", null).select("id");
+  const update = db.from("ingredients").update({ ...fields, updated_by: actor.email })
+    .eq("id", id).eq("restaurant_id", actor.restaurantId).is("archived_at", null);
+  // Compare against the values at form open. Legacy clients without a baseline
+  // still get protection from changes between the route's read and update.
+  const checks = [
+    ["pack_size", body.packSize, body.originalPackSize, Number(current.pack_size)],
+    ["pack_price", body.packPrice, body.originalPackPrice, Number(current.pack_price)],
+  ] as const;
+  for (const [column, submitted, original, fallback] of checks) {
+    if (submitted === undefined) continue;
+    if (original !== undefined && (typeof original !== "number" || !Number.isFinite(original))) {
+      return await apiError("apiErr.invalidRequest", 400);
+    }
+    update.eq(column, original ?? fallback);
+  }
+  const { data, error } = await update.select("id");
   if (error?.code === "23505") return await apiError("apiErr.ingredientExists", 409);
   if (error) return await apiError("apiErr.generic", 500);
-  if (!data?.length) return await apiError("apiErr.notFound", 404);
+  if (!data?.length) {
+    const { data: existing } = await db.from("ingredients").select("id")
+      .eq("id", id).eq("restaurant_id", actor.restaurantId).is("archived_at", null).maybeSingle();
+    return existing ? await apiError("apiErr.ingredientPackChanged", 409) : await apiError("apiErr.notFound", 404);
+  }
   await logEvent({
     restaurantId: actor.restaurantId, actor: actor.email, entity: "costs", action: "updated",
     detail: logDetail({ note: fields.name }),

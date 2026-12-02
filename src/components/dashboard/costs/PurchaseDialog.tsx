@@ -14,6 +14,7 @@ import { useCostsSend } from "@/hooks/useCostsSend";
 
 interface PurchaseDialogProps {
   open: boolean;
+  storageKey?: string;
   ingredients: StockIngredient[];
   currency: string;
   onClose: () => void;
@@ -25,9 +26,9 @@ interface PurchaseDialogProps {
  * this is where a supplier's rise is first noticed, and saving it makes it
  * the ingredient's price.
  */
-export default function PurchaseDialog({ open, onClose, ...rest }: PurchaseDialogProps) {
+export default function PurchaseDialog({ open, onClose, storageKey, ...rest }: PurchaseDialogProps) {
   const t = useT();
-  const send = useCostsSend(true);
+  const send = useCostsSend(true, storageKey);
   const [reviewedIngredients, setReviewedIngredients] = useState(rest.ingredients);
   if (!send.pending() && reviewedIngredients !== rest.ingredients) setReviewedIngredients(rest.ingredients);
   return (
@@ -37,7 +38,7 @@ export default function PurchaseDialog({ open, onClose, ...rest }: PurchaseDialo
   );
 }
 
-function PurchaseForm({ ingredients, currency, onClose, send }: Omit<PurchaseDialogProps, "open"> & { send: ReturnType<typeof useCostsSend> }) {
+function PurchaseForm({ ingredients, currency, onClose, send }: Omit<PurchaseDialogProps, "open" | "storageKey"> & { send: ReturnType<typeof useCostsSend> }) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
@@ -98,7 +99,7 @@ function PurchaseForm({ ingredients, currency, onClose, send }: Omit<PurchaseDia
       </label>
       {error && <p className="tt-field-error" role="alert">{error}</p>}
       <div className="tt-prodform-actions">
-        <button type="submit" className="tt-btn tt-btn-primary" disabled={busy || !ingredientId || !packs || !total}>
+        <button type="submit" className="tt-btn tt-btn-primary" formNoValidate={pending} disabled={busy || (!pending && (!ingredientId || !packs || !total))}>
           {busy ? t("common.saving") : pending ? t("pending.sendAgain") : t("costs.purchaseRecord")}
         </button>
         <button type="button" className="tt-btn tt-btn-ghost" onClick={onClose}>{t("common.cancel")}</button>

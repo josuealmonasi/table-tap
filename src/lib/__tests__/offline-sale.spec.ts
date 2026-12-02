@@ -158,3 +158,15 @@ describe("the tip ceiling is the till's (security sweep 2026-11-24)", () => {
     expect(heldApprovalCharge(sale(150))).toBeNull();
   });
 });
+
+it("retains all 21 combo components and flattened extras for held approval", async () => {
+  const { stockDemand } = await import("@/lib/stock");
+  const components = Array.from({ length: 21 }, (_, i) => ({ itemId: `dish-${i}`, qty: i === 0 ? 100 : 1 }));
+  const extras = Array.from({ length: 21 }, (_, i) => ({ id: `extra-${i}`, price: 5 }));
+  const lines = offlineLines([{ itemId: "combo", comboId: "combo", qty: 2, components, extras }]);
+  const stock = stockDemand(lines);
+  expect(stock).toHaveLength(42);
+  expect(stock).toContainEqual({ itemId: "dish-0", qty: 200 });
+  expect(stock).toContainEqual({ itemId: "dish-20", qty: 2 });
+  expect(stock).toContainEqual({ itemId: "extra-20", qty: 2 });
+});

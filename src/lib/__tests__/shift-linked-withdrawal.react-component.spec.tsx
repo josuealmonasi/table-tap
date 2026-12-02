@@ -8,7 +8,7 @@ import { pendingHarness } from "./pending-ui-harness";
 // is never removed by the server, so the drawer must not offer "Quitar" on it.
 const state = vi.hoisted(() => ({ ui: null as unknown as ReturnType<typeof pendingHarness>, locale: "en" as "en" | "es",
   movements: [] as Record<string, unknown>[], links: [] as Record<string, unknown>[], linkQuery: [] as unknown[] }));
-vi.mock("react", async original => ({ ...await original<typeof import("react")>(),
+vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: vi.fn(),
   useState: (v: unknown) => state.ui.useState(v), useRef: (v: unknown) => state.ui.useRef(v),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));

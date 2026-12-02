@@ -5,7 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { actingManager } from "@/lib/api-guard";
-import { costsBlocks, uuidOf } from "@/lib/costs/guard";
+import { costsBlocks, costsWriteError, uuidOf } from "@/lib/costs/guard";
 import { decimal, MAX_PACK_PRICE, packPrice, quantityRefusal } from "@/lib/costs/input";
 
 export const runtime = "nodejs";
@@ -22,11 +22,13 @@ const MAX_PURCHASE_QUANTITY = 10_000_000;
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const actor = await actingManager();
   if (!actor) return await apiError("apiErr.forbidden", 403);
-  const blocked = await costsBlocks(actor.restaurantId);
-  if (blocked) return blocked;
   const body = await jsonBody<{ ingredientId?: unknown; packs?: unknown; total?: unknown; ref?: unknown; packSize?: unknown }>(req);
   const ref = uuidOf(body?.ref);
   if (body?.ref !== undefined && !ref) return await apiError("apiErr.invalidRequest", 400);
+  if (!ref) {
+    const blocked = await costsBlocks(actor.restaurantId);
+    if (blocked) return blocked;
+  }
   const ingredientId = uuidOf(body?.ingredientId);
   if (!body || !ingredientId) return await apiError("apiErr.invalidRequest", 400);
   const packs = decimal(body.packs, MAX_PACKS, 3);
@@ -51,8 +53,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (packSize !== null && packs * packSize > MAX_PURCHASE_QUANTITY) return await apiError("apiErr.purchaseTooLarge", 400);
 
   const db = createAdminClient();
-  const { data: id, error } = await db.rpc(ref ? "record_purchase_once_v3" : "record_purchase_v2", {
-    ...(ref ? { p_ref: ref } : {}),
+  const { data: id, error } = await db.rpc("record_purchase_v3", {
+    p_ref: ref,
     p_restaurant: actor.restaurantId, p_ingredient: ingredientId, p_packs: packs, p_total: total, p_actor: actor.email,
     p_pack_size: packSize,
   });
@@ -61,7 +63,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // A check constraint: a limit the checks above did not see (a retry sent no
   // pack size). What was typed is refused, the server did not fail.
   if (error?.code === "23514") return await apiError("apiErr.purchaseTooLarge", 400);
-  if (error) return await apiError("apiErr.generic", 500);
+  if (error) return await costsWriteError(error.code, actor.restaurantId) ?? await apiError("apiErr.generic", 500);
   if (!id) return await apiError("apiErr.notFound", 404);
   if (!ref) {
     const { data: ingredient } = await db.from("ingredients").select("name").eq("id", ingredientId).eq("restaurant_id", actor.restaurantId).maybeSingle();
