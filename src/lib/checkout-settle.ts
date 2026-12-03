@@ -9,6 +9,7 @@ import { charged, settleCardOrders } from "@/lib/card-settle";
 import { verifyDinerCheckout, type ConnectContext } from "@/lib/diner-checkout";
 import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { takeFee } from "@/lib/platform-fee";
+import { checkoutWriteError } from "@/lib/recovery/evidence-error";
 
 // Abandoning a checkout lives beside it; the webhooks import both from here.
 export { abandonCheckout } from "@/lib/checkout-abandon";
@@ -217,6 +218,6 @@ async function settleOrder(session: Stripe.Checkout.Session, noCost = false): Pr
     p_order: orderId, p_session: session.id, p_no_cost: noCost,
     p_intent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? null,
   });
-  if (error) throw new Error(`Could not settle single card order: ${error.message}`);
+  if (error) throw checkoutWriteError("Could not settle single card order", error);
   await closeSessionsFor([{ session_id: sitting }], "paid");
 }

@@ -72,7 +72,9 @@ it("an unavailable order-refund query does not stop duplicate-payment recovery",
     if (name === "finish_refund_due_attempt_v3") f.tables.refund_due_attempts = [];
     return { data: { outcome: "completed" }, error: null };
   });
-  expect(await recoverRefunds(f.context)).toMatchObject({ done: 1, pending: null, failed: 1, observation_failed: true });
+  const result = await recoverRefunds(f.context);
+  expect(result).toMatchObject({ done: 1, pending: null, failed: 2, observation_failed: true });
+  expect(result.needs_review).toBeUndefined();
   expect(f.client.refunds.retrieve).toHaveBeenCalledOnce();
 });
 
@@ -151,7 +153,7 @@ it("sets aside stuck order and duplicate-payment refunds while a recovering atte
   expect(stuckDue).toMatchObject({ recovery_failures: 3 });
   expect(stuckOrder).toMatchObject({ recovery_failures: 3 });
   const reads = f.client.refunds.retrieve.mock.calls.length;
-  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 0 });
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 2 });
   expect(f.client.refunds.retrieve).toHaveBeenCalledTimes(reads);
   expect(f.rpc.mock.calls.map(([name]) => name)).toEqual(["finish_refund_due_attempt_v3", "enqueue_fee_reconcile"]);
   expect(f.client.refunds.create).not.toHaveBeenCalled();

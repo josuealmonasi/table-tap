@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import { fixture, old } from "./fixtures";
+import { checkoutWriteError } from "../evidence-error";
 
 // 2026-12-01: ORD-F4CF was paid on Stripe (session complete, paid) while
 // production had received no Connect webhook, so it stayed pending_payment.
@@ -88,10 +89,47 @@ it("uses the same settlement path for a no-cost session when Stripe's webhook ne
   expect(settle).toHaveBeenCalledOnce();
 });
 
-it("sets aside a third failed checkout while a checkout with an interrupted streak settles", async () => {
+it.each([
+  ["connection timeout", new Stripe.errors.StripeConnectionError({ type: "api_error", message: "Request timed out" })],
+  ["rate limit", new Stripe.errors.StripeRateLimitError({ type: "rate_limit_error", statusCode: 429 })],
+  ["Stripe server error", new Stripe.errors.StripeAPIError({ type: "api_error", statusCode: 503 })],
+  ["invalid request with a 429", new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", statusCode: 429 })],
+  ["invalid request with a 500", new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", statusCode: 500 })],
+  ["database error", new Error("Could not read checkout provenance: connection lost")],
+] as const)("settles a paid checkout after three failures from a %s", async (label, error) => {
+  const { recoverCheckouts } = await import("../checkouts");
+  const row = open();
+  const { f, retrieve } = setup([row], { status: "complete", payment_status: "paid" });
+  const fail = label === "database error" ? settle : retrieve;
+  for (let run = 0; run < 3; run++) {
+    fail.mockRejectedValueOnce(error);
+    expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 1, failed: 1, needs_review: 0 });
+    expect(row).not.toHaveProperty("recovery_failures");
+  }
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0, needs_review: 0 });
+  expect(row.status).toBe("paid");
+});
+
+it("sets aside a third invalid Stripe request while keeping an earlier review visible", async () => {
+  const { recoverCheckouts } = await import("../checkouts");
+  const row = open({ recovery_failures: 2 });
+  const flagged = open({ id: "flagged", stripe_session_id: "cs_flagged", recovery_failures: 3 });
+  const { f, retrieve } = setup([row, flagged], { status: "complete", payment_status: "paid" });
+  retrieve.mockRejectedValueOnce(new Stripe.errors.StripeConnectionError({ type: "api_error", message: "Request timed out" }));
+  expect(await recoverCheckouts(f.context)).toMatchObject({ pending: 1, failed: 1, needs_review: 1 });
+  expect(row).toMatchObject({ recovery_failures: 2 });
+
+  retrieve.mockRejectedValueOnce(new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", statusCode: 404 }));
+  expect(await recoverCheckouts(f.context)).toMatchObject({ pending: 0, needs_review: 2 });
+  expect(row).toMatchObject({ recovery_failures: 3 });
+  expect(await recoverCheckouts(f.context)).toMatchObject({ pending: 0, failed: 0, needs_review: 2 });
+  expect(retrieve).toHaveBeenCalledTimes(2);
+});
+
+it("sets aside a third provenance refusal while a checkout with an interrupted streak settles", async () => {
   const { recoverCheckouts } = await import("../checkouts");
   const stuck = open({ id: "stuck", stripe_session_id: "cs_stuck" });
-  const recovering = open({ id: "recovering", stripe_session_id: "cs_recovering" });
+  const recovering = open({ id: "recovering", stripe_session_id: "cs_recovering", recovery_failures: 1 });
   const { f, retrieve } = setup([stuck, recovering], { status: "complete", payment_status: "paid" });
   let run = 1;
   retrieve.mockImplementation(async id => {
@@ -100,7 +138,9 @@ it("sets aside a third failed checkout while a checkout with an interrupted stre
     return { id, status: "complete", payment_status: "paid" };
   });
   settle.mockImplementation(async ({ id }) => {
-    if (id === "cs_stuck") throw new Error("checkout_provenance_changed");
+    if (id === "cs_stuck") throw checkoutWriteError("Could not settle single card order", {
+      code: "P0001", message: "checkout_provenance_changed",
+    });
     recovering.status = "paid";
   });
 
@@ -112,6 +152,6 @@ it("sets aside a third failed checkout while a checkout with an interrupted stre
   expect(await recoverCheckouts(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0, needs_review: 1 });
   expect(stuck).toMatchObject({ status: "open", recovery_failures: 3 });
   expect(recovering.status).toBe("paid");
-  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 0 });
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 1 });
   expect(retrieve.mock.calls.map(([id]) => id).filter(id => id === "cs_stuck")).toHaveLength(3);
 });

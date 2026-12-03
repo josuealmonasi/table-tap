@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import Stripe from "stripe";
 import { NextRequest } from "next/server";
+import { RecoveryEvidenceError } from "@/lib/recovery/evidence-error";
 
 const state = vi.hoisted(() => ({ record: null as unknown, restaurant: "acct_a", orderRestaurant: "r1", orderCurrency: "MXN", missing: false, writes: [] as string[], down: false }));
 vi.mock("@/lib/stripe", async () => {
@@ -82,6 +83,17 @@ it("refuses a session created before durable provenance existed", async () => {
 it("fails closed when the provenance read fails", async () => {
   state.down = true;
   await deliver();
+  expect(state.writes).toEqual([]);
+  const { verifyDinerCheckout } = await import("@/lib/diner-checkout");
+  const raw = { ...session } as unknown as Stripe.Checkout.Session;
+  await expect(verifyDinerCheckout(raw, { account: "acct_a", livemode: false }))
+    .rejects.toThrow("Could not read checkout provenance: offline");
+});
+
+it("identifies a verified read with mismatched checkout evidence as a permanent refusal", async () => {
+  const { verifyDinerCheckout } = await import("@/lib/diner-checkout");
+  const raw = { ...session, amount_total: 1000 } as unknown as Stripe.Checkout.Session;
+  await expect(verifyDinerCheckout(raw, { account: "acct_a", livemode: false })).rejects.toThrow(RecoveryEvidenceError);
   expect(state.writes).toEqual([]);
 });
 it("checks the restaurant's current connected account too", async () => {

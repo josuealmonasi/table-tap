@@ -2,7 +2,7 @@ import { abandonCheckout, settleCheckout } from "@/lib/checkout-settle";
 import { stripeLiveMode } from "@/lib/diner-checkout";
 import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { recoverCardOpenings } from "./card-openings";
-import { combineResults, isolateJob, RECOVERY_REVIEW_THRESHOLD, runBatch, trackRecoveryFailures,
+import { combineResults, isolateJob, RECOVERY_REVIEW_THRESHOLD, reportRecoveryReview, runBatch, trackRecoveryFailures,
   type RecoveryContext, type ReviewableItem } from "./job";
 
 interface OpenCheckout extends ReviewableItem {
@@ -54,5 +54,6 @@ export async function recoverCheckouts(context: RecoveryContext) {
     }
     return false;
   }, "created_at", { trackFailures: trackRecoveryFailures(context, "diner_checkouts") }));
-  return combineResults(await Promise.all([openings, bound]), "created_at");
+  const result = combineResults(await Promise.all([openings, bound]), "created_at");
+  return reportRecoveryReview(db, result, ["diner_checkouts"]);
 }
