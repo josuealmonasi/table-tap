@@ -107,13 +107,21 @@ export async function applySubscription(
           // before locking, and require coverage from its recurring line.
           const ref = latest.latest_invoice;
           const invoiceId = typeof ref === "string" ? ref : ref?.id;
-          const renewal = linked && recurringThrough > 0 && !inGrace && invoiceId
-            ? await client.invoices.retrieve(invoiceId) : null;
-          const refreshed = renewal?.status === "paid"
-            ? await subscriptionCoverage(client, latest, now / 1000, renewal) : null;
-          if (refreshed && refreshed.paidThrough * 1000 > now) {
+          let refreshedPaidThrough = 0;
+          if (linked && recurringThrough > 0 && !inGrace && invoiceId) {
+            try {
+              const renewal = await client.invoices.retrieve(invoiceId);
+              if (renewal.status === "paid") {
+                const refreshed = await subscriptionCoverage(client, latest, now / 1000, renewal);
+                refreshedPaidThrough = refreshed.paidThrough;
+              }
+            } catch (error) {
+              console.error("Subscription renewal recheck failed", latest.id, invoiceId, error);
+            }
+          }
+          if (refreshedPaidThrough * 1000 > now) {
             outcome.status = "active";
-            periodEnd = refreshed.paidThrough;
+            periodEnd = refreshedPaidThrough;
           } else {
             outcome = linked ? { plan: current.plan, status: "locked" } : null;
           }

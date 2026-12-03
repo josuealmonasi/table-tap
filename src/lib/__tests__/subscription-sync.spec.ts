@@ -305,6 +305,22 @@ describe("renewal boundary (#779 follow-up)", () => {
       plan_period_ends_at: new Date(end * 1000).toISOString() })]);
   });
 
+  it("logs a failed renewal re-read and locks access after the grace cutoff", async () => {
+    const through = renewing({ status: "open" }, "active", 4 * 86400);
+    const error = new Error("Stripe invoice lookup timed out");
+    invoiceRead.mockRejectedValue(error);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await applySubscription(sub());
+      expect(invoiceRead).toHaveBeenCalledWith("in_renewal");
+      expect(log).toHaveBeenCalledWith("Subscription renewal recheck failed", "sub_new", "in_renewal", error);
+      expect(patches).toEqual([expect.objectContaining({ plan: "casa", plan_status: "locked",
+        plan_period_ends_at: new Date(through * 1000).toISOString() })]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each(["void", "uncollectible"])("a %s renewal grants no free access while Stripe reports active", async status => {
     renewing({ status, attempt_count: 0 });
     await applySubscription(sub());
