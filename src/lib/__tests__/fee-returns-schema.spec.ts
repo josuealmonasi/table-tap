@@ -15,6 +15,7 @@ const SERVER_ONLY = [
   "enqueue_fee_reconcile(uuid, text)",
   "ack_fee_reconcile(uuid, text, int)",
   "finish_refund_due_attempt_v2(uuid, uuid, uuid, text, jsonb, text)",
+  "finish_refund_due_attempt_v3(uuid, uuid, uuid, text, jsonb, text)",
 ];
 
 it("every new function runs under the money lock and is callable by the server only", () => {
@@ -59,7 +60,7 @@ it("the queue acks only the generation it reconciled", () => {
 });
 
 it("coverage completes a duplicate-charge refund only when active refunds pay it all, and a failure reopens it", () => {
-  const finish = body("finish_refund_due_attempt_v2");
+  const finish = body("finish_refund_due_attempt_v3");
   expect(finish).toContain("on conflict (due_id, stripe_refund_id) do update set active = refund_due_coverage.active and excluded.active");
   expect(finish).toContain("if v_covered >= v_due then");
   expect(finish).toContain("'outcome', 'partial'");
@@ -67,6 +68,15 @@ it("coverage completes a duplicate-charge refund only when active refunds pay it
   const reverse = body("reverse_failed_refund_v2");
   expect(reverse).toContain("update refund_due_coverage set active = false");
   expect(reverse).toContain("update fee_returns set status = 'superseded'");
+});
+
+it("the duplicate-refund finisher keeps the webhook's terminal status under the money lock", () => {
+  const finish = body("finish_refund_due_attempt_v3");
+  expect(finish).toMatch(/lock_restaurant_money\(p_restaurant\);[\s\S]*select f.provider_status into v_failed from refund_failures f\s+where f.restaurant_id = p_restaurant\s+and f.stripe_refund_id = coalesce\(a.stripe_refund_id, p_refunds->0->>'id'\);/);
+  expect(finish).toContain("v_status := coalesce(v_failed, p_status);");
+  expect(finish).toMatch(/update refund_due_attempts set[\s\S]*provider_status = v_status,[\s\S]*if v_status <> 'succeeded' then/);
+  const reverse = body("reverse_failed_refund_v2");
+  expect(reverse).toMatch(/lock_restaurant_money\(p_restaurant\);[\s\S]*insert into refund_failures/);
 });
 
 it("deletion waits for every open fee return and queued charge", () => {

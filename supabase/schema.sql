@@ -9807,6 +9807,84 @@ $$;
 revoke all on function public.finish_refund_due_attempt_v2(uuid, uuid, uuid, text, jsonb, text) from public, anon, authenticated;
 grant execute on function public.finish_refund_due_attempt_v2(uuid, uuid, uuid, text, jsonb, text) to service_role;
 
+create or replace function public.finish_refund_due_attempt_v3(
+  p_restaurant uuid, p_due uuid, p_attempt uuid, p_actor text, p_refunds jsonb, p_status text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  d refunds_due;
+  a refund_due_attempts;
+  e jsonb;
+  v_due int;
+  v_covered int;
+  v_first text;
+  v_failed text;
+  v_status text;
+  v_any_failed boolean := false;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant for update;
+  if d.id is null then return jsonb_build_object('outcome', 'missing'); end if;
+  select * into a from refund_due_attempts where due_id = d.id order by attempt_no desc limit 1;
+  if a.id is null or p_attempt is distinct from a.id then
+    return jsonb_build_object('outcome', 'stale');
+  end if;
+  if p_status is null or p_status not in ('succeeded', 'pending', 'requires_action', 'failed', 'canceled') then raise exception 'invalid provider outcome'; end if;
+  if p_refunds is null or jsonb_typeof(p_refunds) <> 'array' then raise exception 'provider evidence required'; end if;
+  -- Pending, requires_action or failed: the id is this attempt's own refund
+  -- and is kept for its retry (verification 3). Success picks below.
+  v_first := case when p_status <> 'succeeded' and not public.refund_owned_by_return_v1(p_restaurant, p_refunds->0->>'id')
+    then p_refunds->0->>'id' end;
+  v_due := round(d.amount * 100);
+  if p_status = 'succeeded' then
+    if jsonb_array_length(p_refunds) = 0 then raise exception 'provider evidence required'; end if;
+    for e in select * from jsonb_array_elements(p_refunds) loop
+      if coalesce(e->>'id', '') = '' or (e->>'amount_cents')::int is null or (e->>'amount_cents')::int <= 0 then
+        raise exception 'invalid refund evidence';
+      end if;
+      if exists (select 1 from refund_failures f where f.restaurant_id = p_restaurant and f.stripe_refund_id = e->>'id') then
+        v_any_failed := true;
+      end if;
+      -- A refund a return operation counts is that return's (returns audit 1).
+      continue when public.refund_owned_by_return_v1(p_restaurant, e->>'id');
+      -- The due names a refund it counted, never one a return owns (verification 2, V1).
+      v_first := coalesce(v_first, e->>'id');
+      -- Once a refund failed it stays inactive, however often it is reported.
+      insert into refund_due_coverage (restaurant_id, due_id, attempt_id, stripe_refund_id, amount_cents, active)
+        values (p_restaurant, d.id, p_attempt, e->>'id', (e->>'amount_cents')::int,
+          not exists (select 1 from refund_failures f where f.restaurant_id = p_restaurant and f.stripe_refund_id = e->>'id'))
+        on conflict (due_id, stripe_refund_id) do update set active = refund_due_coverage.active and excluded.active;
+    end loop;
+  end if;
+  -- The webhook shares the money lock and keeps the terminal provider status.
+  -- Prefer the attempt's saved refund id; the webhook can also arrive before it is linked.
+  select f.provider_status into v_failed from refund_failures f
+    where f.restaurant_id = p_restaurant
+      and f.stripe_refund_id = coalesce(a.stripe_refund_id, p_refunds->0->>'id');
+  v_status := coalesce(v_failed, p_status);
+  if v_failed is not null then v_first := coalesce(a.stripe_refund_id, v_first); end if;
+  if v_status = 'succeeded' and v_any_failed then v_status := 'failed'; end if;
+
+  update refund_due_attempts set stripe_refund_id = coalesce(v_first, stripe_refund_id),
+    provider_status = v_status, updated_at = now()
+    where id = p_attempt and restaurant_id = p_restaurant;
+  select coalesce(sum(amount_cents), 0) into v_covered from refund_due_coverage where due_id = d.id and active;
+  if v_status <> 'succeeded' then
+    return jsonb_build_object('outcome', 'failed', 'outstanding_cents', greatest(v_due - v_covered, 0));
+  end if;
+  if v_covered >= v_due then
+    if d.refunded_at is null then
+      update refunds_due set refunded_at = now(), refunded_by = p_actor, stripe_refund_id = v_first,
+        fee_verification_pending = true where id = d.id;
+      return jsonb_build_object('outcome', 'completed', 'marked', true, 'outstanding_cents', 0);
+    end if;
+    return jsonb_build_object('outcome', 'completed', 'marked', false, 'outstanding_cents', 0);
+  end if;
+  return jsonb_build_object('outcome', 'partial', 'outstanding_cents', v_due - v_covered);
+end;
+$$;
+revoke all on function public.finish_refund_due_attempt_v3(uuid, uuid, uuid, text, jsonb, text) from public, anon, authenticated;
+grant execute on function public.finish_refund_due_attempt_v3(uuid, uuid, uuid, text, jsonb, text) to service_role;
+
 -- Paths audit #7: a refund made by hand in Stripe.
 --
 -- A MX$100 duplicate-charge due, of which the restaurant had already returned
@@ -19288,6 +19366,66 @@ $$;
 revoke all on function public.save_promotion_v2(uuid, uuid, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.save_promotion_v2(uuid, uuid, jsonb, jsonb) to service_role;
 
+create or replace function public.save_promotion_v3(
+  p_restaurant uuid, p_id uuid, p_fields jsonb, p_items jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_status text;
+begin
+  if jsonb_typeof(p_items) is distinct from 'array' then
+    raise exception 'tt_promotion_items_required' using errcode = 'check_violation';
+  end if;
+  if p_fields->>'kind' = 'combo' and jsonb_array_length(p_items) < 2 then
+    raise exception 'combo needs two products' using errcode = 'check_violation';
+  end if;
+  if jsonb_array_length(p_items) = 0 then
+    raise exception 'tt_promotion_items_required' using errcode = 'check_violation';
+  end if;
+
+  -- Serialize with plan changes before checking the freeze or replacing links.
+  select plan_status into v_status from restaurants where id = p_restaurant for no key update;
+  if not found then raise exception 'tt_restaurant_missing'; end if;
+  if v_status = 'locked' then raise exception 'tt_plan_frozen' using errcode = 'check_violation'; end if;
+
+  -- Dish deletion locks the dish before its trigger updates promotions.
+  -- Match that order, and lock multiple dishes in id order.
+  perform 1 from menu_items where restaurant_id = p_restaurant
+    and id in (select x.item_id from jsonb_to_recordset(p_items) as x(item_id uuid, qty int))
+    order by id for share;
+  if p_id is not null then
+    select id into v_id from promotions where id = p_id and restaurant_id = p_restaurant for update;
+    if not found then return null; end if;
+  end if;
+  -- Recheck ownership inside the write: a preflight read is not a boundary.
+  if exists (
+    select 1 from jsonb_to_recordset(p_items) as x(item_id uuid, qty int)
+    left join menu_items i on i.id = x.item_id and i.restaurant_id = p_restaurant
+    where i.id is null or x.qty is null or x.qty < 1
+  ) then raise exception 'tt_promotion_unknown_item' using errcode = 'check_violation'; end if;
+
+  if p_id is null then
+    insert into promotions (restaurant_id, kind, name, emoji, description, combo_price, buy_qty, pay_qty, tiers)
+    values (p_restaurant, p_fields->>'kind', p_fields->>'name', p_fields->>'emoji', p_fields->>'description',
+      (p_fields->>'combo_price')::numeric, (p_fields->>'buy_qty')::int, (p_fields->>'pay_qty')::int,
+      nullif(p_fields->'tiers', 'null'::jsonb)) returning id into v_id;
+  else
+    update promotions set kind = p_fields->>'kind', name = p_fields->>'name', emoji = p_fields->>'emoji',
+      description = p_fields->>'description', combo_price = (p_fields->>'combo_price')::numeric,
+      buy_qty = (p_fields->>'buy_qty')::int, pay_qty = (p_fields->>'pay_qty')::int,
+      tiers = nullif(p_fields->'tiers', 'null'::jsonb)
+    where id = v_id and restaurant_id = p_restaurant;
+  end if;
+  delete from promotion_items where promotion_id = v_id;
+  insert into promotion_items (promotion_id, item_id, qty)
+    select v_id, x.item_id, x.qty from jsonb_to_recordset(p_items) as x(item_id uuid, qty int);
+  update promotions set combo_needs_review = false
+    where id = v_id and restaurant_id = p_restaurant and combo_needs_review;
+  return v_id;
+end $$;
+revoke all on function public.save_promotion_v3(uuid, uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.save_promotion_v3(uuid, uuid, jsonb, jsonb) to service_role;
+
 -- The pricing engine only accepts positive whole-cent bundle and tier prices.
 -- Validate the actual JSON numbers, including missing fields and malformed tiers.
 create or replace function public.tiers_sound_v2(p_tiers jsonb)
@@ -20063,6 +20201,27 @@ begin
 end; $$;
 revoke all on function public.abandon_pay_now_order_v1(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.abandon_pay_now_order_v1(uuid, uuid, text) to service_role;
+
+-- Lock the restaurant before the menu cascade takes any dish locks. The till
+-- takes the same restaurant row FOR SHARE before reserving stock.
+create or replace function public.delete_menu_v1(p_restaurant uuid, p_menu uuid)
+returns table (id uuid) language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from restaurants r
+    where r.id = p_restaurant and public.has_role(r.id, array['manager'])
+    for no key update;
+  if not found then return; end if;
+
+  -- Keep the menu policy after waiting for the lock. The dashboard write
+  -- trigger still checks the frozen plan under the original caller's auth uid.
+  return query delete from menus m
+    where m.id = p_menu and m.restaurant_id = p_restaurant
+      and public.has_role(m.restaurant_id, array['manager'])
+    returning m.id;
+end;
+$$;
+revoke all on function public.delete_menu_v1(uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.delete_menu_v1(uuid, uuid) to authenticated;
 
 -- A counter sale took the dish rows in reserve_stock and only then the
 -- restaurant row, in the suspension trigger on the order insert (#779), while

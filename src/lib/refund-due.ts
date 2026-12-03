@@ -171,8 +171,8 @@ export async function refundDue(
     );
     if (refund.status !== "succeeded") {
       // Keep the provider id so a pending attempt is retrieved on retry.
-      // The v2 finish stores coverage only for a succeeded status.
-      const { error } = await db.rpc("finish_refund_due_attempt_v2", { p_restaurant: restaurantId, p_due: id,
+      // The finisher stores coverage only for a succeeded status.
+      const { error } = await db.rpc("finish_refund_due_attempt_v3", { p_restaurant: restaurantId, p_due: id,
         p_attempt: attempt.id, p_actor: actor, p_refunds: [{ id: refund.id, amount_cents: refund.amount }], p_status: refund.status ?? "pending" });
       if (error) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
     }
@@ -184,7 +184,7 @@ export async function refundDue(
     if (!replaced && refusedAsTooLarge(err)) {
       // Nothing was created: retire this attempt and open one for what is left.
       replaced = true;
-      const { error: retireError } = await db.rpc("finish_refund_due_attempt_v2", { p_restaurant: restaurantId, p_due: id,
+      const { error: retireError } = await db.rpc("finish_refund_due_attempt_v3", { p_restaurant: restaurantId, p_due: id,
         p_attempt: attempt.id, p_actor: actor, p_refunds: [], p_status: "failed" });
       if (retireError) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
       const fresh = await chargeRefundState(client, intent, stripeAccount).catch(() => null);
@@ -217,7 +217,7 @@ export async function refundDue(
 
   // Only the request that writes the row says so in the log, so a retry that
   // found the refund already made does not log it twice.
-  const { data: marked, error: writeError } = await db.rpc("finish_refund_due_attempt_v2", {
+  const { data: marked, error: writeError } = await db.rpc("finish_refund_due_attempt_v3", {
     p_restaurant: restaurantId, p_due: id, p_attempt: attempt.id, p_actor: actor,
     p_refunds: coverage, p_status: "succeeded",
   });

@@ -201,8 +201,24 @@ describe("a till sale locks the restaurant row before any dish", () => {
 
   it("re-locks in the same mode in the suspension trigger, and promotion saves take the row before dishes", () => {
     expect(sqlBody("guard_pos_order_during_suspension_v1", fns)).toMatch(/from public\.restaurants\s+where id = new\.restaurant_id for share/);
-    const promotion = sqlBody("save_promotion_v1", fns);
+    const promotion = sqlBody("save_promotion_v3", fns);
     expect(promotion.indexOf("from restaurants where id = p_restaurant for no key update"))
       .toBeLessThan(promotion.indexOf("perform 1 from menu_items"));
+  });
+
+  it("serializes a menu cascade with the till before deleting the menu", () => {
+    expect(read("src/hooks/menu-editor/menus.ts")).toMatch(/run\(\s*"write.deleteMenu",\s*supabase.rpc\("delete_menu_v1", \{ p_restaurant: restaurantId, p_menu: id \}/);
+    const body = sqlBody("delete_menu_v1", fns);
+    expect(body).toMatch(/from restaurants r\s+where r.id = p_restaurant and public.has_role\(r.id, array\['manager'\]\)\s+for no key update;[\s\S]*delete from menus m\s+where m.id = p_menu and m.restaurant_id = p_restaurant\s+and public.has_role\(m.restaurant_id, array\['manager'\]\)/);
+    expect(schema).toContain("revoke all on function public.delete_menu_v1(uuid, uuid) from public, anon, authenticated, service_role;");
+    expect(schema).toContain("grant execute on function public.delete_menu_v1(uuid, uuid) to authenticated;");
+  });
+
+  it("locks promotion dishes in id order before the promotion, as dish deletion does", () => {
+    expect(read("src/lib/promotion-save.ts")).toContain('db.rpc("save_promotion_v3"');
+    const promotion = sqlBody("save_promotion_v3", fns);
+    expect(promotion).toMatch(/perform 1 from menu_items where restaurant_id = p_restaurant[\s\S]*order by id for share;[\s\S]*from promotions where id = p_id and restaurant_id = p_restaurant for update;/);
+    expect(schema).toMatch(/before delete on menu_items\s+for each row execute function public.pause_changed_combos_v1/);
+    expect(sqlBody("pause_changed_combos_v1", fns)).toContain("update promotions");
   });
 });

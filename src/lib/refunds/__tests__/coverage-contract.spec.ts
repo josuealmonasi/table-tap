@@ -18,7 +18,7 @@ describe.each(["mxn", "usd"])("duplicate coverage in %s", currency => {
       // Untagged refunds are the restaurant's own, recorded first (paths audit
       // #7); the same late failure leaves that recording partial too.
       if (name === "record_refund_due_coverage_v1") return { data: { outcome: "partial", outstanding_cents: 6000 }, error: null };
-      if (name !== "finish_refund_due_attempt_v2") return original(name, args);
+      if (name !== "finish_refund_due_attempt_v3") return original(name, args);
       seen.push(args.p_refunds);
       // A late failure of re60 makes only re40 active at completion.
       return { data: { outcome: "partial", outstanding_cents: 6000 }, error: null };
@@ -40,11 +40,11 @@ describe.each(["mxn", "usd"])("duplicate coverage in %s", currency => {
   });
   it.each(["partial", "failed"])("never reports a %s finish as refunded", async outcome => {
     const db = fakeDb([due({ currency: currency.toUpperCase() })]) as ReturnType<typeof createAdminClient>; const original = db.rpc.bind(db);
-    const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => name === "finish_refund_due_attempt_v2"
+    const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => name === "finish_refund_due_attempt_v3"
       ? { data: { outcome, outstanding_cents: 12550 }, error: null } : original(name, args));
     const { client } = fakeStripe({ create: async () => ({ id: "re_1", amount: 12550, status: "succeeded" }) });
     expect(await refundDue({ ...db, rpc } as never, "r1", "d1", "manager", client)).toMatchObject({ ok: false, error: "apiErr.refundPending" });
-    expect(rpc).toHaveBeenCalledWith("finish_refund_due_attempt_v2", expect.objectContaining({ p_refunds: [{ id: "re_1", amount_cents: 12550 }] }));
+    expect(rpc).toHaveBeenCalledWith("finish_refund_due_attempt_v3", expect.objectContaining({ p_refunds: [{ id: "re_1", amount_cents: 12550 }] }));
   });
 });
 
@@ -58,7 +58,7 @@ it.each(["MXN", "USD"])("%s retains coverage over partial completion, a contribu
     if (name === "start_refund_due_attempt_v3") return { data: { id: `a${++attemptNo}`, attempt_no: attemptNo,
       amount: outstanding / 100, idempotency_key: `key${attemptNo}`, stripe_account_id: "acct", stripe_payment_intent: "pi",
       charge_refund_ids: args.p_refund_ids }, error: null };
-    if (name === "finish_refund_due_attempt_v2") {
+    if (name === "finish_refund_due_attempt_v3") {
       for (const r of args.p_refunds as { id: string; amount_cents: number }[]) coverage.set(r.id, r.amount_cents);
       outstanding = 10000 - [...coverage.values()].reduce((a, b) => a + b, 0);
       return { data: { outcome: outstanding > 0 ? "partial" : "completed", outstanding_cents: outstanding, marked: outstanding <= 0 }, error: null };
@@ -98,7 +98,7 @@ it("retains a pending provider id without counting it as successful coverage", a
   expect(providerId).toBe("re_wait");
   expect(await refundDue(db, "r1", "d1", "manager", client)).toMatchObject({ ok: true });
   expect(calls.create).toHaveBeenCalledTimes(1); expect(calls.retrieve).toHaveBeenCalledWith("re_wait", { stripeAccount: "acct" });
-  expect(rpc).toHaveBeenCalledWith("finish_refund_due_attempt_v2", expect.objectContaining({
+  expect(rpc).toHaveBeenCalledWith("finish_refund_due_attempt_v3", expect.objectContaining({
     p_refunds: [{ id: "re_wait", amount_cents: 12550 }], p_status: "pending",
   }));
 });

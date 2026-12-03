@@ -116,6 +116,7 @@ drop function if exists public.record_fee_return(uuid, uuid, text);
 drop function if exists public.enqueue_fee_reconcile(uuid, text);
 drop function if exists public.ack_fee_reconcile(uuid, text, int);
 drop function if exists public.finish_refund_due_attempt_v2(uuid, uuid, uuid, text, jsonb, text);
+drop function if exists public.finish_refund_due_attempt_v3(uuid, uuid, uuid, text, jsonb, text);
 drop function if exists public.record_refund_due_coverage_v1(uuid, uuid, text, jsonb);
 drop function if exists public.start_refund_due_attempt_v2(uuid, uuid, int);
 drop function if exists public.guard_fee_return() cascade;
@@ -589,8 +590,10 @@ drop function if exists public.diner_bill_checkout_open_v1(jsonb, uuid);
 drop function if exists public.pause_changed_combos_v1();
 drop function if exists public.guard_combo_review_v1();
 drop function if exists public.save_promotion_v2(uuid, uuid, jsonb, jsonb);
+drop function if exists public.save_promotion_v3(uuid, uuid, jsonb, jsonb);
 drop function if exists public.tiers_sound_v2(jsonb);
 -- Till writers lock the restaurant row before stock (2026-12-02 review).
+drop function if exists public.delete_menu_v1(uuid, uuid);
 drop function if exists public.ring_pos_sale_v5(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text);
 drop function if exists public.ring_pos_account_v5(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text);
 drop function if exists public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);

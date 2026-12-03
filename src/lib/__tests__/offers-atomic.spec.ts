@@ -42,7 +42,7 @@ describe("J2 promotion replacement", () => {
   it("saves terms and components with one scoped transaction", async () => {
     expect((await promos.PATCH(request("PATCH", offer))).status).toBe(200);
     expect(state.writes).toHaveLength(1);
-    expect(JSON.parse(state.writes[0])).toMatchObject({ name: "save_promotion_v2", args: { p_restaurant: "r1", p_id: "p1" } });
+    expect(JSON.parse(state.writes[0])).toMatchObject({ name: "save_promotion_v3", args: { p_restaurant: "r1", p_id: "p1" } });
   });
   it("does not attempt a partial restore when a component fails", async () => {
     state.rpcError = { message: "foreign key refusal" };
