@@ -31,7 +31,7 @@ export function menuActions(ctx: EditorContext) {
   const deleteMenu = (id: string) =>
     run(
       "write.deleteMenu",
-      supabase.rpc("delete_menu_v1", { p_restaurant: restaurantId, p_menu: id }),
+      supabase.rpc("delete_menu_v2", { p_restaurant: restaurantId, p_menu: id }),
       "done.menuDeleted",
     );
   const moveMenu = (id: string, direction: "up" | "down") =>

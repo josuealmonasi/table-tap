@@ -20223,6 +20223,36 @@ $$;
 revoke all on function public.delete_menu_v1(uuid, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.delete_menu_v1(uuid, uuid) to authenticated;
 
+-- Online order writers take the money lock before touching stock. Take it
+-- before v1 locks the restaurant and cascades to dishes.
+create or replace function public.delete_menu_v2(p_restaurant uuid, p_menu uuid)
+returns table (id uuid) language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_role(p_restaurant, array['manager']) then return; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  return query select * from public.delete_menu_v1(p_restaurant, p_menu);
+end;
+$$;
+revoke all on function public.delete_menu_v2(uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.delete_menu_v2(uuid, uuid) to authenticated;
+
+-- Take the same locks before any dish delete trigger can lock a combo.
+create or replace function public.delete_menu_items_v1(p_restaurant uuid, p_items uuid[])
+returns table (id uuid) language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_role(p_restaurant, array['manager']) then return; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurants where id = p_restaurant for no key update;
+
+  return query delete from public.menu_items i
+    where i.restaurant_id = p_restaurant and i.id = any(p_items)
+      and public.has_role(i.restaurant_id, array['manager'])
+    returning i.id;
+end;
+$$;
+revoke all on function public.delete_menu_items_v1(uuid, uuid[]) from public, anon, authenticated, service_role;
+grant execute on function public.delete_menu_items_v1(uuid, uuid[]) to authenticated;
+
 -- A counter sale took the dish rows in reserve_stock and only then the
 -- restaurant row, in the suspension trigger on the order insert (#779), while
 -- save_promotion_v1 holds the restaurant row FOR NO KEY UPDATE and then wants

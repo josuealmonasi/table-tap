@@ -9804,6 +9804,19 @@ differs from the secret key's with 200 and does nothing. Check in
   or canceled. `finish_refund_due_attempt_v3` checks the webhook's saved
   status under the money lock and retains it, keeping the attempt out of
   recovery. Check in `fee-returns-schema.spec.ts`.
+### Menu deletion also serializes with online orders and combo saves (bl85)
+
+- A menu cascade could still deadlock on dish rows with online stock
+  reservation. `delete_menu_v2` takes the restaurant money lock first, then
+  calls `delete_menu_v1` to lock the restaurant row and delete the menu.
+- Bulk dish deletion could hold one dish and its combo while a combo save
+  held another dish and waited for the combo. `delete_menu_items_v1` takes
+  the money lock and then the restaurant row FOR NO KEY UPDATE before
+  deleting any selected dishes. The combo save takes the same restaurant row
+  before locking dishes. Both deletion paths check manager access for the
+  restaurant and return the deleted IDs. Check the lock order and caller
+  wiring in `invariants/order-creation.spec.ts`.
+
 ## Failed renewal grace ends after three days (backlog 80)
 
 A linked subscription could keep paid features indefinitely while Stripe
