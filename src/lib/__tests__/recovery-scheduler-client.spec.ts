@@ -76,3 +76,24 @@ it.each([{ failed: 1, pending: 0 }, undefined])("fails when checkout recovery fa
     .mockResolvedValueOnce(response({ jobs: { ...jobs, checkouts }, tickets }));
   await expect(recoverProduction(env, send)).rejects.toThrow("unfinished checks");
 });
+
+it.each([0, 1])("logs newly flagged rows and preserves the failure outcome (failed: %i)", async failed => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const send = vi.fn().mockResolvedValueOnce(response({ value: "fixture-identity" }))
+    .mockResolvedValueOnce(response({
+      jobs: {
+        ...jobs,
+        refunds: { failed, pending: failed, needs_review: 2 },
+        checkouts: { failed: 0, pending: 0, needs_review: 1 },
+      },
+      tickets,
+    }));
+  try {
+    const run = recoverProduction(env, send);
+    if (failed) await expect(run).rejects.toThrow("unfinished checks");
+    else await expect(run).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledExactlyOnceWith("Production recovery flagged 3 rows for review (needs_review).");
+  } finally {
+    log.mockRestore();
+  }
+});
