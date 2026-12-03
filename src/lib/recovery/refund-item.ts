@@ -38,6 +38,7 @@ export async function reconcileSavedRefund(context: RecoveryContext, row: SavedR
     ? await db.rpc("finish_refund_operation_v2", { ...args, p_operation: row.operation_id })
     : await db.rpc("finish_refund_due_attempt_v3", { ...args, p_due: row.due_id });
   if (error) throw new Error(error.message);
+  if (data?.outcome === "conflict") throw new RecoveryEvidenceError("Refund finisher refused conflicting evidence");
   if (["failed", "canceled"].includes(refund.status!)) throw new Error("Stripe reports that this refund failed");
   if (!["completed", "partial"].includes(data?.outcome) || refund.status !== "succeeded") return false;
   // Customer completion stays recorded if enqueue fails. The existing fee

@@ -49,10 +49,24 @@ it.each(["failed", "canceled"])("records a %s provider refund and leaves any rep
   expect(f.client.refunds.create).not.toHaveBeenCalled();
 });
 
-it.each(["conflict", "stale", "missing"])("does not claim completion when SQL refuses the snapshot (%s)", async outcome => {
+it.each(["stale", "missing"])("does not claim completion when SQL refuses the snapshot (%s)", async outcome => {
   f.rpc.mockResolvedValue({ data: { outcome }, error: null });
   expect(await reconcileSavedRefund(f.context, attempt)).toBe(false);
   expect(f.rpc).toHaveBeenCalledTimes(1);
+});
+
+it("sets aside a saved order refund after the third finisher conflict", async () => {
+  const row = { ...attempt, due_id: undefined, operation_id: "op", origin: "app",
+    provider_status: "pending", recovery_failures: 2,
+    refund_operations: { id: "op", source: "stripe", status: "processing", currency: "MXN",
+      stripe_account_id: "acct_old", stripe_payment_intent: "pi" } };
+  f.tables.refund_attempts = [row];
+  f.rpc.mockResolvedValue({ data: { outcome: "conflict" }, error: null });
+
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 1 });
+  expect(row.recovery_failures).toBe(3);
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 1 });
+  expect(f.rpc.mock.calls.map(([name]) => name)).toEqual(["finish_refund_operation_v2"]);
 });
 
 it("never discovers an attempt without a provider ID or a terminal attempt", async () => {

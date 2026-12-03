@@ -1,4 +1,5 @@
 import type Stripe from "stripe";
+import { stripeRefusedOutright } from "@/lib/platform-fee";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { RecoveryEvidenceError } from "./evidence-error";
 
@@ -53,8 +54,7 @@ export function trackRecoveryFailures({ db }: RecoveryContext, table: ReviewTabl
 function isPermanentRecoveryError(error: unknown): boolean {
   if (error instanceof RecoveryEvidenceError) return true;
   if (!error || typeof error !== "object" || !("type" in error) || error.type !== "StripeInvalidRequestError") return false;
-  const status = "statusCode" in error ? error.statusCode : undefined;
-  return typeof status === "number" && status >= 400 && status < 500 && status !== 429;
+  return stripeRefusedOutright(error);
 }
 
 export async function countRecoveryReview(db: RecoveryContext["db"], tables: readonly ReviewTable[] = REVIEW_TABLES): Promise<number> {

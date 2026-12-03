@@ -110,6 +110,22 @@ it.each([
   expect(row.status).toBe("paid");
 });
 
+it("keeps a paid checkout eligible after retryable invalid Stripe requests", async () => {
+  const { recoverCheckouts } = await import("../checkouts");
+  const row = open({ recovery_failures: 2 });
+  const { f, retrieve } = setup([row], { status: "complete", payment_status: "paid" });
+  for (const retryable of [
+    { statusCode: 409 },
+    { statusCode: 400, code: "idempotency_key_in_use" },
+    { statusCode: 400, headers: { "stripe-should-retry": "true" } },
+  ]) {
+    retrieve.mockRejectedValueOnce(new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", ...retryable }));
+    expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 1, failed: 1, needs_review: 0 });
+    expect(row).toMatchObject({ recovery_failures: 2 });
+  }
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0, needs_review: 0 });
+});
+
 it("sets aside a third invalid Stripe request while keeping an earlier review visible", async () => {
   const { recoverCheckouts } = await import("../checkouts");
   const row = open({ recovery_failures: 2 });
