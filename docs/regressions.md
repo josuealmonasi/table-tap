@@ -9787,3 +9787,11 @@ differs from the secret key's with 200 and does nothing. Check in
   and the diner read that error. `requestReceipt` now keeps waiting on any
   status read that is neither ready nor settling, until the deadline. Check in
   `receipt-card-settling.spec.ts`.
+
+## Failed renewal grace ends after three days (backlog 80)
+
+A linked subscription could keep paid features indefinitely while Stripe
+reported `past_due`. Sync now applies the three-day grace cutoff from the end
+of paid recurring coverage. `subscription-sync.spec.ts` checks `past_due` one
+day after coverage ends, `locked` four days after, and `active` while the
+renewal invoice is still a draft within grace (#787).
