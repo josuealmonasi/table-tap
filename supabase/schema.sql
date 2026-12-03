@@ -20305,3 +20305,16 @@ end;
 $$;
 revoke all on function public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) from public, anon, authenticated;
 grant execute on function public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) to service_role;
+
+-- Serialize recovery with menu deletion and order writers before locking
+-- the reservation and its dishes. Each call recovers from one restaurant.
+create or replace function public.recover_stock_reservations_v2(p_restaurant uuid)
+returns int language plpgsql security definer set search_path = '' as $$
+begin
+  if p_restaurant is null then return 0; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  return public.recover_stock_reservations(p_restaurant);
+end;
+$$;
+revoke all on function public.recover_stock_reservations_v2(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.recover_stock_reservations_v2(uuid) to service_role;

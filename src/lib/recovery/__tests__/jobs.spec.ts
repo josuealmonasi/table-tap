@@ -10,11 +10,19 @@ beforeEach(() => { vi.clearAllMocks(); fee.mockResolvedValue(true); });
 it("finding 4: recovers orphan stock across restaurants without a page visit", async () => {
   const { recoverStock } = await import("../stock");
   const f = fixture();
-  f.tables.stock_reservations = [{ id: "orphan", restaurant_id: "r1", created_at: old, released_at: null }];
-  f.rpc.mockImplementation(async () => { f.tables.stock_reservations = []; return { data: 1, error: null }; });
+  f.tables.stock_reservations = ["r1", "r2"].map(restaurant_id => ({
+    id: restaurant_id, restaurant_id, created_at: old, released_at: null,
+  }));
+  f.rpc.mockImplementation(async () => {
+    f.tables.stock_reservations.shift();
+    return { data: 1, error: null };
+  });
   const result = await recoverStock(f.context);
-  expect(f.rpc).toHaveBeenCalledWith("recover_stock_reservations", {});
-  expect(result).toMatchObject({ done: 1, pending: 0, failed: 0 });
+  expect(f.rpc.mock.calls).toEqual([
+    ["recover_stock_reservations_v2", { p_restaurant: "r1" }],
+    ["recover_stock_reservations_v2", { p_restaurant: "r2" }],
+  ]);
+  expect(result).toMatchObject({ done: 2, pending: 0, failed: 0 });
 });
 
 it("finding 5: drains fees without Bills using the frozen charge account", async () => {

@@ -9817,6 +9817,18 @@ differs from the secret key's with 200 and does nothing. Check in
   restaurant and return the deleted IDs. Check the lock order and caller
   wiring in `invariants/order-creation.spec.ts`.
 
+### Single dish deletion and stock recovery share the money lock (bl89)
+
+- A single dish delete could hold a dish while waiting for a combo locked by
+  a menu cascade or bulk delete. The menu editor now sends a one-item array
+  to `delete_menu_items_v1` and requires one affected row.
+- Stock recovery could lock dishes in a different order from a menu cascade
+  or dish delete. Scheduled recovery calls `recover_stock_reservations_v2`
+  for the discovered restaurant. It takes the money lock before the existing
+  recovery routine locks a reservation and restores its stock. The routine
+  still checks whether an order owns the reservation. Both paths are checked
+  in `invariants/order-creation.spec.ts`.
+
 ## Failed renewal grace ends after three days (backlog 80)
 
 A linked subscription could keep paid features indefinitely while Stripe
