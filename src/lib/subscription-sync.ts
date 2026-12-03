@@ -95,8 +95,7 @@ export async function applySubscription(
       periodEnd = paidThrough || undefined;
       if (paidThrough * 1000 <= now) {
         const sameTier = linked && current.plan === outcome.plan && current.plan_status !== "locked";
-        const inGrace = recurringThrough > 0 && (latest.status === "past_due"
-          || recurringThrough * 1000 + PERIOD_GRACE_MS > now);
+        const inGrace = recurringThrough > 0 && recurringThrough * 1000 + PERIOD_GRACE_MS > now;
         if (sameTier && inGrace && outcome.status !== "locked") {
           // At a period boundary Stripe reports the new period while its
           // invoice is still a draft for about an hour. That is a renewal in

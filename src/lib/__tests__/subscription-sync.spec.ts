@@ -251,8 +251,8 @@ it("does not link an active first subscription while its payment is still proces
 });
 
 describe("renewal boundary (#779 follow-up)", () => {
-  const renewing = (invoice: Record<string, unknown>, status = "active") => {
-    const through = Math.floor(Date.now() / 1000) - 600;
+  const renewing = (invoice: Record<string, unknown>, status = "active", elapsedSeconds = 600) => {
+    const through = Math.floor(Date.now() / 1000) - elapsedSeconds;
     reads.push(current());
     invoices.mockResolvedValue({ data: [paidInvoice(through)] });
     retrieve.mockResolvedValue({ ...sub("sub_new", 200, status), latest_invoice: "in_renewal" });
@@ -285,6 +285,16 @@ describe("renewal boundary (#779 follow-up)", () => {
     renewing({ status: "draft", attempt_count: 0 }, "past_due");
     await applySubscription(sub());
     expect(patches[0]).toMatchObject({ plan_status: "past_due" });
+  });
+
+  it.each([
+    { days: 1, status: "past_due" },
+    { days: 4, status: "locked" },
+  ])("sets $status $days days after paid coverage ends when Stripe stays past_due", async ({ days, status }) => {
+    const through = renewing({ status: "open", attempt_count: 1 }, "past_due", days * 86400);
+    await applySubscription(sub());
+    expect(patches[0]).toMatchObject({ plan: "casa", plan_status: status,
+      plan_period_ends_at: new Date(through * 1000).toISOString() });
   });
 
   it.each(["void", "uncollectible"])("a %s renewal grants no free access while Stripe reports active", async status => {

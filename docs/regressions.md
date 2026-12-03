@@ -9804,3 +9804,10 @@ differs from the secret key's with 200 and does nothing. Check in
   or canceled. `finish_refund_due_attempt_v3` checks the webhook's saved
   status under the money lock and retains it, keeping the attempt out of
   recovery. Check in `fee-returns-schema.spec.ts`.
+## Failed renewal grace ends after three days (backlog 80)
+
+A linked subscription could keep paid features indefinitely while Stripe
+reported `past_due`. Sync now applies the three-day grace cutoff from the end
+of paid recurring coverage. `subscription-sync.spec.ts` checks `past_due` one
+day after coverage ends, `locked` four days after, and `active` while the
+renewal invoice is still a draft within grace (#787).
