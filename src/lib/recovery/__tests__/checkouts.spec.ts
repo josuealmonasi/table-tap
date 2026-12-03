@@ -15,10 +15,12 @@ const open = (extra: object = {}) => ({ id: "attempt", restaurant_id: "r1", crea
 function setup(rows: object[], session: Partial<Stripe.Checkout.Session>) {
   const f = fixture();
   f.tables.diner_checkouts = rows as never[];
-  const retrieve = vi.fn(async () => ({ id: "cs_1", ...session }));
+  const retrieve = vi.fn(async (id: string) => ({ id, ...session }));
   (f.client as unknown as { checkout: unknown }).checkout = { sessions: { retrieve } };
   // What the settle and abandon paths' finish_diner_checkout does to the row.
-  const finish = (status: string) => async () => { for (const row of f.tables.diner_checkouts) row.status = status; };
+  const finish = (status: string) => async ({ id }: { id: string }) => {
+    for (const row of f.tables.diner_checkouts) if (row.stripe_session_id === id) row.status = status;
+  };
   settle.mockImplementation(finish("paid"));
   abandon.mockImplementation(finish("expired"));
   return { f, retrieve };
@@ -84,4 +86,32 @@ it("uses the same settlement path for a no-cost session when Stripe's webhook ne
   });
   expect(await recoverCheckouts(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0 });
   expect(settle).toHaveBeenCalledOnce();
+});
+
+it("sets aside a third failed checkout while a checkout with an interrupted streak settles", async () => {
+  const { recoverCheckouts } = await import("../checkouts");
+  const stuck = open({ id: "stuck", stripe_session_id: "cs_stuck" });
+  const recovering = open({ id: "recovering", stripe_session_id: "cs_recovering" });
+  const { f, retrieve } = setup([stuck, recovering], { status: "complete", payment_status: "paid" });
+  let run = 1;
+  retrieve.mockImplementation(async id => {
+    if (id === "cs_recovering" && run === 1) throw new Error("Stripe unavailable");
+    if (id === "cs_recovering" && run === 2) return { id, status: "open", payment_status: "unpaid" };
+    return { id, status: "complete", payment_status: "paid" };
+  });
+  settle.mockImplementation(async ({ id }) => {
+    if (id === "cs_stuck") throw new Error("checkout_provenance_changed");
+    recovering.status = "paid";
+  });
+
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 2, failed: 2, needs_review: 0 });
+  run++;
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 2, failed: 1, needs_review: 0 });
+  expect(recovering).toMatchObject({ recovery_failures: null });
+  run++;
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0, needs_review: 1 });
+  expect(stuck).toMatchObject({ status: "open", recovery_failures: 3 });
+  expect(recovering.status).toBe("paid");
+  expect(await recoverCheckouts(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 0 });
+  expect(retrieve.mock.calls.map(([id]) => id).filter(id => id === "cs_stuck")).toHaveLength(3);
 });

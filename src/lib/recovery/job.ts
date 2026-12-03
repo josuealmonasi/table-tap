@@ -7,6 +7,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 export const BATCH_SIZE = 25;
 export const JOB_BUDGET_MS = 10_000;
 const OVERDUE_SECONDS = 6 * 3600;
+export const RECOVERY_REVIEW_THRESHOLD = 3;
 
 export interface RecoveryContext {
   db: ReturnType<typeof createAdminClient>;
@@ -14,17 +15,38 @@ export interface RecoveryContext {
   deadline: number;
 }
 export interface PendingItem { restaurant_id: string; created_at: string }
+export interface ReviewableItem extends PendingItem { id: string; recovery_failures?: number | null }
 export interface Snapshot<T> { data: T[] | null; count: number | null; error: { message: string } | null }
 export interface RecoveryResult {
   done: number;
   pending: number | null;
   failed: number;
+  needs_review?: number;
   oldest_pending_at: string | null;
   oldest_pending_age_seconds: number | null;
   age_basis: string;
   observation_failed?: boolean;
 }
 export type RecoveryJob = (context: RecoveryContext) => Promise<RecoveryResult>;
+
+type ReviewTable = "diner_checkouts" | "refund_attempts" | "refund_due_attempts";
+
+export function trackRecoveryFailures({ db }: RecoveryContext, table: ReviewTable) {
+  return async (item: ReviewableItem, failed: boolean): Promise<boolean> => {
+    const previous = item.recovery_failures ?? null;
+    if ((!failed && previous === null) || previous === RECOVERY_REVIEW_THRESHOLD) return false;
+    const next = failed ? (previous ?? 0) + 1 : null;
+    // A concurrent run that read the same streak must not count that snapshot twice.
+    const update = db.from(table).update({ recovery_failures: next })
+      .eq("id", item.id).eq("restaurant_id", item.restaurant_id);
+    const guarded = previous === null ? update.is("recovery_failures", null) : update.eq("recovery_failures", previous);
+    const { data, error } = await guarded.select("id").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data || next !== RECOVERY_REVIEW_THRESHOLD) return false;
+    console.warn("Recovery item needs review", { table, id: item.id, restaurant_id: item.restaurant_id });
+    return true;
+  };
+}
 
 export async function isolateJob(name: string, run: () => Promise<RecoveryResult>): Promise<RecoveryResult> {
   try { return await run(); }
@@ -39,10 +61,12 @@ export async function isolateJob(name: string, run: () => Promise<RecoveryResult
  * source count stays unknown, and the oldest pending item of any source wins. */
 export function combineResults(results: RecoveryResult[], ageBasis: string): RecoveryResult {
   const oldest = results.filter(r => r.oldest_pending_at).sort((a, b) => a.oldest_pending_at!.localeCompare(b.oldest_pending_at!))[0];
+  const review = results.some(r => r.needs_review !== undefined)
+    ? { needs_review: results.reduce((n, r) => n + (r.needs_review ?? 0), 0) } : {};
   return { done: results.reduce((n, r) => n + r.done, 0), failed: results.reduce((n, r) => n + r.failed, 0),
     pending: results.some(r => r.pending === null) ? null : results.reduce((n, r) => n + r.pending!, 0),
     oldest_pending_at: oldest?.oldest_pending_at ?? null, oldest_pending_age_seconds: oldest?.oldest_pending_age_seconds ?? null,
-    age_basis: ageBasis, ...(results.some(r => r.observation_failed) ? { observation_failed: true } : {}) };
+    age_basis: ageBasis, ...review, ...(results.some(r => r.observation_failed) ? { observation_failed: true } : {}) };
 }
 
 /** Reserve time to count what remains, rather than calling a partial batch a drained queue. */
@@ -53,10 +77,12 @@ export function hasTime(context: RecoveryContext): boolean {
 export async function runBatch<T extends PendingItem>(
   name: string, context: RecoveryContext, load: (limit: number, offset?: number) => PromiseLike<Snapshot<T>>,
   recover: (item: T) => Promise<boolean | number>, ageBasis = "created_at",
-  onOverdue?: (item: T) => Promise<void>,
+  options?: { onOverdue?: (item: T) => Promise<void>; trackFailures?: (item: T, failed: boolean) => Promise<boolean> },
 ): Promise<RecoveryResult> {
+  const { onOverdue, trackFailures } = options ?? {};
   const result: RecoveryResult = { done: 0, pending: null, failed: 0,
-    oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis: ageBasis };
+    oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis: ageBasis,
+    ...(trackFailures ? { needs_review: 0 } : {}) };
   let batch = await load(BATCH_SIZE);
   if (batch.error) throw new Error(`${name} discovery failed: ${batch.error.message}`);
   if (batch.count === 0 && batch.data?.length === 0) return { ...result, pending: 0 };
@@ -73,14 +99,25 @@ export async function runBatch<T extends PendingItem>(
   for (const item of batch.data ?? []) {
     let done = false;
     if (hasTime(context)) {
+      let failed = false;
       try {
         const recovered = await recover(item);
         result.done += Number(recovered);
         done = Boolean(recovered);
       } catch (error) {
-        result.failed++;
+        failed = true;
         console.error("Recovery item failed", name, item.restaurant_id, error);
       }
+      let needsReview = false;
+      if (trackFailures) {
+        try { needsReview = await trackFailures(item, failed); }
+        catch (error) {
+          failed = true;
+          console.error("Could not record recovery outcome", name, item.restaurant_id, error);
+        }
+      }
+      if (needsReview) result.needs_review = (result.needs_review ?? 0) + 1;
+      else if (failed) result.failed++;
     }
     // Only duplicate-payment refunds have an existing matching bell kind.
     // Reusing a stock warning for a stuck fee would send owners to stock.

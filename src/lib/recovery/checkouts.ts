@@ -2,10 +2,10 @@ import { abandonCheckout, settleCheckout } from "@/lib/checkout-settle";
 import { stripeLiveMode } from "@/lib/diner-checkout";
 import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { recoverCardOpenings } from "./card-openings";
-import { combineResults, isolateJob, runBatch, type PendingItem, type RecoveryContext } from "./job";
+import { combineResults, isolateJob, RECOVERY_REVIEW_THRESHOLD, runBatch, trackRecoveryFailures,
+  type RecoveryContext, type ReviewableItem } from "./job";
 
-interface OpenCheckout extends PendingItem {
-  id: string;
+interface OpenCheckout extends ReviewableItem {
   stripe_session_id: string;
   stripe_account_id: string;
   livemode: boolean;
@@ -36,8 +36,9 @@ export async function recoverCheckouts(context: RecoveryContext) {
   const livemode = stripeLiveMode();
   const openings = isolateJob("checkout openings", () => recoverCardOpenings(context, cutoff, livemode));
   const bound = isolateJob("bound checkouts", () => runBatch("checkouts", context, (limit, offset = 0) => db.from("diner_checkouts")
-    .select("id, restaurant_id, created_at, stripe_session_id, stripe_account_id, livemode", { count: "exact" })
+    .select("id, restaurant_id, created_at, stripe_session_id, stripe_account_id, livemode, recovery_failures", { count: "exact" })
     .eq("status", "open").eq("livemode", livemode).not("stripe_session_id", "is", null).lt("created_at", cutoff)
+    .isDistinct("recovery_failures", RECOVERY_REVIEW_THRESHOLD)
     .order("created_at").order("id").range(offset, offset + limit - 1).returns<OpenCheckout[]>(), async row => {
     const session = await client.checkout.sessions.retrieve(row.stripe_session_id, {}, { stripeAccount: row.stripe_account_id });
     // Read from Stripe with our own key on the account it was saved under:
@@ -52,6 +53,6 @@ export async function recoverCheckouts(context: RecoveryContext) {
       return true;
     }
     return false;
-  }));
+  }, "created_at", { trackFailures: trackRecoveryFailures(context, "diner_checkouts") }));
   return combineResults(await Promise.all([openings, bound]), "created_at");
 }

@@ -9738,6 +9738,18 @@ pagination, empty recovery batches, accounting, and the GitHub fallback.
   failed check even when the endpoint returns HTTP 200. Check in
   `recovery-scheduler-client.spec.ts`.
 
+## A stuck checkout or refund could fail every recovery run (backlog 79)
+
+Scheduled recovery persists a failure streak per checkout or saved refund
+attempt. An attempt that returns without throwing clears its streak, even
+when the provider still reports it pending. The third consecutive failure
+reports one newly flagged row in `needs_review`, and later runs exclude that
+row from scheduled retries and pending counts. Platform review can find the
+row by `recovery_failures = 3` and use the protected recovery logs to find the
+failure. Checkout settlement and refund reconciliation use their existing
+writers. Checks are in `recovery/__tests__/checkouts.spec.ts` and
+`recovery/__tests__/refunds.spec.ts`.
+
 ## Test-mode events on the live Connect endpoint (2026-12-02)
 
 A live Connect webhook also receives connected accounts' test-mode events.

@@ -1,8 +1,9 @@
 import { openCardSession, type CardOpening } from "@/lib/checkout/card-session";
 import { retirePayNowAttempt } from "@/lib/checkout/paynow-attempt";
-import { hasTime, runBatch, type PendingItem, type RecoveryContext } from "./job";
+import { hasTime, RECOVERY_REVIEW_THRESHOLD, runBatch, trackRecoveryFailures,
+  type RecoveryContext, type ReviewableItem } from "./job";
 
-type UnboundOpening = CardOpening & PendingItem;
+type UnboundOpening = CardOpening & ReviewableItem;
 const KEY_WINDOW_MS = 23 * 60 * 60 * 1000;
 const MIN_PAGE_LIFETIME_MS = 30 * 60 * 1000;
 
@@ -30,6 +31,7 @@ export function recoverCardOpenings(context: RecoveryContext, cutoff: string, li
   return runBatch("checkout openings", context, (limit, offset = 0) => context.db.from("diner_checkouts")
     .select("*", { count: "exact" }).eq("status", "open").eq("livemode", livemode)
     .is("stripe_session_id", null).not("stripe_params->session", "is", null).lt("created_at", cutoff)
+    .isDistinct("recovery_failures", RECOVERY_REVIEW_THRESHOLD)
     .order("created_at").order("id").range(offset, offset + limit - 1).returns<UnboundOpening[]>(), async row => {
     const age = Date.now() - Date.parse(row.created_at);
     if (age >= 0 && age < KEY_WINDOW_MS) {
@@ -48,5 +50,5 @@ export function recoverCardOpenings(context: RecoveryContext, cutoff: string, li
     } else if (!await noPayablePageExists(context, row)) return false;
     await retirePayNowAttempt(row.id, row.id, null);
     return true;
-  });
+  }, "created_at", { trackFailures: trackRecoveryFailures(context, "diner_checkouts") });
 }

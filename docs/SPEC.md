@@ -3483,7 +3483,7 @@ Six isolated jobs use the admin client and the existing locked writers:
   was deleted more than ten years ago and no longer exists. The archive records
   when the accounting copy was made in the deletion transaction. This job runs
   alongside the other jobs within its own time budget.
-- Checkouts read every diner checkout still `open` more than two minutes
+- Checkouts retry eligible diner checkouts still `open` more than two minutes
   after it was made from Stripe, on the connected account it was saved under.
   A complete, paid session or verified no-cost single order settles through
   the webhook's own `settleCheckout`. An expired one is given back through
@@ -3501,6 +3501,9 @@ Six isolated jobs use the admin client and the existing locked writers:
   currency and exact amount must match before the existing finish functions
   record the result. Recovery never starts an attempt or creates a refund.
   Successful evidence enqueues the existing fee reconciliation path.
+- Checkout and saved refund recovery set aside a row on its third consecutive
+  failure. The run reports it in `needs_review`, and later scheduled runs skip
+  it. An attempt that returns without throwing clears the failure streak.
 - Fees drain the existing charge queue through the same frozen-account lookup,
   generation checks and provider requests as Bills.
 - Linked subscriptions for locally locked or past-due restaurants are read
