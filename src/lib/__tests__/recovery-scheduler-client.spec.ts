@@ -77,7 +77,7 @@ it.each([{ failed: 1, pending: 0 }, undefined])("fails when checkout recovery fa
   await expect(recoverProduction(env, send)).rejects.toThrow("unfinished checks");
 });
 
-it.each([0, 1])("logs newly flagged rows and preserves the failure outcome (failed: %i)", async failed => {
+it.each([0, 1])("logs the current review count and preserves the failure outcome (failed: %i)", async failed => {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const send = vi.fn().mockResolvedValueOnce(response({ value: "fixture-identity" }))
     .mockResolvedValueOnce(response({
@@ -92,7 +92,7 @@ it.each([0, 1])("logs newly flagged rows and preserves the failure outcome (fail
     const run = recoverProduction(env, send);
     if (failed) await expect(run).rejects.toThrow("unfinished checks");
     else await expect(run).resolves.toBeUndefined();
-    expect(log).toHaveBeenCalledExactlyOnceWith("Production recovery flagged 3 rows for review (needs_review).");
+    expect(log).toHaveBeenCalledExactlyOnceWith("Production recovery has 3 rows awaiting review (needs_review).");
   } finally {
     log.mockRestore();
   }

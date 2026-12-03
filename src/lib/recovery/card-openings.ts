@@ -1,4 +1,4 @@
-import { openCardSession, type CardOpening } from "@/lib/checkout/card-session";
+import { CardSessionRefused, openCardSession, type CardOpening } from "@/lib/checkout/card-session";
 import { retirePayNowAttempt } from "@/lib/checkout/paynow-attempt";
 import { hasTime, RECOVERY_REVIEW_THRESHOLD, runBatch, trackRecoveryFailures,
   type RecoveryContext, type ReviewableItem } from "./job";
@@ -45,7 +45,7 @@ export function recoverCardOpenings(context: RecoveryContext, cutoff: string, li
         // payable. Wait for the frozen expiry instead of reporting a failure.
         const expiresMs = row.stripe_params.session.expires_at * 1000;
         if (Date.now() < expiresMs && expiresMs - Date.now() < MIN_PAGE_LIFETIME_MS) return false;
-        if (!await noPayablePageExists(context, row)) throw error;
+        if (!await noPayablePageExists(context, row)) throw error instanceof CardSessionRefused ? error.cause : error;
       }
     } else if (!await noPayablePageExists(context, row)) return false;
     await retirePayNowAttempt(row.id, row.id, null);

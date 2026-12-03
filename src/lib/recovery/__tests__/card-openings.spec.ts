@@ -1,8 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import Stripe from "stripe";
 import { fixture } from "./fixtures";
+import { CardSessionRefused } from "@/lib/checkout/card-session";
 
 const { open, retire, list } = vi.hoisted(() => ({ open: vi.fn(), retire: vi.fn(), list: vi.fn() }));
-vi.mock("@/lib/checkout/card-session", () => ({ openCardSession: open }));
+vi.mock("@/lib/checkout/card-session", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/checkout/card-session")>(), openCardSession: open,
+}));
 vi.mock("@/lib/checkout/paynow-attempt", () => ({ retirePayNowAttempt: retire }));
 const { recoverCardOpenings } = await import("../card-openings");
 
@@ -76,5 +80,15 @@ it("waits for the frozen expiry when a late replay is refused for expiring in un
   open.mockRejectedValue(new Error("expires_at must be at least 30 minutes ahead"));
   expect(await recoverCardOpenings(f.context, new Date().toISOString(), false)).toMatchObject({ failed: 0, pending: 1, done: 0 });
   expect(list).not.toHaveBeenCalled();
+  expect(retire).not.toHaveBeenCalled();
+});
+
+it("counts a permanent Stripe refusal even when opening the page wrapped the error", async () => {
+  const { opening, f } = setup(nowSeconds() + 35 * 60, 0.1);
+  open.mockRejectedValue(new CardSessionRefused(new Stripe.errors.StripeInvalidRequestError({
+    type: "invalid_request_error", statusCode: 400,
+  })));
+  expect(await recoverCardOpenings(f.context, new Date().toISOString(), false)).toMatchObject({ failed: 1, pending: 1 });
+  expect(opening).toMatchObject({ recovery_failures: 1 });
   expect(retire).not.toHaveBeenCalled();
 });

@@ -9824,3 +9824,15 @@ reported `past_due`. Sync now applies the three-day grace cutoff from the end
 of paid recurring coverage. `subscription-sync.spec.ts` checks `past_due` one
 day after coverage ends, `locked` four days after, and `active` while the
 renewal invoice is still a draft within grace (#787).
+
+## Temporary failures could strand captured payments (backlog 84)
+
+After a missed webhook, three Stripe timeouts could set a paid checkout aside
+before the next recovery run could settle it. Only verified checkout or refund
+evidence refusals and Stripe invalid requests with a 4xx status other than 429
+now advance the saved streak. Connection errors, rate limits, server errors
+and database failures leave the streak as it was and count as run failures.
+A successful attempt clears the streak. Scheduled recovery and Platform health
+count rows with `recovery_failures = 3`, even when no rows are eligible for retry.
+Checks are in `recovery/__tests__/checkouts.spec.ts`, `refunds.spec.ts`,
+`card-openings.spec.ts`, `stripe-provenance.spec.ts` and `admin-health.spec.ts`.
