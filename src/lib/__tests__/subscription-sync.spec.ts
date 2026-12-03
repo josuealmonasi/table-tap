@@ -297,6 +297,14 @@ describe("renewal boundary (#779 follow-up)", () => {
       plan_period_ends_at: new Date(through * 1000).toISOString() });
   });
 
+  it("keeps the restaurant active when the renewal settles during the grace-cutoff sync", async () => {
+    renewing(paidInvoice(), "past_due", 4 * 86400);
+    await applySubscription(sub());
+    expect(invoiceRead).toHaveBeenCalledWith("in_renewal");
+    expect(patches).toEqual([expect.objectContaining({ plan: "casa", plan_status: "active",
+      plan_period_ends_at: new Date(end * 1000).toISOString() })]);
+  });
+
   it.each(["void", "uncollectible"])("a %s renewal grants no free access while Stripe reports active", async status => {
     renewing({ status, attempt_count: 0 });
     await applySubscription(sub());

@@ -103,7 +103,20 @@ export async function applySubscription(
           if (latest.status === "past_due" || !await renewalPending(client, latest)) outcome.status = "past_due";
           periodEnd = recurringThrough;
         } else {
-          outcome = linked ? { plan: current.plan, status: "locked" } : null;
+          // A renewal can settle after we listed paid invoices. Read it again
+          // before locking, and require coverage from its recurring line.
+          const ref = latest.latest_invoice;
+          const invoiceId = typeof ref === "string" ? ref : ref?.id;
+          const renewal = linked && recurringThrough > 0 && !inGrace && invoiceId
+            ? await client.invoices.retrieve(invoiceId) : null;
+          const refreshed = renewal?.status === "paid"
+            ? await subscriptionCoverage(client, latest, now / 1000, renewal) : null;
+          if (refreshed && refreshed.paidThrough * 1000 > now) {
+            outcome.status = "active";
+            periodEnd = refreshed.paidThrough;
+          } else {
+            outcome = linked ? { plan: current.plan, status: "locked" } : null;
+          }
         }
       }
     }

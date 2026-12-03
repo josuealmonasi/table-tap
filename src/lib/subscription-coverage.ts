@@ -13,16 +13,18 @@ export function stripeObjectId(value: string | { id: string } | null | undefined
  * grants access. A paid recurring line still running counts whatever its
  * price: an admin tier move with no proration bills the new price only from
  * the next invoice, and the period already paid stays paid. */
-export async function subscriptionCoverage(client: Stripe, sub: Stripe.Subscription, now = Date.now() / 1000) {
+export async function subscriptionCoverage(
+  client: Stripe, sub: Stripe.Subscription, now = Date.now() / 1000, refreshedInvoice?: Stripe.Invoice,
+) {
   const [item] = sub.items.data;
   if (!item || sub.items.data.length !== 1) return { paidThrough: 0, recurringThrough: 0 };
-  const invoices = await client.invoices.list({
+  const invoices = refreshedInvoice ? [refreshedInvoice] : (await client.invoices.list({
     subscription: sub.id, status: "paid", limit: 12,
-  });
+  })).data;
   let paidThrough = 0;
   let recurringThrough = 0;
   let prorationThrough = 0;
-  for (const invoice of invoices.data) {
+  for (const invoice of invoices) {
     if (invoice.status !== "paid" || stripeObjectId(invoice.customer) !== stripeObjectId(sub.customer)) continue;
     // TableTap bills one item. If an operator added other lines, still look
     // for the plan line rather than treating the invoice header as coverage.
