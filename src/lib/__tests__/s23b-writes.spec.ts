@@ -95,6 +95,19 @@ it("5 / Q8: a bulk delete cannot confirm after changing only one of two rows", a
   expect(await addonActions(context()).deleteItems(["a", "b"])).toBe(false);
   expect(mocks.toast).toHaveBeenCalledWith("write.deleteSelected", "error");
 });
+it("a single dish delete confirms only when the shared RPC returns one row", async () => {
+  const { deleteProduct } = productActions(context());
+  mocks.rpc.mockResolvedValueOnce({ data: [], error: null });
+  expect(await deleteProduct("dish")).toBe(false);
+  expect(mocks.toast).toHaveBeenCalledWith("write.deleteProduct", "error");
+  expect(reload).not.toHaveBeenCalled();
+
+  mocks.rpc.mockResolvedValueOnce({ data: [{ id: "dish" }], error: null });
+  expect(await deleteProduct("dish")).toBe(true);
+  expect(mocks.rpc).toHaveBeenCalledWith("delete_menu_items_v1", { p_restaurant: "r", p_items: ["dish"] });
+  expect(mocks.toast).toHaveBeenCalledWith("done.productDeleted");
+  expect(reload).toHaveBeenCalledOnce();
+});
 it("5 / Q8: a partial reorder cannot confirm even when the other sibling changed", async () => {
   const first = query({ data: [{ id: "a" }], error: null }); const second = query(failures[0]);
   mocks.from.mockReturnValueOnce(first).mockReturnValueOnce(second);
