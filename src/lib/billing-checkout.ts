@@ -59,7 +59,7 @@ export async function startRestaurantBilling(
         }
         const portal = await operation.write(() => stripe.billingPortal.sessions.create({
           customer: typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id,
-          return_url: `${origin}/dashboard`,
+          return_url: `${origin}/billing/return`,
         }));
         return { url: portal.url };
       }
@@ -138,9 +138,8 @@ export async function startRestaurantBilling(
       return await stripe.checkout.sessions.create({
         mode: "subscription", customer, line_items: [line], expires_at: expiresAt,
         client_reference_id: owner.restaurantId, subscription_data: { metadata }, metadata,
-        // The dashboard, until there is a plan screen to land on. Somebody who
-        // has just paid must never arrive at a 404.
-        success_url: `${origin}/dashboard?subscribed=1`, cancel_url: `${origin}/dashboard`,
+        success_url: `${origin}/billing/return?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${origin}/dashboard`,
       }, { timeout: 30000, maxNetworkRetries: 1, idempotencyKey: `billing-checkout-${operation.token}` });
     });
     if (!session) return null;
