@@ -207,11 +207,23 @@ describe("a till sale locks the restaurant row before any dish", () => {
   });
 
   it("serializes a menu cascade with the till before deleting the menu", () => {
-    expect(read("src/hooks/menu-editor/menus.ts")).toMatch(/run\(\s*"write.deleteMenu",\s*supabase.rpc\("delete_menu_v1", \{ p_restaurant: restaurantId, p_menu: id \}/);
+    expect(read("src/hooks/menu-editor/menus.ts")).toContain('supabase.rpc("delete_menu_v2", { p_restaurant: restaurantId, p_menu: id })');
+    expect(sqlBody("delete_menu_v2", fns)).toMatch(/if not public\.has_role\(p_restaurant, array\['manager'\]\) then return; end if;\s+perform public\.lock_restaurant_money\(p_restaurant\);\s+return query select \* from public\.delete_menu_v1\(p_restaurant, p_menu\);/);
     const body = sqlBody("delete_menu_v1", fns);
     expect(body).toMatch(/from restaurants r\s+where r.id = p_restaurant and public.has_role\(r.id, array\['manager'\]\)\s+for no key update;[\s\S]*delete from menus m\s+where m.id = p_menu and m.restaurant_id = p_restaurant\s+and public.has_role\(m.restaurant_id, array\['manager'\]\)/);
-    expect(schema).toContain("revoke all on function public.delete_menu_v1(uuid, uuid) from public, anon, authenticated, service_role;");
-    expect(schema).toContain("grant execute on function public.delete_menu_v1(uuid, uuid) to authenticated;");
+    for (const name of ["delete_menu_v1", "delete_menu_v2"]) {
+      expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid) from public, anon, authenticated, service_role;`);
+      expect(schema).toContain(`grant execute on function public.${name}(uuid, uuid) to authenticated;`);
+    }
+  });
+
+  it("serializes bulk dish deletion with combo saves and order writers", () => {
+    expect(read("src/hooks/menu-editor/addons.ts")).toContain('supabase.rpc("delete_menu_items_v1", { p_restaurant: restaurantId, p_items: ids }');
+    const body = sqlBody("delete_menu_items_v1", fns);
+    expect(body).toMatch(/if not public\.has_role\(p_restaurant, array\['manager'\]\) then return; end if;\s+perform public\.lock_restaurant_money\(p_restaurant\);\s+perform 1 from public\.restaurants where id = p_restaurant for no key update;/);
+    expect(body).toMatch(/for no key update;\s+return query delete from public\.menu_items i\s+where i.restaurant_id = p_restaurant and i.id = any\(p_items\)\s+and public\.has_role\(i.restaurant_id, array\['manager'\]\)\s+returning i.id;/);
+    expect(schema).toContain("revoke all on function public.delete_menu_items_v1(uuid, uuid[]) from public, anon, authenticated, service_role;");
+    expect(schema).toContain("grant execute on function public.delete_menu_items_v1(uuid, uuid[]) to authenticated;");
   });
 
   it("locks promotion dishes in id order before the promotion, as dish deletion does", () => {
