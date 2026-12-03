@@ -139,7 +139,7 @@ it("sets aside stuck order and duplicate-payment refunds while a recovering atte
   f.client.refunds.retrieve.mockImplementation(async id =>
     ({ ...provider, id, amount: id === "re" && available ? 1000 : 999 }));
   f.rpc.mockImplementation(async name => {
-    if (name === "finish_refund_due_attempt_v2") recovering.provider_status = "succeeded";
+    if (name === "finish_refund_due_attempt_v3") recovering.provider_status = "succeeded";
     return { data: { outcome: "completed" }, error: null };
   });
 
@@ -153,6 +153,6 @@ it("sets aside stuck order and duplicate-payment refunds while a recovering atte
   const reads = f.client.refunds.retrieve.mock.calls.length;
   expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 0 });
   expect(f.client.refunds.retrieve).toHaveBeenCalledTimes(reads);
-  expect(f.rpc.mock.calls.map(([name]) => name)).toEqual(["finish_refund_due_attempt_v2", "enqueue_fee_reconcile"]);
+  expect(f.rpc.mock.calls.map(([name]) => name)).toEqual(["finish_refund_due_attempt_v3", "enqueue_fee_reconcile"]);
   expect(f.client.refunds.create).not.toHaveBeenCalled();
 });
