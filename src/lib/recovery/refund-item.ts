@@ -1,9 +1,8 @@
 import { refundEvidence, verifiedRefund, type ReturnCharge } from "@/lib/refunds/return-provider";
 import { verifyDueCurrency } from "@/lib/refunds/due-recovery";
-import type { PendingItem, RecoveryContext } from "./job";
+import type { RecoveryContext, ReviewableItem } from "./job";
 
-export interface SavedRefund extends PendingItem {
-  id: string;
+export interface SavedRefund extends ReviewableItem {
   operation_id?: string;
   due_id?: string;
   amount: number;
