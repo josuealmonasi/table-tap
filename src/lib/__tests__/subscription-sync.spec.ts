@@ -305,17 +305,16 @@ describe("renewal boundary (#779 follow-up)", () => {
       plan_period_ends_at: new Date(end * 1000).toISOString() })]);
   });
 
-  it("logs a failed renewal re-read and locks access after the grace cutoff", async () => {
-    const through = renewing({ status: "open" }, "active", 4 * 86400);
+  it("logs and rethrows a failed renewal re-read without writing after the grace cutoff", async () => {
+    renewing({ status: "open" }, "active", 4 * 86400);
     const error = new Error("Stripe invoice lookup timed out");
     invoiceRead.mockRejectedValue(error);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await applySubscription(sub());
+      await expect(applySubscription(sub())).rejects.toBe(error);
       expect(invoiceRead).toHaveBeenCalledWith("in_renewal");
       expect(log).toHaveBeenCalledWith("Subscription renewal recheck failed", "sub_new", "in_renewal", error);
-      expect(patches).toEqual([expect.objectContaining({ plan: "casa", plan_status: "locked",
-        plan_period_ends_at: new Date(through * 1000).toISOString() })]);
+      expect(patches).toEqual([]);
     } finally {
       log.mockRestore();
     }

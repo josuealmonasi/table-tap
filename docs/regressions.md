@@ -9841,9 +9841,11 @@ renewal invoice is still a draft within grace (#787).
 
 After a missed webhook, three Stripe timeouts could set a paid checkout aside
 before the next recovery run could settle it. Only verified checkout or refund
-evidence refusals and Stripe invalid requests with a 4xx status other than 429
-now advance the saved streak. Connection errors, rate limits, server errors
-and database failures leave the streak as it was and count as run failures.
+evidence refusals and definitive Stripe invalid-request 4xx responses advance
+the saved streak. Retryable 4xx responses, including 409, idempotency conflicts,
+rate limits and responses with `stripe-should-retry: true`, leave the streak as
+it was and count as run failures. Connection errors, server errors and database
+failures do the same.
 A successful attempt clears the streak. Scheduled recovery and Platform health
 count rows with `recovery_failures = 3`, even when no rows are eligible for retry.
 Checks are in `recovery/__tests__/checkouts.spec.ts`, `refunds.spec.ts`,

@@ -117,6 +117,7 @@ export async function applySubscription(
               }
             } catch (error) {
               console.error("Subscription renewal recheck failed", latest.id, invoiceId, error);
+              throw error;
             }
           }
           if (refreshedPaidThrough * 1000 > now) {
