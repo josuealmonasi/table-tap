@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isDinerCurrency } from "@/lib/diner-currency";
 import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { adoptSettledIntent } from "@/lib/settled-intent";
+import { checkoutWriteError, RecoveryEvidenceError } from "@/lib/recovery/evidence-error";
 
 export interface DinerCheckoutRecord {
   stripe_session_id: string;
@@ -46,11 +47,12 @@ async function checkScope(record: DinerCheckoutRecord, allowMissing = false): Pr
   const db = createAdminClient();
   const { data: restaurant, error } = await db.from("restaurants").select("stripe_account_id")
     .eq("id", record.restaurant_id).single();
-  if (error || restaurant?.stripe_account_id !== record.stripe_account_id) throw new Error("Checkout account does not match the restaurant");
-  if (!record.order_ids.length) throw new Error("Checkout has no frozen orders");
+  if (error) throw new Error(`Could not read checkout restaurant: ${error.message}`);
+  if (restaurant?.stripe_account_id !== record.stripe_account_id) throw new RecoveryEvidenceError("Checkout account does not match the restaurant");
+  if (!record.order_ids.length) throw new RecoveryEvidenceError("Checkout has no frozen orders");
   const orders = await dinerCheckoutOrders(record.order_ids);
   if ((!allowMissing && orders.length !== record.order_ids.length) || orders.some(o =>
-    o.restaurant_id !== record.restaurant_id || o.currency !== record.currency)) throw new Error("Checkout order scope does not match");
+    o.restaurant_id !== record.restaurant_id || o.currency !== record.currency)) throw new RecoveryEvidenceError("Checkout order scope does not match");
 }
 
 /**
@@ -70,13 +72,13 @@ export async function recordDinerCheckout(
     };
     if (!isDinerCurrency(record.currency) || session.mode !== "payment" || session.livemode !== record.livemode
       || session.currency !== record.currency.toLowerCase() || session.amount_total !== record.amount_cents
-      || record.metadata.restaurant_id !== record.restaurant_id) throw new Error("Stripe created a different checkout than requested");
+      || record.metadata.restaurant_id !== record.restaurant_id) throw new RecoveryEvidenceError("Stripe created a different checkout than requested");
     await checkScope(record);
     const db = createAdminClient();
     const { error } = expected.attemptId
       ? await db.rpc("diner_checkout_bind_open_v1", { p_attempt: expected.attemptId, p_record: record })
       : await db.from("diner_checkouts").insert(record);
-    if (error) throw new Error(`Could not save checkout provenance: ${error.message}`);
+    if (error) throw checkoutWriteError("Could not save checkout provenance", error);
   } catch (error) {
     // A saved opening can recover its binding, including after an uncertain
     // database response. Callers with no saved opening expire the page.
@@ -88,24 +90,25 @@ export async function recordDinerCheckout(
 /** Signature verification authenticates Stripe, while this authenticates our checkout. */
 export async function verifyDinerCheckout(session: Stripe.Checkout.Session, context?: ConnectContext): Promise<void> {
   if (!context?.account || context.livemode !== stripeLiveMode() || session.livemode !== context.livemode) {
-    throw new Error("Checkout event account or mode does not match");
+    throw new RecoveryEvidenceError("Checkout event account or mode does not match");
   }
   const { data, error } = await createAdminClient().from("diner_checkouts").select("*")
     .eq("stripe_session_id", session.id).maybeSingle();
   const record = data as DinerCheckoutRecord | null;
   // No metadata fallback for pre-deploy sessions. There are no connected production accounts yet.
-  if (error || !record || record.stripe_account_id !== context.account
-    || record.livemode !== context.livemode || !matchesDinerCheckout(session, record)) throw new Error("Checkout provenance does not match");
+  if (error) throw new Error(`Could not read checkout provenance: ${error.message}`);
+  if (!record || record.stripe_account_id !== context.account
+    || record.livemode !== context.livemode || !matchesDinerCheckout(session, record)) throw new RecoveryEvidenceError("Checkout provenance does not match");
   // An earlier expiry may already have removed its pending order. The frozen
   // record still authenticates the retry; every surviving order must agree.
   const freeOrder = completedNoCostOrder(session);
   if (freeOrder && (record.order_ids.length !== 1 || record.order_ids[0] !== freeOrder)) {
-    throw new Error("No-cost checkout does not identify a single frozen order");
+    throw new RecoveryEvidenceError("No-cost checkout does not identify a single frozen order");
   }
   await checkScope(record, session.payment_status !== "paid" && !freeOrder);
   if (session.payment_status === "paid" && !freeOrder) {
     const intent = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
-    if (!intent) throw new Error("Paid checkout has no payment intent");
+    if (!intent) throw new RecoveryEvidenceError("Paid checkout has no payment intent");
     // The receipt trigger reads the frozen currency/account from this row,
     // including pooled split and account receipts after a menu currency change.
     const { error: intentError } = await createAdminClient().from("diner_checkouts")
@@ -122,8 +125,8 @@ export function requireVerifiedCheckout(session: Stripe.Checkout.Session, ids?: 
   const record = verified.get(session);
   if (!record || !sameMetadata(session.metadata, record.metadata)
     || session.amount_total !== record.amount_cents || session.currency !== record.currency.toLowerCase()) {
-    throw new Error("Checkout provenance was not verified");
+    throw new RecoveryEvidenceError("Checkout provenance was not verified");
   }
   const asked = record.metadata.order_id ? [record.metadata.order_id] : unpackOrderIds(record.metadata);
-  if (ids?.some(id => !asked.includes(id))) throw new Error("Orders differ from verified checkout scope");
+  if (ids?.some(id => !asked.includes(id))) throw new RecoveryEvidenceError("Orders differ from verified checkout scope");
 }

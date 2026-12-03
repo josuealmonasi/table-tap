@@ -1,4 +1,4 @@
-import { combineResults, isolateJob, RECOVERY_REVIEW_THRESHOLD, runBatch, trackRecoveryFailures,
+import { combineResults, isolateJob, RECOVERY_REVIEW_THRESHOLD, reportRecoveryReview, runBatch, trackRecoveryFailures,
   type RecoveryContext } from "./job";
 import { reconcileSavedRefund, type SavedRefund } from "./refund-item";
 import { notifyOverdueDue } from "./overdue";
@@ -23,5 +23,5 @@ export async function recoverRefunds(context: RecoveryContext) {
     onOverdue: row => notifyOverdueDue(context, row),
     trackFailures: trackRecoveryFailures(context, "refund_due_attempts"),
   }));
-  return combineResults([orders, dues], "created_at");
+  return reportRecoveryReview(db, combineResults([orders, dues], "created_at"), ["refund_attempts", "refund_due_attempts"]);
 }

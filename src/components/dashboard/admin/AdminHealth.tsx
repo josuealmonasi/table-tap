@@ -27,6 +27,7 @@ export default function AdminHealth({ health }: AdminHealthProps) {
     { label: t("adminHealth.scheduler"), bad: stale, value: when(health.schedulerLastRun) },
     { label: t("adminHealth.tickets"), value: String(health.failedTickets7d), bad: health.failedTickets7d > 0 },
     { label: t("adminHealth.notices"), value: String(health.stuckPriceNotices), bad: health.stuckPriceNotices > 0 },
+    { label: t("adminHealth.recoveryNeedsReview"), value: String(health.recoveryNeedsReview), bad: health.recoveryNeedsReview > 0 },
     { label: t("adminHealth.noCards"), value: String(health.noCards), bad: false },
     ...health.webhooks.map(w => ({
       label: t(`adminHealth.webhook.${w.stream}`), bad: webhookBad(w), value: when(w.lastOkAt),
