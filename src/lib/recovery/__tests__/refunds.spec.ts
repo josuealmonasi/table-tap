@@ -126,3 +126,33 @@ it("N9: a refund recovered in this run needs no overdue reminder", async () => {
   await recoverRefunds(f.context);
   expect(f.tables.notifications ?? []).toEqual([]);
 });
+
+it("sets aside stuck order and duplicate-payment refunds while a recovering attempt settles", async () => {
+  const stuckDue = { ...attempt, stripe_refund_id: "re_stuck_due" };
+  const stuckOrder = { ...attempt, due_id: undefined, operation_id: "op", origin: "app", stripe_refund_id: "re_stuck_order",
+    refund_operations: { id: "op", source: "stripe", status: "processing", currency: "MXN",
+      stripe_account_id: "acct_old", stripe_payment_intent: "pi" } };
+  const recovering = { ...attempt, id: "recovering", due_id: "due2", provider_status: "pending" };
+  f.tables.refund_due_attempts = [stuckDue, recovering];
+  f.tables.refund_attempts = [stuckOrder];
+  let available = false;
+  f.client.refunds.retrieve.mockImplementation(async id =>
+    ({ ...provider, id, amount: id === "re" && available ? 1000 : 999 }));
+  f.rpc.mockImplementation(async name => {
+    if (name === "finish_refund_due_attempt_v2") recovering.provider_status = "succeeded";
+    return { data: { outcome: "completed" }, error: null };
+  });
+
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 3, failed: 3, needs_review: 0 });
+  available = true;
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 1, pending: 2, failed: 2, needs_review: 0 });
+  expect(recovering).toMatchObject({ provider_status: "succeeded", recovery_failures: null });
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 2 });
+  expect(stuckDue).toMatchObject({ recovery_failures: 3 });
+  expect(stuckOrder).toMatchObject({ recovery_failures: 3 });
+  const reads = f.client.refunds.retrieve.mock.calls.length;
+  expect(await recoverRefunds(f.context)).toMatchObject({ done: 0, pending: 0, failed: 0, needs_review: 0 });
+  expect(f.client.refunds.retrieve).toHaveBeenCalledTimes(reads);
+  expect(f.rpc.mock.calls.map(([name]) => name)).toEqual(["finish_refund_due_attempt_v2", "enqueue_fee_reconcile"]);
+  expect(f.client.refunds.create).not.toHaveBeenCalled();
+});

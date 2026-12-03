@@ -14,18 +14,24 @@ export function fixture() {
     const filters: ((row: Row) => boolean)[] = [];
     let limit = Infinity;
     let offset = 0;
+    let patch: Row | undefined;
     const sort: string[] = [];
     const value = (row: Row, key: string): unknown => key.split(/\.|->>?/).reduce<unknown>((v, k) => (v as Row)?.[k], row);
     const all = () => (tables[table] ?? []).filter(r => filters.every(f => f(r)))
       .sort((a, b) => sort.map(key => String(value(a, key)).localeCompare(String(value(b, key)))).find(n => n !== 0) ?? 0);
-    const result = () => ({ data: all().slice(offset, offset + limit), count: all().length,
-      error: errors[table] ? { message: errors[table] } : null });
+    const result = () => {
+      const rows = all();
+      const error = errors[table] ? { message: errors[table] } : null;
+      if (patch && !error) for (const row of rows) Object.assign(row, patch);
+      return { data: rows.slice(offset, offset + limit), count: rows.length, error };
+    };
     const q = {
       returns: () => q,
       select: (...args: unknown[]) => { calls.push({ table, method: "select", args }); return q; },
       eq: (k: string, v: unknown) => { filters.push(r => value(r, k) === v); return q; },
       in: (k: string, v: unknown[]) => { filters.push(r => v.includes(value(r, k))); return q; },
       is: (k: string, v: unknown) => { filters.push(r => (value(r, k) ?? null) === v); return q; },
+      isDistinct: (k: string, v: unknown) => { filters.push(r => (value(r, k) ?? null) !== v); return q; },
       not: (k: string) => { filters.push(r => value(r, k) != null); return q; },
       neq: (k: string, v: unknown) => { filters.push(r => value(r, k) !== v); return q; },
       // Only the two shapes recovery sends: the refund status list, and "column.lt.value" alternatives.
@@ -41,6 +47,7 @@ export function fixture() {
       lt: (k: string, v: string) => { filters.push(r => String(value(r, k)) < v); return q; },
       order: (k: string) => { sort.push(k); return q; },
       range: (from: number, to: number) => { offset = from; limit = to - from + 1; calls.push({ table, method: "range", args: [from, to] }); return q; },
+      update: (values: Row) => { patch = values; return q; },
       upsert: (row: Row, options: unknown) => {
         calls.push({ table, method: "upsert", args: [row, options] });
         tables[table] ??= [];
@@ -48,7 +55,10 @@ export function fixture() {
         return q;
       },
       limit: (n: number) => { limit = n; calls.push({ table, method: "limit", args: [n] }); return q; },
-      maybeSingle: async () => ({ ...result(), data: result().data[0] ?? null }),
+      maybeSingle: async () => {
+        const response = result();
+        return { ...response, data: response.data[0] ?? null };
+      },
       then: (resolve: (v: ReturnType<typeof result>) => unknown) => Promise.resolve(result()).then(resolve),
     };
     // PostgREST aliases change returned names without changing stored columns.

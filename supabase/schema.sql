@@ -4645,6 +4645,8 @@ grant select, insert, update on diner_checkouts to service_role;
 -- A quote exists before Stripe answers, so its session id starts empty.
 alter table diner_checkouts alter column stripe_session_id drop not null;
 alter table diner_checkouts add column if not exists status text not null default 'open' check (status in ('open', 'paid', 'expired'));
+-- Scheduled recovery leaves a streak of three for manual review.
+alter table diner_checkouts add column if not exists recovery_failures smallint check (recovery_failures between 1 and 3);
 alter table diner_checkouts add column if not exists scope_key text;
 alter table diner_checkouts add column if not exists payable_order_ids uuid[] not null default '{}';
 alter table diner_checkouts add column if not exists idempotency_key text unique;
@@ -6483,6 +6485,7 @@ alter table refund_attempts drop constraint if exists refund_attempts_operation_
 -- separately. Manual rows never POST; their key only names the evidence.
 alter table refund_attempts add column if not exists origin text not null default 'app';
 alter table refund_attempts add column if not exists currency text;
+alter table refund_attempts add column if not exists recovery_failures smallint check (recovery_failures between 1 and 3);
 alter table refund_attempts add column if not exists attribution_ref uuid;
 -- When this refund was first verified as succeeded. Retries and replays never
 -- move it, so a partial refund is reported on its own day (returns audit 7).
@@ -9314,6 +9317,7 @@ alter table refund_due_attempts enable row level security;
 revoke all on refund_due_attempts from anon, authenticated;
 revoke all on refund_due_attempts from public;
 grant select, insert, update, delete on refund_due_attempts to service_role;
+alter table refund_due_attempts add column if not exists recovery_failures smallint check (recovery_failures between 1 and 3);
 
 -- Customer completion and our fee completion are separate facts. A failed fee
 -- lookup must remain recoverable even after the diner's money is back.
