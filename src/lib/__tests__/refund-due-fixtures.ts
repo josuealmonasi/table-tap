@@ -224,7 +224,7 @@ export function fakeDb(rows: Row[], stripeAccount: string | null = "acct_1") {
           stripe_refund_id: row.stripe_refund_id ?? (args.p_refunds as { id: string }[])[0]?.id, fee_verification_pending: true });
         return result({ outcome: "completed", marked, outstanding_cents: 0 });
       }
-      if (name !== "finish_refund_due_attempt_v2") throw new Error(`Unexpected RPC ${name}`);
+      if (name !== "finish_refund_due_attempt_v3") throw new Error(`Unexpected RPC ${name}`);
       if (!attempt || attempt.id !== args.p_attempt) return result({ outcome: "stale" });
       const refunds = args.p_refunds as { id: string; amount_cents: number }[];
       let failed = false;

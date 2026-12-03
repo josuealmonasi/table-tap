@@ -9787,3 +9787,20 @@ differs from the secret key's with 200 and does nothing. Check in
   and the diner read that error. `requestReceipt` now keeps waiting on any
   status read that is neither ready nor settling, until the deadline. Check in
   `receipt-card-settling.spec.ts`.
+
+### Menu and combo lock order, and terminal duplicate refunds (bl81)
+
+- A menu cascade could delete dishes in a different order from the till's
+  stock reservation. `delete_menu_v1` checks menu manager access and locks the
+  restaurant FOR NO KEY UPDATE before deleting the menu. The till already
+  takes that row FOR SHARE before stock, so one transaction waits before
+  either can compete for dish rows.
+- A combo save could hold the promotion while waiting for a dish whose delete
+  trigger needed that promotion. `save_promotion_v3` locks the selected dishes
+  FOR SHARE in ID order, then locks the promotion. A reviewed save still
+  clears the review flag. Both lock sequences are checked in
+  `invariants/order-creation.spec.ts`.
+- Recovery could read a pending refund before a webhook recorded it as failed
+  or canceled. `finish_refund_due_attempt_v3` checks the webhook's saved
+  status under the money lock and retains it, keeping the attempt out of
+  recovery. Check in `fee-returns-schema.spec.ts`.

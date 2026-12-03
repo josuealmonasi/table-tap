@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 const sql = readFileSync("supabase/schema.sql", "utf8");
 const fn = (name: string) => sql.match(new RegExp(`create or replace function public\\.${name}\\([^]*?\\$\\$;`, "i"))?.[0] ?? "";
 it("J2 replaces a scoped promotion and all its components without catching failed writes", () => {
-  const body = fn("save_promotion_v1");
+  const body = fn("save_promotion_v3");
   expect(body).toContain("restaurant_id = p_restaurant");
   expect(body).toContain("delete from promotion_items");
   expect(body).toContain("insert into promotion_items");
@@ -30,7 +30,7 @@ it("J14 copies every menu setting and link, starts hidden, and publishes last", 
 });
 it("new RPCs are private to the server and have reset parity", () => {
   const drop = readFileSync("supabase/drop.sql", "utf8");
-  for (const name of ["save_promotion_v1", "duplicate_menu_v1", "enforce_offer_write"]) {
+  for (const name of ["save_promotion_v1", "save_promotion_v3", "duplicate_menu_v1", "enforce_offer_write"]) {
     expect(sql).toMatch(new RegExp(`revoke all on function public\\.${name}[^;]*from public, anon, authenticated`));
     expect(drop).toContain(`public.${name}(`);
   }
@@ -41,7 +41,7 @@ it("a dish deletion pauses linked combos and a reviewed save is required before 
   expect(fn("pause_changed_combos_v1")).toMatch(/set active = false, combo_needs_review = true[\s\S]*p.kind = 'combo'[\s\S]*i.item_id = old.id/);
   expect(sql).toMatch(/promotions_combo_review_required check \(not \(active and combo_needs_review\)\)/);
   expect(fn("guard_combo_review_v1")).toMatch(/old.combo_needs_review and not new.combo_needs_review and auth.uid\(\) is not null/);
-  expect(fn("save_promotion_v2")).toMatch(/jsonb_array_length\(p_items\) < 2[\s\S]*public.save_promotion_v1\([\s\S]*set combo_needs_review = false/);
+  expect(fn("save_promotion_v3")).toMatch(/jsonb_array_length\(p_items\) < 2[\s\S]*insert into promotion_items[\s\S]*set combo_needs_review = false/);
 });
 
 it("promotion database checks reject sub-cent prices, missing tiers and buy-N-pay-zero", () => {

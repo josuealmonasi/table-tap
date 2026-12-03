@@ -6,7 +6,7 @@ import type { Body } from "@/lib/promotion-input";
 
 /** Terms and components are one write, so a diner can never buy half an edit. */
 export async function savePromotion(db: SupabaseClient, restaurantId: string, id: string | null, body: Body) {
-  const { data, error } = await db.rpc("save_promotion_v2", {
+  const { data, error } = await db.rpc("save_promotion_v3", {
     p_restaurant: restaurantId,
     p_id: id,
     p_fields: {
