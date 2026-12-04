@@ -17024,6 +17024,30 @@ alter table public.cron_token_claims enable row level security;
 revoke all on cron_token_claims from anon, authenticated, public;
 grant select, insert, delete on public.cron_token_claims to service_role;
 
+create or replace function public.claim_github_recovery_token_v1(p_jti text, p_expires_at timestamptz)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  v_heartbeat_at timestamptz;
+begin
+  insert into public.cron_token_claims (jti, expires_at)
+    values (p_jti, p_expires_at) on conflict (jti) do nothing;
+  if not found then
+    return jsonb_build_object('claimed', false);
+  end if;
+
+  -- A failed heartbeat read must leave the token claimed so failover can run once.
+  begin
+    select at into v_heartbeat_at from public.recovery_runs
+      where source = 'database' and ok order by at desc limit 1;
+  exception when others then
+    v_heartbeat_at := null;
+  end;
+  return jsonb_build_object('claimed', true, 'heartbeat_at', v_heartbeat_at);
+end;
+$$;
+revoke all on function public.claim_github_recovery_token_v1(text, timestamptz) from public, anon, authenticated;
+grant execute on function public.claim_github_recovery_token_v1(text, timestamptz) to service_role;
+
 -- Self-serve signup stores only a short-lived request until the mailbox owner
 -- uses its link to choose a password. This table has no public RLS policies.
 create table if not exists pending_signups (
@@ -17065,6 +17089,10 @@ select cron.schedule('tabletap-recover', '*/5 * * * *', $job$
     timeout_milliseconds := 60000)
   from signed
 $job$);
+
+-- Keep claims through JWT clock tolerance, with the same one-day grace.
+select cron.schedule('tabletap-expire-cron-token-claims', '23 3 * * *',
+  $$delete from public.cron_token_claims where expires_at < now() - interval '24 hours'$$);
 
 -- Auth does not expose a restaurant-scoped sign-in read. Fetch only its team;
 -- listing all platform logins or calling Auth once per person does not scale.

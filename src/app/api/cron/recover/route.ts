@@ -52,6 +52,23 @@ async function drainTickets(): Promise<TicketDrain & { expired: number }> {
 }
 
 async function runJobs() {
+/**
+ * Callers, all checked here: Vercel's daily cron and the database's
+ * five-minute pg_cron job (a one-time signature), and GitHub's best-effort
+ * backup schedule (a one-time OIDC token). Vercel uses `Bearer CRON_SECRET`.
+ * Everything else is refused.
+ */
+async function recover(request: Request) {
+  const scheduled = request.headers.has("x-recover-signature") && await signedRecoveryAuthorized(request, createAdminClient());
+  let backupHealth: ReturnType<typeof schedulerHealth> | null = null;
+  if (!scheduled && !cronAuthorized(request)) {
+    const github = await githubCronAuthorized(request);
+    if (github.status === "unavailable") return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
+    if (github.status !== "authorized") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    backupHealth = schedulerHealth(true, github.heartbeatAt, false);
+    if (backupHealth.ok) return NextResponse.json({ skipped: "database_healthy", scheduler: backupHealth }, noStore);
+  }
+  const db = createAdminClient();
   // Ticket emails left waiting since the last payment request drained them:
   // claimed until the queue is empty or the budget runs out (Codex review of
   // #622). Never throws; it stops between groups and releases what it claimed.

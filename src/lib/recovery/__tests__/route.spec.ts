@@ -49,7 +49,7 @@ const request = (authorization?: string) => new NextRequest("https://test/api/cr
 });
 beforeEach(() => {
   vi.clearAllMocks();
-  githubAuth.mockResolvedValue("unauthorized");
+  githubAuth.mockResolvedValue({ status: "unauthorized" });
   vi.stubEnv("CRON_SECRET", "cron-test-secret");
   vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fixture");
   context.mockReturnValue({});
@@ -88,36 +88,37 @@ it("runs every job without a user session and returns uncached per-job counts", 
 });
 it("accepts the verified scheduler identity without a shared cron secret", async () => {
   vi.stubEnv("CRON_SECRET", undefined);
-  githubAuth.mockResolvedValue("authorized");
+  githubAuth.mockResolvedValue({ status: "authorized", heartbeatAt: null });
   expect((await GET(request("Bearer fixture-identity"))).status).toBe(200);
   expect(githubAuth).toHaveBeenCalledOnce();
   expect(context).toHaveBeenCalledTimes(13);
+  expect(heartbeat).not.toHaveBeenCalled();
 });
 it("skips every job on GitHub backup when the database recently succeeded", async () => {
   vi.stubEnv("VERCEL_ENV", "production");
-  githubAuth.mockResolvedValue("authorized");
-  heartbeat.mockResolvedValue({ data: { at: new Date().toISOString() }, error: null });
+  githubAuth.mockResolvedValue({ status: "authorized", heartbeatAt: new Date().toISOString() });
   const response = await GET(request("Bearer fixture-identity"));
   expect(await response.json()).toMatchObject({ skipped: "database_healthy", scheduler: { ok: true } });
-  expect(heartbeat).toHaveBeenCalledOnce();
+  expect(heartbeat).not.toHaveBeenCalled();
   expect(context).not.toHaveBeenCalled();
   expect(drain).not.toHaveBeenCalled();
   expect(rpc).not.toHaveBeenCalled();
 });
 it.each(["stale", "unreadable"])("runs the GitHub backup when the primary heartbeat is %s", async state => {
   vi.stubEnv("VERCEL_ENV", "production");
-  githubAuth.mockResolvedValue("authorized");
-  heartbeat.mockResolvedValue(state === "stale"
-    ? { data: { at: new Date(Date.now() - 16 * 60_000).toISOString() }, error: null }
-    : { data: null, error: { message: "unavailable" } });
+  githubAuth.mockResolvedValue({
+    status: "authorized",
+    heartbeatAt: state === "stale" ? new Date(Date.now() - 16 * 60_000).toISOString() : null,
+  });
   expect(await (await GET(request("Bearer fixture-identity"))).json()).toMatchObject({ scheduler: { ok: false } });
   expect(context).toHaveBeenCalledTimes(13);
+  expect(heartbeat).not.toHaveBeenCalled();
 });
 it.each([
   ["unauthorized", 401, "Unauthorized"],
   ["unavailable", 503, "Service unavailable"],
 ])("refuses GitHub authorization result %s before starting recovery", async (result, status, error) => {
-  githubAuth.mockResolvedValue(result);
+  githubAuth.mockResolvedValue({ status: result });
   const response = await GET(request("Bearer fixture-identity"));
   expect(response.status).toBe(status);
   expect(await response.json()).toEqual({ error });
@@ -129,7 +130,7 @@ it("audit #648: the database's five-minute job POSTs with the same bearer, and n
   const post = (authorization?: string) => new NextRequest("https://test/api/cron/recover", { method: "POST", headers: authorization ? { authorization } : {} });
   expect((await POST(post("Bearer cron-test-secret"))).status).toBe(200);
   expect(context).toHaveBeenCalledTimes(13);
-  vi.clearAllMocks(); githubAuth.mockResolvedValue("unauthorized");
+  vi.clearAllMocks(); githubAuth.mockResolvedValue({ status: "unauthorized" });
   for (const authorization of [undefined, "Bearer wrong", "Bearer cron-test-secreT"]) expect((await POST(post(authorization))).status).toBe(401);
   expect(context).not.toHaveBeenCalled();
 });
