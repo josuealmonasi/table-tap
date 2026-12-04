@@ -33,7 +33,7 @@ describe("the Support role", () => {
     const guard = readFileSync("src/lib/api-guard.ts", "utf8");
     for (const fn of ["actingStaff", "actingStaffWithRestaurant", "actingFrontOfHouse"]) {
       const body = guard.slice(guard.indexOf(`export async function ${fn}(`));
-      expect(body.slice(0, body.indexOf("\n}\n")), fn).toContain("SUPPORTS(");
+      expect(body.slice(0, body.indexOf("\n}\n")), fn).toContain('!== "support"');
     }
   });
 
