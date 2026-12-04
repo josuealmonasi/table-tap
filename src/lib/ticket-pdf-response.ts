@@ -1,0 +1,47 @@
+// SERVER-ONLY. The 80 mm ticket, built in one place for every way it leaves:
+// the staff's reprint (`/api/orders/print`), the diner's own print and email
+// (`/api/receipt`) and the till's email (`pos-receipt.ts`). One builder, so
+// the papers and the attachments cannot drift apart.
+import { NextResponse, type NextRequest } from "next/server";
+import { receiptModel } from "@/lib/receipt";
+import { ticketPdf } from "@/lib/ticket-pdf";
+import { ticketPlace, ticketText } from "@/lib/ticket-place";
+import { ticketLoyalty } from "@/lib/ticket-loyalty";
+import type { ReceiptSource } from "@/lib/receipt-source";
+import type { createAdminClient } from "@/lib/supabase/admin";
+
+type T = (key: string, vars?: Record<string, string | number>) => string;
+type Db = ReturnType<typeof createAdminClient>;
+export interface TicketWhere { name: string; timeZone: string; locale: string }
+
+/** The production domain Vercel configured, never a Host header a client could choose. */
+export function ticketSite(fallback?: string): string {
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  return fallback ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+}
+
+/** The ticket's bytes and the file name it travels under. */
+export async function ticketPdfFile(
+  db: Db, restaurantId: string, source: ReceiptSource, where: TicketWhere, t: T, site: string,
+): Promise<{ filename: string; content: Buffer }> {
+  const model = receiptModel(source.orders, where, t, source.payment);
+  const firstOrder = source.payment ? null : source.orders[0]?.id;
+  // Its QR opens this sale for the staff (owner's choice, 2026-11-11).
+  const qrUrl = new URL(firstOrder ? `/dashboard/bills?order=${firstOrder}` : "/dashboard/bills", site).toString();
+  // The visit card presented before paying, as this payment left it.
+  const pdf = await ticketPdf(model, await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t), qrUrl);
+  return { filename: `ticket-${model.code}.pdf`, content: Buffer.from(pdf) };
+}
+
+export async function ticketPdfResponse(
+  req: NextRequest, db: Db, restaurantId: string, source: ReceiptSource, where: TicketWhere, t: T,
+): Promise<NextResponse> {
+  const file = await ticketPdfFile(db, restaurantId, source, where, t, ticketSite(req.nextUrl.origin));
+  return new NextResponse(new Uint8Array(file.content), { headers: {
+    "content-type": "application/pdf",
+    "content-disposition": `inline; filename="${file.filename}"`,
+    "cache-control": "no-store",
+    // The copy this PDF printed, so a second one in the same dialog stays it.
+    ...(source.version ? { "x-receipt-version": encodeURIComponent(JSON.stringify(source.version)) } : {}),
+  } });
+}

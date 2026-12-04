@@ -1832,7 +1832,20 @@ from table 6 still has to be carried to table 6, so a QR order is unchanged.
 
 ### The customer's ticket as an 80 mm PDF (2026-11-11)
 
-The order dialog's "Ticket (PDF)" asks `/api/orders/print` for `format: "pdf"`
+**Every printed ticket is this PDF (owner, 2026-12-04).** The till's print
+(at the till or from "Charged"), the order dialog's "Print receipt", a split
+part's print and the diner's own "Print or save" all ask for `format: "pdf"`
+(`src/lib/ticket-print.ts`; the diner through `/api/receipt` with
+`delivery: "print"`) and show it in the window opened during the tap. The page
+never calls `print()` on that window: it shares the page's event loop, and the
+print dialog froze the screen behind it — a diner saw "Preparando recibo…"
+until the hidden dialog closed. The viewer prints or saves it. Only a sale
+still held on the device (no server yet) prints its local HTML. Every receipt
+email — the diner's, the till's and the card's — carries the same PDF
+attached (`ticketPdfFile` in `src/lib/ticket-pdf-response.ts`), best effort:
+a PDF that cannot be drawn never holds back the email.
+
+The PDF is asked from `/api/orders/print` with `format: "pdf"`
 (front of house only, the caller's restaurant, like the HTML receipt) and opens
 a PDF shaped like thermal paper: 80 mm wide, the page cut to the ticket's
 length (`src/lib/ticket-pdf.ts`), the columns laid out by the font's own

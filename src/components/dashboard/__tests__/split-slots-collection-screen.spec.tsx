@@ -113,13 +113,17 @@ it.each([[false, "en"], [true, "en"], [false, "es"], [true, "es"]] as const)("pr
   await act(async () => [...el.querySelectorAll("button")].find(b => (b.textContent ?? "").includes(translate(messagesFor(locale), "settle.cash")))!.click());
   const print = [...el.querySelectorAll("button")].find(b => (b.textContent ?? "").includes(translate(messagesFor(locale), "slots.printPart")));
   expect(print).toBeDefined();
-  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ html: "<p>Part paid</p>" }) } as Response);
-  const popup = { document: { write: vi.fn(), close: vi.fn(), readyState: "complete", fonts: { ready: Promise.resolve() } }, focus: vi.fn(), print: vi.fn(), addEventListener: vi.fn() };
+  // The part's paper is its 80 mm ticket PDF, shown in the window opened on the tap.
+  vi.mocked(fetch).mockResolvedValue(new Response(new Blob(["%PDF"]), { headers: { "content-type": "application/pdf" } }));
+  const popup = { document: { write: vi.fn(), close: vi.fn() }, location: { href: "" }, focus: vi.fn(), print: vi.fn(), close: vi.fn() };
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:ticket"), revokeObjectURL: vi.fn() }));
   await act(async () => print!.click());
   const call = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/orders/print");
-  expect(JSON.parse(call![1]!.body as string)).toEqual({ paymentId: "part-payment", to: "receipt" });
-  expect(popup.document.write).toHaveBeenCalledWith(expect.stringContaining("Part paid"));
+  expect(JSON.parse(call![1]!.body as string)).toEqual({ paymentId: "part-payment", to: "receipt", format: "pdf" });
+  expect(popup.location.href).toBe("blob:ticket");
+  // Never print() from the page: its dialog froze the screen behind it.
+  expect(popup.print).not.toHaveBeenCalled(); expect(popup.document.write).not.toHaveBeenCalled();
 });
 it("labels the payment print with its total without adding its tip twice", async () => {
   reply = { ...reply, payment: "part-payment", amount_cents: 5500, tip_cents: 500 };

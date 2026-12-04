@@ -11,6 +11,8 @@ export interface ReceiptAnswer {
   data: { error?: string; settling?: boolean; html?: string; version?: unknown; [key: string]: unknown };
   /** Still being confirmed when the wait ran out. */
   stillSettling: boolean;
+  /** The 80 mm ticket, when the request asked for `format: "pdf"`. */
+  pdf?: Blob;
 }
 
 interface Options {
@@ -49,6 +51,14 @@ export async function requestReceipt(body: Record<string, unknown>, options: Opt
       body: JSON.stringify(payload),
       signal,
     });
+    if (res.ok && res.headers.get("content-type") === "application/pdf") {
+      const pdf = await res.blob();
+      signal?.throwIfAborted();
+      const header = res.headers.get("x-receipt-version");
+      let version: unknown;
+      try { version = header ? JSON.parse(decodeURIComponent(header)) : undefined; } catch { version = undefined; }
+      return { ok: true, status: res.status, data: version ? { version } : {}, stillSettling: false, pdf };
+    }
     const data = (await res.json().catch(() => ({}))) as ReceiptAnswer["data"];
     signal?.throwIfAborted();
     return { ok: res.ok, status: res.status, data, stillSettling: res.status === 409 && data.settling === true };
