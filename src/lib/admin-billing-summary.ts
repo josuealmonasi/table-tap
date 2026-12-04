@@ -43,8 +43,9 @@ export function billingSummary(r: RestaurantBilling, t: T, locale: string): { te
   if (r.plan_status === "past_due") return { text: t("adminBilling.pastDue"), tone: "danger" };
   if (r.stripe_subscription_id) {
     if (r.plan_ends_at) return { text: t("adminBilling.cancelling", { date: day(r.plan_ends_at) }), tone: "warn" };
-    if (r.plan_status === "trialing" && r.trial_ends_at) {
-      return { text: t("adminBilling.stripeTrial", { date: day(r.trial_ends_at) }), tone: "ok" };
+    const trialEnd = r.trial_ends_at ?? r.plan_period_ends_at;
+    if (r.plan_status === "trialing" && trialEnd) {
+      return { text: t("adminBilling.stripeTrial", { date: day(trialEnd) }), tone: "ok" };
     }
     const renews = r.plan_period_ends_at ? day(r.plan_period_ends_at) : null;
     if (price && renews) return { text: t("adminBilling.paying", { price, date: renews }), tone: "ok" };

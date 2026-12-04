@@ -81,25 +81,36 @@ async function deletionRefusal(data: { outcome: string; unlock_at?: unknown }): 
 }
 
 // PATCH /api/admin/restaurants — a platform admin assigns a restaurant a
-// tier. Body: { id, plan, billing?, payBy? }. Its whole team moves with it:
-// the plan belongs to the restaurant. `billing` says how it is paid
-// (`assignTier`): from the next Stripe invoice, by a payment link the owner
-// gets by email, or free. Without it, free — the move this route always made.
-async function movePlan(req: NextRequest, { body }: AdminAuditContext) {
+// tier or extends it. Omitting billing keeps the current arrangement on an
+// extension, or defaults to a free assignment on the original request body.
+async function movePlan(req: NextRequest, audit: AdminAuditContext) {
   const admin = await getPlatformAdmin();
   if (!admin) return await adminForbidden();
 
-  if (!body || typeof body.id !== "string" || typeof body.plan !== "string") {
+  const { body } = audit;
+  if (!body || typeof body.id !== "string" || !body.id
+    || (typeof body.plan !== "string" && (body.plan !== undefined || body.extendUntil === undefined || body.billing != null))) {
     return await apiError("apiErr.invalidRequest", 400);
   }
-  const billing = (body.billing ?? "free") as TierBilling;
-  if (!TIER_BILLING.includes(billing)) return await apiError("apiErr.invalidRequest", 400);
+  const billing = (body.billing ?? undefined) as TierBilling | undefined;
+  if (billing !== undefined && !TIER_BILLING.includes(billing)) return await apiError("apiErr.invalidRequest", 400);
 
-  const answer = await assignTier(createAdminClient(), {
-    restaurantId: body.id, plan: body.plan, billing, payBy: body.payBy, origin: siteOrigin(req),
+  const db = createAdminClient();
+  const answer = await assignTier(db, {
+    restaurantId: body.id, plan: body.plan as string | undefined, billing: billing ?? (body.extendUntil === undefined ? "free" : undefined),
+    payBy: body.payBy, extendUntil: body.extendUntil, origin: siteOrigin(req),
   }, admin.email);
   if (!answer.ok) return await apiError(answer.error, answer.status);
-  return NextResponse.json(answer);
+  audit.resultFacts = { billing: answer.billing, plan: answer.to };
+  if (answer.extendUntil) audit.resultFacts.extend_until = answer.extendUntil;
+  if (answer.canceledSubscriptions?.length) {
+    audit.resultFacts.canceled_subscriptions = answer.canceledSubscriptions.join(",");
+  }
+  const { data: billingState, error } = await db.from("restaurants")
+    .select("plan, plan_status, stripe_subscription_id, subscribed_price, trial_ends_at, plan_ends_at, plan_period_ends_at, suspended_at, suspended_reason, closing_at")
+    .eq("id", body.id).maybeSingle();
+  if (error) console.error("admin plan status read failed", body.id, error.message);
+  return NextResponse.json({ ...answer, billingState });
 }
 
 export const DELETE = auditedAdminAction("restaurant.delete", deleteRestaurant);
