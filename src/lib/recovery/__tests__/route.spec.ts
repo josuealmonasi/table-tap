@@ -1,12 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { jobs, context, drain, githubAuth, expired, heartbeat } = vi.hoisted(() => ({ jobs: { stock: vi.fn(), refunds: vi.fn(), fees: vi.fn(), subscriptions: vi.fn(), disputes: vi.fn(), accounting: vi.fn(), price_notices: vi.fn(), price_moves: vi.fn(), price_catalogue: vi.fn(), price_recipients: vi.fn(), trial_reminders: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() }, context: vi.fn(), drain: vi.fn(), githubAuth: vi.fn(), expired: vi.fn(), heartbeat: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => {
-  const q = { select: () => q, eq: () => q, order: () => q, limit: () => q, gte: expired, maybeSingle: heartbeat };
-  return q;
-} }) }));
+const { jobs, context, drain, githubAuth, expired, heartbeat, rpc, probe, insert, mailConfigured } = vi.hoisted(() => ({
+  jobs: { stock: vi.fn(), refunds: vi.fn(), fees: vi.fn(), subscriptions: vi.fn(), disputes: vi.fn(), accounting: vi.fn(),
+    price_notices: vi.fn(), price_moves: vi.fn(), price_catalogue: vi.fn(), price_recipients: vi.fn(),
+    trial_reminders: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() },
+  context: vi.fn(), drain: vi.fn(), githubAuth: vi.fn(), expired: vi.fn(), heartbeat: vi.fn(), rpc: vi.fn(),
+  probe: vi.fn(), insert: vi.fn(), mailConfigured: vi.fn(),
+}));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
+  rpc,
+  from: () => {
+    const q = { select: () => q, eq: () => q, order: () => q, limit: () => q, gte: expired, maybeSingle: heartbeat,
+      insert, delete: () => q, lt: async () => ({ error: null }) };
+    return q;
+  },
+}) }));
 vi.mock("@/lib/github-cron-auth", () => ({ githubCronAuthorized: githubAuth }));
+vi.mock("../signed-auth", () => ({ signedRecoveryAuthorized: async () => true }));
+vi.mock("@/lib/mail", () => ({ mailConfigured }));
 vi.mock("@/lib/ticket-email", () => ({ drainTicketEmailQueue: drain }));
 vi.mock("../context", () => ({ recoveryContext: context }));
 vi.mock("../stock", () => ({ recoverStock: jobs.stock }));
@@ -24,6 +36,14 @@ vi.mock("../checkouts", () => ({ recoverCheckouts: jobs.checkouts }));
 const { GET, POST } = await import("@/app/api/cron/recover/route");
 const clean = { done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis: "created_at" };
 const drained = { claimed: 3, sent: 2, retrying: 1, failed: 0, released: 0, errors: 0 };
+const idle = {
+  stock: false, fees: false, disputes: false, trial_reminders: false, daily_digest: false,
+  order_refunds: false, duplicate_refunds: false, refunds_needs_review: 2,
+  unpaid_subscriptions: false, lapsed_subscriptions: false, missing_periods: false, unlinked_subscriptions: false,
+  checkout_bound_live: false, checkout_unbound_live: false, checkout_bound_test: false, checkout_unbound_test: false,
+  checkouts_needs_review: 3, price_recipients: false, price_notices: false, price_moves: false, price_catalogue: false,
+  accounting: false, ticket_emails: false, ticket_expiry: false,
+};
 const request = (authorization?: string) => new NextRequest("https://test/api/cron/recover", {
   headers: authorization === undefined ? {} : { authorization },
 });
@@ -31,18 +51,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   githubAuth.mockResolvedValue("unauthorized");
   vi.stubEnv("CRON_SECRET", "cron-test-secret");
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fixture");
   context.mockReturnValue({});
   Object.values(jobs).forEach(job => job.mockResolvedValue(clean));
   drain.mockResolvedValue(drained);
   expired.mockResolvedValue({ count: 0, error: null });
   heartbeat.mockResolvedValue({ data: null, error: null });
+  rpc.mockReturnValue({ abortSignal: () => ({ single: probe }) });
+  probe.mockResolvedValue({ data: null, error: { message: "RPC unavailable" } });
+  insert.mockResolvedValue({ error: null });
+  mailConfigured.mockReturnValue(true);
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 it.each([undefined, "", "Bearer wrong", "Bearer cron-test-secreu", "Basic cron-test-secret", "bearer cron-test-secret"])(
   "refuses an unauthorized cron request (%s) before making any client", async authorization => {
     expect((await GET(request(authorization))).status).toBe(401);
     expect(context).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
     Object.values(jobs).forEach(job => expect(job).not.toHaveBeenCalled());
   },
 );
@@ -76,6 +102,7 @@ it("skips every job on GitHub backup when the database recently succeeded", asyn
   expect(heartbeat).toHaveBeenCalledOnce();
   expect(context).not.toHaveBeenCalled();
   expect(drain).not.toHaveBeenCalled();
+  expect(rpc).not.toHaveBeenCalled();
 });
 it.each(["stale", "unreadable"])("runs the GitHub backup when the primary heartbeat is %s", async state => {
   vi.stubEnv("VERCEL_ENV", "production");
@@ -122,6 +149,80 @@ it("a failed job cannot prevent the other jobs from running", async () => {
   expect(jobs.refunds).toHaveBeenCalledOnce();
   expect(jobs.fees).toHaveBeenCalledOnce();
   expect(jobs.subscriptions).toHaveBeenCalledOnce();
+});
+
+const signed = () => new NextRequest("https://test/api/cron/recover", {
+  method: "POST", headers: { "x-recover-signature": "fixture" },
+});
+const atMinute = (minute: number) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 12, minute)));
+};
+
+it("skips idle jobs and still reports review counts and writes the signed heartbeat", async () => {
+  atMinute(30);
+  probe.mockResolvedValue({ data: idle, error: null });
+  const response = await POST(new NextRequest("https://test/api/cron/recover", {
+    method: "POST", headers: { "x-recover-signature": "fixture" },
+  }));
+  const body = await response.json();
+  expect(rpc).toHaveBeenCalledExactlyOnceWith("recovery_work_due_v1");
+  expect(Object.keys(body.jobs).sort()).toEqual(Object.keys(jobs).sort());
+  expect(body.jobs.refunds).toEqual({ ...clean, needs_review: 2 });
+  expect(body.jobs.checkouts).toEqual({ ...clean, needs_review: 3 });
+  expect(body.tickets).toEqual({ claimed: 0, sent: 0, retrying: 0, failed: 0, released: 0, errors: 0, expired: 0 });
+  expect(insert).toHaveBeenCalledExactlyOnceWith({ source: "database", ok: true });
+  expect(context).not.toHaveBeenCalled();
+  expect(drain).not.toHaveBeenCalled();
+  expect(expired).not.toHaveBeenCalled();
+  Object.values(jobs).forEach(job => expect(job).not.toHaveBeenCalled());
+});
+
+it("uses the checkout flags for the configured Stripe mode", async () => {
+  atMinute(30);
+  probe.mockResolvedValue({ data: { ...idle, checkout_bound_live: true }, error: null });
+  await POST(signed());
+  expect(drain).not.toHaveBeenCalled();
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_fixture");
+  await POST(signed());
+  expect(drain).toHaveBeenCalledOnce();
+  Object.values(jobs).forEach(job => expect(job).toHaveBeenCalledOnce());
+});
+
+it("preserves the unhealthy mail status on an otherwise idle signed run", async () => {
+  atMinute(30);
+  probe.mockResolvedValue({ data: idle, error: null });
+  mailConfigured.mockReturnValue(false);
+  const response = await POST(new NextRequest("https://test/api/cron/recover", {
+    method: "POST", headers: { "x-recover-signature": "fixture" },
+  }));
+  expect((await response.json()).tickets.errors).toBe(1);
+  expect(drain).not.toHaveBeenCalled();
+  expect(insert).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["one flag is due", { data: { ...idle, ticket_expiry: true }, error: null }],
+  ["the RPC fails", { data: null, error: { message: "unavailable" } }],
+  ["a flag is missing", { data: { ...idle, stock: undefined }, error: null }],
+] as const)("runs every job when %s", async (_description, result) => {
+  atMinute(30);
+  probe.mockResolvedValue(result);
+  await POST(signed());
+  expect(rpc).toHaveBeenCalledExactlyOnceWith("recovery_work_due_v1");
+  expect(probe.mock.invocationCallOrder[0]).toBeLessThan(drain.mock.invocationCallOrder[0]);
+  expect(drain).toHaveBeenCalledOnce();
+  Object.values(jobs).forEach(job => expect(job).toHaveBeenCalledOnce());
+});
+it.each([
+  ["the first run of the hour", () => { atMinute(2); return POST(signed()); }],
+  ["Vercel's daily cron", () => { atMinute(30); return GET(request("Bearer cron-test-secret")); }],
+] as const)("runs every job without probing on %s", async (_description, call) => {
+  probe.mockResolvedValue({ data: idle, error: null });
+  await call();
+  expect(rpc).not.toHaveBeenCalledWith("recovery_work_due_v1");
+  expect(drain).toHaveBeenCalledOnce();
+  Object.values(jobs).forEach(job => expect(job).toHaveBeenCalledOnce());
 });
 it("finding 5: drains ticket emails alongside the jobs, with its own deadline, before answering", async () => {
   let finished = false;

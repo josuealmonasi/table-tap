@@ -1,4 +1,4 @@
-import { tableMember } from "@/lib/table-membership";
+import { approvedTableMember } from "@/lib/table-membership";
 import { memberHash } from "@/lib/table-member-cookie";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
@@ -28,18 +28,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return await apiError("apiErr.tooManyRequests", 429);
   }
 
-  if (!memberHash(req)) return await apiError("apiErr.tableJoin", 403);
+  const hash = memberHash(req);
+  if (!hash) return await apiError("apiErr.tableJoin", 403);
   const db = createAdminClient();
   const { data: session, error: sessionError } = await db
     .from("table_sessions")
-    .select("id, table_id, closed_at, restaurant_id")
+    .select("id, table_id, closed_at")
     .eq("id", id)
     .maybeSingle();
   // A read that failed is not a sitting that closed. It answered
   // `{ open: false }`, and closed is what makes the phone forget its table.
   if (sessionError) return await apiError("apiErr.ordersLoad", 500);
 
-  if (session && !await tableMember(req, session.restaurant_id, session.table_id, id, true).catch(() => null)) {
+  if (session && !await approvedTableMember(db, session.id, hash).catch(() => null)) {
     return await apiError("apiErr.tableJoin", 403);
   }
 

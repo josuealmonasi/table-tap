@@ -20318,3 +20318,82 @@ end;
 $$;
 revoke all on function public.recover_stock_reservations_v2(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.recover_stock_reservations_v2(uuid) to service_role;
+
+-- Read-only discovery for the cron route. Keep these predicates aligned with
+-- src/lib/recovery and claim_ticket_emails. The caller selects its Stripe mode.
+create or replace function public.recovery_work_due_v1()
+returns table (
+  stock boolean, fees boolean, disputes boolean, trial_reminders boolean, daily_digest boolean,
+  order_refunds boolean, duplicate_refunds boolean, refunds_needs_review bigint,
+  unpaid_subscriptions boolean, lapsed_subscriptions boolean, missing_periods boolean, unlinked_subscriptions boolean,
+  checkout_bound_live boolean, checkout_unbound_live boolean,
+  checkout_bound_test boolean, checkout_unbound_test boolean, checkouts_needs_review bigint,
+  price_recipients boolean, price_notices boolean, price_moves boolean, price_catalogue boolean,
+  accounting boolean, ticket_emails boolean, ticket_expiry boolean
+)
+language sql stable security invoker set search_path = '' as $$
+  with open_checkouts as not materialized (
+    select livemode, stripe_session_id, stripe_params
+    from public.diner_checkouts
+    where status = 'open' and created_at < now() - interval '2 minutes'
+      and recovery_failures is distinct from 3
+  )
+  select
+    exists (select 1 from public.stock_reservations s
+      where s.released_at is null and s.created_at < now() - interval '1 hour'
+        and not exists (select 1 from public.orders o where o.stock_reservation_id = s.id)),
+    exists (select 1 from public.fee_reconcile_queue),
+    exists (select 1 from public.stripe_dispute_events where state in ('pending', 'processing', 'error')),
+    exists (select 1 from public.trial_reminders_due),
+    exists (select 1 from public.daily_digests_due_v3),
+    exists (select 1 from public.refund_attempts a
+      join public.refund_operations o on (o.restaurant_id, o.id) = (a.restaurant_id, a.operation_id)
+      where a.origin = 'app' and o.source = 'stripe' and o.status in ('pending', 'processing')
+        and a.stripe_refund_id is not null and a.recovery_failures is distinct from 3
+        and (a.provider_status is null or a.provider_status in ('pending', 'requires_action'))),
+    exists (select 1 from public.refund_due_attempts a
+      join public.refunds_due d on (d.restaurant_id, d.id) = (a.restaurant_id, a.due_id)
+      where d.refunded_at is null and a.stripe_refund_id is not null and a.recovery_failures is distinct from 3
+        and (a.provider_status is null or a.provider_status in ('pending', 'requires_action'))),
+    (select count(*) from public.refund_attempts where recovery_failures = 3)
+      + (select count(*) from public.refund_due_attempts where recovery_failures = 3),
+    exists (select 1 from public.restaurants
+      where plan_status in ('locked', 'past_due') and stripe_subscription_id is not null),
+    exists (select 1 from public.restaurants
+      where plan_status in ('active', 'trialing') and plan <> 'carta' and stripe_subscription_id is not null
+        and (plan_ends_at < now() - interval '72 hours' or plan_period_ends_at < now() - interval '72 hours')),
+    exists (select 1 from public.restaurants
+      where plan_status in ('active', 'trialing') and plan <> 'carta' and stripe_subscription_id is not null
+        and plan_period_ends_at is null),
+    exists (select 1 from public.restaurants
+      where stripe_subscription_id is null and closing_at is null and stripe_customer_id is not null),
+    exists (select 1 from open_checkouts where livemode and stripe_session_id is not null),
+    exists (select 1 from open_checkouts where livemode and stripe_session_id is null and stripe_params->'session' is not null),
+    exists (select 1 from open_checkouts where not livemode and stripe_session_id is not null),
+    exists (select 1 from open_checkouts where not livemode and stripe_session_id is null and stripe_params->'session' is not null),
+    (select count(*) from public.diner_checkouts where recovery_failures = 3),
+    exists (select 1 from public.plan_price_changes where applied_at is null),
+    exists (select 1 from public.plan_price_notices n
+      join public.plan_price_changes c on c.id = n.change_id
+      join public.restaurants r on r.id = n.restaurant_id
+      where n.sent_at is null and n.move_skipped is distinct from 'tier_changed'),
+    exists (select 1 from public.plan_price_notices n
+      join public.plan_price_changes c on c.id = n.change_id
+      join public.restaurants r on r.id = n.restaurant_id
+      where n.sent_at is not null and n.moves_at is null and n.move_skipped is null
+        and r.stripe_subscription_id is not null),
+    exists (select 1 from public.plan_price_changes where effective_at <= now() and applied_at is null),
+    exists (select 1 from public.restaurant_accounting_records r
+      where r.retained_at < now() - interval '10 years'
+        and not exists (select 1 from public.restaurants x where x.id = r.restaurant_id)),
+    exists (select 1 from public.ticket_email_outbox
+      where finished_at is null and (claimed_at is null or claimed_at < now() - interval '5 minutes')
+        and (next_attempt_at is null or next_attempt_at <= now())),
+    exists (select 1 from public.ticket_email_outbox
+      where finished_at is null
+      group by coalesce(batch_key, group_key, id::text)
+      having min(created_at) < now() - interval '24 hours'
+        and bool_and(claimed_at is null or claimed_at < now() - interval '5 minutes'));
+$$;
+revoke all on function public.recovery_work_due_v1() from public, anon, authenticated, service_role;
+grant execute on function public.recovery_work_due_v1() to service_role;
