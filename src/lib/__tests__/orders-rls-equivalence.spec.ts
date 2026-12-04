@@ -44,7 +44,11 @@ describe("orders access is computed once without changing the audience", () => {
     const old = policy(before, name), current = policy(schema, name);
     expect({ ...current, predicate: old.predicate }).toEqual(old);
     expect(access(current.predicate).cached, "a row-dependent helper still runs for every order or call").toBe(true);
-    expect(access(current.predicate)).toEqual({ ...access(old.predicate), cached: true });
+    // The one audience change since the fixture: Support reads orders (owner
+    // design 2026-12-04, backlog 112). Anything else is still a regression.
+    const was = access(old.predicate);
+    const added = name === "team reads orders" ? ["support"] : [];
+    expect(access(current.predicate)).toEqual({ ...was, roles: [...was.roles, ...added], cached: true });
   });
 
   it.each(["founder", "owner", "manager", "cashier", "waiter", "kitchen", "neighbour",

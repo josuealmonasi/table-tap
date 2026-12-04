@@ -307,7 +307,7 @@ create table if not exists staff (
 alter table staff add column if not exists role text not null default 'kitchen';
 alter table staff drop constraint if exists staff_role_check;
 alter table staff add constraint staff_role_check
-  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen'));
+  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen', 'support'));
 
 create index if not exists staff_restaurant_idx on staff(restaurant_id);
 
@@ -832,7 +832,7 @@ create policy "team reads orders"
   -- Keep has_role: founding owners and co-owners qualify outside this role list.
   using (restaurant_id = any (array(
     select r.id from public.restaurants r
-    where public.has_role(r.id, array['manager', 'waiter', 'cashier'])
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'support'])
   )));
 
 -- INSERT/UPDATE on orders is done ONLY server-side via the secret key, which
@@ -916,7 +916,7 @@ alter table discount_requests enable row level security;
 drop policy if exists "team handles discount requests" on discount_requests;
 create policy "team handles discount requests"
   on discount_requests for select
-  using (has_role(restaurant_id, array['owner', 'manager', 'waiter', 'cashier']));
+  using (has_role(restaurant_id, array['owner', 'manager', 'waiter', 'cashier', 'support']));
 -- Never a customer's business: the ask names staff and carries a code.
 revoke all on discount_requests from anon;
 -- Only guarded routes may set the target, shown amount or decision.
@@ -2585,7 +2585,7 @@ drop policy if exists "the floor reads payments" on payments;
 drop policy if exists "management reads payments" on payments;
 create policy "management reads payments"
   on payments for select
-  using (has_role(restaurant_id, array['manager']));
+  using (has_role(restaurant_id, array['manager', 'support']));
 
 revoke all on payments from anon;
 grant select on payments to authenticated;
@@ -3023,7 +3023,7 @@ revoke all on refunds_due from anon;
 drop policy if exists "managers read refunds due" on refunds_due;
 create policy "managers read refunds due"
   on refunds_due for select
-  using (has_role(restaurant_id, array['manager']));
+  using (has_role(restaurant_id, array['manager', 'support']));
 
 -- The bell says so: money a diner must be given back is the owner's to act on.
 alter table notifications drop constraint if exists notifications_kind_check;
@@ -20397,3 +20397,18 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.recovery_work_due_v1() from public, anon, authenticated, service_role;
 grant execute on function public.recovery_work_due_v1() to service_role;
+
+-- Support (owner design 2026-12-04): a per-restaurant role that resolves
+-- diners' complaints. It reads orders, payments, refunds owed and discount
+-- asks (policies above) and writes nothing through RLS; its decisions go
+-- through guarded routes up to the owner's limit below.
+-- Its own seats, apart from max_staff: one on every tier, more on the larger.
+alter table plan_limits add column if not exists max_support int not null default 1;
+update plan_limits set max_support = case plan when 'casa' then 2 when 'grupo' then 3 else 1 end
+  where max_support is distinct from (case plan when 'casa' then 2 when 'grupo' then 3 else 1 end);
+-- The most one Support decision may give back or take off, in pesos. Above it
+-- the request waits for a manager. The owner sets it; MX$1,000 until then.
+alter table restaurants add column if not exists support_limit numeric not null default 1000;
+alter table restaurants drop constraint if exists restaurants_support_limit_check;
+alter table restaurants add constraint restaurants_support_limit_check
+  check (support_limit >= 0 and support_limit <= 1000000);
