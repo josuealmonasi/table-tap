@@ -1,5 +1,6 @@
 "use client";
 
+import type { DashboardRole } from "@/lib/nav";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -26,7 +27,7 @@ export default function NavDrawer({
   restaurantLogo: string | null;
   restaurantLogoUrl?: string | null;
   /** Managers lose Staff/Settings; kitchen only gets the orders board. */
-  role: "owner" | "manager" | "waiter" | "cashier" | "kitchen" | "admin";
+  role: DashboardRole;
   /** Areas this restaurant's tier includes. */
   features?: PlanFeature[];
 }) {

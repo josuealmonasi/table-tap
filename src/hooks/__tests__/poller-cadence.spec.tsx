@@ -110,7 +110,7 @@ it.each(pollers)("$name waits a full interval after a slow read", async ({ View,
 });
 
 it.each(pollers)("$name keeps its hidden-tab behaviour", async ({ View, interval, initial, name }) => {
-  const paused = ["useTableMembership", "useOrderFinished", "useSlotReceiptOffer", "TableCalculator", "TrackerOverlay"].includes(name);
+  const paused = ["useTableMembership", "useTableBill", "useSitting", "useOrderFinished", "useSlotReceiptOffer", "TableCalculator", "TrackerOverlay"].includes(name);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   if (name === "useOfflineSales") vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   await act(async () => root.render(<View />));

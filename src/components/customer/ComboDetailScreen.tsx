@@ -43,7 +43,6 @@ export default function ComboDetailScreen({
 }) {
   const t = useT();
   const [choices, setChoices] = useState<ComponentChoice[]>([]);
-  const [showMissing, setShowMissing] = useState(false);
 
   const missing = comboMissingRequired(combo.components, choices, itemsById);
   const extrasCost = comboExtras(choices, extrasById).reduce((s, e) => s + e.price, 0);
@@ -100,10 +99,7 @@ export default function ComboDetailScreen({
   }
 
   function handleAdd() {
-    if (missing.length > 0) {
-      setShowMissing(true);
-      return;
-    }
+    if (missing.length > 0) return;
     onAdd(comboCartLine(combo, choices, extrasById));
   }
 
@@ -154,9 +150,6 @@ export default function ComboDetailScreen({
                   key={mod.label}
                   modifier={mod}
                   value={choice.mods[mod.label]}
-                  missing={
-                    showMissing && mod.required === true && !choice.mods[mod.label]
-                  }
                   onToggle={option =>
                     toggleMod(component.itemId, mod.label, option, mod.type)
                   }
@@ -189,7 +182,7 @@ export default function ComboDetailScreen({
           );
         })}
 
-        {missing.length > 0 && showMissing && (
+        {missing.length > 0 && (
           <p className="tt-req-note" role="status">
             {t("item.chooseFirst", { groups: missing.join(", ") })}
           </p>

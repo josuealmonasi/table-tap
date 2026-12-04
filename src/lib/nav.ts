@@ -188,6 +188,7 @@ export type DashboardRole =
   | "waiter"
   | "cashier"
   | "kitchen"
+  | "support"
   | "admin";
 
 // Staff management stays with the owner; Settings is owner + manager
@@ -235,6 +236,9 @@ export function navItemsFor(
       },
     ];
   }
+  // Support's own screens come with its dashboard (backlog 114); until then it
+  // is shown nothing rather than falling through to the owner's list below.
+  if (role === "support") return [];
   // The kitchen only gets its board. Waiter and cashier also get open bills:
   // one asks for a discount on a table, the other collects at the till, and
   // both need the same screen to do it.

@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     throw new Error(`Unexpected RPC ${name}`);
   },
   from: () => {
-    const q = { select: () => q, eq: () => q,
+    const q = { select: () => q, eq: () => q, neq: () => q,
       maybeSingle: async () => ({ data: state.membership ? { restaurant_id: state.membership } : null }),
       then: (resolve: (v: unknown) => void) => Promise.resolve({ count: 0 }).then(resolve),
     };

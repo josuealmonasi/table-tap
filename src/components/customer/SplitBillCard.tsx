@@ -14,7 +14,7 @@ interface Props extends Omit<ComponentProps<typeof LegacySplitBillCard>, "onPay"
 /** Old phone claims keep their flow; new divisions belong to people, not devices. */
 export default function SplitBillCard(props: Props): JSX.Element | null {
   if (!props.split) return props.outstanding > 0
-    ? <SplitStart busy={props.busy} onStart={props.propose} /> : null;
+    ? <SplitStart outstanding={props.outstanding} busy={props.busy} onStart={props.propose} /> : null;
   if (props.split.modelVersion !== 2) return <LegacySplitBillCard {...props}
     onPay={amount => props.onPay(undefined, undefined, undefined, amount)} />;
   return <SplitSlotsCard key={`${props.split.id}:${props.split.revision}`} {...props} split={props.split} />;
