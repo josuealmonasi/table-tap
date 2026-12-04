@@ -9851,6 +9851,27 @@ count rows with `recovery_failures = 3`, even when no rows are eligible for retr
 Checks are in `recovery/__tests__/checkouts.spec.ts`, `refunds.spec.ts`,
 `card-openings.spec.ts`, `stripe-provenance.spec.ts` and `admin-health.spec.ts`.
 
+## Waste quantity follows the unit shown (bl104 finding 7)
+
+Waste accepted fractional dishes and ingredient amounts above the API ceiling.
+The form checks the same whole-dish rule and converts the shared ingredient
+ceiling to kg, litres or pieces for the field. A pending retry shows the
+saved values as text and resends the original request.
+Checks are in `waste-recorder.spec.tsx` and `pending-forms.spec.tsx`.
+
+## Purchase totals must be positive (bl104 finding 8)
+
+A delivery costing zero showed a zero-price preview and could be submitted.
+The form uses the route's total validator for the preview and Record action.
+The total field explains that a delivery sets the ingredient's price.
+Checks are in `pending-forms.spec.tsx` and `purchase-limits.spec.ts`.
+
+## Recipe lines show validation before Save (bl104 finding 9)
+
+Blank or zero amounts, repeated ingredients for the same choice and a 41st
+line were only rejected after Save. The editor uses the route's amount parser,
+ingredient-and-choice key and line limit. It flags invalid rows and disables
+adding a line at the limit. Checks are in `recipe-dialog.react-component.spec.tsx`.
 ## Menu and promotion form limits (bl106)
 
 - **Product stock (bl104 #2).** Typing zero now saves a sold-out count. The
