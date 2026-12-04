@@ -50,6 +50,8 @@ export function badgesFor(
   counts: BadgeCounts,
 ): Record<string, number> {
   const out: Record<string, number> = {};
+  // Support's queue badge comes with its dashboard (backlog 114).
+  if (role === "support") return out;
 
   // Everybody who works a service sees their own half of the board. The
   // platform admin does not work one.

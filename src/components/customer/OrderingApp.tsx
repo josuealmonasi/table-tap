@@ -118,12 +118,11 @@ export default function OrderingApp({
   const {
     bill,
     reload: reloadBill,
+    reloadAfterOrder: reloadBillAfterOrder,
     staffBill,
     party,
     dividing,
-  } = useTableBill(restaurant.id, table?.id ?? null, billOpen);
-
-  useEffect(() => { reloadBill(); }, [reloadBill, membership.state?.status, membership.state?.sessionId, provisional]);
+  } = useTableBill(restaurant.id, table?.id ?? null, billOpen, membership.state);
 
   const cart = useCart(restaurant.id);
   // Back from Stripe with this order paid: what it paid for leaves the cart,
@@ -224,7 +223,7 @@ export default function OrderingApp({
       // receipt button whenever they are ready — pushing it in their face
       // the moment they order interrupts a meal that has not started.
       setScreen("menu");
-      reloadBill();
+      reloadBillAfterOrder();
       membership.refresh();
     },
   });

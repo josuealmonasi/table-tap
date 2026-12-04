@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import React, { type ReactElement } from "react";
 import type { MenuItem } from "@/lib/types";
+import { MAX_PRODUCT_STOCK } from "@/lib/product-stock";
+import { field } from "@/lib/__tests__/s23-test-helpers";
 
 const hooks = vi.hoisted(() => ({ cursor: 0, values: [] as unknown[] }));
 vi.mock("react", async original => ({
@@ -13,7 +15,9 @@ vi.mock("react", async original => ({
 }));
 vi.mock("@/hooks/useDirtyClose", () => ({ useDirtyClose: (_dirty: boolean, close: () => void) => close }));
 vi.mock("@/hooks/useDirty", () => ({ useDirty: () => true }));
-vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/lib/i18n/context", () => ({
+  useT: () => (key: string) => key, useLocale: () => ({ locale: "en" }),
+}));
 const { default: ProductForm } = await import("../ProductForm");
 const { default: ProductStockFields } = await import("../ProductStockFields");
 const submit = vi.fn();
@@ -27,7 +31,7 @@ async function save(form: ReactElement) {
 }
 function stockField(form: ReactElement) {
   const children = (form.props as { children: ReactElement[] }).children;
-  return children.find(child => child.type === ProductStockFields)!.props as { onStock: (value: string) => void };
+  return children.find(child => child.type === ProductStockFields)!.props as Parameters<typeof ProductStockFields>[0];
 }
 beforeEach(() => { vi.stubGlobal("React", React); hooks.cursor = 0; hooks.values = []; submit.mockReset(); });
 it("J5: omits an unchanged count when saving a dish", async () => {
@@ -39,6 +43,19 @@ it("keeps the opening count and epoch when the row refreshes during editing", as
   stockField(render()).onStock("5");
   await save(render({ ...initial, stock: 7, stock_epoch: 3 }));
   expect(submit.mock.calls[0][0]).toMatchObject({ stock: 5, expectedStock: 10, expectedEpoch: 2 });
+});
+it("accepts a typed zero stock count and refuses a count above the API limit", async () => {
+  const stock = field(ProductStockFields(stockField(render())), "aria-label", "menu.stock");
+  expect(stock.max).toBe(MAX_PRODUCT_STOCK);
+  stock.onChange({ target: { value: String(MAX_PRODUCT_STOCK + 1) } });
+  await save(render());
+  expect(submit).not.toHaveBeenCalled();
+
+  stock.onChange({ target: { value: "0" } });
+  await save(render());
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ stock: 0, expectedStock: 10, expectedEpoch: 2 }), [],
+  );
 });
 it("does not turn off tracking when the plan no longer offers the stock field", async () => {
   await save(render(initial, false));

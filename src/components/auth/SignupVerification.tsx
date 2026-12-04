@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useT } from "@/lib/i18n/context";
+import { clock, lastResendAt, noteResend, secondsLeft } from "@/lib/resend-cooldown";
 
 interface Props { initialEmail?: string; expired?: boolean }
 
@@ -13,12 +14,27 @@ export default function SignupVerification({ initialEmail = "", expired = false 
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
+  const [since, setSince] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => setSince(lastResendAt()), []);
+  const wait = secondsLeft(since, now);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [wait]);
+  function startCooldown(): void {
+    const at = Date.now();
+    noteResend(at); setSince(at); setNow(at);
+  }
   async function resend(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setBusy(true); setError(""); setSent(false);
     try {
       const res = await fetch("/api/signup/resend", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }) });
+      // Asked for, or refused because one was just asked for: either way the minute starts.
+      if (res.ok || res.status === 429) startCooldown();
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setError(data.error ?? t("auth.verificationSendFailed"));
@@ -39,8 +55,8 @@ export default function SignupVerification({ initialEmail = "", expired = false 
       <input className="tt-input" type="email" autoComplete="email" value={email}
         placeholder={t("auth.emailPlaceholder")} aria-label={t("auth.emailPlaceholder")}
         onChange={e => setEmail(e.target.value)} style={{ marginBottom: 12 }} required />
-      <button className="tt-btn tt-btn-primary" style={{ width: "100%" }} disabled={busy || !email.trim()}>
-        {t(busy ? "auth.sending" : "auth.resendVerification")}
+      <button className="tt-btn tt-btn-primary" style={{ width: "100%" }} disabled={busy || wait > 0 || !email.trim()}>
+        {busy ? t("auth.sending") : wait > 0 ? t("auth.resendIn", { time: clock(wait) }) : t("auth.resendVerification")}
       </button>
     </form>
     {sent && <p className="tt-login-sent" role="status" style={{ marginTop: 12 }}>{t("auth.verificationResent")}</p>}

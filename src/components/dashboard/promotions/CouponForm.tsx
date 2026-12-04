@@ -8,8 +8,10 @@ import { useToast } from "@/components/ui/Toast";
 import type { Coupon, CouponInput } from "@/hooks/useCoupons";
 import {
   COUPON_PATTERN_HINT,
+  couponEndsTooSoon,
   generateCouponCode,
   isValidCouponFormat,
+  MAX_COUPON_PERCENT,
   normalizeCoupon,
 } from "@/lib/coupons";
 import { Modal } from "@/components/ui/Modal";
@@ -84,7 +86,6 @@ export default function CouponForm({
   const toast = useToast();
   const [f, setF] = useState<CouponFields>(editing ? fieldsOf(editing, timeZone) : EMPTY);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof CouponFields>(key: K, value: CouponFields[K]) =>
     setF(prev => ({ ...prev, [key]: value }));
 
@@ -92,15 +93,21 @@ export default function CouponForm({
   const codeOk = isValidCouponFormat(normalized);
   // Nothing to save on an edit until a field differs from the stored coupon.
   // A new coupon has nothing to compare to, so its own required fields decide.
-  const dirty = !editing || JSON.stringify(fieldsOf(editing, timeZone)) !== JSON.stringify(f);
+  const saved = editing ? fieldsOf(editing, timeZone) : EMPTY;
+  const dirty = !editing || JSON.stringify(saved) !== JSON.stringify(f);
+  // Preserve the original instant when an edit leaves its wall time alone.
+  const start = f.startsAt === saved.startsAt ? editing?.starts_at ?? null : zonedTimestamp(f.startsAt, timeZone);
+  const end = f.endsAt === saved.endsAt ? editing?.ends_at ?? null : zonedTimestamp(f.endsAt, timeZone);
+  const startInvalid = Boolean(f.startsAt && !start);
+  const endInvalid = Boolean(f.endsAt && !end);
+  const badDateOrder = couponEndsTooSoon(start, end);
+  const scheduleError = startInvalid || endInvalid ? t("coupons.invalidTime")
+    : badDateOrder ? t("apiErr.couponDateOrder") : null;
+  const percentTooHigh = f.kind === "percent" && Number(f.value) > MAX_COUPON_PERCENT;
 
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    const saved = editing ? fieldsOf(editing, timeZone) : EMPTY;
-    const startsAt = f.startsAt === saved.startsAt ? editing?.starts_at ?? null : f.startsAt ? zonedTimestamp(f.startsAt, timeZone) : null;
-    const endsAt = f.endsAt === saved.endsAt ? editing?.ends_at ?? null : f.endsAt ? zonedTimestamp(f.endsAt, timeZone) : null;
-    if ((f.startsAt && !startsAt) || (f.endsAt && !endsAt)) { setError(t("coupons.invalidTime")); return; }
-    setError(null);
+    if (scheduleError || percentTooHigh) return;
     setSaving(true);
     const err = await onSave({
       code: normalized,
@@ -109,8 +116,8 @@ export default function CouponForm({
       maxUses: f.maxUses.trim() === "" ? null : Number(f.maxUses),
       minSubtotal: Number(f.minSubtotal) || 0,
       staffOnly: f.staffOnly,
-      startsAt,
-      endsAt,
+      startsAt: start,
+      endsAt: end,
     });
     setSaving(false);
     if (err) return toast(err, "error");
@@ -128,27 +135,30 @@ export default function CouponForm({
       }
     >
       <form onSubmit={submit} className="tt-coupon-form">
-        <div className="tt-prodform-row">
-          <input
-            className="tt-input"
-            style={{ flex: 1 }}
-            placeholder={COUPON_PATTERN_HINT}
-            readOnly={Boolean(editing)}
-            aria-label={t("coupons.code")}
-            value={f.code}
-            onChange={e => set("code", e.target.value.toUpperCase())}
-            autoCapitalize="characters"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          {!editing && <button
-            type="button"
-            className="tt-btn tt-btn-ghost tt-btn-sm"
-            onClick={() => set("code", generateCouponCode())}
-          >
-            {t("coupons.generate")}
-          </button>}
-        </div>
+        {editing ? (
+          <p>{t("coupons.code")} <code>{editing.code}</code></p>
+        ) : (
+          <div className="tt-prodform-row">
+            <input
+              className="tt-input"
+              style={{ flex: 1 }}
+              placeholder={COUPON_PATTERN_HINT}
+              aria-label={t("coupons.code")}
+              value={f.code}
+              onChange={e => set("code", e.target.value.toUpperCase())}
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className="tt-btn tt-btn-ghost tt-btn-sm"
+              onClick={() => set("code", generateCouponCode())}
+            >
+              {t("coupons.generate")}
+            </button>
+          </div>
+        )}
 
         {editing && <p className="tt-muted">{t("coupons.codeFixed")}</p>}
         {/* Every field keeps its name once it holds a value: an edit opened on
@@ -172,6 +182,8 @@ export default function CouponForm({
               className="tt-input"
               type="number"
               min="1"
+              max={f.kind === "percent" ? MAX_COUPON_PERCENT : undefined}
+              aria-invalid={percentTooHigh || undefined}
               step={f.kind === "percent" ? "1" : "0.01"}
               placeholder={f.kind === "percent" ? "%" : currency}
               value={f.value}
@@ -192,6 +204,9 @@ export default function CouponForm({
             />
           </label>
         </div>
+        {percentTooHigh && (
+          <p className="tt-field-error" role="alert">{t("coupons.percentLimit", { max: MAX_COUPON_PERCENT })}</p>
+        )}
 
         <div className="tt-prodform-row">
           <label className="tt-field tt-muted" style={{ width: 190, fontSize: 13 }}>
@@ -212,6 +227,7 @@ export default function CouponForm({
               className="tt-input"
               type="datetime-local"
               value={f.startsAt}
+              aria-invalid={startInvalid || undefined}
               onChange={e => set("startsAt", e.target.value)}
             />
           </label>
@@ -221,10 +237,12 @@ export default function CouponForm({
               className="tt-input"
               type="datetime-local"
               value={f.endsAt}
+              aria-invalid={endInvalid || badDateOrder || undefined}
               onChange={e => set("endsAt", e.target.value)}
             />
           </label>
         </div>
+        {scheduleError && <p className="tt-field-error" role="alert">{scheduleError}</p>}
 
         <label
           className="tt-check-row"
@@ -247,8 +265,7 @@ export default function CouponForm({
         </label>
 
         <p className="tt-muted">{t("coupons.timeZone", { zone: zoneName(timeZone, t) })}</p>
-        {error && <p className="tt-field-error" role="alert">{error}</p>}
-        {f.code && !codeOk && (
+        {!editing && f.code && !codeOk && (
           <p className="tt-field-error" style={{ margin: 0 }}>
             {t("coupons.badFormat", { format: COUPON_PATTERN_HINT })}
           </p>
@@ -258,7 +275,7 @@ export default function CouponForm({
           <button
             type="submit"
             className="tt-btn tt-btn-primary tt-btn-sm"
-            disabled={!codeOk || !f.value || !dirty || saving}
+            disabled={(!editing && !codeOk) || !f.value || !dirty || saving || Boolean(scheduleError) || percentTooHigh}
           >
             {saving
               ? t("common.saving")

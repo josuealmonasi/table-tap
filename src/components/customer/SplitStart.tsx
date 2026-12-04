@@ -1,15 +1,22 @@
 "use client";
 
 import type { JSX } from "react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useT } from "@/lib/i18n/context";
+import { MIN_SHARES, shareChoices } from "@/lib/split-shares";
+import SplitPeopleField from "./SplitPeopleField.react-component";
 
-interface Props { busy: boolean; onStart: (people: number) => Promise<void> }
-export default function SplitStart({ busy, onStart }: Props): JSX.Element {
+interface Props { outstanding: number; busy: boolean; onStart: (people: number) => Promise<void> }
+export default function SplitStart({ outstanding, busy, onStart }: Props): JSX.Element {
   const t = useT();
-  const id = useId();
   const [asking, setAsking] = useState(false);
-  const [people, setPeople] = useState(2);
+  const [requestedPeople, setRequestedPeople] = useState(MIN_SHARES);
+  const choices = shareChoices(Math.round(outstanding * 100));
+  const people = Math.min(requestedPeople, choices[choices.length - 1] ?? MIN_SHARES);
+  const peopleField = <SplitPeopleField choices={choices} people={people} busy={busy} onChange={setRequestedPeople} />;
+
+  if (choices.length === 0) return <div className="tt-split">{peopleField}</div>;
+
   return <div className="tt-split">
     <label className="tt-split-ask">
       <input type="checkbox" checked={asking} disabled={busy} onChange={e => setAsking(e.target.checked)} />
@@ -17,12 +24,7 @@ export default function SplitStart({ busy, onStart }: Props): JSX.Element {
     </label>
     {asking && <>
       <p className="tt-muted">{t("slots.startHint")}</p>
-      <div className="tt-field">
-        <label className="tt-mod-label" htmlFor={id}>{t("split.people")}</label>
-        <select id={id} className="tt-input" value={people} disabled={busy} onChange={e => setPeople(Number(e.target.value))}>
-          {Array.from({ length: 19 }, (_, n) => n + 2).map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
-      </div>
+      {peopleField}
       <button type="button" className="tt-btn tt-btn-primary" disabled={busy} onClick={() => onStart(people)}>
         {t("slots.start", { n: people })}
       </button>

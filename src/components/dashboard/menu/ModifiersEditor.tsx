@@ -25,13 +25,6 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
     onChange(value.map((g, idx) => (idx === i ? { ...g, ...patch } : g)));
   }
 
-  function addOption(i: number): void {
-    const text = (drafts[i] ?? "").trim();
-    if (!text || value[i].options.includes(text)) return;
-    patchGroup(i, { options: [...value[i].options, text] });
-    setDrafts(prev => ({ ...prev, [i]: "" }));
-  }
-
   return (
     <div>
       <div className="tt-mod-label" style={{ marginTop: 6 }}>
@@ -41,8 +34,16 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
         </span>
       </div>
 
-      {value.map((group, i) => (
-        <div key={i} className="tt-modgroup">
+      {value.map((group, i) => {
+        const draft = drafts[i] ?? "";
+        const text = draft.trim();
+        const duplicate = group.options.includes(text);
+        function addOption(): void {
+          if (!text || duplicate) return;
+          patchGroup(i, { options: [...group.options, text] });
+          setDrafts(prev => ({ ...prev, [i]: "" }));
+        }
+        return <div key={i} className="tt-modgroup">
           <div className="tt-prodform-row">
             <input
               className="tt-input"
@@ -116,25 +117,28 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
               className="tt-input"
               style={{ flex: 1 }}
               placeholder={t("menu.addOptionPlaceholder")}
-              value={drafts[i] ?? ""}
+              value={draft}
+              aria-invalid={duplicate || undefined}
               onChange={e => setDrafts(prev => ({ ...prev, [i]: e.target.value }))}
               onKeyDown={e => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  addOption(i);
+                  addOption();
                 }
               }}
             />
             <button
               type="button"
               className="tt-btn tt-btn-ghost tt-btn-sm"
-              onClick={() => addOption(i)}
+              disabled={!text || duplicate}
+              onClick={addOption}
             >
               {t("menu.addBtn")}
             </button>
           </div>
-        </div>
-      ))}
+          {duplicate && <p className="tt-field-error" role="alert">{t("menu.optionAlreadyAdded")}</p>}
+        </div>;
+      })}
 
       <button
         type="button"

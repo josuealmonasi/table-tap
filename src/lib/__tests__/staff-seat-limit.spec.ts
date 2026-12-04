@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: (name: string, params: unknown) => name === "discard_staff_invite_v1"
     ? discard(params) : Promise.resolve({ error: { message: "tt_plan_limit staff servicio 10" } }),
   from: () => {
-    const q = { select: () => q, eq: () => q,
+    const q = { select: () => q, eq: () => q, neq: () => q,
       then: (resolve: (v: unknown) => unknown) => Promise.resolve({ count: 9, error: null }).then(resolve),
     }; return q;
   },

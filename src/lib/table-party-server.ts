@@ -1,11 +1,11 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { splitCeiling } from "@/lib/table-party";
+import { splitCeiling, type Ordered } from "@/lib/table-party";
 
 /**
  * How many people are eating on this table's open bill.
  *
  * SERVER-ONLY: reads with the secret key, scoped by restaurant AND table. The
- * device tokens never leave this file — what callers get is a count.
+ * device tokens stay on the server. The client receives the count.
  *
  * The same sitting and orders the bill is built from, so the number of shares can
  * never exceed the number of people the bill is actually made of.
@@ -22,5 +22,9 @@ export async function tableParty(restaurantId: string, tableId: string, sessionI
     .eq("written_off", false)
     .neq("status", "pending_payment")
     .neq("status", "cancelled");
-  return splitCeiling((data ?? []) as { diner: string | null }[]);
+  return tablePartyFromRows(data ?? []);
+}
+
+export function tablePartyFromRows(orders: Ordered[]): number {
+  return splitCeiling(orders);
 }
