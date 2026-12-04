@@ -5,7 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { actingManager } from "@/lib/api-guard";
 import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
-import { isValidCouponFormat, normalizeCoupon } from "@/lib/coupons";
+import { couponEndsTooSoon, isValidCouponFormat, MAX_COUPON_PERCENT, normalizeCoupon } from "@/lib/coupons";
 
 export const runtime = "nodejs";
 
@@ -30,7 +30,7 @@ function readFields(body: Record<string, unknown>): CouponFields | { key: string
   const kind = body.kind === "fixed" ? "fixed" : "percent";
   const value = Number(body.value);
   if (!Number.isFinite(value) || value <= 0) return { key: "apiErr.couponAmount" };
-  if (kind === "percent" && value > 100) {
+  if (kind === "percent" && value > MAX_COUPON_PERCENT) {
     return { key: "apiErr.couponPct" };
   }
 
@@ -54,9 +54,9 @@ function readFields(body: Record<string, unknown>): CouponFields | { key: string
   };
   const startsAt = readDate(body.startsAt);
   const endsAt = readDate(body.endsAt);
-  if (startsAt && typeof startsAt === "object") return startsAt;
-  if (endsAt && typeof endsAt === "object") return endsAt;
-  if (startsAt && endsAt && new Date(startsAt as string) >= new Date(endsAt as string)) {
+  if (startsAt !== null && typeof startsAt === "object") return startsAt;
+  if (endsAt !== null && typeof endsAt === "object") return endsAt;
+  if (couponEndsTooSoon(startsAt, endsAt)) {
     return { key: "apiErr.couponDateOrder" };
   }
 
@@ -65,8 +65,8 @@ function readFields(body: Record<string, unknown>): CouponFields | { key: string
     value,
     maxUses,
     minSubtotal,
-    startsAt: startsAt as string | null,
-    endsAt: endsAt as string | null,
+    startsAt,
+    endsAt,
     staffOnly: Boolean(body.staffOnly),
   };
 }
