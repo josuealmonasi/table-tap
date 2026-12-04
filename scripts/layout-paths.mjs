@@ -6,6 +6,7 @@
 // ============================================================================
 
 import { SEED_STOP_TOKEN } from "./seed-stop-token.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 /** The five demo team logins, with what each one actually reaches. */
 export const CREW = [
@@ -64,6 +65,7 @@ export const CREW = [
   { role: "waiter", email: "demo-waiter@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/table-order", "/dashboard/bills", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
   { role: "cashier", email: "demo-cashier@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/bills", "/dashboard/pos", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
   { role: "kitchen", email: "demo-kitchen@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/waste", "/dashboard/profile"] },
+  { role: "support", email: DEMO_SUPPORT_EMAIL, pages: ["/dashboard/support", "/dashboard/profile"] },
   // The platform admin runs the whole business from one screen and was in no
   // check at all: at 390px its five columns gave the name 31px, so every
   // restaurant came out one letter per line and the headers overlapped.

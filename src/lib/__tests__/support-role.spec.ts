@@ -51,8 +51,8 @@ describe("the Support role", () => {
       expect(list, route).not.toContain("support");
     }
   });
-  it("sees no dashboard area and no badge until its own screens ship", () => {
-    expect(navItemsFor("support")).toEqual([]);
+  it("sees only its own queue and no badge", () => {
+    expect(navItemsFor("support").map(i => i.href)).toEqual(["/dashboard/support"]);
     expect(badgesFor("support", { approvals: 3 } as Parameters<typeof badgesFor>[1])).toEqual({});
   });
 });
