@@ -12,7 +12,8 @@ import { BILLING_CURRENCY, checkoutPrice } from "@/lib/billing-price";
 import { subscriptionPlan } from "@/lib/subscription-price";
 import { applySubscription } from "@/lib/subscription-sync";
 import { foundersTaken, allPlans } from "@/lib/plan-server";
-import { moveRestaurantPlan } from "@/lib/admin-plan";
+import { assignComplimentaryPlan, extendLocalPlan, extendStripePlan } from "@/lib/admin-plan-billing";
+import { planExtensionDate } from "@/lib/admin-plan-date";
 import { sendMail } from "@/lib/mail";
 import { escapeHtml } from "@/lib/html";
 import { planLabel } from "@/lib/plan";
@@ -40,7 +41,7 @@ export type TierBilling = "next_bill" | "payment_link" | "free" | "test";
 export const TIER_BILLING: TierBilling[] = ["next_bill", "payment_link", "free", "test"];
 
 export type TierAnswer =
-  | { ok: true; from: string; to: string; billing: TierBilling; payBy?: string; emailed?: boolean; seatReleased?: boolean }
+  | { ok: true; from: string; to: string; billing: TierBilling | "unchanged"; payBy?: string; emailed?: boolean; seatReleased?: boolean; canceledSubscriptions?: string[]; extendUntil?: string }
   | { ok: false; error: string; status: number };
 
 /** Days an owner has to pay a tier assigned with a payment link, unless the admin says otherwise. */
@@ -69,53 +70,66 @@ export function assignedPayLink(origin: string, plan: string, assignmentId: stri
 
 export async function assignTier(
   db: Db,
-  input: { restaurantId: string; plan: string; billing: TierBilling; payBy?: unknown; origin: string },
+  input: { restaurantId: string; plan?: string; billing?: TierBilling; payBy?: unknown; extendUntil?: unknown; origin: string },
   adminEmail: string,
   client: Stripe = stripe,
 ): Promise<TierAnswer> {
-  if (input.billing === "free" || input.billing === "test") {
-    // Under the billing lock too, closing any open Checkout: a pay link opened
-    // just before this free move could otherwise still be paid, and its
-    // subscription would write over the tier given here (review finding 3).
-    try {
-      const moved = await withRestaurantBilling(db, input.restaurantId, async operation => {
-        const { live, sessions, snapshot, exists } = await restaurantBilling(db, input.restaurantId);
-        if (!exists) return { ok: false, error: "apiErr.restaurantNotFound", status: 404 } as const;
-        // Stripe can already be billing before the webhook saves the subscription ID.
-        if (live.length > 0) return { ok: false, error: "apiErr.tierLiveSubscription", status: 409 } as const;
-        await operation.record(snapshot);
-        for (const session of sessions) await operation.write(() => client.checkout.sessions.expire(session.id));
-        const result = await moveRestaurantPlan(db, input.restaurantId, input.plan, adminEmail, client);
-        if (!result.ok || input.billing !== "test") return { ...result, seatReleased: false };
-        try {
-          return { ...result, seatReleased: await releaseFoundingSeat(db, input.restaurantId) };
-        } catch (err) {
-          // The plan already changed, so reporting a failed move would invite a retry.
-          console.error("admin founding place release failed", input.restaurantId, err);
-          return { ...result, seatReleased: false };
-        }
-      });
-      return moved.ok ? { ...moved, billing: input.billing } : moved;
-    } catch (err) {
-      if (err instanceof BillingError) return { ok: false, error: err.key, status: err.status };
-      console.error("admin free tier move failed", err);
-      return { ok: false, error: "apiErr.billingUnavailable", status: 502 };
-    }
-  }
-  // Carta costs nothing: there is no bill to move and no link to pay.
-  if (input.plan === "carta") return { ok: false, error: "apiErr.tierCartaIsFree", status: 400 };
-  const limits = (await allPlans()).find(p => p.plan === input.plan);
-  if (!limits) return { ok: false, error: "apiErr.planUnknown", status: 400 };
+  const until = input.extendUntil === undefined ? undefined : planExtensionDate(input.extendUntil);
+  if (until === null) return { ok: false, error: "apiErr.tierExtendInvalid", status: 400 };
   try {
-    return input.billing === "next_bill"
-      ? await rebill(db, input.restaurantId, limits, adminEmail, client)
-      : await assignWithLink(db, input, adminEmail, client);
+    if (until && input.billing === undefined) return await extendPlan(db, input, until, adminEmail, client);
+    const { restaurantId, plan, billing = "free" } = input;
+    if (!plan) throw new BillingError("apiErr.invalidRequest", 400);
+    if (billing === "free" || billing === "test") {
+      const moved = await assignComplimentaryPlan(db, { restaurantId, plan, billing }, adminEmail, client, until);
+      return moved.ok && until ? { ...moved, extendUntil: until } : moved;
+    }
+    if (plan === "carta") throw new BillingError("apiErr.tierCartaIsFree", 400);
+    const limits = (await allPlans()).find(p => p.plan === plan);
+    if (!limits) throw new BillingError("apiErr.planUnknown", 400);
+    return billing === "next_bill"
+      ? await rebill(db, restaurantId, limits, adminEmail, client, until)
+      : await assignWithLink(db, { ...input, plan }, adminEmail, client, until);
   } catch (err) {
     if (err instanceof BillingError) return { ok: false, error: err.key, status: err.status };
     if ((err as { statusCode?: number })?.statusCode === 402) return { ok: false, error: "apiErr.billingPaymentFailed", status: 402 };
     console.error("admin tier assignment failed", err);
     return { ok: false, error: "apiErr.billingUnavailable", status: 502 };
   }
+}
+
+async function extensionTarget(db: Db, restaurantId: string) {
+  const { data, error } = await db.from("restaurants")
+    .select("plan, plan_status, stripe_customer_id, subscription_sync_revision").eq("id", restaurantId).maybeSingle();
+  if (error) throw new Error(`Plan lookup failed: ${error.message}`);
+  if (!data) throw new BillingError("apiErr.restaurantNotFound", 404);
+  return data;
+}
+
+async function extendPlan(
+  db: Db, input: { restaurantId: string; plan?: string }, until: string, adminEmail: string, client: Stripe, extendUntil?: string,
+): Promise<TierAnswer> {
+  const { restaurantId } = input;
+  return await withRestaurantBilling(db, restaurantId, async operation => {
+    const { live, snapshot } = await restaurantBilling(db, restaurantId);
+    const restaurant = await extensionTarget(db, restaurantId);
+    if (input.plan !== undefined && input.plan !== restaurant.plan) throw new BillingError("apiErr.tierExtendKeepPlan", 400);
+    if (live.length > 1) throw new BillingError("apiErr.billingConflict");
+    await operation.record(snapshot);
+    if (!live.length) {
+      await operation.write(() => extendLocalPlan(db, restaurantId, restaurant, until, adminEmail));
+      return { ok: true, from: restaurant.plan, to: restaurant.plan, billing: "unchanged", extendUntil: until };
+    }
+    const sub = live[0];
+    if (sub.metadata.restaurant_id !== restaurantId) throw new BillingError("apiErr.billingConflict");
+    const to = await subscriptionPlan(sub, db);
+    await extendStripePlan(db, client, operation, sub, restaurant, until);
+    await logEvent({
+      restaurantId, actor: adminEmail, entity: "settings", action: "updated",
+      detail: logDetail({ by: "platform_admin", extend_until: until }),
+    });
+    return { ok: true, from: restaurant.plan, to, billing: "unchanged", extendUntil: until };
+  });
 }
 
 /**
@@ -128,7 +142,7 @@ export async function assignTier(
  */
 async function rebill(
   db: Db, restaurantId: string, limits: Awaited<ReturnType<typeof allPlans>>[number],
-  adminEmail: string, client: Stripe,
+  adminEmail: string, client: Stripe, extendUntil?: string,
 ): Promise<TierAnswer> {
   return await withRestaurantBilling(db, restaurantId, async operation => {
     const { live, snapshot, exists } = await restaurantBilling(db, restaurantId);
@@ -142,7 +156,7 @@ async function rebill(
       || item.price.currency !== BILLING_CURRENCY) {
       throw new BillingError("apiErr.billingConflict");
     }
-    if (!["active", "trialing"].includes(subscription.status)) throw new BillingError("apiErr.tierSettleFirst");
+    if (!extendUntil && !["active", "trialing"].includes(subscription.status)) throw new BillingError("apiErr.tierSettleFirst");
     // An owner who scheduled the end of their subscription is not billed
     // again: promising "the next bill is at the new tier" would be false, and
     // moving it must not quietly undo their cancellation (review finding 4).
@@ -150,29 +164,35 @@ async function rebill(
     // Only a monthly contract moves to a monthly price with nothing charged
     // today; Stripe resets the cycle and bills at once when the interval
     // changes, whatever the proration setting (review finding 5).
+    const from = await subscriptionPlan(subscription, db);
+    const changingPrice = from !== limits.plan;
     const recurring = item.price.recurring;
-    if (recurring?.interval !== "month" || recurring.interval_count !== 1) throw new BillingError("apiErr.tierIntervalUnsupported");
-    const from = await subscriptionPlan(subscription);
-    if (from === limits.plan) return { ok: true, from, to: limits.plan, billing: "next_bill" } as const;
-    // Classic later credits the current price even if it was never billed.
-    if (subscription.billing_mode?.type !== "flexible") throw new BillingError("apiErr.tierFlexibleBillingRequired");
-
-    const line = await checkoutPrice(limits, await foundersTaken());
-    if (!line.price) throw new Error("Tier price has no Stripe Price");
-    const updated = await operation.write(() => client.subscriptions.update(subscription.id, {
-      items: [{ id: item.id, price: line.price as string, quantity: 1 }],
-      metadata: { restaurant_id: restaurantId, plan: limits.plan },
-      // The period already paid stays as it is: no credit, no charge today.
-      // The next invoice is the first one at the new price.
-      proration_behavior: "none",
-    }, { timeout: 30000, maxNetworkRetries: 1, idempotencyKey: `admin-tier-${operation.token}` }));
-    // The tier follows the Price at once, the same way the webhook would.
-    await applySubscription(updated, db, client);
+    if ((!extendUntil || changingPrice) && (recurring?.interval !== "month" || recurring.interval_count !== 1)) {
+      throw new BillingError("apiErr.tierIntervalUnsupported");
+    }
+    if (!changingPrice && !extendUntil) return { ok: true, from, to: limits.plan, billing: "next_bill" };
+    const change: Stripe.SubscriptionUpdateParams = {};
+    if (changingPrice) {
+      // Classic later credits the current price even if it was never billed.
+      if (subscription.billing_mode?.type !== "flexible") throw new BillingError("apiErr.tierFlexibleBillingRequired");
+      const line = await checkoutPrice(limits, await foundersTaken());
+      if (!line.price) throw new Error("Tier price has no Stripe Price");
+      change.items = [{ id: item.id, price: line.price, quantity: 1 }];
+      change.metadata = { restaurant_id: restaurantId, plan: limits.plan };
+    }
+    if (extendUntil) {
+      await extendStripePlan(db, client, operation, subscription, await extensionTarget(db, restaurantId), extendUntil, change);
+    } else {
+      const updated = await operation.write(() => client.subscriptions.update(subscription.id, {
+        ...change, proration_behavior: "none",
+      }, { timeout: 30000, maxNetworkRetries: 1, idempotencyKey: `admin-tier-${operation.token}` }));
+      await applySubscription(updated, db, client);
+    }
     await logEvent({
       restaurantId, actor: adminEmail, entity: "settings", action: "updated",
-      detail: logDetail({ plan: `${from}→${limits.plan}`, by: "platform_admin", billing: "next_bill" }),
+      detail: logDetail({ plan: `${from}→${limits.plan}`, by: "platform_admin", billing: "next_bill", extend_until: extendUntil }),
     });
-    return { ok: true, from, to: limits.plan, billing: "next_bill" } as const;
+    return { ok: true, from, to: limits.plan, billing: "next_bill", extendUntil };
   });
 }
 
@@ -186,9 +206,9 @@ async function rebill(
  */
 async function assignWithLink(
   db: Db, input: { restaurantId: string; plan: string; payBy?: unknown; origin: string }, adminEmail: string,
-  client: Stripe,
+  client: Stripe, extendUntil?: string,
 ): Promise<TierAnswer> {
-  const payBy = payByDate(input.payBy);
+  const payBy = extendUntil ?? payByDate(input.payBy);
   if (!payBy) return { ok: false, error: "apiErr.tierPayByInvalid", status: 400 };
   // Under the same billing lock as checkout: a Checkout page the owner left
   // open for another tier could otherwise be paid after this assignment and
@@ -216,7 +236,7 @@ async function assignWithLink(
     restaurantId: input.restaurantId, actor: adminEmail, entity: "settings", action: "updated",
     detail: logDetail({ plan: `${from}→${input.plan}`, by: "platform_admin", billing: "payment_link", pay_by: payBy.slice(0, 10) }),
   });
-  return { ok: true, from, to: input.plan, billing: "payment_link", payBy, emailed };
+  return { ok: true, from, to: input.plan, billing: "payment_link", payBy, emailed, extendUntil };
 }
 
 /** The tier as the app's own trial until the pay-by date, over the sync revision it read. */
@@ -279,17 +299,3 @@ export function tierMail(
       + `<p style="color:#6E7A74;font-size:13px">${escapeHtml(after)}</p></div>`,
   };
 }
-
-/**
- * Gives back a tester's founding place. Only when nothing pays for it: a
- * founder with a live subscription keeps the number it was charged under.
- * The count of places is what limits new founders (`claim_founding_price`),
- * so the place is free again at once.
- */
-async function releaseFoundingSeat(db: Db, restaurantId: string): Promise<boolean> {
-  const { data, error } = await db.from("restaurants").update({ founding_number: null })
-    .eq("id", restaurantId).not("founding_number", "is", null).is("stripe_subscription_id", null).select("id");
-  if (error) throw new Error(`Founding place release failed: ${error.message}`);
-  return Boolean(data?.length);
-}
-

@@ -8,7 +8,10 @@ let sessions: { id: string }[] = [];
 const expired: string[] = [];
 let restaurant: Record<string, unknown>;
 let seatReleaseError: { message: string } | null;
-const record = vi.fn(async () => {});
+let pendingCancellations: string[];
+const record = vi.fn(async (state: { admin_plan_cancellations?: string[] }) => {
+  if (state.admin_plan_cancellations) pendingCancellations = state.admin_plan_cancellations;
+});
 
 vi.mock("@/lib/activity-log", () => ({ logEvent: async (e: { detail?: string | null }) => void logged.push(e) }));
 vi.mock("@/lib/public-menu-cache", () => ({ invalidatePublicMenu: () => {} }));
@@ -19,8 +22,12 @@ vi.mock("@/lib/billing-operation", () => ({
   withRestaurantBilling: async (_db: unknown, _id: string, action: (op: unknown) => unknown) =>
     await action({ token: "tok", record, write: async (f: () => unknown) => await f() }),
 }));
-vi.mock("@/lib/billing-state", () => ({
-  restaurantBilling: async () => ({ live, sessions, exists: true, snapshot: {} }),
+vi.mock("@/lib/billing-state", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/billing-state")>(),
+  restaurantBilling: async () => ({
+    live, sessions, exists: true, snapshot: {}, restaurant,
+    adminPlanCancellations: pendingCancellations,
+  }),
 }));
 vi.mock("@/lib/billing-price", () => ({
   BILLING_CURRENCY: "mxn",
@@ -34,17 +41,12 @@ vi.mock("@/lib/plan-server", () => ({
   foundersTaken: async () => 3,
   allPlans: async () => ["carta", "caja", "servicio", "casa", "grupo"].map(plan => ({ plan, monthly_price: 999 })),
 }));
-vi.mock("@/lib/admin-plan", () => ({
-  moveRestaurantPlan: vi.fn(async () => ({ ok: true, from: "carta", to: "casa" })),
-}));
-
 import { assignTier, payByDate, tierMail, assignedPayLink } from "@/lib/admin-tier";
-import { moveRestaurantPlan } from "@/lib/admin-plan";
 
 function fakeDb() {
   return {
     auth: { admin: { getUserById: async () => ({ data: { user: { email: "owner@x.dev" } } }) } },
-    from() {
+    from(table: string) {
       const where: Record<string, unknown> = {};
       const nulls: [string, boolean][] = [];
       let patch: Record<string, unknown> | null = null;
@@ -54,7 +56,9 @@ function fakeDb() {
         is: (k: string) => (nulls.push([k, true]), q),
         not: (k: string) => (nulls.push([k, false]), q),
         update: (p: Record<string, unknown>) => ((patch = p), q),
-        maybeSingle: async () => ({ data: { ...restaurant } }),
+        maybeSingle: async () => ({ data: table === "plan_limits"
+          ? (["carta", "caja", "servicio", "casa", "grupo"].includes(String(where.plan)) ? { plan: where.plan } : null)
+          : { ...restaurant } }),
         then: (resolve: (v: unknown) => void) => {
           if (patch?.founding_number === null && seatReleaseError) {
             resolve({ data: null, error: seatReleaseError });
@@ -72,18 +76,36 @@ function fakeDb() {
 }
 
 const updates: { id: string; params: Record<string, unknown> }[] = [];
+const cancel = vi.fn(async (id: string, _params: object) => {
+  calls.push("cancel");
+  live = live.filter(sub => sub.id !== id);
+  return { id, status: "canceled" };
+});
+const listInvoices = vi.fn(async (_params: object) => ({ data: [{ id: "in_open" }], has_more: false }));
+const voidInvoice = vi.fn(async (_id: string) => { calls.push("void"); });
+const refund = vi.fn();
+const calls: string[] = [];
 const fakeStripe = {
-  checkout: { sessions: { expire: async (id: string) => { expired.push(id); return { id }; } } },
+  checkout: { sessions: { expire: async (id: string) => {
+    expired.push(id);
+    sessions = sessions.filter(session => session.id !== id);
+    return { id };
+  } } },
+  invoices: { list: listInvoices, voidInvoice },
+  refunds: { create: refund },
   subscriptions: {
+    cancel,
+    retrieve: async (id: string) => live.find(sub => sub.id === id) ?? { id, status: "canceled" },
     update: async (id: string, params: Record<string, unknown>) => {
+      calls.push("update");
       updates.push({ id, params });
-      return { id, status: "active" };
+      return params.trial_end ? { id, status: "trialing", trial_end: params.trial_end } : { id, status: "active" };
     },
   },
 } as never;
 
 const subscription = (plan: string, status = "active", extra: Record<string, unknown> = {}, interval = "month") => ({
-  id: "sub_1", status, metadata: { restaurant_id: "r1" }, cancel_at_period_end: false, cancel_at: null,
+  id: "sub_1", customer: "cus_1", status, metadata: { restaurant_id: "r1" }, cancel_at_period_end: false, cancel_at: null,
   billing_mode: { type: "flexible" }, ...extra,
   items: { data: [{ id: "si_1", price: { id: `price_${plan}`, currency: "mxn", recurring: { interval, interval_count: 1 } } }] },
 });
@@ -94,9 +116,12 @@ beforeEach(() => {
   logged.length = 0; mails.length = 0; applied.length = 0; updates.length = 0; expired.length = 0;
   live = []; sessions = [];
   seatReleaseError = null;
-  vi.mocked(moveRestaurantPlan).mockClear();
-  record.mockClear();
-  restaurant = { id: "r1", name: "Demo Bistro", plan: "carta", owner_id: "u1", subscription_sync_revision: 4, stripe_subscription_id: null };
+  pendingCancellations = []; calls.length = 0;
+  vi.clearAllMocks();
+  restaurant = {
+    id: "r1", name: "Demo Bistro", plan: "carta", plan_status: "active", owner_id: "u1",
+    subscription_sync_revision: 4, stripe_subscription_id: null, stripe_customer_id: "cus_1",
+  };
 });
 
 describe("a platform admin assigns a tier to a restaurant that pays through Stripe", () => {
@@ -202,25 +227,49 @@ describe("a platform admin assigns a tier with a payment link", () => {
     expect(restaurant.founding_number).toBeNull();
   });
 
-  it("keeps the founding place if the database already records a subscription", async () => {
-    restaurant.founding_number = 2; restaurant.stripe_subscription_id = "sub_live";
-    const answer = await assignTier(fakeDb(), { ...base, plan: "servicio", billing: "test" }, "admin@x.dev", fakeStripe);
-    expect(answer).toMatchObject({ ok: true, seatReleased: false });
-    expect(restaurant.founding_number).toBe(2);
+  it.each(["free", "test"] as const)("cancels Stripe and voids open invoices before a %s move, without a refund", async billing => {
+    restaurant.founding_number = 7;
+    const sub = subscription("caja");
+    live = [sub];
+    sessions = [{ id: "cs_pay_link" }];
+    const answer = await assignTier(fakeDb(), { ...base, plan: "casa", billing }, "admin@x.dev", fakeStripe);
+    expect(answer).toMatchObject({ ok: true, canceledSubscriptions: ["sub_1"], seatReleased: billing === "test" });
+    expect(cancel).toHaveBeenCalledWith("sub_1", { prorate: false, invoice_now: false }, expect.any(Object));
+    expect(listInvoices).toHaveBeenCalledWith(expect.objectContaining({ subscription: "sub_1", status: "open" }));
+    expect(voidInvoice).toHaveBeenCalledWith("in_open", {}, expect.any(Object));
+    expect(calls).toEqual(["cancel", "void"]);
+    expect(refund).not.toHaveBeenCalled();
+    expect(expired).toEqual(["cs_pay_link"]);
+    expect(restaurant).toMatchObject({ plan: "casa", plan_status: "active", stripe_subscription_id: null });
+    expect(pendingCancellations).toEqual([]);
   });
 
-  it.each(["free", "test"] as const)("refuses a %s move while Stripe bills before the webhook lands", async billing => {
-    restaurant.founding_number = 7;
+  it("retries invoice cleanup for a subscription already canceled before making the move", async () => {
     live = [subscription("caja")];
-    sessions = [{ id: "cs_pay_link" }];
+    voidInvoice.mockRejectedValueOnce(new Error("connection reset"));
+    const input = { ...base, plan: "casa", billing: "free" } as const;
+    expect(await assignTier(fakeDb(), input, "admin@x.dev", fakeStripe)).toMatchObject({ status: 502 });
+    expect(pendingCancellations).toEqual(["sub_1"]);
+    expect(restaurant.plan).toBe("carta");
+    expect(await assignTier(fakeDb(), input, "admin@x.dev", fakeStripe)).toMatchObject({ ok: true, canceledSubscriptions: ["sub_1"] });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(voidInvoice).toHaveBeenCalledTimes(2);
+    expect(restaurant.plan).toBe("casa");
+  });
 
-    const answer = await assignTier(fakeDb(), { ...base, plan: "casa", billing }, "admin@x.dev", fakeStripe);
+  it("checks the requested tier before canceling a subscription", async () => {
+    live = [subscription("caja")];
+    expect(await assignTier(fakeDb(), { ...base, plan: "missing", billing: "free" }, "admin@x.dev", fakeStripe))
+      .toMatchObject({ status: 400 });
+    expect(cancel).not.toHaveBeenCalled();
+  });
 
-    expect(answer).toEqual({ ok: false, error: "apiErr.tierLiveSubscription", status: 409 });
-    expect(record).not.toHaveBeenCalled();
-    expect(expired).toEqual([]);
-    expect(moveRestaurantPlan).not.toHaveBeenCalled();
-    expect(restaurant.founding_number).toBe(7);
+  it("unlocks a locked Carta restaurant with a same-tier free assignment", async () => {
+    Object.assign(restaurant, { plan_status: "locked", plan_ends_at: "2026-01-01", subscribed_price: 50 });
+    expect(await assignTier(fakeDb(), { ...base, plan: "carta", billing: "free" }, "admin@x.dev", fakeStripe))
+      .toMatchObject({ ok: true, from: "carta", to: "carta" });
+    expect(restaurant).toMatchObject({ plan: "carta", plan_status: "active", plan_ends_at: null, subscribed_price: null });
+    expect(logged[0].detail).toContain("billing=free");
   });
 
   it("reports a successful test move when releasing the founding place fails", async () => {
@@ -229,7 +278,7 @@ describe("a platform admin assigns a tier with a payment link", () => {
 
     const answer = await assignTier(fakeDb(), { ...base, plan: "casa", billing: "test" }, "admin@x.dev", fakeStripe);
 
-    expect(moveRestaurantPlan).toHaveBeenCalledOnce();
+    expect(restaurant.plan).toBe("casa");
     expect(answer).toEqual({ ok: true, from: "carta", to: "casa", billing: "test", seatReleased: false });
     expect(restaurant.founding_number).toBe(7);
   });
@@ -250,6 +299,77 @@ describe("a platform admin assigns a tier with a payment link", () => {
     const answer = await assignTier(fakeDb(), { ...base, plan: "casa", billing: "payment_link", payBy: "2020-01-01" }, "admin@x.dev", fakeStripe);
     expect(answer).toEqual({ ok: false, error: "apiErr.tierPayByInvalid", status: 400 });
     expect(restaurant.plan).toBe("carta");
+  });
+});
+
+describe("a platform admin extends a restaurant's plan", () => {
+  const date = () => new Date(Math.floor(Date.now() / 1000) * 1000 + 30 * 86_400_000).toISOString();
+
+  // Without Stripe the app's own trial is the only end date anything enforces.
+  it.each(["locked", "past_due", "active", "trialing"])(
+    "extends a %s restaurant without Stripe as a trial that ends on the date", async status => {
+      Object.assign(restaurant, { plan: "caja", plan_status: status });
+      const extendUntil = date();
+      expect(await assignTier(fakeDb(), { ...base, plan: "caja", extendUntil }, "admin@x.dev", fakeStripe))
+        .toMatchObject({ ok: true, to: "caja", extendUntil });
+      expect(restaurant).toMatchObject({
+        plan_status: "trialing", trial_ends_at: extendUntil, plan_ends_at: null, subscription_sync_revision: 5,
+      });
+      expect(updates).toEqual([]);
+    },
+  );
+
+  it("refuses to extend Carta, which never ends", async () => {
+    Object.assign(restaurant, { plan: "carta", plan_status: "active" });
+    expect(await assignTier(fakeDb(), { ...base, extendUntil: date() }, "admin@x.dev", fakeStripe))
+      .toEqual({ ok: false, error: "apiErr.tierCartaIsFree", status: 400 });
+  });
+
+  it("gives a free tier with a date as a trial until that date", async () => {
+    Object.assign(restaurant, { plan: "carta", plan_status: "locked" });
+    const extendUntil = date();
+    expect(await assignTier(fakeDb(), { ...base, plan: "casa", billing: "free", extendUntil }, "admin@x.dev", fakeStripe))
+      .toMatchObject({ ok: true, to: "casa", extendUntil });
+    expect(restaurant).toMatchObject({ plan: "casa", plan_status: "trialing", trial_ends_at: extendUntil, plan_ends_at: null });
+  });
+
+  it.each(["2020-01-01", "2099-01-01", "next week", 5])("refuses the extension date %s", async extendUntil => {
+    expect(await assignTier(fakeDb(), { ...base, plan: "caja", extendUntil }, "admin@x.dev", fakeStripe))
+      .toEqual({ ok: false, error: "apiErr.tierExtendInvalid", status: 400 });
+  });
+
+  it.each(["locked", "past_due", "active"])("extends a %s Stripe plan without prorations", async status => {
+    restaurant.plan_status = status;
+    live = [subscription("caja", status === "active" ? "active" : "past_due")];
+    const extendUntil = date();
+    expect(await assignTier(fakeDb(), { ...base, extendUntil }, "admin@x.dev", fakeStripe))
+      .toMatchObject({ ok: true, to: "caja", extendUntil });
+    const trial_end = Date.parse(extendUntil) / 1000;
+    expect(updates).toEqual([{ id: "sub_1", params: { trial_end, proration_behavior: "none" } }]);
+    expect(applied).toEqual([{ id: "sub_1", status: "trialing", trial_end }]);
+    expect(calls).toEqual(status === "active" ? ["update"] : ["void", "update"]);
+    expect(refund).not.toHaveBeenCalled();
+  });
+
+  it("extends a past due plan and changes the next bill in one Stripe update", async () => {
+    live = [subscription("caja", "past_due")];
+    const extendUntil = date();
+    expect(await assignTier(fakeDb(), { ...base, plan: "casa", billing: "next_bill", extendUntil }, "admin@x.dev", fakeStripe))
+      .toMatchObject({ ok: true, to: "casa", extendUntil });
+    expect(updates).toEqual([{ id: "sub_1", params: {
+      trial_end: Date.parse(extendUntil) / 1000, proration_behavior: "none",
+      items: [{ id: "si_1", price: "price_casa", quantity: 1 }],
+      metadata: { restaurant_id: "r1", plan: "casa" },
+    } }]);
+    expect(calls).toEqual(["void", "update"]);
+  });
+
+  it.each([-1, 800])("refuses an extension %s days away before billing reads or writes", async days => {
+    const extendUntil = new Date(Date.now() + days * 86_400_000).toISOString();
+    expect(await assignTier(fakeDb(), { ...base, plan: "casa", billing: "free", extendUntil }, "admin@x.dev", fakeStripe))
+      .toEqual({ ok: false, error: "apiErr.tierExtendInvalid", status: 400 });
+    expect(record).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
   });
 });
 

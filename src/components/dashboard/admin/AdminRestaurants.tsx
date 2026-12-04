@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { dateLocale } from "@/lib/format";
 import { planLabel } from "@/lib/plan";
+import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { DeleteIcon, ResumeIcon, ScheduleIcon, SuspendIcon } from "@/components/ui/icons";
 import type { AdminRestaurantRow } from "./AdminPanel";
@@ -19,8 +20,8 @@ interface AdminRestaurantsProps {
   /** Every plan in the catalog, cheapest first. */
   plans: string[];
   busy: boolean;
-  /** Resolves true when the move was made. */
-  onMovePlan: (id: string, plan: string, doneMsg: string, choice: TierAssignment) => Promise<boolean>;
+  onMovePlan: (id: string, doneMsg: string, choice: TierAssignment) =>
+    Promise<{ billingState?: RestaurantBilling | null } | null>;
   onDelete: (id: string) => void;
   onSuspend: (id: string, reason: SuspendReason, doneMsg: string) => Promise<boolean>;
   /** suspendedAt: the suspension on screen, so a newer one is never lifted by mistake. */
@@ -39,9 +40,12 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
   const t = useT();
   const { locale } = useLocale();
   const confirm = useConfirm();
-  // The plan chosen, shown at once rather than after the page reloads — and
-  // put back if the move was refused.
-  const [shown, setShown] = useState<Record<string, string>>({});
+  // Show the server's confirmed billing state while the page refreshes.
+  const [shown, setShown] = useState<Record<string, { before: RestaurantBilling; after: RestaurantBilling }>>({});
+  function billingFor(row: AdminRestaurantRow): RestaurantBilling {
+    const display = shown[row.id];
+    return display?.before === row.billing ? display.after : row.billing;
+  }
 
   // The row whose trial the admin is changing.
   const [trialRow, setTrialRow] = useState<AdminRestaurantRow | null>(null);
@@ -64,24 +68,20 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
     else if (r.billing.suspended_at) await onLift(r.id, t("adminSuspend.lifted", { name: r.name }), r.billing.suspended_at);
   }
 
-  // The tier picked in a row, waiting for the admin to say how it is paid.
   const [usage, setUsage] = useState<AdminRestaurantRow | null>(null);
-  const [picking, setPicking] = useState<{ row: AdminRestaurantRow; plan: string } | null>(null);
-
-  function pick(r: AdminRestaurantRow, plan: string): void {
-    if (plan === (shown[r.id] ?? r.plan)) return;
-    setPicking({ row: r, plan });
-  }
+  const [picking, setPicking] = useState<AdminRestaurantRow | null>(null);
 
   async function assign(choice: TierAssignment): Promise<void> {
     if (!picking) return;
-    const { row: r, plan } = picking;
+    const done = choice.billing === "payment_link" ? "admin.tierLinkSent"
+      : choice.extendUntil ? "admin.tierExtended"
+        : choice.billing === "next_bill" ? "admin.tierNextBillDone"
+          : choice.billing === "test" ? "admin.tierTestDone" : "admin.planMoved";
+    const result = await onMovePlan(picking.id, t(done, { name: picking.name, plan: planLabel(choice.plan) }), choice);
+    if (!result) return;
+    const after = result.billingState;
+    if (after) setShown(previous => ({ ...previous, [picking.id]: { before: picking.billing, after } }));
     setPicking(null);
-    setShown(s => ({ ...s, [r.id]: plan }));
-    const done = choice.billing === "payment_link" ? "admin.tierLinkSent" : choice.billing === "next_bill" ? "admin.tierNextBillDone"
-      : choice.billing === "test" ? "admin.tierTestDone" : "admin.planMoved";
-    const moved = await onMovePlan(r.id, plan, t(done, { name: r.name, plan: planLabel(plan) }), choice);
-    if (!moved) setShown(s => ({ ...s, [r.id]: r.plan }));
   }
 
   return (
@@ -107,26 +107,20 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
           <div key={r.id} className="tt-admin-tr tt-admin-tr--rest">
             <span className="tt-staff-cell" title={r.name}>
               <strong>{r.name}</strong>
-              <BillingLine billing={r.billing} />
+              <BillingLine billing={billingFor(r)} />
               <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setUsage(r)}>{t("admin.usage")}</button>
               <Link className="tt-btn tt-btn-ghost tt-btn-sm" href={`/dashboard/admin/restaurants/${r.id}`}>{t("adminView.open")}</Link>
             </span>
             <span className="tt-staff-cell tt-muted" title={r.owner_email}>
               {r.owner_email}
             </span>
-            <select
-              className="tt-input tt-admin-plan"
-              aria-label={t("admin.plan")}
-              value={shown[r.id] ?? r.plan}
-              disabled={busy}
-              onChange={e => pick(r, e.target.value)}
-            >
-              {plans.map(p => (
-                <option key={p} value={p}>
-                  {planLabel(p)}
-                </option>
-              ))}
-            </select>
+            <div>
+              <div>{planLabel(billingFor(r).plan)}</div>
+              <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm tt-admin-plan"
+                aria-label={t("admin.managePlanTitle", { name: r.name })} onClick={() => setPicking(r)}>
+                {t("admin.managePlan")}
+              </button>
+            </div>
             <span>{r.team_count}</span>
             <span className="tt-muted" style={{ fontSize: 12 }}>
               {new Date(r.created_at).toLocaleDateString(dateLocale(locale), {
@@ -135,7 +129,7 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
               })}
             </span>
             <span className="tt-admin-row-actions">
-            {r.billing.plan_status === "trialing" && !r.billing.stripe_subscription_id && (
+            {billingFor(r).plan_status === "trialing" && !billingFor(r).stripe_subscription_id && (
               <button type="button" className="tt-iconbtn" title={t("adminTrial.button")} aria-label={t("adminTrial.button")}
                 disabled={busy} onClick={() => setTrialRow(r)}>
                 <ScheduleIcon size={16} />
@@ -178,7 +172,7 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
       {trialRow ? (
         <AdminTrialDialog
           name={trialRow.name}
-          endsAt={trialRow.billing.trial_ends_at}
+          endsAt={billingFor(trialRow).trial_ends_at}
           busy={busy}
           onClose={() => setTrialRow(null)}
           onConfirm={endsAt => void changeTrial(endsAt)}
@@ -195,9 +189,10 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
       ) : null}
       {picking ? (
         <AdminTierDialog
-          name={picking.row.name}
-          plan={picking.plan}
-          billedByStripe={picking.row.billed_by_stripe}
+          name={picking.name}
+          plan={billingFor(picking).plan}
+          plans={plans}
+          billedByStripe={Boolean(billingFor(picking).stripe_subscription_id)}
           busy={busy}
           onClose={() => setPicking(null)}
           onAssign={choice => void assign(choice)}
