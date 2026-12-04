@@ -3,7 +3,6 @@ import { currentUser } from "@/lib/current-user";
 import { redirect } from "next/navigation";
 import { getMembership, MANAGES, TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { getPlan } from "@/lib/plan-server";
-import { loyaltyOn } from "@/lib/loyalty/server";
 import { can, dashboardFrozen } from "@/lib/plan";
 import { loadOrderingData } from "@/lib/ordering-data";
 import PosScreen from "@/components/dashboard/pos/PosScreen";
@@ -99,7 +98,7 @@ export default async function PosPage() {
       closedNow={data.closedNow}
       dietaryTags={data.dietaryTags}
       canEmailReceipt={data.receipts}
-      loyalty={await loyaltyOn(membership.restaurant.id, plan.limits)}
+      loyalty={data.staffLoyalty}
       canChargeAccount={can(plan.limits, "openAccounts")}
       shiftId={shift?.id}
       shiftOpen={shift !== null}

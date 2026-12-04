@@ -14,7 +14,7 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (k: string, v?: object) => k + (v ? JSON.stringify(v) : ""), useLocale: () => ({ locale: "en" }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/hooks/useLiveStock", () => ({ useLiveStock: vi.fn() }));
+vi.mock("@/hooks/useLiveStock", () => ({ useLiveStock: (_: string, items: MenuItem[], extras: MenuItem[]) => ({ items, extras }) }));
 vi.mock("@/hooks/usePosCart", () => ({ usePosCart: () => state.cart }));
 vi.mock("@/components/ui/ConfirmDialog", () => ({ ConfirmProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/dashboard/QrScanner", () => ({ default: () => <button>Scan</button> }));

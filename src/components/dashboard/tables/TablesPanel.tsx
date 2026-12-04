@@ -13,7 +13,7 @@ import { SearchIcon } from "@/components/ui/icons";
 import { TableIcon } from "@/components/ui/icons";
 import AddInDialog from "@/components/ui/AddInDialog";
 import PlanLock from "@/components/dashboard/plan/PlanLock";
-import { useLiveOrders } from "@/hooks/useLiveOrders";
+import { useLiveTableStatuses } from "@/hooks/useLiveTableStatuses";
 
 /** A table paired with its pre-rendered QR (generated on the server). */
 export interface TableWithQr {
@@ -43,7 +43,7 @@ export default function TablesPanel({
   restaurantName,
   fastFood,
   tables,
-  statuses,
+  statuses: initialStatuses,
   currency,
   tablesAllowed = true,
   tablesUnlockWith = "servicio",
@@ -51,13 +51,8 @@ export default function TablesPanel({
 }: TablesPanelProps) {
   const t = useT();
   const toast = useToast();
-  // The page hands these over as a plain object, which a Map reads better.
-  // `?? {}` rather than trusting the prop: a page served from a stale compile
-  // sends the older set of props, and Object.entries(undefined) throws — which
-  // takes the whole screen down instead of losing one badge.
+  const statuses = useLiveTableStatuses(restaurantId, initialStatuses);
   const statusMap = useMemo(() => new Map(Object.entries(statuses ?? {})), [statuses]);
-  // Collecting on a table changes its label here, without a reload.
-  useLiveOrders(restaurantId);
   const { busy, addTable, renameTable, deleteTable } = useTables(restaurantId);
   const [newLabel, setNewLabel] = useState("");
 

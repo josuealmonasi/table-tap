@@ -87,6 +87,22 @@ import { loadOrderingData } from "@/lib/ordering-data";
 describe("restaurant public menu cache", () => {
   beforeEach(() => { vi.stubEnv("PUBLIC_MENU_CACHE", "1"); state.calls = []; state.cache.clear(); state.planRead = false; state.readError = ""; state.plan.allows_promotions = true; visitorClient.mockReset().mockResolvedValue(client); anonymousClient.mockClear(); vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co"); vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "anon-key"); });
   afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+  it.each([
+    { active: true, reward: "", eligible: true },
+    { active: true, reward: "Coffee", eligible: true },
+    { active: false, reward: "Coffee", eligible: false },
+  ])("reads staff loyalty once (active=$active, reward=$reward)", async ({ active, reward, eligible }) => {
+    const original = rows.loyalty_programs;
+    rows.loyalty_programs = [{ active, reward, goal: 5, steps: null }];
+    try {
+      const data = await loadOrderingData("r1", { includeSoldOut: true });
+      expect(data.staffLoyalty).toBe(eligible);
+      expect(data.loyalty).toBeNull();
+      expect(state.calls.filter(table => table === "loyalty_programs")).toHaveLength(1);
+    } finally {
+      rows.loyalty_programs = original;
+    }
+  });
   it("does not repeat restaurant reads for the next diner", async () => {
     const first = await loadOrderingData("r1");
     const cold = state.calls.length;

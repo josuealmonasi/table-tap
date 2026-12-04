@@ -13,6 +13,8 @@ import type { StoredDietaryTag } from "@/lib/dietary";
 import { can } from "@/lib/plan";
 import { getPlan } from "@/lib/plan-server";
 import { dinerMenuRestaurant, offeredProgram, readMenuRestaurant } from "@/lib/menu-shell";
+import { loyaltyOn } from "@/lib/loyalty/server";
+import { offeredProgram } from "@/lib/menu-shell";
 import { everyRowIn } from "@/lib/paged";
 import { unwrap } from "@/lib/unwrap";
 import type { LoyaltyOfferInfo } from "@/lib/loyalty/offer";
@@ -51,6 +53,8 @@ export interface OrderingData {
    * could not stamp — the same rule the scanner is shown by.
    */
   loyalty: LoyaltyOfferInfo | null;
+  /** Whether staff may stamp cards, independent of the diner offer. */
+  staffLoyalty?: boolean;
   /**
    * The menu is to read, and the order is taken at the register: Caja is the
    * register on its own, with no ordering from the diner's phone. The menu
@@ -234,7 +238,9 @@ export async function loadOrderingData(
   // cart and the bill must not offer a field that can only say "not found".
   if (restaurant) restaurant.coupons_enabled = plan ? can(plan.limits, "coupons") : false;
 
-  const program = await offeredProgram(restaurantId, plan?.limits ?? null);
+  const limits = plan?.limits ?? null;
+  const staffLoyalty = includeSoldOut ? await loyaltyOn(restaurantId, limits) : undefined;
+  const program = includeSoldOut ? null : await offeredProgram(restaurantId, limits);
   const loyalty: LoyaltyOfferInfo | null =
     restaurant && program
       ? {
@@ -250,6 +256,7 @@ export async function loadOrderingData(
     orderAtRegister: plan ? !can(plan.limits, "onlineOrdering") : false,
     receipts: mailConfigured(),
     loyalty,
+    staffLoyalty,
     dietaryTags: (dietaryRes.data as StoredDietaryTag[] | null) ?? [],
     restaurant,
     categories,
