@@ -105,10 +105,16 @@ async function standingNow(restaurantId: string, code: string): Promise<CardResu
   return state ? { standing: standing(state.progress, state.ladder, state.done), round: card.round_no } : null;
 }
 
-/** Whether staff may stamp cards here right now: the plan has it and it is on. */
+/** The program available under the restaurant's plan and settings. */
+export async function activeProgramOf(restaurantId: string, limits: PlanLimits | null): Promise<LoyaltyProgram | null> {
+  if (!limits || !can(limits, "loyalty")) return null;
+  const program = await programOf(restaurantId);
+  return program?.active === true ? program : null;
+}
+
+/** Whether staff may stamp cards here right now. */
 export async function loyaltyOn(restaurantId: string, limits: PlanLimits | null): Promise<boolean> {
-  if (!limits || !can(limits, "loyalty")) return false;
-  return (await programOf(restaurantId))?.active === true;
+  return (await activeProgramOf(restaurantId, limits)) !== null;
 }
 
 export interface CardResult {

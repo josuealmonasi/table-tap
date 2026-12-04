@@ -1,9 +1,24 @@
+import { cache } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { publicMenuCacheEnabled, publicMenuShell } from "@/lib/public-menu-cache";
-import { can } from "@/lib/plan";
+import { PUBLIC_RESTAURANT_COLUMNS } from "@/lib/public-menu-rows";
+import { can, type PlanLimits } from "@/lib/plan";
 import { createClient } from "@/lib/supabase/server";
 import { getPlan } from "@/lib/plan-server";
-import { loyaltyOn, programOf } from "@/lib/loyalty/server";
+import { activeProgramOf } from "@/lib/loyalty/server";
+import type { Restaurant } from "@/lib/types";
 import { unwrap } from "@/lib/unwrap";
+
+export async function readMenuRestaurant(db: SupabaseClient, restaurantId: string): Promise<Restaurant | null> {
+  const result = await db.from("restaurants").select(PUBLIC_RESTAURANT_COLUMNS)
+    .eq("id", restaurantId).maybeSingle();
+  return unwrap<Restaurant>(result, "restaurant");
+}
+
+export const dinerMenuRestaurant = cache(async (restaurantId: string) =>
+  readMenuRestaurant(await createClient(), restaurantId));
+
+const dinerProgram = cache(activeProgramOf);
 
 /**
  * Just enough to draw the shell: does this restaurant show a cover?
@@ -20,15 +35,7 @@ export async function loadCoverState(
     const { restaurant } = await publicMenuShell(restaurantId);
     return { exists: Boolean(restaurant), cover: Boolean(restaurant?.cover_enabled && restaurant?.cover_url) };
   }
-  const supabase = await createClient();
-  const res = await supabase
-    .from("restaurants")
-    .select("id, cover_url, cover_enabled")
-    .eq("id", restaurantId)
-    .maybeSingle();
-  const row = unwrap(res, "the restaurant") as
-    | { cover_url: string | null; cover_enabled: boolean }
-    | null;
+  const row = await dinerMenuRestaurant(restaurantId);
   return { exists: Boolean(row), cover: Boolean(row?.cover_enabled && row?.cover_url) };
 }
 
@@ -37,10 +44,9 @@ export async function loadCoverState(
  * on, and it has a reward to promise. Asked the way the card route asks, so
  * the menu never offers a card the route would then refuse to make.
  */
-export async function offeredProgram(restaurantId: string, limits: Parameters<typeof loyaltyOn>[1]) {
-  if (!(await loyaltyOn(restaurantId, limits))) return null;
-  const program = await programOf(restaurantId);
-  return program?.active && program.reward ? program : null;
+export async function offeredProgram(restaurantId: string, limits: PlanLimits | null) {
+  const program = await dinerProgram(restaurantId, limits);
+  return program?.reward ? program : null;
 }
 
 /**

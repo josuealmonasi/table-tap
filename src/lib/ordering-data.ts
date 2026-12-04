@@ -12,7 +12,7 @@ import { mailConfigured } from "@/lib/mail";
 import type { StoredDietaryTag } from "@/lib/dietary";
 import { can } from "@/lib/plan";
 import { getPlan } from "@/lib/plan-server";
-import { offeredProgram } from "@/lib/menu-shell";
+import { dinerMenuRestaurant, offeredProgram, readMenuRestaurant } from "@/lib/menu-shell";
 import { everyRowIn } from "@/lib/paged";
 import { unwrap } from "@/lib/unwrap";
 import type { LoyaltyOfferInfo } from "@/lib/loyalty/offer";
@@ -100,14 +100,7 @@ export async function loadOrderingData(
   // /api/checkout so the page and the charge can't disagree about what's on
   // offer — a menu that closes while the page sits open must stop both.
   // Everything that only needs the restaurant id goes out in the same wave.
-  //
-  // It used to be seven round trips in a row — cover, menus, schedule,
-  // restaurant, categories, dishes, extras, promotions, ratings and plan — and
-  // in production the menu took 1.9 s on queries the database answers in under
-  // a millisecond each. The time was not in the database: it was in waiting ten
-  // times for the round trip. Promotions, ratings and the plan depend on nothing
-  // else, so they have no reason to wait their turn.
-  const [menusRes, zoneRes, promotions, statsRes, plan, dietaryRes] = await Promise.all([
+  const [menusRes, restaurantRow, promotions, statsRes, plan, dietaryRes] = await Promise.all([
     // Read with the service key, and ONLY these three columns, scoped to this
     // restaurant. The public policy on `menus` is `using (active = true)`, so
     // a customer's own query cannot see a switched-off menu — and `closedNow`
@@ -122,7 +115,7 @@ export async function loadOrderingData(
       .from("menus")
       .select("id, active, schedule")
       .eq("restaurant_id", restaurantId),
-    supabase.from("restaurants").select("timezone").eq("id", restaurantId).single(),
+    includeSoldOut ? readMenuRestaurant(supabase, restaurantId) : dinerMenuRestaurant(restaurantId),
     promotionsOnSale(supabase, restaurantId, { activeOnly: true }),
     supabase.rpc("dish_rating_stats", { p_restaurant_id: restaurantId }),
     getPlan(restaurantId),
@@ -134,26 +127,14 @@ export async function loadOrderingData(
       .eq("restaurant_id", restaurantId)
       .order("sort_order"),
   ]);
-  // Through `unwrap`, like the reads below: a failed menus read was "this
-  // restaurant has no menus", a blank menu for a diner holding a valid QR, and
-  // a failed time zone read opened the menus by Mexico City's clock.
   const menuRows = unwrap<MenuOpenState[]>(menusRes, "menus") ?? [];
-  const timeZone =
-    unwrap<{ timezone?: string }>(zoneRes, "the time zone")?.timezone ?? DEFAULT_TIME_ZONE;
+  const timeZone = restaurantRow?.timezone ?? DEFAULT_TIME_ZONE;
   const { ids: activeMenuIds, closedNow } = openMenuIds(menuRows, timeZone, {
     schedules: plan ? can(plan.limits, "menuSchedules") : false,
   });
   const menuFilter = activeMenuIds.length ? activeMenuIds : [NO_MENU];
 
-  const [restaurantRes, categoriesRes, menuItemsRes] = await Promise.all([
-    // Only the customer-facing columns (never owner_id / created_at).
-    supabase
-      .from("restaurants")
-      .select(
-        "id, name, tagline, logo, logo_url, currency, service_pct, service_enabled, accepting_orders, tax_pct, tax_show_breakdown, cover_url, cover_enabled, allow_pay_later, deals_tab_enabled, split_enabled",
-      )
-      .eq("id", restaurantId)
-      .single(),
+  const [categoriesRes, menuItemsRes] = await Promise.all([
     supabase
       .from("categories")
       .select("*")
@@ -173,7 +154,9 @@ export async function loadOrderingData(
       .order("sort_order"),
   ]);
 
-  const restaurant = unwrap<Restaurant>(restaurantRes, "restaurant");
+  // Copy the shared row before preparing it for the client.
+  const restaurant = restaurantRow ? { ...restaurantRow } : null;
+  if (restaurant) delete restaurant.timezone;
   const categories = unwrap<Category[]>(categoriesRes, "categories") ?? [];
   const allItems = unwrap<MenuItem[]>(menuItemsRes, "menu items") ?? [];
   const items = allItems.filter(i => !i.is_addon);
