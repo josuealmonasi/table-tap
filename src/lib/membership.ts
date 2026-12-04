@@ -14,9 +14,18 @@ import type { Restaurant } from "@/lib/types";
  * supposed to be known. Deriving the type from the list means adding a role is
  * one edit and the check cannot fall behind it.
  */
-export const ROLES = ["owner", "manager", "waiter", "cashier", "kitchen"] as const;
+export const ROLES = ["owner", "manager", "waiter", "cashier", "kitchen", "support"] as const;
 
 export type Role = (typeof ROLES)[number];
+
+/**
+ * Support resolves diners' complaints for one restaurant (owner design
+ * 2026-12-04): it decides refunds and discounts up to the owner's limit and
+ * reads orders and bills, and nothing else. Every other predicate here is
+ * false for it, so a route that never heard of Support refuses it; the few
+ * that serve it opt in by name.
+ */
+export const SUPPORTS = (role: Role): boolean => role === "support";
 
 /** Owner + manager run the business (money, settings). Everyone else works a shift. */
 export const MANAGES = (role: Role): boolean => role === "owner" || role === "manager";
@@ -46,7 +55,7 @@ export const SERVES = (role: Role): boolean => role === "waiter" || role === "ca
  * a processor involved, so it stays with the people who carry the card
  * machine — the API enforces the same rule.
  */
-export const SETTLES = (role: Role): boolean => role !== "kitchen";
+export const SETTLES = (role: Role): boolean => role !== "kitchen" && !SUPPORTS(role);
 
 /**
  * Opens a customer account, puts a bill on one, and collects it: the people
@@ -64,7 +73,7 @@ export const KEEPS_ACCOUNTS = SETTLES;
  * Letting the floor drag tickets backwards would lose the kitchen's own record
  * of what it is working on.
  */
-export const MOVES_ORDERS = (role: Role): boolean => !SERVES(role);
+export const MOVES_ORDERS = (role: Role): boolean => !SERVES(role) && !SUPPORTS(role);
 
 /**
  * Who may take an order at the counter and charge for it.

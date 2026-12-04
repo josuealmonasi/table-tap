@@ -2,6 +2,22 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const state = vi.hoisted(() => ({ calls: [] as string[], cache: new Map<string, { tags: string[]; data: Promise<unknown> }>(), planRead: false, readError: "", cap: Infinity, plan: { allows_loyalty: true, allows_menu_schedules: true, allows_promotions: true, allows_online_ordering: true } }));
+const renderMemo = vi.hoisted(() => ({ current: undefined as Map<unknown, { args: unknown[]; value: unknown }[]> | undefined }));
+vi.mock("react", async original => ({
+  ...await original<typeof import("react")>(),
+  // Vitest calls these loaders outside React's server renderer.
+  cache: <Args extends unknown[], T>(read: (...args: Args) => T) => (...args: Args): T => {
+    const render = renderMemo.current;
+    if (!render) return read(...args);
+    const results = render.get(read) ?? [];
+    const hit = results.find(entry => entry.args.length === args.length && entry.args.every((arg, i) => Object.is(arg, args[i])));
+    if (hit) return hit.value as T;
+    const value = read(...args);
+    results.push({ args, value });
+    render.set(read, results);
+    return value;
+  },
+}));
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: (...args: unknown[]) => unknown, keys: string[], options: { tags: string[] }) => async (...args: unknown[]) => {
     const key = JSON.stringify([keys, args]);
@@ -92,19 +108,43 @@ describe("restaurant public menu cache", () => {
     }));
   });
 
-  it("counts a complete table visit: 19 before, 18 cold, 3 warm (one add-on row plus its empty final page)", async () => {
+  it("counts a complete table visit: 14 direct, 18 cold, 3 warm", async () => {
     async function visit() {
       state.calls = []; state.planRead = false;
-      await Promise.all([loadCoverState("r1"), menuShowsLoyalty("r1")]);
-      await Promise.all([loadOrderingData("r1"), client.from("restaurant_tables").select("*").eq("id", "table").single(), getPlan("r1")]);
-      await openSittingAt("r1", "table");
-      return [...state.calls];
+      renderMemo.current = new Map();
+      try {
+        await Promise.all([loadCoverState("r1"), menuShowsLoyalty("r1")]);
+        await Promise.all([loadOrderingData("r1"), client.from("restaurant_tables").select("*").eq("id", "table").single(), getPlan("r1")]);
+        await openSittingAt("r1", "table");
+        return [...state.calls];
+      } finally { renderMemo.current = undefined; }
     }
     vi.stubEnv("PUBLIC_MENU_CACHE", "0");
-    expect(await visit()).toHaveLength(19);
+    for (const calls of [await visit(), await visit()]) {
+      expect(calls).toHaveLength(14);
+      // One public row and a separate read for private card readiness.
+      expect(calls.filter(table => table === "restaurants")).toHaveLength(2);
+      expect(calls.filter(table => table === "loyalty_programs")).toHaveLength(1);
+    }
     vi.stubEnv("PUBLIC_MENU_CACHE", "1");
     expect(await visit()).toHaveLength(18);
     expect(await visit()).toEqual(["plan", "restaurant_tables", "table_sessions"]);
+  });
+
+  it("keeps missing restaurants distinct from read failures on the direct path", async () => {
+    vi.stubEnv("PUBLIC_MENU_CACHE", "0");
+    expect(await loadCoverState("missing")).toEqual({ exists: false, cover: false });
+    expect((await loadOrderingData("missing")).restaurant).toBeNull();
+    state.readError = "restaurants";
+    await expect(loadCoverState("r1")).rejects.toThrow("database unavailable");
+    await expect(loadOrderingData("r1")).rejects.toThrow("database unavailable");
+  });
+
+  it("keeps loyalty optional when the program read fails on the direct path", async () => {
+    vi.stubEnv("PUBLIC_MENU_CACHE", "0");
+    state.readError = "loyalty_programs";
+    expect(await menuShowsLoyalty("r1")).toBe(false);
+    expect((await loadOrderingData("r1")).loyalty).toBeNull();
   });
 
   it("keeps restaurants separate and invalidates both parts only for the edited restaurant", async () => {

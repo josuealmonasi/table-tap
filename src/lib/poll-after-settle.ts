@@ -8,6 +8,7 @@ interface PollOptions {
 
 interface SettlingPoll {
   refresh: () => Promise<void>;
+  refreshAfterCurrent: () => Promise<void>;
   stop: () => void;
 }
 
@@ -40,6 +41,7 @@ export function pollAfterSettle(
 ): SettlingPoll {
   let stopped = false;
   let running: Promise<void> | undefined;
+  let queued: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = (): Promise<void> => {
@@ -80,6 +82,14 @@ export function pollAfterSettle(
   else void refresh();
   return {
     refresh,
+    refreshAfterCurrent(): Promise<void> {
+      if (!running) return refresh();
+      // Multiple changes during one read need only one fresh snapshot.
+      return queued ??= running.then(() => {
+        queued = undefined;
+        return refresh();
+      });
+    },
     stop(): void {
       stopped = true;
       clearTimeout(timer);
