@@ -1,4 +1,4 @@
-import { getMember, MANAGES, SUPPORTS, type Role } from "@/lib/membership";
+import { getMember, MANAGES, type Role } from "@/lib/membership";
 import type { Restaurant } from "@/lib/types";
 
 /**
@@ -43,13 +43,13 @@ async function resolve(): Promise<Actor | null> {
  */
 export async function actingStaff(): Promise<Actor | null> {
   const actor = await resolve();
-  return actor && !SUPPORTS(actor.role) ? actor : null;
+  return actor && actor.role !== "support" ? actor : null;
 }
 
 /** Any shift role, with the restaurant already loaded by the membership lookup. */
 export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
   const found = await member();
-  return found && !SUPPORTS(found.actor.role) ? { actor: found.actor, restaurant: found.restaurant } : null;
+  return found && found.actor.role !== "support" ? { actor: found.actor, restaurant: found.restaurant } : null;
 }
 
 /**
@@ -62,7 +62,7 @@ export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; resta
  */
 export async function actingFrontOfHouse(): Promise<Actor | null> {
   const actor = await resolve();
-  return actor && actor.role !== "kitchen" && !SUPPORTS(actor.role) ? actor : null;
+  return actor && actor.role !== "kitchen" && actor.role !== "support" ? actor : null;
 }
 
 /** Owner or manager: menus, promotions, settings, refunds. */
