@@ -1843,7 +1843,10 @@ until the hidden dialog closed. The viewer prints or saves it. Only a sale
 still held on the device (no server yet) prints its local HTML. Every receipt
 email — the diner's, the till's and the card's — carries the same PDF
 attached (`ticketPdfFile` in `src/lib/ticket-pdf-response.ts`), best effort:
-a PDF that cannot be drawn never holds back the email.
+a PDF that cannot be drawn never holds back the email. The email's body is
+the same slip in HTML (`buildReceipt`): a narrow white ticket in a typewriter
+face, centred name and legal header (`ticketHeaderLines`, the PDF's order),
+dashed rules, the total and its included IVA.
 
 The PDF is asked from `/api/orders/print` with `format: "pdf"`
 (front of house only, the caller's restaurant, like the HTML receipt) and opens

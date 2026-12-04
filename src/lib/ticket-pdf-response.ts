@@ -6,6 +6,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { receiptModel } from "@/lib/receipt";
 import { ticketPdf } from "@/lib/ticket-pdf";
 import { ticketPlace, ticketText } from "@/lib/ticket-place";
+import type { TicketPlace } from "@/lib/ticket-pdf";
 import { ticketLoyalty } from "@/lib/ticket-loyalty";
 import type { ReceiptSource } from "@/lib/receipt-source";
 import type { createAdminClient } from "@/lib/supabase/admin";
@@ -23,13 +24,15 @@ export function ticketSite(fallback?: string): string {
 /** The ticket's bytes and the file name it travels under. */
 export async function ticketPdfFile(
   db: Db, restaurantId: string, source: ReceiptSource, where: TicketWhere, t: T, site: string,
+  /** Already read for the email's header: read once, not twice. */
+  place?: TicketPlace,
 ): Promise<{ filename: string; content: Buffer }> {
   const model = receiptModel(source.orders, where, t, source.payment);
   const firstOrder = source.payment ? null : source.orders[0]?.id;
   // Its QR opens this sale for the staff (owner's choice, 2026-11-11).
   const qrUrl = new URL(firstOrder ? `/dashboard/bills?order=${firstOrder}` : "/dashboard/bills", site).toString();
   // The visit card presented before paying, as this payment left it.
-  const pdf = await ticketPdf(model, await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t), qrUrl);
+  const pdf = await ticketPdf(model, place ?? await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t), qrUrl);
   return { filename: `ticket-${model.code}.pdf`, content: Buffer.from(pdf) };
 }
 
