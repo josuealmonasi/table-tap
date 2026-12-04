@@ -38,16 +38,17 @@ interface RecipeLineRowProps {
   line: DraftLine;
   ingredients: Ingredient[];
   choices: { value: string; label: string }[];
+  error: string | null;
   onChange: (change: Partial<DraftLine>) => void;
   onRemove: () => void;
 }
 
 /** One ingredient in a recipe: which, how much, and whether only on a choice. */
-export default function RecipeLineRow({ line, ingredients, choices, onChange, onRemove }: RecipeLineRowProps) {
+export default function RecipeLineRow({ line, ingredients, choices, error, onChange, onRemove }: RecipeLineRowProps) {
   const t = useT();
   const unit = ingredients.find(i => i.id === line.ingredientId)?.unit;
   return (
-    <li className="tt-recipe-line">
+    <li className="tt-recipe-line" aria-describedby={error ? `recipe-line-error-${line.key}` : undefined}>
       <select
         className="tt-input tt-recipe-ingredient"
         aria-label={t("costs.recipeIngredient")}
@@ -82,6 +83,7 @@ export default function RecipeLineRow({ line, ingredients, choices, onChange, on
       <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm tt-recipe-remove" aria-label={t("costs.recipeRemove")} onClick={onRemove}>
         <CloseIcon size={16} weight="bold" aria-hidden="true" />
       </button>
+      {error && <p id={`recipe-line-error-${line.key}`} className="tt-field-error" style={{ gridColumn: "1 / -1" }}>{error}</p>}
     </li>
   );
 }

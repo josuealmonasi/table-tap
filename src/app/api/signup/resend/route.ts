@@ -7,6 +7,7 @@ import { newSignupToken, signupHash, type PendingSignup } from "@/lib/pending-si
 import { resendLegacySignupConfirmation, sendSignupMail } from "@/lib/signup-confirmation";
 import { isSignupMailCapped } from "@/lib/signup-mail-ceiling";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { RESEND_COOLDOWN_SECONDS } from "@/lib/resend-cooldown";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const body = await jsonBody<{ email?: unknown }>(req);
   if (typeof body?.email !== "string" || !isValidEmail(body.email)) return await apiError("apiErr.signupFields", 400);
   const email = normalizeEmail(body.email);
+  // One link per address a minute, whoever asks: the screen counts the same
+  // minute down, so its button never offers a send this refuses.
+  if (await isRateLimited(`signup-resend-email:${signupHash(email)}`, 1, RESEND_COOLDOWN_SECONDS)) {
+    return await apiError("apiErr.tooManyWait", 429);
+  }
 
   after(async () => {
     try {

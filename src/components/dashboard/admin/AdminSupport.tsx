@@ -22,6 +22,8 @@ async function readNotes(url: string): Promise<Note[]> {
   }
 }
 
+const ROW: React.CSSProperties = { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, margin: "6px 0 12px" };
+
 /** Support tools for one restaurant: the team's private notes and the owner's password reset. */
 export default function AdminSupport({ id }: AdminSupportProps) {
   const t = useT();
@@ -60,7 +62,10 @@ export default function AdminSupport({ id }: AdminSupportProps) {
   return (
     <section>
       <h3>{t("adminSupport.title")}</h3>
-      <div className="tt-prodform-actions" style={{ justifyContent: "flex-start" }}>
+      {/* Plain rows, not .tt-prodform-actions: that bar is sticky, and inside the
+          restaurant dialog (which has its own footer) both pinned themselves
+          over the notes list and hid it (owner screenshot, 2026-12-04). */}
+      <div style={ROW}>
         {confirmReset ? (
           <>
             <span className="tt-muted" style={{ fontSize: 13 }}>{t("adminSupport.resetConfirm")}</span>
@@ -79,12 +84,12 @@ export default function AdminSupport({ id }: AdminSupportProps) {
           <span className="tt-mod-label">{t("adminSupport.notes")}</span>
           <textarea className="tt-input" rows={3} maxLength={2000} value={text} placeholder={t("adminSupport.placeholder")} onChange={e => setText(e.target.value)} />
         </label>
-        <div className="tt-prodform-actions">
+        <div style={{ ...ROW, justifyContent: "flex-end" }}>
           <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy || !text.trim()}>{t("adminSupport.add")}</button>
         </div>
       </form>
       {error ? <p className="tt-muted">{t("adminSupport.notesError")}</p>
-        : !notes ? <p className="tt-muted">{t("admin.usageLoading")}</p>
+        : !notes ? <p className="tt-muted">{t("adminSupport.notesLoading")}</p>
           : notes.length === 0 ? <p className="tt-muted">{t("adminSupport.none")}</p>
             : (
               <ul className="tt-admin-notes">

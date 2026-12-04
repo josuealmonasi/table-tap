@@ -1,3 +1,4 @@
+import { billOrderSessionIds, readBillFlagOrders, type BillOrderSession } from "@/lib/bill-flag-orders";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { endSplitsFor } from "@/lib/split-service";
 import { OPEN_BILL_HOURS } from "@/lib/table-bill";
@@ -58,34 +59,33 @@ export async function staffOpenedBill(
   tableId: string,
   sessionId?: string,
 ): Promise<boolean> {
-  const db = createAdminClient();
-  let owedQuery = db
-    .from("orders")
-    .select("session_id")
-    .eq("restaurant_id", restaurantId)
-    .eq("table_id", tableId)
-    .eq("paid", false)
-    .is("account_id", null)
-    .eq("written_off", false)
-    .neq("status", "pending_payment")
-    .neq("status", "cancelled");
-  if (sessionId) owedQuery = owedQuery.eq("session_id", sessionId);
-  const { data: owed, error: owedError } = await owedQuery;
-  // Thrown, never "no": this is the guard that stops a card being charged
-  // while a waiter collects the same food, and a failed read answered false.
-  if (owedError) throw new Error(`Could not read the table's orders: ${owedError.message}`);
+  const orders = await readBillFlagOrders(restaurantId, tableId, sessionId);
+  return staffOpenedBillForOrders(restaurantId, orders);
+}
 
-  const sessions = [...new Set((owed ?? []).map(o => o.session_id).filter(Boolean))] as string[];
+export function staffOpenedBillFromRows(
+  orders: readonly BillOrderSession[],
+  staffSession: { id: string } | undefined,
+): boolean {
+  return staffSession !== undefined && orders.some(order => order.session_id === staffSession.id);
+}
+
+export async function staffOpenedBillForOrders(
+  restaurantId: string,
+  orders: readonly BillOrderSession[],
+): Promise<boolean> {
+  const sessions = billOrderSessionIds(orders);
   if (sessions.length === 0) return false;
 
-  const { count, error: countError } = await db
+  const { data, error } = await createAdminClient()
     .from("table_sessions")
-    .select("id", { count: "exact", head: true })
+    .select("id")
     .eq("restaurant_id", restaurantId)
     .in("id", sessions)
-    .not("opened_by", "is", null);
-  if (countError) throw new Error(`Could not read the table's sittings: ${countError.message}`);
-  return (count ?? 0) > 0;
+    .not("opened_by", "is", null)
+    .limit(1);
+  if (error) throw new Error(`Could not read the table's sittings: ${error.message}`);
+  return staffOpenedBillFromRows(orders, data?.[0]);
 }
 
 /**

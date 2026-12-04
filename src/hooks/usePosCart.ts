@@ -1,6 +1,7 @@
 "use client";
 
 import { plainTwin } from "@/lib/pos-quick";
+import { MAX_LINE_QTY } from "@/lib/pricing";
 import { useEffect, useRef, useState } from "react";
 import type { CartItem } from "@/hooks/useCart";
 import type { OrderLineItem } from "@/lib/types";
@@ -104,19 +105,19 @@ export function usePosCart(restaurantId: string, remember = true, maxLines = Inf
     update(prev =>
       qty <= 0
         ? prev.filter(l => l.cartId !== cartId)
-        : prev.map(l => (l.cartId === cartId ? { ...l, qty: Math.min(qty, 99) } : l)),
+        : prev.map(l => (l.cartId === cartId ? { ...l, qty: Math.min(qty, MAX_LINE_QTY) } : l)),
     );
   }
 
   /**
    * One tap of a dish with nothing to choose: one more of it. A plain line of
    * the same dish already in the sale grows, so three lattes read as "3 ×"
-   * rather than three lines to scan on the ticket.
+   * rather than three lines to scan on the ticket. A full line needs a new one.
    */
   function addOne(line: OrderLineItem): boolean {
     const twin = plainTwin(current.current, line.itemId);
     if (!twin) return add(line);
-    update(prev => prev.map(l => (l.cartId === twin.cartId ? { ...l, qty: Math.min(l.qty + 1, 99) } : l)));
+    changeQty(twin.cartId, twin.qty + 1);
     return true;
   }
 

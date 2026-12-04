@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { actingStaff } from "@/lib/api-guard";
+import { actingStaffWithRestaurant } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { badgesFor } from "@/lib/badges";
 import { MANAGES, SERVES } from "@/lib/membership";
@@ -15,24 +15,18 @@ export const dynamic = "force-dynamic";
  * they may see is not something a browser should be trusted to apply.
  */
 export async function GET(): Promise<NextResponse> {
-  const actor = await actingStaff();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
-
-  const db = createAdminClient();
-  const { data: restaurant, error: restaurantError } = await db
-    .from("restaurants")
-    .select("badges_enabled")
-    .eq("id", actor.restaurantId)
-    .maybeSingle();
-  if (restaurantError) return await apiError("apiErr.generic", 503);
+  const staff = await actingStaffWithRestaurant();
+  if (!staff) return await apiError("apiErr.forbidden", 403);
+  const { actor, restaurant } = staff;
 
   // Switched off for the restaurant means switched off for everyone in it.
-  if (restaurant && (restaurant as { badges_enabled: boolean }).badges_enabled === false) {
+  if (restaurant.badges_enabled === false) {
     return NextResponse.json({ badges: {} });
   }
 
   // Only count work this role can act on; keep the same zero defaults for the rest.
   const manages = MANAGES(actor.role);
+  const db = createAdminClient();
   const unused = { count: 0, error: null };
   const [cooking, ready, discounts, writeOffs] = await Promise.all([
     manages || actor.role === "kitchen" ? db

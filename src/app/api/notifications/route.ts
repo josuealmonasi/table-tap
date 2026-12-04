@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
-import { actingManager } from "@/lib/api-guard";
+import { actingManager, actingManagerWithRestaurant } from "@/lib/api-guard";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { notificationCursor, notificationPage } from "@/lib/notification-page";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -18,24 +18,23 @@ export const dynamic = "force-dynamic";
  * unread count has to be counted across all of them rather than just the page shown.
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const actor = await actingManager();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const manager = await actingManagerWithRestaurant();
+  if (!manager) return await apiError("apiErr.forbidden", 403);
+  const { actor, restaurant } = manager;
 
   const cursor = notificationCursor(req.nextUrl.searchParams.get("before") ?? null);
   if (!cursor) return await apiError("apiErr.invalidRequest", 400);
   const db = createAdminClient();
-  const [listed, unread, { data: restaurant, error: restaurantError }] = await Promise.all([
+  const [listed, unread] = await Promise.all([
     notificationPage(actor.restaurantId, cursor),
     db
       .from("notifications")
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", actor.restaurantId)
       .is("read_at", null),
-    db.from("restaurants").select("timezone").eq("id", actor.restaurantId).maybeSingle(),
   ]);
   if (listed.error || unread.error) return await apiError("apiErr.generic", 503);
 
-  if (restaurantError || !restaurant) return await apiError("apiErr.generic", 503);
   return NextResponse.json({
     timeZone: restaurant.timezone ?? DEFAULT_TIME_ZONE,
     notifications: listed.notifications,
