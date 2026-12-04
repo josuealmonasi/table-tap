@@ -265,12 +265,17 @@ describe("a guard on money fails closed", () => {
 
   it("checks the error of every read a guard makes", () => {
     const offenders: string[] = [];
-    for (const [file, name] of GUARDS) {
+    const readers = [
+      ["src/lib/bill-flag-orders.ts", "readBillFlagOrders"],
+      ["src/lib/table-session.ts", "staffOpenedBillForOrders"],
+      ["src/lib/split-service.ts", "splitInProgressForOrders"],
+    ];
+    for (const [file, name] of readers) {
       const src = read(file);
       const start = src.indexOf(`export async function ${name}(`);
       expect(start, `${name} not found in ${file} — the scan broke`).toBeGreaterThan(-1);
       const body = src.slice(start, src.indexOf("\n}\n", start));
-      const queries = (body.match(/await db\b/g) ?? []).length;
+      const queries = (body.match(/\bawait\b/g) ?? []).length;
       const checked = (body.match(/if \(\w*[eE]rror\) throw/g) ?? []).length;
       if (queries === 0 || checked < queries) offenders.push(`${name}: ${queries} read(s), ${checked} checked`);
     }

@@ -42,6 +42,12 @@ export async function actingStaff(): Promise<Actor | null> {
   return await resolve();
 }
 
+/** Any staff role, with the restaurant already loaded by the membership lookup. */
+export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
+  const found = await member();
+  return found && { actor: found.actor, restaurant: found.restaurant };
+}
+
 /**
  * Anyone who handles the table's money in person: owner, manager, waiter.
  *
