@@ -1546,8 +1546,14 @@ declare
 begin
   if tg_op = 'UPDATE' then
     if old.restaurant_id = new.restaurant_id then
-      if v_what <> 'items' then return new; end if;
-      if not old.is_addon or new.is_addon then return new; end if;
+      if v_what = 'staff' then
+        -- A role change only matters when it crosses into or out of a
+        -- Support seat: those are counted apart from the team's (owner
+        -- 2026-12-04). Nested under 'staff': the other tables have no role.
+        if (new.role = 'support') = (old.role = 'support') then return new; end if;
+      elsif v_what <> 'items' then return new;
+      elsif not old.is_addon or new.is_addon then return new;
+      end if;
     end if;
   end if;
   -- Lock before counting, including secret-key staff invites. The weaker row
@@ -1559,6 +1565,16 @@ begin
     from restaurants r
    where r.id = new.restaurant_id;
 
+  -- Support has its own seats (max_support), apart from the team's max_staff.
+  -- Nested, never `v_what = 'staff' and new.role = …`: PL/pgSQL does not
+  -- promise to skip the second half, and tables/menus/items have no role.
+  if v_what = 'staff' then
+    if new.role = 'support' then
+      v_what := 'support';
+      select l.max_support into v_max from plan_limits l where l.plan = v_plan;
+    end if;
+  end if;
+
   if v_max is null then return new; end if;  -- unlimited, or no such restaurant
 
   if v_what = 'tables' then
@@ -1566,7 +1582,9 @@ begin
   elsif v_what = 'menus' then
     select count(*) into v_used from menus where restaurant_id = new.restaurant_id;
   elsif v_what = 'staff' then
-    select count(*) into v_used from staff where restaurant_id = new.restaurant_id;
+    select count(*) into v_used from staff where restaurant_id = new.restaurant_id and role <> 'support';
+  elsif v_what = 'support' then
+    select count(*) into v_used from staff where restaurant_id = new.restaurant_id and role = 'support';
   else
     -- "30 dishes" means dishes. An add-on rides along with the product that
     -- offers it and is not what an owner is counting when they read the limit.
