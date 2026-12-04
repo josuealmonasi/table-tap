@@ -75,11 +75,20 @@ export async function tableMember(
   if (error) throw new Error("Could not check the sitting");
   if (!session || (session.closed_at && !historical)) return null;
   if (!historical && Date.parse(session.opened_at) < Date.now() - OPEN_BILL_HOURS * 3600000) return null;
+  const member = await approvedTableMember(db, session.id, hash, allowProvisional);
+  if (!member) return null;
+  return { id: member.id, sessionId: session.id, restaurantId, tableId, closed: Boolean(session.closed_at), provisional: Boolean(member.auto_approved) };
+}
+
+/** Check the credential for a sitting already loaded by the server. */
+export async function approvedTableMember(
+  db: ReturnType<typeof createAdminClient>, sessionId: string, hash: string, allowProvisional = false,
+): Promise<{ id: string; auto_approved: boolean | null } | null> {
   const { data: member, error: memberError } = await db.from("table_session_members")
-    .select("id, status, auto_approved").eq("session_id", session.id).eq("token_hash", hash).maybeSingle();
+    .select("id, status, auto_approved").eq("session_id", sessionId).eq("token_hash", hash).maybeSingle();
   if (memberError) throw new Error("Could not check table membership");
   if (member?.status !== "approved" || (member.auto_approved && !allowProvisional)) return null;
-  return { id: member.id, sessionId: session.id, restaurantId, tableId, closed: Boolean(session.closed_at), provisional: Boolean(member.auto_approved) };
+  return member;
 }
 
 /**
