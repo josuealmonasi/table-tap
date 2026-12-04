@@ -84,9 +84,11 @@ export default async function AdminPage() {
     })
     .sort((a, b) => a.email.localeCompare(b.email));
 
+  // The logins the row lists when opened, founding owner included: counting
+  // staff rows alone left out an owner with none and disagreed with the list.
   const staffCounts = new Map<string, number>();
-  for (const s of staff) {
-    staffCounts.set(s.restaurant_id, (staffCounts.get(s.restaurant_id) ?? 0) + 1);
+  for (const u of userRows) {
+    if (u.restaurant_id) staffCounts.set(u.restaurant_id, (staffCounts.get(u.restaurant_id) ?? 0) + 1);
   }
   const restaurantRows: AdminRestaurantRow[] = restaurants.map(r => ({
     id: r.id,

@@ -11,6 +11,7 @@ interface Props { view: OwnerView }
 
 const ROLE_KEYS: Record<string, string> = {
   manager: "dash.manager", waiter: "dash.waiter", cashier: "dash.cashier", kitchen: "dash.kitchen",
+  support: "admin.roleSupport",
 };
 
 /** A restaurant as its owner sees it, for the platform team. Nothing here writes. */

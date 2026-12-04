@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { dateLocale } from "@/lib/format";
 import { planLabel } from "@/lib/plan";
 import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
-import { DeleteIcon, ResumeIcon, ScheduleIcon, SuspendIcon } from "@/components/ui/icons";
+import { DeleteIcon, ExpandIcon, ResumeIcon, ScheduleIcon, SuspendIcon } from "@/components/ui/icons";
+import { toggledRow } from "@/lib/admin-teams";
 import type { AdminRestaurantRow } from "./AdminPanel";
 import BillingLine from "./AdminBillingLine";
 import AdminUsageDialog from "./AdminUsageDialog";
@@ -23,6 +24,8 @@ interface AdminRestaurantsProps {
   onMovePlan: (id: string, doneMsg: string, choice: TierAssignment) =>
     Promise<{ billingState?: RestaurantBilling | null } | null>;
   onDelete: (id: string) => void;
+  /** A restaurant's logins, shown when its row is opened. */
+  team: (restaurantId: string) => ReactNode;
   onSuspend: (id: string, reason: SuspendReason, doneMsg: string) => Promise<boolean>;
   /** suspendedAt: the suspension on screen, so a newer one is never lifted by mistake. */
   onLift: (id: string, doneMsg: string, suspendedAt: string) => Promise<boolean>;
@@ -36,7 +39,7 @@ interface AdminRestaurantsProps {
  * not to any one login. Asked first, because what the team can use changes the
  * moment it is confirmed.
  */
-export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan, onDelete, onSuspend, onLift, onTrial }: AdminRestaurantsProps) {
+export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan, team, onDelete, onSuspend, onLift, onTrial }: AdminRestaurantsProps) {
   const t = useT();
   const { locale } = useLocale();
   const confirm = useConfirm();
@@ -67,6 +70,9 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
     if (reason) await onSuspend(r.id, reason, t("adminSuspend.done", { name: r.name }));
     else if (r.billing.suspended_at) await onLift(r.id, t("adminSuspend.lifted", { name: r.name }), r.billing.suspended_at);
   }
+
+  // Only one restaurant's team is open at a time.
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const [usage, setUsage] = useState<AdminRestaurantRow | null>(null);
   const [picking, setPicking] = useState<AdminRestaurantRow | null>(null);
@@ -104,9 +110,15 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
           <span />
         </div>
         {restaurants.map(r => (
-          <div key={r.id} className="tt-admin-tr tt-admin-tr--rest">
+          <Fragment key={r.id}>
+          <div className="tt-admin-tr tt-admin-tr--rest">
             <span className="tt-staff-cell" title={r.name}>
-              <strong>{r.name}</strong>
+              <button type="button" className="tt-admin-expand" aria-expanded={openId === r.id}
+                aria-controls={`admin-team-${r.id}`} aria-label={t(openId === r.id ? "admin.hideTeam" : "admin.showTeam", { name: r.name })}
+                onClick={() => setOpenId(open => toggledRow(open, r.id))}>
+                <ExpandIcon size={14} aria-hidden="true" />
+                <strong>{r.name}</strong>
+              </button>
               <BillingLine billing={billingFor(r)} />
               <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setUsage(r)}>{t("admin.usage")}</button>
               <Link className="tt-btn tt-btn-ghost tt-btn-sm" href={`/dashboard/admin/restaurants/${r.id}`}>{t("adminView.open")}</Link>
@@ -166,6 +178,12 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
             </button>
             </span>
           </div>
+          {openId === r.id && (
+            <div id={`admin-team-${r.id}`} className="tt-admin-team" role="region" aria-label={t("admin.teamOf", { name: r.name })}>
+              {team(r.id)}
+            </div>
+          )}
+          </Fragment>
         ))}
       </div>
       {usage ? <AdminUsageDialog id={usage.id} name={usage.name} onClose={() => setUsage(null)} /> : null}
