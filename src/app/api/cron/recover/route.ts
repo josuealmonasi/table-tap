@@ -19,6 +19,8 @@ import { signedRecoveryAuthorized } from "@/lib/recovery/signed-auth";
 import { schedulerHealth } from "@/lib/recovery/health.mjs";
 import { purgeAccounting } from "@/lib/recovery/accounting-purge";
 import { recoverCheckouts } from "@/lib/recovery/checkouts";
+import { stripeLiveMode } from "@/lib/diner-checkout";
+import { mailConfigured } from "@/lib/mail";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,24 +51,7 @@ async function drainTickets(): Promise<TicketDrain & { expired: number }> {
   return { ...drain, expired: count ?? 0 };
 }
 
-/**
- * Callers, all checked here: Vercel's daily cron and the database's
- * five-minute pg_cron job (a one-time signature), and GitHub's best-effort
- * backup schedule (a one-time OIDC token). Vercel uses `Bearer CRON_SECRET`.
- * Everything else is refused.
- */
-async function recover(request: Request) {
-  const scheduled = request.headers.has("x-recover-signature") && await signedRecoveryAuthorized(request, createAdminClient());
-  let backup = false;
-  if (!scheduled && !cronAuthorized(request)) {
-    const github = await githubCronAuthorized(request);
-    if (github === "unavailable") return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
-    if (github !== "authorized") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    backup = true;
-  }
-  const db = createAdminClient();
-  const backupHealth = backup && process.env.VERCEL_ENV === "production" ? await databaseSchedulerHealth(db) : null;
-  if (backupHealth?.ok) return NextResponse.json({ skipped: "database_healthy", scheduler: backupHealth }, noStore);
+async function runJobs() {
   // Ticket emails left waiting since the last payment request drained them:
   // claimed until the queue is empty or the budget runs out (Codex review of
   // #622). Never throws; it stops between groups and releases what it claimed.
@@ -109,6 +94,66 @@ async function recover(request: Request) {
   console.info("Scheduled recovery", { job: "checkouts", ...results.checkouts });
   const drained = await tickets;
   console.info("Scheduled recovery", { job: "tickets", ...drained });
+  return { results, drained };
+}
+
+async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<Awaited<ReturnType<typeof runJobs>> | null> {
+  try {
+    const { data, error } = await db.rpc("recovery_work_due_v1").abortSignal(AbortSignal.timeout(1500)).single();
+    if (error || !data || typeof data !== "object") return null;
+    const due = data as Record<string, unknown>;
+    const mode = stripeLiveMode() ? "live" : "test";
+    const flags = ["stock", "fees", "disputes", "trial_reminders", "daily_digest", "order_refunds", "duplicate_refunds",
+      "unpaid_subscriptions", "lapsed_subscriptions", "missing_periods", "unlinked_subscriptions",
+      `checkout_bound_${mode}`, `checkout_unbound_${mode}`, "price_recipients", "price_notices",
+      "price_moves", "price_catalogue", "accounting", "ticket_emails", "ticket_expiry"];
+    if (!flags.every(flag => due[flag] === false)) return null;
+    const { refunds_needs_review: refunds, checkouts_needs_review: checkouts } = due;
+    if (typeof refunds !== "number" || !Number.isSafeInteger(refunds) || refunds < 0 ||
+        typeof checkouts !== "number" || !Number.isSafeInteger(checkouts) || checkouts < 0) return null;
+
+    const empty = (age_basis = "created_at"): RecoveryResult => ({
+      done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis,
+    });
+    return {
+      results: {
+        stock: empty(), refunds: { ...empty(), needs_review: refunds }, fees: empty("enqueued_at"),
+        subscriptions: empty("restaurant_created_at_upper_bound"), disputes: empty(), trial_reminders: empty(),
+        price_recipients: empty(), price_notices: empty(), price_moves: empty(), price_catalogue: empty(),
+        accounting: empty("retention_expired_at"), daily_digest: empty("restaurant local 07:00"),
+        checkouts: { ...empty(), needs_review: checkouts },
+      },
+      // The full drain reports missing mail configuration even on an empty queue.
+      drained: { claimed: 0, sent: 0, retrying: 0, failed: 0, released: 0, expired: 0, errors: mailConfigured() ? 0 : 1 },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Callers, all checked here: Vercel's daily cron and the database's
+ * five-minute pg_cron job (a one-time signature), and GitHub's best-effort
+ * backup schedule (a one-time OIDC token). Vercel uses `Bearer CRON_SECRET`.
+ * Everything else is refused.
+ */
+async function recover(request: Request) {
+  const scheduled = request.headers.has("x-recover-signature") && await signedRecoveryAuthorized(request, createAdminClient());
+  let backup = false;
+  if (!scheduled && !cronAuthorized(request)) {
+    const github = await githubCronAuthorized(request);
+    if (github === "unavailable") return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
+    if (github !== "authorized") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    backup = true;
+  }
+  const db = createAdminClient();
+  const backupHealth = backup && process.env.VERCEL_ENV === "production" ? await databaseSchedulerHealth(db) : null;
+  if (backupHealth?.ok) return NextResponse.json({ skipped: "database_healthy", scheduler: backupHealth }, noStore);
+  // Safety net: the first run of every hour, and Vercel's daily cron, run every
+  // job whatever the probe says, so a probe that drifts from a job's own
+  // predicate delays that job by an hour at most, never forever.
+  const fullRun = !scheduled || new Date().getUTCMinutes() < 5;
+  const { results, drained } = (fullRun ? null : await idleRecovery(db)) ?? await runJobs();
   const ok = Object.values(results).every(r => r.failed === 0 && !r.observation_failed && r.pending !== null) &&
     drained !== null && drained.failed === 0 && drained.expired === 0 && drained.errors === 0;
   if (scheduled && ok) {
