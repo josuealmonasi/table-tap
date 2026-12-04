@@ -7,7 +7,8 @@ const { state, mutate, rpc, log, resolve } = vi.hoisted(() => ({
   mutate: vi.fn(), rpc: vi.fn(), log: vi.fn(), resolve: vi.fn(),
 }));
 vi.mock("@/lib/whole-bill-pages", () => ({ resolveCheckoutPages: resolve }));
-vi.mock("@/lib/api-guard", () => ({ actingManager: async () => ({ restaurantId: "r1", email: "manager", role: "manager" }) }));
+vi.mock("@/lib/api-guard", () => { const guard = { actingManager: async () => ({ restaurantId: "r1", email: "manager", role: "manager" }) };
+  return { ...guard, actingDecider: async () => { const a = await guard.actingManager(); return a ? { actor: a, limit: null } : null; }, withinDecisionLimit: () => true }; });
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
 vi.mock("@/lib/activity-log", () => ({ logEvent: log }));
 vi.mock("@/lib/table-session", () => ({ closeSessionsFor: async () => {} }));

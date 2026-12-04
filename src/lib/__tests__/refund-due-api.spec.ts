@@ -4,7 +4,7 @@ import { POST } from "@/app/api/refunds-due/route";
 import { refundDue } from "@/lib/refund-due";
 import { actingManager } from "@/lib/api-guard";
 
-vi.mock("@/lib/api-guard", () => ({ actingManager: vi.fn() }));
+vi.mock("@/lib/api-guard", async () => { const actingManager = vi.fn(); return { actingManager, actingDecider: async () => { const a = await actingManager(); return a ? { actor: a, limit: null } : null; }, withinDecisionLimit: () => true }; });
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ admin: true }) }));
 vi.mock("@/lib/refund-due", () => ({ refundDue: vi.fn() }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
