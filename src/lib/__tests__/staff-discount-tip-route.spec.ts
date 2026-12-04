@@ -2,10 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 const f = vi.hoisted(() => ({ role: "manager", calls: [] as { name: string; args: Record<string, unknown> }[], requestAmount: 100 }));
 vi.mock("@/lib/staff-request-guard", () => ({ staffWriteLimited: async () => false, repeatedStaffRequest: async () => null }));
-vi.mock("@/lib/api-guard", () => ({
+vi.mock("@/lib/api-guard", () => { const guard = {
   actingFrontOfHouse: async () => ({ restaurantId: "r", role: f.role, email: "staff" }),
-  actingManager: async () => ({ restaurantId: "r", role: "manager", email: "staff" }),
-}));
+  actingManager: async () => ({ restaurantId: "r", role: "manager", email: "staff" }) };
+  return { ...guard, actingDecider: async () => { const a = await guard.actingManager(); return a ? { actor: a, limit: null } : null; }, withinDecisionLimit: () => true }; });
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/plan-guard", () => ({ planBlocks: async () => null }));
 vi.mock("@/lib/activity-log", () => ({ logEvent: async () => {} }));

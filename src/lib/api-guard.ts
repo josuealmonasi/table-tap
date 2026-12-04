@@ -86,3 +86,25 @@ export async function actingOwner(): Promise<OwnerActor | null> {
   const found = await member();
   return found?.actor.role === "owner" ? { ...found.actor, userId: found.userId } : null;
 }
+
+/**
+ * Who may decide a refund or discount request: owner, manager, or Support
+ * (owner design 2026-12-04). Support's decisions are capped by the owner's
+ * `support_limit`; check each amount with `withinDecisionLimit`.
+ */
+export async function actingDecider(): Promise<{ actor: Actor; limit: number | null } | null> {
+  const found = await member();
+  if (!found) return null;
+  if (MANAGES(found.actor.role)) return { actor: found.actor, limit: null };
+  if (found.actor.role !== "support") return null;
+  const raw = Number((found.restaurant as { support_limit?: unknown }).support_limit);
+  // An unreadable limit is no limit to trust: Support decides nothing.
+  return { actor: found.actor, limit: Number.isFinite(raw) && raw >= 0 ? raw : 0 };
+}
+
+/** True when the decider may act on this amount: always for managers, up to the limit for Support. */
+export function withinDecisionLimit(decider: { limit: number | null }, amount: number): boolean {
+  if (decider.limit === null) return true;
+  return Number.isFinite(amount) && amount <= decider.limit;
+}
+
