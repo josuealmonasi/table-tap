@@ -153,14 +153,11 @@ describe("each module sits behind the right guard", () => {
 
 describe("what the customer page reads, the customer may read", () => {
   it("grants anon every restaurant column the ordering page selects", () => {
-    // Three places have to agree on one list: the select in ordering-data, the
-    // column grant in schema.sql, and the checkout route's own select. Adding
-    // a setting to the first and forgetting the second gives a column that is
-    // simply null in the browser — no error anywhere, the feature just never
-    // turns on. That is how this file's rule reads: two places that must agree
-    // with nothing checking.
-    const select = read("src/lib/ordering-data.ts").match(
-      /"(id, name, tagline[^"]*)"/,
+    // Both menu loaders use the shared projection. Its columns must all be
+    // readable through the public grant.
+    expect(read("src/lib/menu-shell.ts")).toContain(".select(PUBLIC_RESTAURANT_COLUMNS)");
+    const select = read("src/lib/public-menu-rows.ts").match(
+      /PUBLIC_RESTAURANT_COLUMNS = "([^"]*)"/,
     );
     expect(select, "the ordering select moved or changed shape").toBeTruthy();
     const wanted = select![1].split(",").map(c => c.trim());
