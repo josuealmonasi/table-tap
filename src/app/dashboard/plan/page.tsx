@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 /** What the ceilings are measured against, counted the way the triggers count. */
 async function usageFor(restaurantId: string) {
   const db = createAdminClient();
-  const count = async (table: string, addonFilter = false) => {
+  const count = async (table: string, addonFilter = false, support?: boolean) => {
     let q = db
       .from(table)
       .select("id", { count: "exact", head: true })
@@ -18,16 +18,19 @@ async function usageFor(restaurantId: string) {
     // Add-ons ride along with their product and are not counted as dishes —
     // the same rule the insert trigger follows.
     if (addonFilter) q = q.eq("is_addon", false);
+    // Support has seats of its own, counted apart from the team's.
+    if (support !== undefined) q = support ? q.eq("role", "support") : q.neq("role", "support");
     return (await q).count ?? 0;
   };
 
-  const [tables, staff, menus, items] = await Promise.all([
+  const [tables, staff, support, menus, items] = await Promise.all([
     count("restaurant_tables"),
-    count("staff"),
+    count("staff", false, false),
+    count("staff", false, true),
     count("menus"),
     count("menu_items", true),
   ]);
-  return { tables, staff, menus, items };
+  return { tables, staff, support, menus, items };
 }
 
 // /dashboard/plan — the subscription. Owner only: a manager runs the

@@ -20,6 +20,7 @@ import LogoCard from "./LogoCard";
 import RestaurantCard from "./RestaurantCard";
 import TaxCard from "./TaxCard";
 import OrderingCard from "./OrderingCard";
+import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard";
 
 interface SettingsFormProps {
   restaurant: Restaurant;
@@ -123,6 +124,7 @@ export default function SettingsForm({
               <RestaurantCard restaurant={restaurant} saving={saving} save={save} currencyLockedUntil={currencyLockedUntil} />
               {fiscal && <FiscalCard fiscal={fiscal} saving={saving} save={save} />}
               <TicketFontCard font={restaurant.ticket_font} saving={saving} save={save} />
+              <SupportLimitCard limit={restaurant.support_limit ?? DEFAULT_SUPPORT_LIMIT} currency={restaurant.currency} saving={saving} save={save} />
               <LogoCard restaurant={restaurant} />
               <CoverCard restaurant={restaurant} />
               <PaymentsCard />

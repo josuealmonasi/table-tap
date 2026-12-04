@@ -32,6 +32,8 @@ export interface PlanLimits {
   order_fee: number;
   max_tables: number | null;
   max_staff: number | null;
+  /** Support logins, counted apart from the team's seats (backlog 112). */
+  max_support?: number | null;
   max_menus: number | null;
   max_items: number | null;
   allows_dine_in: boolean;
@@ -245,7 +247,9 @@ export function cheapestWith(
 }
 
 /** Every role a login can have, in the order the team screen lists them. */
-export const TEAM_ROLES = ["kitchen", "waiter", "cashier", "manager", "owner"] as const;
+// Support sits between the floor and the managers: it decides refunds and
+// discounts up to the owner's limit, with seats of its own on every tier.
+export const TEAM_ROLES = ["kitchen", "waiter", "cashier", "support", "manager", "owner"] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
 
 /**

@@ -26,6 +26,8 @@ function includes(limits: PlanLimits, t: (k: string, v?: Record<string, string |
   const lines = can(limits, "onlineOrdering")
     ? [cap(limits.max_tables, "tables"), cap(limits.max_staff, "staff")]
     : [t("plan.tier.register"), t("plan.tier.viewOnlyMenu"), cap(limits.max_staff, "staff")];
+  // Support's seats are their own line: they are not the team's logins.
+  if (limits.max_support) lines.push(t("plan.tier.support", { n: limits.max_support }));
   if (limits.allows_deferred_payment) lines.push(t("plan.tier.deferredPayment"));
   if (limits.allows_menu_schedules) lines.push(t("plan.tier.schedules"));
   if (limits.allows_inventory) lines.push(t("plan.tier.inventory"));

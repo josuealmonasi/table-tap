@@ -53,6 +53,22 @@ export async function seatBlocks(
 }
 
 /**
+ * Whether one more Support login fits. Support has its own seats
+ * (`max_support`), so a full team never blocks it and it never takes a
+ * waiter's seat — the same split the insert trigger counts.
+ */
+export async function supportSeatBlocks(
+  restaurantId: string,
+  used: number,
+): Promise<NextResponse | null> {
+  const plan = await getPlan(restaurantId);
+  if (!plan) return await apiError("apiErr.forbidden", 403);
+  const max = plan.limits.max_support ?? 0;
+  if (used < max) return null;
+  return await apiError("plan.limit.support", 403, { plan: planLabel(plan.limits.plan), max });
+}
+
+/**
  * Whether the subscription has stopped and the dashboard is read-only.
  *
  * Only reached once Stripe has given up retrying, and deliberately narrow: it

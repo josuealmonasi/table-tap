@@ -6,6 +6,8 @@ import { useT } from "@/lib/i18n/context";
 export interface PlanUsageCounts {
   tables: number;
   staff: number;
+  /** Support logins: seats of their own (`max_support`). */
+  support: number;
   menus: number;
   items: number;
 }
@@ -13,6 +15,7 @@ export interface PlanUsageCounts {
 const ROWS = [
   { key: "tables", max: "max_tables", labelKey: "plan.usage.tables" },
   { key: "staff", max: "max_staff", labelKey: "plan.usage.staff" },
+  { key: "support", max: "max_support", labelKey: "plan.usage.support" },
   { key: "menus", max: "max_menus", labelKey: "plan.usage.menus" },
   { key: "items", max: "max_items", labelKey: "plan.usage.items" },
 ] as const;
@@ -44,7 +47,8 @@ export default function PlanUsage({
       <div className="tt-usage-list">
         {ROWS.map(row => {
           const used = usage[row.key];
-          const max = limits[row.max];
+          // A catalogue read before Support existed has no max_support: no seats, not unlimited.
+          const max = limits[row.max] ?? (row.key === "support" ? 0 : null);
           const left = remaining(used, max);
           const full = left === 0;
           // An unlimited row has nothing to fill, so it shows the count alone

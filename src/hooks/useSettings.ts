@@ -18,6 +18,7 @@ export type SettingsInput = Pick<
   | "service_pct"
   | "service_enabled"
   | "tax_pct"
+  | "support_limit"
   | "tax_show_breakdown"
   | "accepting_orders"
   | "cover_url"

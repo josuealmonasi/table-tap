@@ -93,6 +93,8 @@ export type Restaurant = {
   suspended_reason?: string | null;
   /** IVA %, already included in menu prices (0 = no tax shown). */
   tax_pct: number;
+  /** The most Support may decide on one request; above it a manager decides. Owner only. */
+  support_limit?: number;
   /** Show the net + IVA split to customers, or just the total. */
   tax_show_breakdown: boolean;
   /** IANA zone the menu schedules are evaluated in. Only the dashboard reads
