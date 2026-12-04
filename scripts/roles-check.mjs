@@ -113,8 +113,9 @@ const ROUTES = [
   { m: "POST", p: "/api/menu/duplicate", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/pos/recover", allow: MANAGES },
   { m: "POST", p: "/api/pos/recover", body: {}, allow: MANAGES, passes: 400 },
-  { m: "GET", p: "/api/order-refunds", allow: MANAGES },
-  { m: "POST", p: "/api/order-refunds", body: {}, allow: MANAGES, passes: 400 },
+  // Support decides card refunds up to the owner's limit (backlog 114).
+  { m: "GET", p: "/api/order-refunds", allow: [...MANAGES, "support"] },
+  { m: "POST", p: "/api/order-refunds", body: {}, allow: [...MANAGES, "support"], passes: 400 },
   { m: "GET", p: "/api/payment-attribution", allow: MANAGES },
   { m: "POST", p: "/api/payment-attribution", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/badges", allow: ALL },

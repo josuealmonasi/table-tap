@@ -16,6 +16,7 @@ import { planLabel } from "@/lib/plan";
 import { DeleteIcon, EditIcon } from "@/components/ui/icons";
 import { SEP } from "@/lib/separator";
 import type { RestaurantBilling } from "@/lib/admin-billing-summary";
+import type { Role } from "@/lib/membership";
 
 export interface AdminRestaurantRow {
   id: string;
@@ -34,7 +35,7 @@ export interface AdminUserRow {
   user_id: string;
   email: string;
   full_name?: string;
-  role: "admin" | "owner" | "manager" | "waiter" | "cashier" | "kitchen" | "none";
+  role: "admin" | Role | "none";
   /** Founding owners' role is fixed (it comes from restaurants.owner_id). */
   founding?: boolean;
   restaurant_name?: string;
@@ -57,6 +58,8 @@ interface AdminPanelProps {
   prices: AdminPlanPrice[];
 }
 
+// Typed by every Role, so a new role cannot reach this list unlabelled: a
+// missing entry crashed the whole admin page when Support arrived (backlog 114).
 const ROLE_META: Record<AdminUserRow["role"], { key: string }> = {
   admin: { key: "admin.platformAdmin" },
   owner: { key: "dash.owner" },
@@ -64,6 +67,7 @@ const ROLE_META: Record<AdminUserRow["role"], { key: string }> = {
   waiter: { key: "dash.waiter" },
   cashier: { key: "dash.cashier" },
   kitchen: { key: "dash.kitchen" },
+  support: { key: "admin.roleSupport" },
   none: { key: "" },
 };
 
