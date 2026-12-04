@@ -10,12 +10,8 @@ import {
   type PricedProduct,
   type PromoShape,
 } from "@/lib/promo-guard";
-import type { Body } from "@/lib/promotion-input";
+import { MAX_TIER_QTY, MAX_TIERS, type Body } from "@/lib/promotion-input";
 import { savePromotion } from "@/lib/promotion-save";
-
-/** Beyond any real price break; a stored tier is what checkout prices. */
-const MAX_TIER_QTY = 1000;
-const MAX_TIERS = 20;
 
 export const runtime = "nodejs";
 

@@ -9850,3 +9850,15 @@ A successful attempt clears the streak. Scheduled recovery and Platform health
 count rows with `recovery_failures = 3`, even when no rows are eligible for retry.
 Checks are in `recovery/__tests__/checkouts.spec.ts`, `refunds.spec.ts`,
 `card-openings.spec.ts`, `stripe-provenance.spec.ts` and `admin-health.spec.ts`.
+
+## Menu and promotion form limits (bl106)
+
+- **Product stock (bl104 #2).** Typing zero now saves a sold-out count. The
+  editor and products API enforce the same whole-number stock range.
+- **Modifier options (bl104 #4).** A duplicate option shows an inline message
+  and disables Add. Pressing Enter also leaves the group unchanged.
+- **Coupons (bl104 #6).** The form uses the API's percentage ceiling and
+  checks the order of the resolved timestamps before Save. The fixed code
+  is shown as text.
+- **Quantity deals (bl104 #11).** The editor displays and enforces the API's
+  1,000-unit and 20-tier limits for tiered deals.
