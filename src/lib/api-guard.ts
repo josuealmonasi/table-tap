@@ -1,4 +1,4 @@
-import { getMember, MANAGES, type Role } from "@/lib/membership";
+import { getMember, MANAGES, SUPPORTS, type Role } from "@/lib/membership";
 import type { Restaurant } from "@/lib/types";
 
 /**
@@ -37,15 +37,19 @@ async function resolve(): Promise<Actor | null> {
   return (await member())?.actor ?? null;
 }
 
-/** Any member of a restaurant — the floor and the kitchen included. */
+/**
+ * Any member who works a shift — the floor and the kitchen included. Not
+ * Support: it works no shift, and a route that wants it says so by name.
+ */
 export async function actingStaff(): Promise<Actor | null> {
-  return await resolve();
+  const actor = await resolve();
+  return actor && !SUPPORTS(actor.role) ? actor : null;
 }
 
-/** Any staff role, with the restaurant already loaded by the membership lookup. */
+/** Any shift role, with the restaurant already loaded by the membership lookup. */
 export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
   const found = await member();
-  return found && { actor: found.actor, restaurant: found.restaurant };
+  return found && !SUPPORTS(found.actor.role) ? { actor: found.actor, restaurant: found.restaurant } : null;
 }
 
 /**
@@ -58,7 +62,7 @@ export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; resta
  */
 export async function actingFrontOfHouse(): Promise<Actor | null> {
   const actor = await resolve();
-  return actor && actor.role !== "kitchen" ? actor : null;
+  return actor && actor.role !== "kitchen" && !SUPPORTS(actor.role) ? actor : null;
 }
 
 /** Owner or manager: menus, promotions, settings, refunds. */
