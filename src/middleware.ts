@@ -6,7 +6,7 @@ import { authConfirmRedirect } from "@/lib/auth-confirm-redirect";
 type CookiesToSet = { name: string; value: string; options: CookieOptions }[];
 
 /**
- * Keeps the Supabase session fresh on every request, and carries the policy.
+ * Keeps existing Supabase sessions fresh and carries the policy.
  *
  * The Content-Security-Policy lives here rather than in `next.config.ts`
  * because it holds a nonce, and a nonce has to be new on every request or it
@@ -44,16 +44,23 @@ export async function middleware(request: NextRequest) {
   const carry = () => {
     const headers = new Headers(request.headers);
     headers.set("content-security-policy", csp);
+    let response: NextResponse;
     // Mail clients POST the public link; opening that same link must still show the confirmation page.
     if (request.method === "POST" && request.nextUrl.pathname === "/tickets/stop") {
       const target = request.nextUrl.clone();
       target.pathname = "/api/tickets/stop";
-      return NextResponse.rewrite(target, { request: { headers } });
+      response = NextResponse.rewrite(target, { request: { headers } });
+    } else {
+      response = NextResponse.next({ request: { headers } });
     }
-    return NextResponse.next({ request: { headers } });
+    response.headers.set("content-security-policy", csp);
+    return response;
   };
 
   let response = carry();
+  if (!request.cookies.getAll().some(({ name }) => name.startsWith("sb-"))) {
+    return response;
+  }
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -75,12 +82,11 @@ export async function middleware(request: NextRequest) {
   );
 
   await supabase.auth.getUser();
-  response.headers.set("content-security-policy", csp);
   return response;
 }
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/cron(?:/|$)|api/webhooks/stripe(?:/|$)|manifest\\.webmanifest$|legal/.*\\.pdf$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
