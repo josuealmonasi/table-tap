@@ -4,6 +4,7 @@ drop view if exists daily_digests_due_v2;
 drop view if exists daily_digest_mailboxes;
 drop table if exists daily_digest_batches cascade;
 drop table if exists digest_staff_stops cascade;
+drop function if exists public.recovery_work_due_v1();
 drop function if exists public.analytics_sales_v1(uuid, text, timestamptz, timestamptz);
 drop function if exists public.cash_shifts_for_day_v2(uuid, timestamptz, timestamptz);
 drop function if exists public.claim_daily_digest_v2(uuid, date, uuid, text, text, timestamptz, int);
