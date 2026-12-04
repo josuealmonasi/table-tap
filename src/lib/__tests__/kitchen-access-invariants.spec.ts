@@ -53,7 +53,7 @@ it("every remaining money store denies the kitchen through policies or grants", 
     "refund_attempts", "refund_due_attempts", "cash_shifts", "cash_movements", "terminal_deposits", "platform_fees",
     "offline_sale_queue", "customer_accounts", "account_checkouts", "ingredients", "ingredient_prices", "recipe_lines",
     "waste_entries", "ingredient_purchases", "ingredient_counts", "restaurant_billing_operations",
-    "restaurant_subscription_prices", "print_jobs", "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions"]) {
+    "restaurant_subscription_prices", "print_jobs", "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments"]) {
     const rights = [...schema.matchAll(/(?:revoke|grant)\s+[^;]+;/g)].map(m => m[0])
       .filter(s => new RegExp(`on (?:public\\.)?[^;]*\\b${table}\\b[^;]* (?:from|to) [^;]*\\bauthenticated\\b`).test(s));
     expect(rights.length, table).toBeGreaterThan(0);

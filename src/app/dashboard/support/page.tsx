@@ -8,22 +8,30 @@ import Breadcrumb from "@/components/layout/Breadcrumb";
 import SupportQueue from "@/components/dashboard/SupportQueue";
 import SupportRecords from "@/components/dashboard/SupportRecords";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import CardLookup from "@/components/dashboard/loyalty/CardLookup";
+import { getPlan } from "@/lib/plan-server";
+import { loyaltyOn } from "@/lib/loyalty/server";
 
 export const dynamic = "force-dynamic";
 
-/** Support's own screen (backlog 114): the requests it decides, first come first served, then what it may read. */
+/** Support's own screen (backlog 114): the requests it decides, first come first served, the visit card's stamps by hand, then what it may read. */
 export default async function SupportPage() {
   const { restaurant, role } = await requireMembership("/dashboard/support");
   if (!SUPPORTS(role)) redirect("/dashboard");
   const user = await currentUser();
-  const [{ items, limit }, records] = await Promise.all([
+  const [{ items, limit }, records, plan] = await Promise.all([
     readSupportQueue(restaurant.id, restaurant.currency),
     readSupportRecords(restaurant.id, user?.email ?? ""),
+    getPlan(restaurant.id),
   ]);
+  // The visit card only while it runs: a paused or untiered program has no
+  // stamps for Support to fix, and a lookup it could not act on is a promise.
+  const cards = await loyaltyOn(restaurant.id, plan?.limits ?? null);
   return <div className="tt-dash"><div className="container">
     <header className="tt-dash-head"><Breadcrumb trail={[{ labelKey: "support.title" }]} /></header>
     <ConfirmProvider>
       <SupportQueue items={items} limit={limit} currency={restaurant.currency} />
+      {cards && <CardLookup active support />}
     </ConfirmProvider>
     <SupportRecords records={records} currency={restaurant.currency} />
   </div></div>;

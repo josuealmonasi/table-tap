@@ -65,6 +65,16 @@ export async function actingFrontOfHouse(): Promise<Actor | null> {
   return actor && actor.role !== "kitchen" && actor.role !== "support" ? actor : null;
 }
 
+/**
+ * Who may add or take back stamps by hand, and look a card up to do it:
+ * owner, manager, or Support (backlog 115). Not the floor: a waiter stamps a
+ * visit against a sale, never a stamp with only a reason behind it.
+ */
+export async function actingCardKeeper(): Promise<Actor | null> {
+  const actor = await resolve();
+  return actor && (MANAGES(actor.role) || actor.role === "support") ? actor : null;
+}
+
 /** Owner or manager: menus, promotions, settings, refunds. */
 export async function actingManager(): Promise<Actor | null> {
   const actor = await resolve();

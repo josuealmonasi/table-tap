@@ -38,6 +38,24 @@ export function loyaltyCases(fx) {
     };
   };
   return [
+    // Stamps by hand (backlog 115): Support adds two with a reason, and the
+    // card's standing and its signed history both say so.
+    { name: "POST /api/loyalty/adjust (Support adds two stamps with a reason)", as: "support", method: "POST",
+      path: "/api/loyalty/adjust", body: { code: sharedCode, delta: 2, reason: "api gate: missed visits" }, expect: [200],
+      arrange: arrangeCards(activeCard()),
+      check: data => data.standing?.visits === 2,
+      effect: async f => {
+        const { data: card } = await f.admin.from("loyalty_cards").select("id").eq("code", sharedCode).single();
+        const { data: rows } = await f.admin.from("loyalty_adjustments").select("delta, reason, actor_email").eq("card_id", card?.id);
+        return (rows?.length === 1 && rows[0].delta === 2 && rows[0].reason === "api gate: missed visits" && Boolean(rows[0].actor_email))
+          || "the adjustment was not recorded with its reason and actor";
+      } },
+    { name: "POST /api/loyalty/adjust (cannot take back stamps a card does not have)", as: "manager", method: "POST",
+      path: "/api/loyalty/adjust", body: { code: sharedCode, delta: -1, reason: "api gate" }, expect: [409],
+      expectError: /tantos sellos|that many stamps/, arrange: arrangeCards(activeCard()) },
+    { name: "GET /api/loyalty/lookup (Support reads a card to fix it)", as: "support", method: "GET",
+      path: `/api/loyalty/lookup?c=${sharedCode}`, expect: [200], arrange: arrangeCards(activeCard()),
+      check: data => Array.isArray(data.adjusted) && Array.isArray(data.visits) },
     { name: "POST /api/loyalty/card-email (needs the consent tick)", as: "waiter", method: "POST", path: "/api/loyalty/card-email",
       body: { code: fx.stampableCode ?? "", email: "api-gate@example.invalid", consent: false }, expect: [400] },
     { name: "POST /api/loyalty/card-email (not an address)", as: "waiter", method: "POST", path: "/api/loyalty/card-email",

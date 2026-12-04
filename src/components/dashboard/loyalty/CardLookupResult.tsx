@@ -8,6 +8,7 @@ import { formatCode } from "@/lib/loyalty/code";
 import { useLoyaltyCommand } from "@/hooks/useLoyaltyCommand";
 import type { Standing } from "@/lib/loyalty/standing";
 import LadderSteps from "@/components/loyalty/LadderSteps";
+import StampAdjust from "./StampAdjust";
 
 export interface LookedUp {
   code: string;
@@ -16,6 +17,8 @@ export interface LookedUp {
   since: string;
   visits: { id: string; day: string; by: string; undoable: boolean }[];
   redeemed: { day: string; reward: string; by: string }[];
+  /** Stamps added or taken back by hand. Absent from an older answer. */
+  adjusted?: { id: string; day: string; delta: number; reason: string; by: string }[];
 }
 
 interface CardLookupResultProps {
@@ -26,6 +29,9 @@ interface CardLookupResultProps {
   /** Read the card again after anything changed it. */
   onChanged: (code: string) => Promise<void>;
   onDeleted: (code: string) => void;
+  /** Support's view: standing, history and stamps by hand — never a stamp
+   *  against a sale, a redemption, an undo or a delete, which are not its. */
+  support?: boolean;
 }
 
 /**
@@ -34,7 +40,7 @@ interface CardLookupResultProps {
  * live only behind "Sellar tarjeta" on Cuentas and Caja, so a manager holding
  * a card they had just looked up had to go somewhere else to stamp it.
  */
-export default function CardLookupResult({ card, active, onChanged, onDeleted }: CardLookupResultProps) {
+export default function CardLookupResult({ card, active, onChanged, onDeleted, support = false }: CardLookupResultProps) {
   const t = useT();
   const confirm = useConfirm();
   const toast = useToast();
@@ -90,7 +96,7 @@ export default function CardLookupResult({ card, active, onChanged, onDeleted }:
       </p>
       <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("rewards.memberSince", { date: card.since })}</p>
       <LadderSteps standing={s} />
-      <CardEmail key={card.code} code={card.code} disabled={busy} />
+      {!support && <CardEmail key={card.code} code={card.code} disabled={busy} />}
       {s.ready && <p className="tt-rewards-ready">{t("loyalty.ready")}</p>}
       {/* Stamping needs the card switched on. Redeeming does not: a reward a
           diner earned is honoured after a pause — the route says so, and so
@@ -98,8 +104,8 @@ export default function CardLookupResult({ card, active, onChanged, onDeleted }:
           can still be found keeps the button that honours it. */}
       {/* This screen is the managers': a stamp here has no sale behind it,
           and is recorded as their override (review 2026-11-25). */}
-      {active && <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("loyalty.overrideNote")}</p>}
-      {(active || s.ready) && (
+      {active && !support && <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("loyalty.overrideNote")}</p>}
+      {!support && (active || s.ready) && (
         <div className="tt-loyalty-actions">
           {active && (
             <button
@@ -126,12 +132,14 @@ export default function CardLookupResult({ card, active, onChanged, onDeleted }:
           )}
         </div>
       )}
+      {/* By hand needs the program on, as the route does. */}
+      {active && <StampAdjust code={card.code} visits={s.visits} goal={s.goal} onChanged={onChanged} />}
       <h3 className="tt-loyalty-subhead">{t("loyaltyAdmin.visits")}</h3>
       <ul className="tt-loyalty-list">
         {card.visits.map(v => (
           <li key={v.id}>
             <span>{v.day} · {v.by}</span>
-            {v.undoable && (
+            {v.undoable && !support && (
               <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={() => void undo(v.id)}>
                 {t("loyaltyAdmin.undo")}
               </button>
@@ -149,9 +157,21 @@ export default function CardLookupResult({ card, active, onChanged, onDeleted }:
           </ul>
         </>
       )}
-      <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={() => void deleteCard()}>
-        {t("loyaltyAdmin.deleteCard")}
-      </button>
+      {(card.adjusted?.length ?? 0) > 0 && (
+        <>
+          <h3 className="tt-loyalty-subhead">{t("stampAdjust.history")}</h3>
+          <ul className="tt-loyalty-list" data-stamp-adjustments>
+            {card.adjusted!.map(a => (
+              <li key={a.id}><span>{a.day} · {a.delta > 0 ? `+${a.delta}` : `−${-a.delta}`} · {a.reason} · {a.by}</span></li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!support && (
+        <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={() => void deleteCard()}>
+          {t("loyaltyAdmin.deleteCard")}
+        </button>
+      )}
     </div>
   );
 }

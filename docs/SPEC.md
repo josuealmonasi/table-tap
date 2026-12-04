@@ -132,6 +132,18 @@ Soporte" (`restaurants.support_limit`, default MX$1,000, 0 to 1,000,000),
 owner only: a manager decides above it, so a manager setting it would set their
 own workload. The platform console does not create Support logins.
 
+**Stamps by hand (backlog 115).** Owner, manager or Support may add or take
+back one to three stamps on a card with a reason (3–120 characters), from the
+card lookup (`/api/loyalty/adjust`, guard `actingCardKeeper`). Support sees the
+lookup on its own screen, only while the program runs, with no stamp-against-a-
+sale, redeem, undo, email or delete — those stay the floor's and the managers'.
+Each change is a signed row in `loyalty_adjustments` (delta, reason, actor) and
+a `loyalty.adjusted` line in the activity log; `loyalty_progress()` counts it,
+so the diner's card, the lookup and a redemption all agree. `loyalty_adjust_v1`
+locks the card and refuses to go below zero (`belowZero`) or past the card's
+goal (`aboveGoal`: a full card waits for its reward). The form disables a step
+the card cannot take, and the lookup lists the adjustments under the visits.
+
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the
 restaurant; `GET/POST /api/admin/restaurants/notes`). Reads are audited as
