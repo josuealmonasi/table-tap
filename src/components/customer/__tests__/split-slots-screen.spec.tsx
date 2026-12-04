@@ -8,7 +8,7 @@ import { translate } from "@/lib/i18n";
 import { en } from "@/lib/i18n/en";
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) => translate(en, key, vars) }));
 let root: Root, el: HTMLDivElement;
-const pay = vi.fn(), propose = vi.fn();
+const pay = vi.fn(), propose = vi.fn(), resize = vi.fn();
 const slotSplit = {
   id: "split", shares: 3, status: "locked" as const, amount: 12, proposedBy: "member", joined: 1,
   mine: null, outstanding: 8, ownSince: 0, modelVersion: 2, revision: 4, currency: "MXN", frozen: true,
@@ -18,9 +18,17 @@ const slotSplit = {
     { shareNo: 2, amountCents: 400, feeCents: 0, paid: false, paying: false },
   ],
 };
-async function render(split: typeof slotSplit | null = null, cardsEnabled = true) {
+async function render(split: typeof slotSplit | null = null, cardsEnabled = true, outstanding = 12) {
   await act(async () => root.render(<SplitBillCard split={split} diner="member" busy={false} currency="MXN"
-    outstanding={12} party={0} cardsEnabled={cardsEnabled} propose={propose} join={vi.fn()} cancel={vi.fn()} onPay={pay} />));
+    outstanding={outstanding} party={0} cardsEnabled={cardsEnabled} propose={propose} resize={resize} join={vi.fn()} cancel={vi.fn()} onPay={pay} />));
+}
+const peopleOptions = () => [...el.querySelectorAll("option")].map(o => Number(o.value));
+async function choosePeople(people: number) {
+  const select = el.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    select.value = String(people);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -31,10 +39,48 @@ it("offers 2 to 20 people with one phone and starts a real cash-only split", asy
   await render(null, false);
   expect(el.querySelector("input[type=checkbox]")).not.toBeNull();
   await act(async () => el.querySelector<HTMLInputElement>("input")!.click());
-  expect([...el.querySelectorAll("option")].map(o => Number(o.value))).toEqual(Array.from({ length: 19 }, (_, n) => n + 2));
+  expect(peopleOptions()).toEqual(Array.from({ length: 19 }, (_, n) => n + 2));
   const start = el.querySelector<HTMLButtonElement>("button")!;
   await act(async () => start.click());
   expect(propose).toHaveBeenCalledWith(2);
+});
+it("explains why a one-cent bill has no split control", async () => {
+  await render(null, false, 0.01);
+  expect(el.textContent).toContain("Each part needs at least one cent");
+  expect(el.querySelector("input, select, button")).toBeNull();
+});
+it("presents a two-cent bill's only split count as text", async () => {
+  await render(null, false, 0.02);
+  await act(async () => el.querySelector<HTMLInputElement>("input")!.click());
+  expect(el.querySelector("select")).toBeNull();
+  expect(el.textContent).toContain("Only 2 parts are possible.");
+  const start = el.querySelector<HTMLButtonElement>("button")!;
+  expect(start.textContent).toBe("Divide between 2 people");
+  await act(async () => start.click());
+  expect(propose).toHaveBeenCalledWith(2);
+});
+it("caps the start selection at the live balance even when the amount falls", async () => {
+  await render(null, false, 0.05);
+  await act(async () => el.querySelector<HTMLInputElement>("input")!.click());
+  expect(peopleOptions()).toEqual([2, 3, 4, 5]);
+  await choosePeople(5);
+  await render(null, false, 0.03);
+  expect(peopleOptions()).toEqual([2, 3]);
+  const people = Number(el.querySelector("select")!.value);
+  await act(async () => el.querySelector<HTMLButtonElement>("button")!.click());
+  expect(propose).toHaveBeenCalledWith(people);
+});
+it("caps resize at the frozen split amount even when the table owes more", async () => {
+  await render({ ...slotSplit, amount: 0.04, frozen: false }, false, 12);
+  expect(peopleOptions()).toEqual([2, 3, 4]);
+  await choosePeople(4);
+  expect(resize).toHaveBeenCalledWith(4);
+});
+it("keeps the fixed two-person split readable and cancellable", async () => {
+  await render({ ...slotSplit, amount: 0.02, shares: 2, frozen: false }, false, 12);
+  expect(el.querySelector("select")).toBeNull();
+  expect(el.textContent).toContain("Only 2 parts are possible.");
+  expect(el.textContent).toContain("Stop dividing this bill");
 });
 it("shows every paid, held and free part without legacy join controls", async () => {
   await render(slotSplit);

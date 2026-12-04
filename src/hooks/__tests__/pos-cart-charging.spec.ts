@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MAX_LINE_QTY } from "@/lib/pricing";
 
 const set = vi.hoisted(() => vi.fn());
 vi.mock("react", () => ({
@@ -65,4 +66,23 @@ it("bl39 #4: a capped cart refuses a new line past its limit, but a plain twin s
   expect(cart.add({ ...plainLine, itemId: "c" })).toBe(false);
   expect(cart.addOne({ ...plainLine, itemId: "a" })).toBe(true);
   expect(cart.addOne({ ...plainLine, itemId: "d" })).toBe(false);
+});
+
+it("quick-add creates a second line at the quantity cap and fills it on the next tap", () => {
+  const cart = usePosCart("r1", false, 2);
+  cart.add({ ...line, qty: MAX_LINE_QTY });
+  expect(cart.addOne(line)).toBe(true);
+  expect(set).toHaveBeenLastCalledWith([{ ...line, qty: MAX_LINE_QTY }, { ...line, cartId: 2 }]);
+  expect(cart.addOne(line)).toBe(true);
+  expect(set).toHaveBeenLastCalledWith([{ ...line, qty: MAX_LINE_QTY }, { ...line, cartId: 2, qty: 2 }]);
+});
+
+it("quick-add reports the line limit when the matching line and sale are full", () => {
+  const cart = usePosCart("r1", false, 2);
+  const capped = { ...line, qty: MAX_LINE_QTY };
+  cart.add(capped);
+  cart.add({ ...line, itemId: "coffee" });
+  set.mockClear();
+  expect(cart.addOne(line)).toBe(false);
+  expect(set).not.toHaveBeenCalled();
 });
