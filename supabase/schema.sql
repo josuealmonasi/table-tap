@@ -20630,7 +20630,7 @@ end; $$;
 revoke all on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
 
--- ============================================================================
+-- =====================================================================
 -- Stamps by hand (backlog 115, owner 2026-12-04). Support, a manager or the
 -- owner adds or takes back one to three stamps on a diner's card, with a short
 -- reason: a visit the till missed, a stamp given twice. A visit is one row per
@@ -20711,3 +20711,61 @@ end;
 $$;
 revoke all on function public.loyalty_adjust_v1(uuid, text, text, int, text) from public, anon, authenticated;
 grant execute on function public.loyalty_adjust_v1(uuid, text, text, int, text) to service_role;
+=======
+-- An unused ingredient can change how its pack and quantities are measured.
+create or replace function public.change_ingredient_unit_v1(
+  p_restaurant uuid, p_ingredient uuid, p_unit text, p_pack_size numeric, p_pack_price numeric
+) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_ingredient public.ingredients;
+  v_creation uuid;
+begin
+  if not public.has_role(p_restaurant, array['manager']) then
+    raise exception 'ingredient unit forbidden' using errcode = '42501';
+  end if;
+  perform public.costs_write_currency_v1(p_restaurant);
+  -- Movements have no ingredient FK. Take their lock before the ingredient,
+  -- in the same order as counts, purchases and waste.
+  perform public.lock_ingredient_movements(p_restaurant);
+  select * into v_ingredient from public.ingredients
+    where id = p_ingredient and restaurant_id = p_restaurant and archived_at is null
+    for update;
+  if not found then raise exception 'ingredient missing' using errcode = 'PT404'; end if;
+  if v_ingredient.unit = p_unit then return; end if;
+
+  -- FOR UPDATE conflicts with the key-share locks of referencing inserts.
+  if exists (select 1 from public.recipe_lines where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.ingredient_counts where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.ingredient_movements where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.ingredient_purchases where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.waste_entries where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+  then
+    raise exception 'ingredient_unit_locked' using errcode = 'PT409';
+  end if;
+
+  select id into v_creation from public.ingredient_prices
+    where restaurant_id = p_restaurant and ingredient_id = p_ingredient and previous_cost is null
+    limit 1;
+  if exists (select 1 from public.ingredient_prices
+    where restaurant_id = p_restaurant and ingredient_id = p_ingredient and id is distinct from v_creation)
+  then
+    raise exception 'ingredient_unit_locked' using errcode = 'PT409';
+  end if;
+
+  update public.ingredients set unit = p_unit, pack_size = p_pack_size, pack_price = p_pack_price,
+    updated_by = coalesce(auth.jwt()->>'email', auth.uid()::text)
+    where id = p_ingredient returning * into v_ingredient;
+
+  if v_creation is not null then
+    -- The price trigger may have recorded a comparison across unlike units.
+    -- Keep the original row and rebase it to the corrected pack instead.
+    delete from public.ingredient_prices
+      where restaurant_id = p_restaurant and ingredient_id = p_ingredient and id <> v_creation;
+  end if;
+  update public.ingredient_prices
+    set previous_cost = null, unit_cost = v_ingredient.unit_cost, currency = v_ingredient.currency
+    where restaurant_id = p_restaurant and ingredient_id = p_ingredient;
+end;
+$$;
+revoke all on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) from public, anon, authenticated, service_role;
+grant execute on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) to authenticated;
