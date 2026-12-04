@@ -6,12 +6,10 @@ import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { actingManager } from "@/lib/api-guard";
 import { costsBlocks, costsWriteError, uuidOf } from "@/lib/costs/guard";
-import { decimal, MAX_PACK_PRICE, packPrice, quantityRefusal } from "@/lib/costs/input";
+import { decimal, MAX_PACK_PRICE, MAX_PURCHASE_PACKS, purchaseTotal, quantityRefusal } from "@/lib/costs/input";
 
 export const runtime = "nodejs";
 
-/** More packs than anybody receives in one delivery. */
-const MAX_PACKS = 10_000;
 /** `ingredient_purchases.quantity`'s check: 10,000 kg of one thing, in grams. */
 const MAX_PURCHASE_QUANTITY = 10_000_000;
 
@@ -31,13 +29,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
   const ingredientId = uuidOf(body?.ingredientId);
   if (!body || !ingredientId) return await apiError("apiErr.invalidRequest", 400);
-  const packs = decimal(body.packs, MAX_PACKS, 3);
+  const packs = decimal(body.packs, MAX_PURCHASE_PACKS, 3);
   if (packs === null || packs <= 0) return await apiError(quantityRefusal(body.packs, "apiErr.purchasePacks"), 400);
-  const total = packPrice(body.total);
-  if (total === null) return await apiError("apiErr.purchaseTotal", 400);
-  // A delivery's price becomes the ingredient's price: a total of 0 made every
-  // recipe that uses it free in the margins until the next delivery.
-  if (total <= 0) return await apiError("apiErr.purchaseTotalZero", 400);
+  const total = purchaseTotal(body.total);
+  if (typeof total !== "number") return await apiError(total, 400);
   // The price per pack and the quantity are derived, and the tables refuse
   // either past its limit: answer that here as what was typed, not as a 500.
   if (total / packs > MAX_PACK_PRICE) return await apiError("apiErr.purchaseTooLarge", 400);
