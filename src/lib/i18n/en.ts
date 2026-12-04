@@ -127,6 +127,8 @@ export const en = {
     division: "Divided bill {n}",
     checking: "Checking the bill. You can still ask the waiter to collect.",
     startHint: "Choose how many people are sharing. One phone can pay several parts. Have a coupon? Ask the waiter to apply it to the bill before dividing.",
+    balanceTooSmall: "The balance is too small to split. Each part needs at least one cent.",
+    fixedParts: "Only {n} parts are possible.",
     start: "Divide between {n} people",
     choose: "Choose the parts to pay",
     part: "Person {n}",

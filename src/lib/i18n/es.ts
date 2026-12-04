@@ -129,6 +129,8 @@ export const es: Messages = {
     division: "Cuenta dividida {n}",
     checking: "Estamos revisando la cuenta. Puedes pedirle al mesero que cobre.",
     startHint: "Elige entre cuántas personas van a dividir. Un teléfono puede pagar varias partes. ¿Tienes cupón? Pídele al mesero que lo aplique a la cuenta antes de dividir.",
+    balanceTooSmall: "El saldo es demasiado bajo para dividir la cuenta. Cada parte debe ser de al menos un centavo.",
+    fixedParts: "Solo se puede dividir en {n} partes.",
     start: "Dividir entre {n} personas",
     choose: "Elige las partes que van a pagar",
     part: "Persona {n}",

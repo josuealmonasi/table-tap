@@ -9850,3 +9850,25 @@ A successful attempt clears the streak. Scheduled recovery and Platform health
 count rows with `recovery_failures = 3`, even when no rows are eligible for retry.
 Checks are in `recovery/__tests__/checkouts.spec.ts`, `refunds.spec.ts`,
 `card-openings.spec.ts`, `stripe-provenance.spec.ts` and `admin-health.spec.ts`.
+
+## Combo details name required choices before Add to cart (bl105 #1)
+
+The missing-choice message depended on pressing the disabled Add to cart button.
+The message now lists every component still missing a required choice, using
+the modifier rule shared with checkout. It clears when all choices are made and
+returns if a required selection is removed. Check in `combo-detail.react-component.spec.tsx`.
+
+## Till quick-add carries over after the quantity cap (bl105 #5)
+
+A tap reported success when the matching line had reached the quantity cap.
+Quick-add uses the same cap as server cart validation. It fills a matching line
+with room or starts a new one. When both the matching lines and the sale are
+full, the till shows the existing line-limit message. Check in `pos-cart-charging.spec.ts`.
+
+## Diner splits need at least one cent per part (bl105 #14)
+
+Start and resize offered part counts the database would refuse for small bills.
+Both use the route's share bounds and cap the count at the amount in cents.
+Start uses the current balance, and resize uses the amount saved on the split.
+A one-cent balance explains why it cannot be divided. A two-cent balance shows
+the fixed count in plain text. Check in `split-slots-screen.spec.tsx`.
