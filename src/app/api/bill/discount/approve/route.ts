@@ -8,8 +8,7 @@ import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { findCoupon } from "@/lib/coupon-service";
 import { discountableOrders } from "@/lib/staff-discount";
-import { couponBase } from "@/lib/coupon-base";
-import type { Order } from "@/lib/types";
+import { DISCOUNT_ORDER_COLUMNS, discountApprovalQuote } from "@/lib/discount-approval";
 
 export const runtime = "nodejs";
 
@@ -82,13 +81,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const { data: rows, error: readError } = await db
     .from("orders")
-    .select("id, total, tip, service_fee, paid, written_off, status, coupon_code, discount")
+    .select(DISCOUNT_ORDER_COLUMNS)
     .is("account_id", null)
     .eq("restaurant_id", actor.restaurantId)
     .in("id", request.order_ids);
 
   if (readError) return await apiError("apiErr.verifyOrders", 503);
-  const orders = discountableOrders((rows ?? []) as Order[]);
+  const orders = discountableOrders(rows ?? []);
   if (orders.length === 0) {
     await decide("rejected");
     return await apiError("apiErr.nothingToDiscount", 409);
@@ -98,25 +97,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // perfectly good, so it is kept and the person is asked to try again.
   const coupon = await findCoupon(actor.restaurantId, request.code).catch(() => undefined);
   if (coupon === undefined) return await apiError("apiErr.couponLookupFailed", 503);
-  if (!coupon) return await apiError("apiErr.couponNotFound", 400);
-
-  const { applyCoupon } = await import("@/lib/pricing");
-  const { toAppliedCoupon, couponProblem } = await import("@/lib/coupon-service");
-  // Judged on the dishes, as the diner's own bill judges it (2026-11-26).
-  const food = couponBase(orders);
-  if (couponProblem(coupon, food)) return await apiError("apiErr.couponNotValid", 400);
-
-  const amount = applyCoupon(toAppliedCoupon(coupon), food);
-  if (amount !== reviewedAmount || orders.length !== request.order_ids.length) {
+  const quote = discountApprovalQuote(coupon, orders, request.order_ids.length, reviewedAmount);
+  if ("problem" in quote) {
+    if (quote.problem === "missingCoupon") return await apiError("apiErr.couponNotFound", 400);
+    if (quote.problem === "invalidCoupon") return await apiError("apiErr.couponNotValid", 400);
     return await apiError("apiErr.approvalChanged", 409);
   }
   // Rechecked under the order and request locks: pricing may have changed since this read.
-  const { data: outcome, error } = await checkoutPageRpc("approve_discount_request_v4", {
+  // Support's goes through the database's own limit check: the whole bill, in
+  // the restaurant's currency, against the limit as it is now (sweep-support 1, 3, 4).
+  const support = decider.limit !== null;
+  const { data: outcome, error } = await checkoutPageRpc(support ? "approve_discount_request_support_v1" : "approve_discount_request_v4", {
     p_request: request.id, p_restaurant: actor.restaurantId,
     p_actor: actor.email, p_amount: reviewedAmount,
+    ...(support ? { p_actor_user: actor.userId } : {}),
   }, { orderIds: request.order_ids });
   if (error) return await apiError("apiErr.generic", 500);
   // Paid in part since it was asked for (paths audit #2).
+  if (outcome === "over_limit") return await apiError("apiErr.supportOverLimit", 403);
   if (outcome === "paying") return await apiError("apiErr.accountBillPaying", 409);
   if (outcome === "part_paid") return await apiError("apiErr.discountPartPaidLater", 409);
   if (outcome === "split") return await apiError("apiErr.billSplitLive", 409);
@@ -128,7 +126,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     entity: "discount",
     action: "approved",
     orderIds: orders.map(o => o.id),
-    detail: logDetail({ code: coupon.code, amount: amount.toFixed(2) }),
+    detail: logDetail({ code: quote.code, amount: quote.amount.toFixed(2) }),
   });
-  return NextResponse.json({ ok: true, approved: true, amount });
+  return NextResponse.json({ ok: true, approved: true, amount: quote.amount });
 }

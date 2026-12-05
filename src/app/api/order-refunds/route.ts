@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { executeOrderRefund, orderRefunds } from "@/lib/refunds/operations";
 import { attributeReturn } from "@/lib/refunds/attribution";
 import { prepareReturn, type ReturnRequest } from "@/lib/refunds/prepare";
+import { SupportLimitRefusal, supportRefundBlocker } from "@/lib/support-queue";
 
 export async function GET(): Promise<NextResponse> {
   // Support reads the queue it decides from.
@@ -33,15 +34,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!body?.id) return await apiError("apiErr.invalidRequest", 400);
     const db = createAdminClient();
     const { data: operation, error } = await db.from("refund_operations")
-      .select("id, source, original_collector, amount").eq("id", body.id).eq("restaurant_id", actor.restaurantId).maybeSingle();
+      .select("id, source, status, original_collector, amount").eq("id", body.id).eq("restaurant_id", actor.restaurantId).maybeSingle();
     if (error) return await apiError("apiErr.verifyOrders", 503);
     if (!operation) return await apiError("apiErr.orderNotFound", 404);
+    const support = decider.limit !== null;
+    const blocker = support ? supportRefundBlocker(operation) : null;
+    if (blocker) return await apiError(blocker, 403);
     if (!withinDecisionLimit(decider, Number(operation.amount))) return await apiError("apiErr.supportOverLimit", 403);
     if (operation.source === "review") return await apiError("apiErr.refundReviewRequired", 409);
-    // Cash goes back by hand from a drawer; Support works no drawer.
-    if (decider.limit !== null && operation.source !== "stripe") return await apiError("apiErr.supportCashRefund", 403);
     if (operation.source === "stripe") {
-      return NextResponse.json({ ok: true, completed: await executeOrderRefund(actor.restaurantId, operation.id, actor.email) });
+      let completed: boolean;
+      try {
+        completed = await executeOrderRefund(actor.restaurantId, operation.id, actor.email, undefined,
+          { allowReview: !support, supportUser: support ? actor.userId : undefined });
+      } catch (error) {
+        if (error instanceof SupportLimitRefusal) return await apiError("apiErr.supportOverLimit", 403);
+        throw error;
+      }
+      return NextResponse.json({ ok: true, completed });
     }
     if (body.confirmReturned !== true || !["original", "me"].includes(body.drawer ?? "")) {
       return await apiError("apiErr.invalidRequest", 400);

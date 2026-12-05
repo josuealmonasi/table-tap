@@ -60,7 +60,7 @@ export default function SupportRecords({ records, currency }: SupportRecordsProp
         formatMoney(o.total, o.currency))))}
       {list("payments", records.payments.map(p => row(p.id,
         joined(t(`support.records.${p.method}`), p.order_id ? orderCode(p.order_id) : null),
-        when(p.created_at), formatMoney(p.amount, currency))))}
+        when(p.created_at), p.currency ? formatMoney(p.amount, p.currency) : joined(p.amount.toFixed(2), t("refunds.currencyUnknown")))))}
       {list("refunds", records.refunds.map(r => row(r.id,
         t(`returns.${r.source}`),
         joined(t(`support.records.refundStatus.${r.status}`), when(r.created_at)),

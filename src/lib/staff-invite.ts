@@ -1,8 +1,7 @@
 import type { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { apiError } from "@/lib/api-error";
-import { parsePlanLimit, planLimitText } from "@/lib/plan-error";
-import { planLabel } from "@/lib/plan";
+import { staffSeatWriteRefusal } from "@/lib/staff-seat-limit";
 import { DEFAULT_LOCALE, messagesFor, type Locale } from "@/lib/i18n";
 import { normalizeEmail } from "@/lib/email";
 import { isStaffOwnerCap, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
@@ -38,12 +37,7 @@ export async function inviteStaff(
     await discardInvite(admin, restaurantId, userId);
     if (reserved === "forbidden") return await apiError("apiErr.forbidden", 403);
     if (isStaffOwnerCap(staffError)) return await staffOwnerCapResponse();
-    const hit = parsePlanLimit(staffError?.message ?? "");
-    if (hit) {
-      const text = planLimitText(hit);
-      return await apiError(text.key, 403, { ...text.vars, plan: planLabel(hit.plan) });
-    }
-    return await apiError("apiErr.staffAdd", 500);
+    return await (staffSeatWriteRefusal(staffError) ?? apiError("apiErr.staffAdd", 500));
   }
 
   let mailUnconfigured = false;

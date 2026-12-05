@@ -33,7 +33,9 @@ export interface DiscountShare {
  * anybody owes for, and discounting one would take money off a bill that does
  * not exist — which is how a MX$3.50 promotion first came out as MX$734.80.
  */
-export function discountableOrders(orders: Order[]): Order[] {
+type DiscountableOrder = Pick<Order, "account_id" | "paid" | "written_off" | "status" | "coupon_code">;
+
+export function discountableOrders<T extends DiscountableOrder>(orders: T[]): T[] {
   return orders.filter(
     o =>
       !o.account_id &&

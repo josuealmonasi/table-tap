@@ -14,6 +14,7 @@ export interface LookedUp {
   code: string;
   round: number;
   standing: Standing;
+  allowedAdjustments: number[];
   since: string;
   visits: { id: string; day: string; by: string; undoable: boolean }[];
   redeemed: { day: string; reward: string; by: string }[];
@@ -133,7 +134,7 @@ export default function CardLookupResult({ card, active, onChanged, onDeleted, s
         </div>
       )}
       {/* By hand needs the program on, as the route does. */}
-      {active && <StampAdjust code={card.code} visits={s.visits} goal={s.goal} onChanged={onChanged} />}
+      {active && <StampAdjust code={card.code} allowedAdjustments={card.allowedAdjustments} onChanged={onChanged} />}
       <h3 className="tt-loyalty-subhead">{t("loyaltyAdmin.visits")}</h3>
       <ul className="tt-loyalty-list">
         {card.visits.map(v => (

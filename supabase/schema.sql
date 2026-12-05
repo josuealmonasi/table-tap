@@ -20774,3 +20774,99 @@ end;
 $$;
 revoke all on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) from public, anon, authenticated, service_role;
 grant execute on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) to authenticated;
+
+-- ============================================================================
+-- Support's limit, decided by the database (sweep-support 1-4).
+--
+-- The routes compared one request's number with the limit, in no currency,
+-- read before the write: an older US$900 refund passed an MX$1,000 limit, one
+-- MX$1,600 return paid with two cards passed as two MX$800 operations, two
+-- table orders took MX$600 off each, and a limit the owner lowered meanwhile
+-- did not bind an approval already loading. Support's writes now go through
+-- these wrappers, under the money lock and the restaurant row held FOR SHARE
+-- (so the owner's change waits, or applies first), against the whole return
+-- or the whole bill, in the restaurant's currency only. Anything else waits
+-- for a manager. Managers and owners keep calling the unwrapped writers.
+-- ============================================================================
+create or replace function public.support_may_decide_v1(
+  p_restaurant uuid, p_actor_user uuid, p_amount numeric, p_currency text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare r restaurants%rowtype; v_role text;
+begin
+  select * into r from restaurants where id = p_restaurant for share;
+  if not found or p_actor_user is null then return false; end if;
+  if r.owner_id = p_actor_user then return true; end if;
+  select st.role into v_role from staff st
+   where st.restaurant_id = p_restaurant and st.user_id = p_actor_user for share;
+  if v_role in ('owner', 'manager') then return true; end if;
+  if v_role is distinct from 'support' then return false; end if;
+  return p_amount is not null and p_amount >= 0 and p_currency is not null
+    and p_currency = r.currency and p_amount <= r.support_limit;
+end;
+$$;
+revoke all on function public.support_may_decide_v1(uuid, uuid, numeric, text) from public, anon, authenticated;
+grant execute on function public.support_may_decide_v1(uuid, uuid, numeric, text) to service_role;
+
+-- A discount counts with every discount already on the same bill: the orders
+-- of the same sitting, or the order alone when it has none.
+create or replace function public.approve_discount_request_support_v1(
+  p_request uuid, p_restaurant uuid, p_actor text, p_amount numeric, p_actor_user uuid
+) returns text language plpgsql security definer set search_path = public as $$
+declare v_ids uuid[]; v_currency text; v_currencies int; v_before numeric;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select order_ids into v_ids from discount_requests
+   where id = p_request and restaurant_id = p_restaurant and status = 'pending' for update;
+  if not found then return 'gone'; end if;
+  select count(distinct currency), min(currency) into v_currencies, v_currency from orders
+   where restaurant_id = p_restaurant and id = any(v_ids);
+  select coalesce(sum(coalesce(o.discount, 0)), 0) into v_before from orders o
+   where o.restaurant_id = p_restaurant and o.status <> 'cancelled'
+     and (o.id = any(v_ids) or o.session_id in
+       (select x.session_id from orders x where x.restaurant_id = p_restaurant and x.id = any(v_ids) and x.session_id is not null));
+  if v_currencies <> 1 or not public.support_may_decide_v1(p_restaurant, p_actor_user, coalesce(p_amount, 0) + v_before, v_currency) then
+    return 'over_limit';
+  end if;
+  return public.approve_discount_request_v4(p_request, p_restaurant, p_actor, p_amount);
+end;
+$$;
+revoke all on function public.approve_discount_request_support_v1(uuid, uuid, text, numeric, uuid) from public, anon, authenticated;
+grant execute on function public.approve_discount_request_support_v1(uuid, uuid, text, numeric, uuid) to service_role;
+
+-- A card return counts as the whole return it belongs to, every card of it.
+create or replace function public.start_refund_attempt_support_v1(
+  p_restaurant uuid, p_operation uuid, p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_adjustment uuid; v_total numeric; v_currency text; v_currencies int;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select adjustment_id into v_adjustment from refund_operations
+   where id = p_operation and restaurant_id = p_restaurant and source = 'stripe' and status <> 'review';
+  if not found then return null; end if;
+  select coalesce(sum(amount), 0), count(distinct currency), min(currency) into v_total, v_currencies, v_currency
+    from refund_operations where restaurant_id = p_restaurant and adjustment_id = v_adjustment;
+  if v_currencies <> 1 or not public.support_may_decide_v1(p_restaurant, p_actor_user, v_total, v_currency) then
+    return jsonb_build_object('outcome', 'over_limit');
+  end if;
+  return public.start_refund_attempt(p_restaurant, p_operation);
+end;
+$$;
+revoke all on function public.start_refund_attempt_support_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.start_refund_attempt_support_v1(uuid, uuid, uuid) to service_role;
+
+create or replace function public.start_refund_due_attempt_support_v1(
+  p_restaurant uuid, p_due uuid, p_refundable_cents int, p_refund_ids text[], p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare d refunds_due%rowtype;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant;
+  if not found then return null; end if;
+  if not public.support_may_decide_v1(p_restaurant, p_actor_user, d.amount, d.currency) then
+    return jsonb_build_object('outcome', 'over_limit');
+  end if;
+  return public.start_refund_due_attempt_v3(p_restaurant, p_due, p_refundable_cents, p_refund_ids);
+end;
+$$;
+revoke all on function public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid) from public, anon, authenticated;
+grant execute on function public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid) to service_role;

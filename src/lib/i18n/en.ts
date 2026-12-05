@@ -1484,6 +1484,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     done: "Done.",
     rejected: "Rejected.",
     overLimit: "Above your limit: a manager decides.",
+    outstanding: "{amount} still outstanding",
     managerOnly: "A manager decides.",
     records: {
       title: "Orders and bills",
@@ -1777,6 +1778,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
   apiErr: {
     supportOverLimit: "Over your Support limit; a manager decides this one.",
     supportCashRefund: "A cash refund is confirmed by whoever hands the money back.",
+    supportRefundReview: "A manager must review this return.",
     stockEmailPlan: "Your plan does not include inventory tracking.",
     stockEmailSettings: "Check the inventory email settings.",
     stockEmailSections: "Select at least one inventory section included in your plan.",
@@ -3038,6 +3040,7 @@ votes: "Votes",
   /** /dashboard/loyalty — the visit card, run by the owner and the managers. */
   stampAdjust: {
     title: "Stamps by hand",
+    unavailable: "No stamp adjustment can bring this card within its goal.",
     reason: "Reason",
     reasonHint: "E.g. the till missed their Tuesday visit",
     pick: "Pick how many stamps",

@@ -5,6 +5,7 @@ import { SWRConfig } from "swr";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { messagesFor, translate } from "@/lib/i18n";
 import { standing } from "@/lib/loyalty/standing";
+import { NextRequest } from "next/server";
 import StampOutcome from "../StampOutcome";
 import CardLookupResult from "../CardLookupResult";
 import AttachCard from "../AttachCard.react-component";
@@ -13,6 +14,22 @@ vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<s
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
 vi.mock("@/components/dashboard/QrScanner", () => ({ default: ({ onRead }: { onRead: typeof f.scan }) => { f.scan = onRead; return <span data-scanner />; } }));
+vi.mock("@/lib/api-guard", () => ({ actingCardKeeper: async () => ({ restaurantId: "restaurant" }) }));
+vi.mock("@/lib/loyalty/server", () => ({
+  CARD_COLUMNS: "id, goal",
+  programOf: async () => null,
+  cardState: async () => ({ progress: 7, ladder: [{ visits: 5, reward: "Coffee" }], done: [] }),
+}));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
+  from: () => {
+    const q = {
+      select: () => q, eq: () => q, order: () => q, limit: async () => ({ data: [] }),
+      maybeSingle: async () => ({ data: { id: "card", goal: 5, round_no: 1, created_at: "2026-11-11" } }),
+      single: async () => ({ data: { timezone: "UTC" } }),
+    };
+    return q;
+  },
+}) }));
 let root: Root, host: HTMLDivElement;
 const code = "K7QM3XW9K7P2";
 const progress = standing(1, [{ visits: 8, reward: "Coffee" }]);
@@ -28,18 +45,27 @@ async function render(children: React.ReactNode) {
 }
 it.each(["stamp", "lookup", "attach"])("%s exposes the shared masked email editor", async screen => {
   await render(screen === "stamp" ? <StampOutcome outcome={{ code, standing: progress, round: 1, kind: "stamp", stamped: true }} busy={false} error={null} onRedeem={vi.fn()} onAnother={vi.fn()} />
-    : screen === "lookup" ? <CardLookupResult card={{ code, standing: progress, round: 1, since: "2026-11-11", visits: [], redeemed: [] }} active onChanged={vi.fn()} onDeleted={vi.fn()} />
+    : screen === "lookup" ? <CardLookupResult card={{ code, standing: progress, allowedAdjustments: [-1, 1, 2, 3], round: 1, since: "2026-11-11", visits: [], redeemed: [] }} active onChanged={vi.fn()} onDeleted={vi.fn()} />
       : <AttachCard active target={{ preview: true }} selection={{ code, suffix: "K7P2", progress: 1, goal: 8 }} />);
   expect(host.textContent).toContain("j***@hotmail.com"); expect(host.textContent).toContain("Agregar/cambiar correo");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => url === `/api/loyalty/card-email?code=${code}`)).toBe(true);
 });
 it("a manager can delete a looked-up card while its program is paused", async () => {
   const onDeleted = vi.fn();
-  await render(<CardLookupResult card={{ code, standing: progress, round: 1, since: "2026-11-11", visits: [], redeemed: [] }}
+  await render(<CardLookupResult card={{ code, standing: progress, allowedAdjustments: [-1, 1, 2, 3], round: 1, since: "2026-11-11", visits: [], redeemed: [] }}
     active={false} onChanged={vi.fn()} onDeleted={onDeleted} />);
   await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Borrar tarjeta")!.click());
   expect(fetch).toHaveBeenCalledWith(`/api/loyalty/lookup?c=${code}`, expect.objectContaining({ method: "DELETE" }));
   expect(onDeleted).toHaveBeenCalledWith(code);
+});
+it("only offers deltas that put banked stamps within the goal", async () => {
+  const { GET } = await import("@/app/api/loyalty/lookup/route");
+  const response = await GET(new NextRequest(`https://test/api/loyalty/lookup?c=${code}`));
+  const card = await response.json();
+  await render(<CardLookupResult card={card} active support onChanged={vi.fn()} onDeleted={vi.fn()} />);
+  expect(card.standing.visits).toBe(5);
+  const steps = host.querySelectorAll<HTMLButtonElement>("[data-stamp-adjust] [role=group] button:not(:disabled)");
+  expect([...steps].map(b => b.textContent)).toEqual(["−3", "−2"]);
 });
 it("an existing bill can scan its card to edit without receiving its bearer code from the bill", async () => {
   await render(<AttachCard active target={{ tableId: "table" }} />);

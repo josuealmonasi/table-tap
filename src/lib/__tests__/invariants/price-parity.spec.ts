@@ -174,7 +174,8 @@ describe("price parity: the fixtures exercise what they claim", () => {
     const sites: [string, RegExp][] = [
       ["src/app/api/bill/pay/route.ts", /const dishes = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), dishes\)/],
       ["src/app/api/bill/discount/route.ts", /const food = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), food\)/],
-      ["src/app/api/bill/discount/approve/route.ts", /const food = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), food\)/],
+      ["src/app/api/bill/discount/approve/route.ts", /discountApprovalQuote\(coupon, orders,/],
+      ["src/lib/discount-approval.ts", /const food = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), food\)/],
       ["src/app/api/bill/discount/options/route.ts", /const total = couponBase\(orders\)[\s\S]*couponProblem\(coupon, total\)/],
     ];
     for (const [file, re] of sites) expect(read(file), file).toMatch(re);
@@ -185,7 +186,9 @@ describe("price parity: the fixtures exercise what they claim", () => {
       expect(sqlBody(fn), `${fn} judges a coupon on total - tip alone`).not.toMatch(/greatest\(total - tip, 0\)|sum\(total - tip\)/);
     }
     expect(read("src/lib/apply-bill-discount.ts")).toMatch(/checkoutPageRpc\("apply_bill_discount_v3"/);
-    expect(read("src/app/api/bill/discount/approve/route.ts")).toMatch(/checkoutPageRpc\("approve_discount_request_v4"/);
+    // Support's approval goes through the capped wrapper, which hands the same writer the same request.
+    expect(read("src/app/api/bill/discount/approve/route.ts")).toMatch(/checkoutPageRpc\(support \? "approve_discount_request_support_v1" : "approve_discount_request_v4"/);
+    expect(sqlBody("approve_discount_request_support_v1")).toContain("return public.approve_discount_request_v4(p_request, p_restaurant, p_actor, p_amount);");
   });
 
   it("the till and the waiter round call priceCart the way this spec calls it", () => {

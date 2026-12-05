@@ -37,7 +37,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!withinDecisionLimit(decider, Number(due.amount))) return await apiError("apiErr.supportOverLimit", 403);
   }
 
-  const answer = await refundDue(db, actor.restaurantId, body.id, actor.email);
+  const answer = await refundDue(db, actor.restaurantId, body.id, actor.email, undefined,
+    decider.limit !== null ? actor.userId : undefined);
   if (!answer.ok) return await apiError(answer.error, answer.status);
   return NextResponse.json({ ok: true, amount: answer.amount, alreadyInStripe: answer.alreadyInStripe, feePending: answer.feePending ?? false });
 }
