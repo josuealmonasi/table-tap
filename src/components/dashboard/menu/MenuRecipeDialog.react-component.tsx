@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { openMenuRecipe } from "@/app/dashboard/[menu]/recipe-action";
+import { openMenuRecipe } from "@/lib/costs/menu-recipe-client";
 import RecipeDialog from "@/components/dashboard/costs/RecipeDialog";
 import { Modal } from "@/components/ui/Modal";
 import { useT } from "@/lib/i18n/context";

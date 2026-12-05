@@ -18,7 +18,7 @@ const menu = {
 const router = { refresh: vi.fn(), replace: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/hooks/useMenuEditor", () => ({ useMenuEditor: () => menu }));
-vi.mock("@/app/dashboard/[menu]/recipe-action", () => ({ openMenuRecipe: openRecipe }));
+vi.mock("@/lib/costs/menu-recipe-client", () => ({ openMenuRecipe: openRecipe }));
 vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("../DishPhotoField", () => ({ default: () => null }));

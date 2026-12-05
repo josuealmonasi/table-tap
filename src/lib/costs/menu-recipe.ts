@@ -1,24 +1,14 @@
-"use server";
-
-import { actingManagerWithRestaurant } from "@/lib/api-guard";
-import { uuidOf } from "@/lib/costs/guard";
+// SERVER-ONLY. One product's recipe editor, opened from Menú (backlog 118):
+// the GET of /api/costs/recipe guards the caller and the plan, then reads here.
 import type { CostedItem } from "@/lib/costs/margins";
 import { readCostsFees } from "@/lib/costs/read-fees";
 import type { Ingredient, RecipeLine } from "@/lib/costs/recipe-cost";
 import { COST_WINDOW_DAYS } from "@/lib/costs/server";
 import { everyRow } from "@/lib/paged";
-import { can } from "@/lib/plan";
-import { getPlan } from "@/lib/plan-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export async function openMenuRecipe(itemId: string) {
-  if (!uuidOf(itemId)) return null;
-  const member = await actingManagerWithRestaurant();
-  if (!member) return null;
-  const restaurantId = member.actor.restaurantId;
-  const plan = await getPlan(restaurantId);
-  if (!plan || !can(plan.limits, "costs")) return null;
-
+/** The product's recipe, its ingredients and the costs it is priced with; null when the product is not this restaurant's. */
+export async function readMenuRecipe(restaurantId: string, itemId: string) {
   const db = createAdminClient();
   const { data: item, error } = await db.from("menu_items")
     .select("id, name, emoji, price, discount_pct, modifiers, is_addon")
@@ -53,3 +43,5 @@ export async function openMenuRecipe(itemId: string) {
     currency: restaurant.currency,
   };
 }
+
+export type MenuRecipe = NonNullable<Awaited<ReturnType<typeof readMenuRecipe>>>;
