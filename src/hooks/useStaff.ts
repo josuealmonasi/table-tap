@@ -5,8 +5,13 @@ import useSWR from "swr";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/Toast";
 import { useT } from "@/lib/i18n/context";
+import type { Role } from "@/lib/membership";
 
-export type StaffRole = "owner" | "manager" | "waiter" | "cashier" | "kitchen" | "support";
+// Every role the app knows, from its one list. A hand-written union here
+// missed Support for a night: the team list rendered a Support member with no
+// icon and the whole Equipo page crashed. Now a new role cannot reach the
+// list without a label and an icon, because tsc refuses the maps without it.
+export type StaffRole = Role;
 
 /** A staff login row as the owner sees it. */
 /** What a removal reset, when asked to: shown once so it can be handed on. */
