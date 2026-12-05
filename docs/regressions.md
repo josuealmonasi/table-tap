@@ -9988,3 +9988,17 @@ The adder's staff row is held `FOR SHARE` so a demotion cannot slip in before
 the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
+## Support could act past its role on refunds, discounts, seats and stamps (sweep-support 6, 8–14)
+
+Support could retire a card refund under manager review (6), saw "Done" for a
+refund Stripe left pending (8), was offered refunds the cap check refused
+because the queue showed the outstanding rather than the original amount (9),
+was offered Approve on discounts the approval refuses, e.g. an expired coupon
+(10), got a bare error when the Support seat pool was full (11), was offered
+stamp changes SQL refuses (12), saw legacy receipts in the restaurant's
+currency instead of their own (13), and the queue could skip rows while it
+shrank (14, now keyset on created_at, id). Each screen now reads the same
+helper as its route. Checks in `support-queue.spec.ts`,
+`support-queue-read.spec.ts`, `support-queue.react-component.spec.tsx`,
+`support-decisions.spec.ts`, `staff-seat-limit.spec.ts`,
+`support-records.spec.tsx` and `operations.spec.tsx`.

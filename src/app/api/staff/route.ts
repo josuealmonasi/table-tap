@@ -13,6 +13,7 @@ import { siteOrigin } from "@/lib/site-origin";
 import { normalizeEmail } from "@/lib/email";
 import { accountsOpenedBy, rotateAccountCodes, rotatePrintToken } from "@/lib/staff-removal";
 import { isStaffOwnerCap, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
+import { staffSeatWriteRefusal } from "@/lib/staff-seat-limit";
 
 export const runtime = "nodejs";
 
@@ -117,6 +118,8 @@ export async function PATCH(req: NextRequest) {
     p_restaurant: actor.restaurantId, p_actor: actor.userId, p_member: member.id, p_role: role,
   });
   if (isStaffOwnerCap(error)) return await staffOwnerCapResponse();
+  const seatRefusal = staffSeatWriteRefusal(error);
+  if (seatRefusal) return await seatRefusal;
   if (change?.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
   if (change?.outcome === "not_found") return await apiError("apiErr.notFound", 404);
   if (error || change?.outcome !== "updated") return await apiError("apiErr.staffRole", 500);

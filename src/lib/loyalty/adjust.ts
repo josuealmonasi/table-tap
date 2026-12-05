@@ -1,7 +1,7 @@
 // SERVER-ONLY. Stamps added or taken back by hand (backlog 115).
 import { createAdminClient } from "@/lib/supabase/admin";
 import { standingAfter, type CardResult } from "@/lib/loyalty/server";
-import { MAX_ADJUST, REASON_MAX, REASON_MIN } from "@/lib/loyalty/adjust-limits";
+import { REASON_MAX, REASON_MIN } from "@/lib/loyalty/adjust-limits";
 
 
 export type AdjustRefusal = "belowZero" | "aboveGoal";
@@ -10,11 +10,6 @@ export type AdjustResult =
   | CardResult
   | { error: "notHere" | "failed" }
   | { refused: AdjustRefusal };
-
-/** A whole number of stamps, one to three either way; null for anything else. */
-export function adjustDelta(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_ADJUST ? value : null;
-}
 
 /** The reason as it will be saved, or null when it is too short or too long. */
 export function adjustReason(value: unknown): string | null {

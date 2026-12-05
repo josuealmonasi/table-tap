@@ -5,6 +5,7 @@ import { frozenBlocks } from "@/lib/plan-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizeCode } from "@/lib/loyalty/code";
 import { standing } from "@/lib/loyalty/standing";
+import { allowedStampAdjustments } from "@/lib/loyalty/adjust-limits";
 import { localToday } from "@/lib/loyalty/day";
 import { CARD_COLUMNS, cardState, programOf, type CardRow } from "@/lib/loyalty/server";
 
@@ -51,6 +52,7 @@ export async function GET(req: NextRequest) {
     code,
     round: card.round_no,
     standing: standing(state.progress, state.ladder, state.done),
+    allowedAdjustments: allowedStampAdjustments(state.progress, card.goal),
     since: card.created_at.slice(0, 10),
     // Only today's may be undone, and not once a reward was spent after it:
     // either way the visit is part of the record. The same rule as

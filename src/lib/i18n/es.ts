@@ -1484,6 +1484,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     done: "Listo.",
     rejected: "Rechazado.",
     overLimit: "Pasa de tu límite: lo decide un gerente.",
+    outstanding: "{amount} pendiente de devolver",
     managerOnly: "Lo decide un gerente.",
     records: {
       title: "Pedidos y cuentas",
@@ -1774,6 +1775,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
   apiErr: {
     supportOverLimit: "Supera tu límite como Soporte; lo decide un gerente.",
     supportCashRefund: "Una devolución en efectivo la confirma quien entrega el dinero.",
+    supportRefundReview: "Un gerente debe revisar esta devolución.",
     stockEmailPlan: "Tu plan no incluye el manejo de inventario.",
     stockEmailSettings: "Revisa la configuración del correo de inventario.",
     stockEmailSections: "Selecciona al menos una sección de inventario incluida en tu plan.",
@@ -3022,6 +3024,7 @@ votes: "Votos",
   },
   stampAdjust: {
     title: "Sellos a mano",
+    unavailable: "Ningún ajuste deja esta tarjeta dentro de su meta de sellos.",
     reason: "Motivo",
     reasonHint: "Ej.: la caja no registró su visita del martes",
     pick: "Elige cuántos sellos",
