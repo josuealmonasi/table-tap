@@ -9989,6 +9989,17 @@ the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
 
+## Held-sale forms offered shifts SQL refuses, and missed new withdrawals (sweep-live 11)
+
+Approving a held MXN cash sale offered the open USD shift, and a closed shift
+that did not hold the confirmed time; `record_offline_sale` answers
+`shift_mismatch` to both. The shift choices now carry their currency and
+`heldShiftMisfit()` (the same rule as SQL) shows a refused shift as disabled
+with the reason, and preselects only one that fits. In the resolution form, a
+withdrawal recorded after the form opened stayed missing until the form was
+reopened, losing the typed reason; "Check withdrawals again" reloads them in
+place. Checks in `pos-offline-shift.spec.tsx` and
+`held-resolution-reload.react-component.spec.tsx`.
 ## Receipt attribution offered Assign for part of a receipt (sweep-live 10)
 
 A manager assigning an MX$100 old receipt could type one MX$60 row and press
