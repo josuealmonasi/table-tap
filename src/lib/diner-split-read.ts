@@ -9,12 +9,12 @@ export interface DinerSplitWatch {
   sessionId: string;
   own: string;
   url: string;
-  receive: (result: DinerSplitRead | undefined) => void;
+  receive: (result: DinerSplitRead | undefined, pending?: boolean) => void;
 }
 
 export interface DinerSplitPoll {
   watch: (watch: DinerSplitWatch) => () => void;
-  refresh: () => Promise<void>;
+  refresh: (watch: DinerSplitWatch) => Promise<DinerSplitRead | undefined>;
 }
 
 export async function readDinerSplit(url: string, signal?: AbortSignal): Promise<DinerSplitRead> {

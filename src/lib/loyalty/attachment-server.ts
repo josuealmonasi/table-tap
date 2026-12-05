@@ -43,8 +43,8 @@ export type AttachmentAccess = NonNullable<Awaited<ReturnType<typeof attachmentA
 
 /** Read failures must not masquerade as an empty card or an empty bill. */
 interface AttachmentRow { loyalty_card_id: string | null; paid?: boolean; status?: string; closed_at?: string | null }
-export async function attachmentRow(access: AttachmentAccess): Promise<AttachmentRow | null> {
-  if (access.sitting) return access.sitting;
+export async function attachmentRow(access: AttachmentAccess, freshSitting = false): Promise<AttachmentRow | null> {
+  if (access.sitting && !freshSitting) return access.sitting;
   const db = createAdminClient();
   const { data, error } = access.orderId
     ? await db.from("orders").select("loyalty_card_id, paid, status")

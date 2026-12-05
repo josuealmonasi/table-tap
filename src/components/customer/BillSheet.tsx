@@ -244,7 +244,7 @@ export default function BillSheet({
               split={split}
               diner={diner}
               tipPct={tipPct}
-              busy={splitBusy || busy || attachingCard}
+              busy={!splitReady || splitBusy || busy || attachingCard}
               currency={dinerCurrency(ordersToPay(bill, "all")) ?? currency}
               outstanding={tableBill(allOrders.filter(o => o.currency === (split?.currency ?? currency)), []).total}
               party={party}

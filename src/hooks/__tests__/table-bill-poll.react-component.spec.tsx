@@ -142,3 +142,56 @@ it("ignores an in-flight split answer for a previous sitting", async () => {
   await act(async () => finish(Response.json({ orders: [], splitState: { split: null, diner: "new" } })));
   expect(split.diner).toBe("new");
 });
+
+it("keeps the start reference when an older empty split read precedes a skipped refresh", async () => {
+  const empty = () => Response.json({ orders: [], splitState: { split: null, diner: "member" } });
+  const start = () => Response.json({}, { status: 503 });
+  await act(async () => root.render(<BillAndSplit />));
+  await act(async () => finish(empty()));
+  await act(async () => bill.reload());
+  const finishOldBill = finish;
+  fetchBill.mockResolvedValueOnce(start());
+  let sent: Promise<void>;
+  await act(async () => { sent = split.propose(2); });
+
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => { finishOldBill(empty()); await sent; });
+  visibility.mockReturnValue("visible");
+  fetchBill.mockResolvedValueOnce(start()).mockResolvedValueOnce(empty());
+  await act(async () => split.propose(2));
+  fetchBill.mockResolvedValueOnce(start()).mockResolvedValueOnce(empty());
+  await act(async () => split.propose(2));
+  const refs = fetchBill.mock.calls.filter(([url]) => url === "/api/split/start")
+    .map(([, options]) => JSON.parse(String(options?.body)).ref);
+  expect(refs).toHaveLength(3);
+  expect(refs[1]).toBe(refs[0]);
+  expect(refs[2]).not.toBe(refs[1]);
+});
+
+it("keeps the last split unready while a stalled bill falls back to bounded split reads", async () => {
+  const state = (revision: number, amountCents: number) => ({ diner: "member", split: {
+    id: "split", modelVersion: 2, revision, slots: [{ shareNo: 0, amountCents }],
+  } });
+  await act(async () => root.render(<BillAndSplit />));
+  await act(async () => finish(Response.json({ orders: [], splitState: state(1, 6000) })));
+  expect(split.ready).toBe(true);
+
+  await act(async () => bill.reload());
+  const finishSlowBill = finish;
+  await act(async () => { await vi.advanceTimersByTimeAsync(SPLIT_POLL_MS); });
+  expect(String(fetchBill.mock.lastCall?.[0])).toMatch(/^\/api\/split\?/);
+  const fallbackSignal = fetchBill.mock.lastCall?.[1]?.signal;
+  expect(split.ready).toBe(false);
+  expect(split.split?.slots?.[0].amountCents).toBe(6000);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(SPLIT_POLL_MS); });
+  expect(fallbackSignal?.aborted).toBe(true);
+  expect(split.ready).toBe(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(SPLIT_POLL_MS); });
+  expect(String(fetchBill.mock.lastCall?.[0])).toMatch(/^\/api\/split\?/);
+  await act(async () => finish(Response.json(state(2, 4000))));
+  await act(async () => finishSlowBill(Response.json({ orders: [], party: 3, splitState: state(1, 6000) })));
+  expect(bill.party).toBe(3);
+  expect(split.ready).toBe(true);
+  expect(split.split?.slots?.[0].amountCents).toBe(4000);
+});

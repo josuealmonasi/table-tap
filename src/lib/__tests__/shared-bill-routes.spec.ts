@@ -164,7 +164,7 @@ async function previousAttachment(req: NextRequest): Promise<Response> {
   return Response.json({ enabled: Boolean(open), card: card ? { suffix: card.suffix, progress: card.progress, goal: card.goal, email } : null });
 }
 
-it.each([["waiter", "d***@example.com"], ["manager", "diner@example.com"], [null, null]])("keeps %s attachment JSON and email visibility with one sitting and program read", async (role, email) => {
+it.each([["waiter", "d***@example.com"], ["manager", "diner@example.com"], [null, null]])("keeps %s attachment JSON and email visibility with a fresh sitting and one program read", async (role, email) => {
   actor.role = role;
   const req = role ? request("loyalty/attach") : request(`loyalty/attach?sessionId=${session}`);
   const previous = await (await previousAttachment(req)).json();
@@ -176,8 +176,8 @@ it.each([["waiter", "d***@example.com"], ["manager", "diner@example.com"], [null
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual(previous);
   expect(previous).toEqual({ enabled: true, card: { suffix: "K7P2", progress: 5, goal: 8, email } });
-  expect(reads).toHaveLength(7);
-  expect(countReads("table_sessions")).toBe(1);
+  expect(reads).toHaveLength(8);
+  expect(countReads("table_sessions")).toBe(2);
   expect(countReads("loyalty_programs")).toBe(1);
 });
 

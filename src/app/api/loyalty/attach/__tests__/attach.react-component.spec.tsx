@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import * as loyalty from "@/lib/loyalty/server";
 const f = vi.hoisted(() => ({ role: "waiter" as string | null, enabled: true, member: true,
   result: { outcome: "attached", cardId: "card", progress: 5, goal: 8 }, paid: false, closed: false,
-  missing: false, failed: false, rpc: vi.fn(), filters: vi.fn(), writes: vi.fn() }));
+  cardId: "card", missing: false, failed: false, rpc: vi.fn(), filters: vi.fn(), writes: vi.fn() }));
 vi.mock("@/lib/rate-limit", () => ({ isRoomLimited: async () => false, isTableLimited: async () => false }));
 vi.mock("@/lib/membership", () => ({ MANAGES: (r: string) => r === "owner" || r === "manager", getMembership: async () => f.role ? { role: f.role, restaurant: { id: "10000000-0000-4000-8000-000000000001" } } : null,
   getMember: async () => ({ user: { email: "staff@test" }, membership: f.role ? { role: f.role, restaurant: { id: "10000000-0000-4000-8000-000000000001" } } : null }) }));
@@ -25,7 +26,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     q.update = (value: unknown) => { f.writes(table, value); return q; };
     q.maybeSingle = async () => ({ error: f.failed ? {} : null, data: f.missing ? null : table === "loyalty_cards"
       ? { id: "card", code: "K7QM3XW9K7P2", goal: 8, round_no: 0 }
-      : { id: ids.orderId, loyalty_card_id: "card", paid: f.paid, closed_at: f.closed ? "closed" : null, status: "received" } });
+      : { id: ids.orderId, loyalty_card_id: f.cardId, paid: f.paid, closed_at: f.closed ? "closed" : null, status: "received" } });
     return q;
   },
 }) }));
@@ -34,7 +35,7 @@ const ids = { restaurantId: "10000000-0000-4000-8000-000000000001", orderId: "20
   sessionId: "30000000-0000-4000-8000-000000000001", tableId: "40000000-0000-4000-8000-000000000001" };
 const code = "K7QM-3XW9-K7P2";
 const post = (body: object = { code, orderId: ids.orderId }) => POST(new NextRequest("https://test/api/loyalty/attach", { method: "POST", body: JSON.stringify(body) }));
-beforeEach(() => { Object.assign(f, { role: "waiter", enabled: true, member: true, paid: false, closed: false, missing: false, failed: false,
+beforeEach(() => { Object.assign(f, { role: "waiter", enabled: true, member: true, paid: false, closed: false, cardId: "card", missing: false, failed: false,
   result: { outcome: "attached", cardId: "card", progress: 5, goal: 8 } }); vi.clearAllMocks(); });
 it.each(["cashier", "waiter", "manager", "owner"])("%s attaches within their own restaurant", async role => {
   f.role = role;
@@ -122,6 +123,24 @@ it("reads only masked card details and hides unavailable controls", async () => 
   const data = await (await GET(req())).json(); expect(data.enabled).toBe(true); expect(data.card.suffix).toBe("K7P2");
   expect(JSON.stringify(data)).not.toContain("K7QM3XW9");
   f.enabled = false; expect(await (await GET(req())).json()).toEqual({ enabled: false, card: null });
+});
+
+it("hides the attachment if the sitting closes or changes cards during the program lookup", async () => {
+  const req = () => new NextRequest(`https://test/api/loyalty/attach?tableId=${ids.tableId}`);
+  for (const change of [{ closed: true }, { cardId: "replacement" }]) {
+    // Return the normal program, with the concurrent change already applied.
+    const program = await loyalty.activeProgramOf(ids.restaurantId, null);
+    const plan = vi.spyOn(loyalty, "activeProgramOf").mockImplementationOnce(async () => {
+      Object.assign(f, change);
+      return program;
+    });
+    const response = await GET(req());
+    plan.mockRestore();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ enabled: false, card: null });
+    expect(f.filters).not.toHaveBeenCalledWith("loyalty_cards", "eq", "id", expect.anything());
+    Object.assign(f, { closed: false, cardId: "card" });
+  }
 });
 
 it.each(["paid", "closed", "missing"])("does not offer attachment for a %s target", async state => {

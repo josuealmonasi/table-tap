@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { useT } from "@/lib/i18n/context";
 import { SPLIT_POLL_MS } from "@/lib/poll";
-import { readDinerSplit, type DinerSplitPoll, type DinerSplitRead } from "@/lib/diner-split-read";
+import { readDinerSplit, type DinerSplitPoll, type DinerSplitRead, type DinerSplitWatch } from "@/lib/diner-split-read";
 
 /** What the table is doing about its bill, from this phone's point of view. */
 export interface SplitState {
@@ -72,27 +72,31 @@ export function useSplit(
       return result;
     } catch { throw new Error(t("slots.readFailed")); }
   }, { refreshInterval: SPLIT_POLL_MS });
-  const [shared, setShared] = useState<{ key: string; data?: DinerSplitRead; failed: boolean }>();
-  const lastShared = useRef<{ key: string; result: DinerSplitRead | undefined } | null>(null);
+  const [shared, setShared] = useState<{ key: string; data?: DinerSplitRead; pending: boolean; failed: boolean }>();
+  const activeWatch = useRef<{ poll: DinerSplitPoll; watch: DinerSplitWatch } | null>(null);
   useEffect(() => {
     if (!poll || !key || !sessionId) return;
-    return poll.watch({ sessionId, own, url: key, receive(result) {
-      lastShared.current = { key, result };
+    const watch: DinerSplitWatch = { sessionId, own, url: key, receive(result, pending = false) {
       if (!sending.current && result?.split === null) start.current = null;
-      setShared(previous => ({ key, data: result ?? (previous?.key === key ? previous.data : undefined), failed: !result }));
-    } });
+      setShared(previous => ({ key, data: result ?? (previous?.key === key ? previous.data : undefined), pending, failed: !pending && !result }));
+    } };
+    const scope = { poll, watch };
+    activeWatch.current = scope;
+    setShared(previous => previous?.key === key ? { ...previous, pending: true, failed: false } : undefined);
+    const stop = poll.watch(watch);
+    return () => { activeWatch.current = null; stop(); };
   }, [poll, key, own, sessionId]);
   const current = shared?.key === key ? shared : undefined;
   const data = poll ? current?.data : standalone;
   const readError = poll ? current?.failed : standaloneError;
   const split = data?.split ?? null;
   const diner = data?.diner ?? "";
-  async function read(): Promise<void> {
+  async function read(scope = activeWatch.current): Promise<void> {
     if (poll) {
-      const before = lastShared.current;
-      await poll.refresh();
-      const fresh = lastShared.current;
-      if (fresh !== before && fresh?.key === key && fresh.result?.split === null) start.current = null;
+      if (!scope || scope !== activeWatch.current || scope.poll !== poll || scope.watch.url !== key) return;
+      const retry = start.current;
+      const fresh = await poll.refresh(scope.watch);
+      if (fresh?.split === null && scope === activeWatch.current && start.current === retry) start.current = null;
       return;
     }
     const fresh = await mutate();
@@ -101,6 +105,7 @@ export function useSplit(
 
   async function send(path: string, method: string, body: Record<string, unknown>): Promise<void> {
     if (!tableId || !sessionId || sending.current) return;
+    const scope = activeWatch.current;
     sending.current = true;
     setBusy(true);
     setError(null);
@@ -120,7 +125,7 @@ export function useSplit(
       else if (path === "/api/split/cancel" || method === "DELETE") start.current = null;
       // Offline for a moment: keep showing what we last knew.
       // A refusal can mean another phone took a part, so read the current list too.
-      await read();
+      await read(scope);
     } catch { setError(t("done.networkError")); }
     finally { sending.current = false; setBusy(false); }
   }
@@ -138,7 +143,7 @@ export function useSplit(
     busy,
     error: error ?? (readError ? t("slots.readFailed") : null),
     disabled,
-    ready: Boolean(data) && !readError,
+    ready: Boolean(data) && !readError && !(poll && current?.pending),
     propose,
     join: () => send("/api/split/join", "POST", { splitId: split?.id }),
     cancel: () => split?.modelVersion === 2

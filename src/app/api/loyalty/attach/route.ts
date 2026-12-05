@@ -29,8 +29,10 @@ export async function GET(req: NextRequest) {
     if (!program) return NextResponse.json({ enabled: false, card: null });
     if (params.preview === "true") return NextResponse.json({ enabled: true, card: null });
     if (!access.orderId && !access.sessionId) return NextResponse.json({ enabled: false, card: null });
-    const row = await attachmentRow(access);
-    const open = row && !row.paid && !row.closed_at && row.status !== "cancelled";
+    // Settlement or a card replacement may have happened during the program lookup.
+    const row = await attachmentRow(access, true);
+    const open = row && !row.paid && !row.closed_at && row.status !== "cancelled"
+      && (!access.sitting || row.loyalty_card_id === access.sitting.loyalty_card_id);
     const card = open && row.loyalty_card_id ? await receiptCard(access.restaurantId, row.loyalty_card_id, program) : null;
     // Where this sale's ticket will be emailed: masked for the floor, whole
     // for owner and manager, nothing for a diner's phone at the table.
