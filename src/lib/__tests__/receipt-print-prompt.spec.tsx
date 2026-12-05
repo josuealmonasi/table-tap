@@ -3,7 +3,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ ready: vi.fn() }));
-vi.mock("@/lib/print-window", () => ({ printWhenReady: state.ready }));
+// The diner's paper is the 80 mm PDF, shown in the viewer: the page never calls print() (2026-12-04).
+vi.mock("@/lib/ticket-print", () => ({ showPdf: state.ready }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/components/ui/Modal", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? children : null }));
 import ReceiptPrompt from "@/components/customer/ReceiptPrompt";
@@ -15,13 +16,17 @@ beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_EN
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function mount() { await act(async () => root.render(<ReceiptPrompt open orderIds={["order"]} onClose={vi.fn()} />)); }
 async function print() { await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "receiptPrint.action")!.click(); }); }
-it("opens the print window during the click, then prints the server document when ready", async () => {
+it("opens the window during the click, then shows the 80 mm ticket PDF without printing from the page", async () => {
   const events: string[] = [];
   vi.spyOn(window, "open").mockImplementation(() => { events.push("open"); return popup as unknown as Window; });
-  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => { void _url; void _init; events.push("fetch"); return Response.json({ html: "<html>receipt</html>" }); }); vi.stubGlobal("fetch", fetcher);
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => { void _url; void _init; events.push("fetch");
+    return new Response(new Blob(["%PDF"]), { headers: { "content-type": "application/pdf" } }); }); vi.stubGlobal("fetch", fetcher);
   await mount(); await print(); expect(events).toEqual(["open", "fetch"]);
-  expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string)).toEqual({ orderIds: ["order"], delivery: "print" });
-  expect(popup.document.write).toHaveBeenCalledExactlyOnceWith("<html>receipt</html>"); expect(state.ready).toHaveBeenCalledWith(popup);
+  expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string)).toEqual({ orderIds: ["order"], delivery: "print", format: "pdf" });
+  expect(popup.document.write).not.toHaveBeenCalled();
+  expect(state.ready).toHaveBeenCalledOnce(); expect(state.ready.mock.calls[0]![0]).toBe(popup); expect(state.ready.mock.calls[0]![1]).toHaveProperty("size");
+  // Not stuck on "Preparando recibo…": the button is usable again.
+  expect(host.textContent).toContain("receiptPrint.action");
   expect(host.querySelector('input[type="email"]')).not.toBeNull(); expect(host.textContent).toContain("receiptPrint.hint");
 });
 it("explains a blocked popup without sending a receipt request", async () => {

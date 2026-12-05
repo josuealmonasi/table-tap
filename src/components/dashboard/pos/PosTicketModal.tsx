@@ -6,6 +6,7 @@ import { CheckIcon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { reserveReceiptPopup } from "@/lib/receipt-popup";
+import { fetchTicketPdf } from "@/lib/ticket-print";
 
 export interface PosTicket {
   code: string;
@@ -50,10 +51,18 @@ export default function PosTicketModal({
   const t = useT();
   const toast = useToast();
   // Opened inside the click, so the browser lets the window through.
-  function printTicket(html: string): void {
-    reserveReceiptPopup(reason => {
+  // A recorded sale prints as the 80 mm ticket; a sale still held on this
+  // device has only its local HTML until it reaches the server.
+  async function printTicket(current: PosTicket): Promise<void> {
+    const paper = reserveReceiptPopup(reason => {
       toast(t(reason === "blocked" ? "pos.printBlocked" : "pos.printFailed"), "error");
-    }).print(html, title);
+    });
+    if (current.orderId && !current.offline) {
+      try { paper.printPdf((await fetchTicketPdf({ orderId: current.orderId })).blob); return; }
+      catch { /* The HTML ticket is better than none. */ }
+    }
+    if (current.receiptHtml) paper.print(current.receiptHtml, title);
+    else paper.close();
   }
   return (
     <Modal
@@ -78,7 +87,7 @@ export default function PosTicketModal({
           </p>
           {ticket.emailRequested && <p className="tt-muted">{t("pos.heldEmailPrint")}</p>}
           {ticket.receiptHtml && (
-            <button type="button" className="tt-btn tt-btn-ghost" onClick={() => printTicket(ticket.receiptHtml!)}>
+            <button type="button" className="tt-btn tt-btn-ghost" onClick={() => void printTicket(ticket)}>
               {t("orders.printReceipt")}
             </button>
           )}
