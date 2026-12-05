@@ -713,6 +713,7 @@ myBill: "View my bill",
     signGot: "Received",
   },
   corte: {
+    shiftChangedReview: "The drawer changed shift while you were typing. This withdrawal now goes to the open shift, in {currency}. Check it and save again.",
     unverified: "{count} entries have no saved currency. They are left out of these totals; review them in the activity log.",
     title: "Register close",
     hint: "What was collected today, by person. Cash is what should be in the drawer.",
@@ -1332,10 +1333,12 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     inclusive: "Amount including tip",
     tip: "Tip inside that amount",
     needOne: "Enter the amount at least one order received.",
+    mustTotal: "The rows must add up to the whole receipt: {amount} with {tip} in tips. They add up to {typed} with {typedTip}.",
     problem: {
       amount: "Enter an amount above zero for this order, or clear its tip.",
       tip: "The tip can't be negative.",
       tipOverAmount: "The tip can't be larger than the amount it is inside.",
+      overCapacity: "This order can take at most {amount} more.",
     },
   },
 
@@ -1354,7 +1357,8 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     reason: "Resolution reason (8–500 characters)",
     payout: "Recorded withdrawal",
     choosePayout: "Choose a matching withdrawal",
-    recordPayout: "Record the return as a withdrawal in the open shift first, then reopen this form.",
+    recordPayout: "Record the return as a withdrawal in the open shift first, then check again.",
+    reloadPayouts: "Check withdrawals again",
     cash_receipt_id: "Cash receipt: {id}",
     payment_id: "Cash payment: {id}",
     payout_id: "Withdrawal: {id}",
@@ -1405,6 +1409,10 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     shiftOpen: "Open shift (since {from})",
     shiftHelp: "The cash is recorded in the shift you confirm. A closed shift shows it as cash that arrived after its count.",
     shiftNone: "No shift can take this sale. Open a cash shift to approve it.",
+    shiftMisfit: {
+      currency: "this shift counts {currency}, not this sale's currency",
+      window: "the confirmed time is outside this closed shift",
+    },
     reason: "Approval or correction reason (at least 8 characters)",
     confirm: "I verified the collected amount, method, currency, original collector and transaction time.",
     approve: "Approve and recover",
@@ -1483,6 +1491,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     done: "Done.",
     rejected: "Rejected.",
     overLimit: "Above your limit: a manager decides.",
+    outstanding: "{amount} still outstanding",
     managerOnly: "A manager decides.",
     records: {
       title: "Orders and bills",
@@ -1776,6 +1785,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
   apiErr: {
     supportOverLimit: "Over your Support limit; a manager decides this one.",
     supportCashRefund: "A cash refund is confirmed by whoever hands the money back.",
+    supportRefundReview: "A manager must review this return.",
     stockEmailPlan: "Your plan does not include inventory tracking.",
     stockEmailSettings: "Check the inventory email settings.",
     stockEmailSections: "Select at least one inventory section included in your plan.",
@@ -2149,6 +2159,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     loyaltyVisitGone: "That visit is already gone.",
     loyaltyVisitOld: "Only today's visits can be taken back.",
     loyaltyVisitSpent: "A reward was redeemed after this stamp, so it can't be taken back.",
+    loyaltyVisitAdjusted: "This stamp was already taken back by hand, so there is nothing left to undo.",
     alreadySuspended: "This restaurant is already suspended.",
     notSuspended: "This restaurant is not suspended.",
     suspendedAtRequired: "We can't tell which suspension you are looking at. Reload the page and try again.",
@@ -3037,6 +3048,7 @@ votes: "Votes",
   /** /dashboard/loyalty — the visit card, run by the owner and the managers. */
   stampAdjust: {
     title: "Stamps by hand",
+    unavailable: "No stamp adjustment can bring this card within its goal.",
     reason: "Reason",
     reasonHint: "E.g. the till missed their Tuesday visit",
     pick: "Pick how many stamps",

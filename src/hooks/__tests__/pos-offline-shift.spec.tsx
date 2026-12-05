@@ -62,7 +62,7 @@ it("Held sales asks the manager to confirm the shift, the one it was taken in fi
   const { default: RecoveryForm } = await import("@/components/dashboard/pos/RecoveryForm");
   const sale = { posRef: "sale", restaurantId: "r", at: "2026-11-25T11:59:00Z", method: "cash" as const, currency: "MXN", cashShiftId: "A",
     items: [], charge: { subtotal: 80, serviceFee: 0, tip: 0, discount: 0, total: 80 }, error: "apiErr.offlineShiftClosed" };
-  const shifts = { taken: { id: "A", opened_at: "2026-11-25T08:00:00Z", closed_at: "2026-11-25T12:00:00Z" }, open: { id: "B", opened_at: "2026-11-25T12:01:00Z", closed_at: null } };
+  const shifts = { taken: { id: "A", opened_at: "2026-11-25T08:00:00Z", closed_at: "2026-11-25T12:00:00Z", currency: "MXN" }, open: { id: "B", opened_at: "2026-11-25T12:01:00Z", closed_at: null, currency: "MXN" } };
   const html = renderToStaticMarkup(<RecoveryForm sale={sale} shifts={shifts} currentCurrency="MXN" busy={false} onClose={() => {}} onSubmit={() => {}} />);
   expect(html).toContain("The cash shift this sale was collected in closed");
   expect(html).toContain("Cash shift");
@@ -70,4 +70,25 @@ it("Held sales asks the manager to confirm the shift, the one it was taken in fi
   expect(html).toContain("Open shift (since");
   const none = renderToStaticMarkup(<RecoveryForm sale={sale} shifts={{ taken: null, open: null }} currentCurrency="MXN" busy={false} onClose={() => {}} onSubmit={() => {}} />);
   expect(none).toContain("Open a cash shift to approve it.");
+});
+
+// sweep-live 11: SQL answers shift_mismatch for a shift in another currency,
+// or a closed shift that does not hold the confirmed time.
+it("Held sales never offers a shift SQL would refuse", async () => {
+  const { default: RecoveryForm } = await import("@/components/dashboard/pos/RecoveryForm");
+  const { heldShiftMisfit } = await import("@/lib/held-shift");
+  const sale = { posRef: "sale", restaurantId: "r", at: "2026-11-25T13:00:00Z", method: "cash" as const, currency: "MXN", cashShiftId: "A",
+    items: [], charge: { subtotal: 80, serviceFee: 0, tip: 0, discount: 0, total: 80 }, error: "apiErr.offlineShiftClosed" };
+  const taken = { id: "A", opened_at: "2026-11-25T08:00:00Z", closed_at: "2026-11-25T12:00:00Z", currency: "MXN" };
+  const usdOpen = { id: "B", opened_at: "2026-11-25T12:01:00Z", closed_at: null, currency: "USD" };
+  expect(heldShiftMisfit(taken, "MXN", sale.at)).toBe("window");
+  expect(heldShiftMisfit(usdOpen, "MXN", sale.at)).toBe("currency");
+  expect(heldShiftMisfit({ ...usdOpen, currency: "MXN" }, "MXN", sale.at)).toBeNull();
+  const html = renderToStaticMarkup(<RecoveryForm sale={sale} shifts={{ taken, open: usdOpen }} currentCurrency="MXN" busy={false} onClose={() => {}} onSubmit={() => {}} />);
+  expect(html, "no shift is preselected").not.toMatch(/name="held-shift"[^>]*checked=""/);
+  expect(html.match(/<input type="radio" disabled="" name="held-shift"/g)?.length).toBe(2);
+  expect(html).toContain("this shift counts USD");
+  expect(html).toContain("outside this closed shift");
+  expect(html).toContain("Open a cash shift to approve it.");
+  expect(html, "Approve stays off").toMatch(/disabled=""[^>]*>Approve/);
 });

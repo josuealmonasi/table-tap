@@ -5,7 +5,7 @@ import { refundProgress } from "./progress";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { everyRow, everyRowIn } from "@/lib/paged";
+import { everyRow, everyRowByCreation, everyRowIn } from "@/lib/paged";
 import {
   checkReviewedReturn, discoverReturn, flagReturnForReview, recheckChargeRefunds,
   refundEvidence, refundForAttempt, retireUnsentReturn, returnCharge, verifiedRefund,
@@ -45,14 +45,13 @@ export function recoverOrderRefundFeesLater(restaurantId: string): void {
  */
 export async function orderRefunds(restaurantId: string, adjustmentId?: string): Promise<RefundOperation[]> {
   const db = createAdminClient();
-  const rows = await everyRow<RefundOperation>((from, to) => {
-    let q = db.from("refund_operations")
-      .select("id, adjustment_id, source, amount, tip, currency, status, original_collector, created_at")
-      .eq("restaurant_id", restaurantId);
-    if (adjustmentId) q = q.eq("adjustment_id", adjustmentId);
-    else q = q.neq("status", "succeeded");
-    return q.order("id").range(from, to);
-  }, "the order refunds");
+  const operations = () => db.from("refund_operations")
+    .select("id, adjustment_id, source, amount, tip, currency, status, original_collector, created_at")
+    .eq("restaurant_id", restaurantId);
+  const rows = adjustmentId
+    ? await everyRow<RefundOperation>((from, to) => operations().eq("adjustment_id", adjustmentId)
+      .order("id").range(from, to), "the adjustment refunds")
+    : await everyRowByCreation<RefundOperation>(() => operations().neq("status", "succeeded"), "the order refunds");
   const adjustments = await everyRowIn<{ id: string; order_id: string; kind: "cancel" | "return" }>(
     rows.map(r => r.adjustment_id), (ids, a, b) => db.from("order_adjustments").select("id, order_id, kind")
       .eq("restaurant_id", restaurantId).in("id", ids).order("id").range(a, b), "the returns' orders");
@@ -71,13 +70,14 @@ export async function orderRefunds(restaurantId: string, adjustmentId?: string):
 /** Persist provider state before showing completion. A lost response reuses
  * the durable attempt's exact request, account and idempotency key. */
 export async function executeOrderRefund(
-  restaurantId: string, operationId: string, actor: string, client: Stripe = stripe, retried = false,
+  restaurantId: string, operationId: string, actor: string, client: Stripe = stripe,
+  { allowReview = true, retried = false }: { allowReview?: boolean; retried?: boolean } = {},
 ): Promise<boolean> {
   const db = createAdminClient();
   const operation = await returnCharge(restaurantId, operationId);
   if (!operation || operation.source !== "stripe") return false;
   if (operation.status === "review") {
-    await checkReviewedReturn(client, restaurantId, operation, actor);
+    if (allowReview) await checkReviewedReturn(client, restaurantId, operation, actor);
     return false;
   }
   const { stripe_payment_intent: intent, stripe_account_id: account } = operation;
@@ -131,7 +131,7 @@ export async function executeOrderRefund(
         console.error("Order refund remains pending", operationId, error);
         return false;
       }
-      return retired ? executeOrderRefund(restaurantId, operationId, actor, client, true) : false;
+      return retired ? executeOrderRefund(restaurantId, operationId, actor, client, { allowReview, retried: true }) : false;
     }
     if (!Number.isFinite(age) || age >= 23 * 3600000
       || !Number.isSafeInteger(attempt.outstanding_cents) || attempt.outstanding_cents <= 0

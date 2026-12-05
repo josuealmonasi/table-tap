@@ -64,9 +64,13 @@ export default function AccountPicker({ active, amount, currency, onPick, busy =
           const otherCurrency = a.balances?.some(b => b.amount > 0 && b.currency !== currency) ?? false;
           // The database compares this sale against the ceiling in the currency
           // the ceiling was approved in, and refuses any other (limit_currency).
-          const limitCurrency = a.credit_currency ?? a.currency ?? currency;
+          // The server works that currency out by the database's own rule; a
+          // legacy ceiling with no charge behind it is refused outright
+          // (limit_unapproved) until a manager sets it again.
+          const unapproved = a.limitCurrency === null;
+          const limitCurrency = a.limitCurrency ?? a.credit_currency ?? currency;
           const wrongCurrency = limitCurrency !== currency;
-          const fits = !otherCurrency && !wrongCurrency && amount <= room + 0.005;
+          const fits = !unapproved && !otherCurrency && !wrongCurrency && amount <= room + 0.005;
           const limitLabel = formatMoney(Number(a.credit_limit), limitCurrency);
           const paying = Boolean(a.payingOnline);
           return (
@@ -86,7 +90,9 @@ export default function AccountPicker({ active, amount, currency, onPick, busy =
                 </span>
                 {!fits && (
                   <span className="tt-field-error">
-                    {otherCurrency
+                    {unapproved
+                      ? t("apiErr.accountLimitUnapproved")
+                      : otherCurrency
                       ? t("apiErr.accountCurrency")
                       : wrongCurrency
                         ? t("apiErr.accountLimitCurrency", { limit: limitLabel, currency })

@@ -182,15 +182,8 @@ describe("a role is known everywhere or nowhere", () => {
     // the bills screen. The list is derived from one constant now — this keeps
     // the places that repeat it by hand in step.
     const { ROLES } = await import("@/lib/membership");
-    // Known to the database and to every guard, but not hireable yet: Support
-    // ships its screens and seat check first (backlog 114/116), and 116
-    // removes it from here. Nothing else may be listed.
-    const NOT_YET_HIRED: string[] = ["support"];
-    const hireable = ROLES.filter(r => !NOT_YET_HIRED.includes(r));
-    const hired = hireable.filter(r => r !== "owner");
-
     const api = read("src/app/api/staff/route.ts");
-    for (const role of hireable) {
+    for (const role of ROLES) {
       expect(api, `POST /api/staff refuses "${role}"`).toContain(`"${role}"`);
     }
 
@@ -200,8 +193,8 @@ describe("a role is known everywhere or nowhere", () => {
     const picker = read("src/components/dashboard/staff/StaffPanel.tsx");
     const listed = picker.match(/const ALL_ROLES: StaffRole\[\] = \[([^\]]*)\]/);
     expect(listed, "the team screen no longer draws its roles from one list").toBeTruthy();
-    expect(picker, "the invite form does not render the list it was given").toMatch(/roles\.map\(r =>/);
-    for (const role of hired) {
+    expect(picker, "the invite form must filter and render the roles it was given").toMatch(/inviteRoles = roles\.filter\(offered\)[\s\S]*inviteRoles\.map\(/);
+    for (const role of ROLES) {
       expect(listed![1], `no way to hire a "${role}"`).toContain(`"${role}"`);
     }
 

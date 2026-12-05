@@ -38,6 +38,9 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
   const [withdrawals, setWithdrawals] = useState<CashMovement[]>([]);
   const [shiftState, setShiftState] = useState("loading");
   const [shiftCurrency, setShiftCurrency] = useState<string | null>(null);
+  // A withdrawal recorded after the form opened is fetched again on demand, so
+  // the typed reason is kept (sweep-live 11).
+  const [reloads, setReloads] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -51,7 +54,7 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
     }
     void load();
     return () => controller.abort();
-  }, [sale.restaurantId]);
+  }, [sale.restaurantId, reloads]);
   const noCash = disposition === "no_cash";
   const value = noCash ? 0 : Number(amount);
   // A tips payout or a withdrawal already backing another resolution is
@@ -102,6 +105,7 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
             </select>
           </label>}
           {needsPayout && shiftState === "open" && !matching.length && <p>{t("heldResolve.recordPayout")}</p>}
+          {needsPayout && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setReloads(n => n + 1)}>{t("heldResolve.reloadPayouts")}</button>}
         </>}
         {disposition === "duplicate" && <>
           <label className="tt-field"><span>{t("heldResolve.linkKind")}</span>

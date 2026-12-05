@@ -13,7 +13,7 @@ export const SUPPORT_RECORDS = 10;
 
 export interface SupportOrder { id: string; created_at: string; table_label: string | null; status: string;
   total: number; currency: string; paid: boolean; written_off: boolean }
-export interface SupportPayment { id: string; created_at: string; order_id: string | null; amount: number; method: "card" | "cash" }
+export interface SupportPayment { id: string; created_at: string; order_id: string | null; amount: number; currency: string | null; method: "card" | "cash" }
 export interface SupportRefund { id: string; created_at: string; source: string; amount: number; currency: string; status: string }
 export interface SupportDispute { id: string; provider_created_at: string; order_id: string | null; amount_minor: number;
   currency: string; status: string }
@@ -37,7 +37,7 @@ export async function readSupportRecords(restaurantId: string, email: string): P
   const [orders, payments, refunds, disputes, activity] = await Promise.all([
     newest<SupportOrder>(db.from("orders").select("id, created_at, table_label, status, total, currency, paid, written_off")
       .eq("restaurant_id", restaurantId).order("created_at", { ascending: false }).limit(SUPPORT_RECORDS), "the orders"),
-    newest<SupportPayment>(db.from("payments").select("id, created_at, order_id, amount, method")
+    newest<SupportPayment>(db.from("payments").select("id, created_at, order_id, amount, currency, method")
       .eq("restaurant_id", restaurantId).order("created_at", { ascending: false }).limit(SUPPORT_RECORDS), "the payments"),
     newest<SupportRefund>(db.from("refund_operations").select("id, created_at, source, amount, currency, status")
       .eq("restaurant_id", restaurantId).order("created_at", { ascending: false }).limit(SUPPORT_RECORDS), "the refunds"),

@@ -153,3 +153,16 @@ it("discarding an uncertain attempt needs a deliberate confirmation after checki
   state.ui.all("button").find(node => node.text === "pending.discardConfirm")!.props.onClick!();
   expect(discard).toHaveBeenCalledOnce();
 });
+it("a withdrawal typed for one shift is not sent to the next one without a second look", async () => {
+  let shift = "shift-a", currency = "MXN";
+  const render = () => <CashMovementDialog kind="withdrawal" currency={currency} shiftId={shift} onClose={vi.fn()} onSaved={vi.fn()} />;
+  state.ui.render(render); state.ui.change(state.ui.all("input")[0], "50"); state.ui.change(state.ui.all("input")[1], "Delivery");
+  // A manager closes shift A and opens B elsewhere; a live refresh swaps the props.
+  shift = "shift-b"; currency = "USD"; state.ui.render();
+  await state.ui.submit();
+  expect(state.fetch).not.toHaveBeenCalled();
+  expect(state.ui.text()).toContain("corte.shiftChangedReview");
+  expect(state.ui.all("input").map(n => n.props.value)).toEqual(["50", "Delivery"]);
+  await state.ui.submit();
+  expect(bodies()[0]).toMatchObject({ kind: "withdrawal", shiftId: "shift-b", amount: "50", note: "Delivery" });
+});

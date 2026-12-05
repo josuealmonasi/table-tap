@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { everyRow } from "@/lib/paged";
+import { everyRow, everyRowByCreation } from "@/lib/paged";
 import { refundDue, type RefundDueRow } from "@/lib/refund-due";
 import { verifyDueCurrency } from "./due-recovery";
 import { stripe } from "@/lib/stripe";
@@ -12,10 +12,9 @@ export async function refundsDue(restaurantId: string): Promise<RefundDueRow[]> 
   // Provider outages must not hold up opening Bills or collecting another sale.
   after(() => recoverRefundDues(restaurantId).catch(error => console.error("Refund due recovery remains pending", error)));
   const db = createAdminClient();
-  return everyRow<RefundDueRow>((a, b) => db.from("refunds_due")
+  return everyRowByCreation<RefundDueRow>(() => db.from("refunds_due")
     .select("id, amount, currency, table_label, account_name, created_at, refunded_at")
-    .eq("restaurant_id", restaurantId).or("refunded_at.is.null,fee_reconciled_at.is.null")
-    .order("id").range(a, b), "the refunds due");
+    .eq("restaurant_id", restaurantId).or("refunded_at.is.null,fee_reconciled_at.is.null"), "the refunds due");
 }
 
 /** A restart must not hide outstanding fees behind customer completion. */
