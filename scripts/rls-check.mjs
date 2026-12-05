@@ -24,6 +24,7 @@ import { DEV_URL } from "./dev-url.mjs";
 import { everyLogin } from "./logins.mjs";
 import { sessionCookieHeader } from "./session-cookie.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 refuseProduction("rls", "it plants rows, and asks for writes on a real restaurant that must be refused");
 process.loadEnvFile(join(process.cwd(), ".env.development.local"));
@@ -961,6 +962,30 @@ if (!signIn.error && theirs) {
   }
   // Whatever happened above, nothing of this is left behind.
   await admin.from("orders").delete().eq("note", PROBE);
+}
+
+// Support reads its queue and its ten-row history through scoped server
+// readers. A signed-in Support session reading these tables directly got raw
+// order notes, provider references, the whole payments ledger and the kitchen's
+// tickets and calls (sweep-support 5, 2026-12-05).
+{
+  const support = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error: supportErr } = await support.auth.signInWithPassword({ email: DEMO_SUPPORT_EMAIL, password: demo });
+  const home = restaurants.find(r => r.name === "Demo Bistro");
+  if (supportErr || !home) bad(`the Support read checks did not run — ${supportErr?.message ?? "no Demo Bistro"}`);
+  else {
+    for (const table of ["orders", "payments", "kitchen_tickets", "kitchen_requests"]) {
+      const { count } = await admin.from(table).select("*", { count: "exact", head: true }).eq("restaurant_id", home.id);
+      const { data, error } = await support.from(table).select("*").eq("restaurant_id", home.id).limit(1);
+      // The seed always has orders and payments; an empty one means this check proved nothing.
+      if (!count && (table === "orders" || table === "payments")) bad(`Support ${table} check had no rows to hide — seed is missing them`);
+      else if (!count) console.log(`  note     Support ${table}: none on dev to hide`);
+      else if (error || !data?.length) ok(`Support cannot read its own restaurant's ${table} directly (${count} exist)`);
+      else bad(`Support read its restaurant's ${table} directly`);
+    }
+    await support.auth.signOut();
+  }
 }
 
 if (fixture) await fixture.remove();

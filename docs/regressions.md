@@ -9957,6 +9957,25 @@ disabled fields, which read as "locked until something else is done". They are
 now plain text (`FixedField`). Fields stay editable when the value is unknown.
 Check in `offline-recovery-ui.spec.tsx`.
 
+## A withdrawal typed for one shift was sent to the next (sweep-live 2)
+
+The withdrawal form took its shift from props, and a live refresh swaps those
+props. A cashier typing a withdrawal while a manager closed shift A and opened
+shift B sent it against B without seeing that. The form now remembers the
+shift and currency it opened for. If either changes, the first press keeps the
+typed amount and says which shift and currency it now goes to; the second
+press sends it. A pending retry still sends its frozen body unchanged. Check in
+`pending-forms.spec.tsx`.
+
+## Account picker guessed a legacy ceiling's currency (sweep-live 6)
+
+#833 fell back to the current balance's currency for a ceiling from before
+`credit_currency`. The database uses the latest charge that was not written
+off, and refuses a never-charged legacy ceiling outright
+(`limit_unapproved`). The accounts list now carries `limitCurrency`, worked
+out by the same rule (`account-limit-currency.ts`). The picker refuses a
+null limit currency and says a manager must set the limit again. Check in
+`account-picker-currency.spec.tsx` and `account-limit-currency.spec.ts`.
 ## Inventory email trusted Auth's verified flag, and kept old stop links (sweep-stock 1, 5, 6)
 
 `add_stock_email_recipient_v1` confirmed any team login that Auth marked as

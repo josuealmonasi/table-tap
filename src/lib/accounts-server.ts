@@ -8,6 +8,7 @@ import { byDay, linesOf, type StatementCharge, type StatementDay } from "@/lib/a
 import { round2 } from "@/lib/money";
 import { currencyBalances, type CurrencyBalance } from "@/lib/currency-balances";
 import { readAccountBalances } from "@/lib/account-balances-read";
+import { legacyLimitCurrencies, limitCurrencyOf } from "@/lib/account-limit-currency";
 
 // Customer accounts, read with the secret key: the table has no policy at all,
 // so nothing reaches one except through a route that has checked who is asking.
@@ -38,6 +39,8 @@ export interface AccountSummary extends AccountRow {
   currency?: string | null;
   balances?: CurrencyBalance[];
   lastChargeAt: string | null;
+  /** The ceiling's currency by the database's rule; null = no charge allowed until a manager sets the limit. */
+  limitCurrency: string | null;
 }
 
 
@@ -57,7 +60,10 @@ export async function listAccounts(restaurantId: string): Promise<AccountSummary
       .order("status").order("name").order("id").range(a, b), "the accounts"),
     readAccountBalances(db, restaurantId),
   ]);
-  const unresolved = await unresolvedAccounts(restaurantId, accounts.map(a => a.id));
+  const [unresolved, legacy] = await Promise.all([
+    unresolvedAccounts(restaurantId, accounts.map(a => a.id)),
+    legacyLimitCurrencies(db, restaurantId, accounts.filter(a => !a.credit_currency).map(a => a.id)),
+  ]);
   return accounts.map(a => {
     const balances = owed.get(a.id)?.balances ?? [];
     return {
@@ -68,6 +74,7 @@ export async function listAccounts(restaurantId: string): Promise<AccountSummary
       currency: balances.length === 1 ? balances[0].currency : null,
       balances,
       lastChargeAt: owed.get(a.id)?.last ?? null,
+      limitCurrency: limitCurrencyOf(a.credit_currency, legacy, a.id),
     };
   });
 }
