@@ -17,6 +17,7 @@ interface SectionEditorProps {
   products: MenuItem[];
   /** Whether the plan includes counting stock. */
   inventoryAllowed?: boolean;
+  onOpenRecipe?: (id: string, name: string) => void;
   addons: MenuItem[];
   links: Record<string, string[]>;
   currency: string;
@@ -54,6 +55,7 @@ export default function SectionEditor({
   section,
   products,
   inventoryAllowed = false,
+  onOpenRecipe,
   addons,
   links,
   currency,
@@ -250,6 +252,7 @@ export default function SectionEditor({
             inventoryAllowed={inventoryAllowed}
             key={p.id}
             product={p}
+            onOpenRecipe={onOpenRecipe}
             addons={addons}
             linkedAddonIds={links[p.id] ?? []}
             currency={currency}

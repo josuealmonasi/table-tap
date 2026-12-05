@@ -23,6 +23,7 @@ import EditorHeader from "./EditorHeader";
 import { OrdersIcon } from "@/components/ui/icons";
 import { ModalRecoveryContext } from "@/components/ui/ModalRecovery";
 import MenuReloadNotice from "./MenuReloadNotice";
+import MenuRecipeDialog from "./MenuRecipeDialog.react-component";
 
 interface MenuEditorProps {
   restaurant: Restaurant;
@@ -34,6 +35,7 @@ interface MenuEditorProps {
   dietaryTags?: StoredDietaryTag[];
   /** Whether the plan includes counting stock. */
   inventoryAllowed?: boolean;
+  costsAllowed?: boolean;
 }
 
 /**
@@ -47,6 +49,7 @@ export default function MenuEditor({
   iconGroups = [],
   dietaryTags = [],
   inventoryAllowed = false,
+  costsAllowed = false,
 }: MenuEditorProps) {
   const t = useT();
   const editor = useMenuEditor(restaurant.id);
@@ -55,6 +58,8 @@ export default function MenuEditor({
   const [search, setSearch] = useState("");
   // The import dialog: shut, open on a file, or open on the café template.
   const [importing, setImporting] = useState<"file" | "template" | null>(null);
+  const [recipe, setRecipe] = useState<{ id: string; name: string; ask: boolean } | null>(null);
+  const openRecipe = costsAllowed ? (id: string, name: string) => setRecipe({ id, name, ask: false }) : undefined;
   const bulk = useBulkSelect();
 
   // If this menu was deleted from another tab, bounce back to the dashboard
@@ -106,6 +111,10 @@ export default function MenuEditor({
             {recoveryNotice}
             <ModalRecoveryContext.Provider value={{ blocked: editor.loadFailed, notice: recoveryNotice }}>
             <fieldset disabled={editor.loadFailed} style={{ border: 0, padding: 0, marginInline: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>
+            {costsAllowed && recipe && (
+              <MenuRecipeDialog key={recipe.id} productId={recipe.id} productName={recipe.name}
+                ask={recipe.ask} onClose={() => setRecipe(null)} />
+            )}
             <ImportMenuDialog
               open={importing !== null}
               withTemplate={importing === "template"}
@@ -191,7 +200,8 @@ export default function MenuEditor({
                 while a search filters the view (indices wouldn't be real). */}
                   {shownSections.map((section, i) => (
                     <SectionEditor
-            inventoryAllowed={inventoryAllowed}
+                      inventoryAllowed={inventoryAllowed}
+                      onOpenRecipe={openRecipe}
                       restaurantId={restaurant.id}
                       key={section.id}
                       section={section}
@@ -225,6 +235,7 @@ export default function MenuEditor({
                     <SectionEditor
                       restaurantId={restaurant.id}
                       section={null}
+                      onOpenRecipe={openRecipe}
                       products={uncategorized}
                       addons={menuAddons}
                       links={editor.links}
@@ -305,6 +316,7 @@ export default function MenuEditor({
   ) {
     const id = await editor.addProduct(menuId, categoryId, input, addonIds);
     if (!id) throw new Error("Product did not save");
+    if (costsAllowed) setRecipe({ id, name: input.name, ask: true });
   }
 
   async function updateProductWithAddons(

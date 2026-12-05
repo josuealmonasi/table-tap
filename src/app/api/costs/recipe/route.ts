@@ -8,6 +8,7 @@ import { actingManager } from "@/lib/api-guard";
 import { costsBlocks, uuidOf } from "@/lib/costs/guard";
 import { MAX_RECIPE_LINES, quantityRefusal, recipeLineKey, recipeQuantity } from "@/lib/costs/input";
 import type { Modifier } from "@/lib/types";
+import { readMenuRecipe } from "@/lib/costs/menu-recipe";
 
 export const runtime = "nodejs";
 
@@ -28,6 +29,21 @@ interface CleanLine { ingredient_id: string; quantity: number; mod_label: string
 
 function offered(modifiers: Modifier[], label: string, option: string): boolean {
   return modifiers.some(m => m.label === label && m.options.includes(option));
+}
+
+// GET /api/costs/recipe?item=<id> — one product's recipe editor, opened from
+// Menú (backlog 118): the product, its recipe, the ingredients and the rates
+// it is priced with. The same callers and plan as the PUT below.
+export async function GET(req: NextRequest): Promise<NextResponse> {
+  const actor = await actingManager();
+  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const blocked = await costsBlocks(actor.restaurantId);
+  if (blocked) return blocked;
+  const itemId = uuidOf(req.nextUrl.searchParams.get("item"));
+  if (!itemId) return await apiError("apiErr.invalidRequest", 400);
+  const recipe = await readMenuRecipe(actor.restaurantId, itemId);
+  if (!recipe) return await apiError("apiErr.notFound", 404);
+  return NextResponse.json(recipe, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function PUT(req: NextRequest): Promise<NextResponse> {

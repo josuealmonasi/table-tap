@@ -15,6 +15,7 @@ import { DeleteIcon, DuplicateIcon, EditIcon, MoveToIcon } from "@/components/ui
 interface ProductRowProps {
   /** Whether the plan includes counting stock. */
   inventoryAllowed?: boolean;
+  onOpenRecipe?: (id: string, name: string) => void;
   restaurantId: string;
   product: MenuItem;
   addons: MenuItem[];
@@ -50,6 +51,7 @@ export default function ProductRow({
   onDuplicate,
   onToggleAvailable,
   inventoryAllowed = false,
+  onOpenRecipe,
   categories,
   onMove,
   onCreateCategory,
@@ -78,6 +80,10 @@ export default function ProductRow({
       currency={currency}
       submitLabel={t("menu.saveChanges")}
       onCancel={() => setEditing(false)}
+      onOpenRecipe={onOpenRecipe && (() => {
+        setEditing(false);
+        onOpenRecipe(product.id, product.name);
+      })}
       onSubmit={async (input, addonIds) => {
         await onUpdate(product.id, input, addonIds);
         setEditing(false);

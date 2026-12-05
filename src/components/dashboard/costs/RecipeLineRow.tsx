@@ -4,6 +4,8 @@ import { useT } from "@/lib/i18n/context";
 import type { Ingredient } from "@/lib/costs/recipe-cost";
 import { CloseIcon } from "@/components/ui/icons";
 
+export type RecipeIngredient = Pick<Ingredient, "id" | "name" | "unit" | "unit_cost" | "currency">;
+
 /**
  * A choice as a select's value: its label and option, as JSON, since either
  * may hold any character a separator could be.
@@ -36,15 +38,16 @@ export interface DraftLine {
 
 interface RecipeLineRowProps {
   line: DraftLine;
-  ingredients: Ingredient[];
+  ingredients: RecipeIngredient[];
   choices: { value: string; label: string }[];
   error: string | null;
   onChange: (change: Partial<DraftLine>) => void;
   onRemove: () => void;
+  onCreate: () => void;
 }
 
 /** One ingredient in a recipe: which, how much, and whether only on a choice. */
-export default function RecipeLineRow({ line, ingredients, choices, error, onChange, onRemove }: RecipeLineRowProps) {
+export default function RecipeLineRow({ line, ingredients, choices, error, onChange, onRemove, onCreate }: RecipeLineRowProps) {
   const t = useT();
   const unit = ingredients.find(i => i.id === line.ingredientId)?.unit;
   return (
@@ -53,10 +56,14 @@ export default function RecipeLineRow({ line, ingredients, choices, error, onCha
         className="tt-input tt-recipe-ingredient"
         aria-label={t("costs.recipeIngredient")}
         value={line.ingredientId}
-        onChange={e => onChange({ ingredientId: e.target.value })}
+        onChange={e => {
+          if (e.target.value === "new") onCreate();
+          else onChange({ ingredientId: e.target.value });
+        }}
       >
         <option value="">{t("costs.recipeIngredient")}</option>
         {ingredients.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+        <option value="new">+ {t("costs.newIngredient")}</option>
       </select>
       <label className="tt-recipe-quantity">
         <input

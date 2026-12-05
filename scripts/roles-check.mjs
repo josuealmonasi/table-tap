@@ -156,6 +156,7 @@ const ROUTES = [
   { m: "POST", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
   { m: "PATCH", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
   { m: "DELETE", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
+  { m: "GET", p: "/api/costs/recipe", allow: MANAGES, passes: 400 },
   { m: "PUT", p: "/api/costs/recipe", body: {}, allow: MANAGES, passes: 400 },
   { m: "PATCH", p: "/api/costs/settings", body: {}, allow: MANAGES, passes: 400 },
   // Waste: anyone on the team records it, a manager takes it back; deliveries
