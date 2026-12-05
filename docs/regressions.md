@@ -10001,6 +10001,64 @@ reconciles from a fresh snapshot. Checks in
 `staff-live-refresh.react-component.spec.tsx`,
 `staff-live-screens.react-component.spec.tsx` and
 `counter-pickup-recovery.react-component.spec.tsx`.
+## Low-stock email could reach a stopped mailbox, or stop at one bad one (sweep-stock 2, 3, 4, 7, 8)
+
+The sender now reads the recipient's confirmation last, right before sending,
+and uses that row's stop link; retries keep the provider's 24-hour idempotency
+window from the first claim; one mailbox's lookup error no longer blocks the
+others; an `empty` day is rechecked against the current settings before it is
+saved; the confirmation copy says when reports start. Checks in
+`stock-email.spec.ts` and `confirmation-copy.spec.ts`.
+## Support could act past its role on refunds, discounts, seats and stamps (sweep-support 6, 8–14)
+
+Support could retire a card refund under manager review (6), saw "Done" for a
+refund Stripe left pending (8), was offered refunds the cap check refused
+because the queue showed the outstanding rather than the original amount (9),
+was offered Approve on discounts the approval refuses, e.g. an expired coupon
+(10), got a bare error when the Support seat pool was full (11), was offered
+stamp changes SQL refuses (12), saw legacy receipts in the restaurant's
+currency instead of their own (13), and the queue could skip rows while it
+shrank (14, now keyset on created_at, id). Each screen now reads the same
+helper as its route. Checks in `support-queue.spec.ts`,
+`support-queue-read.spec.ts`, `support-queue.react-component.spec.tsx`,
+`support-decisions.spec.ts`, `staff-seat-limit.spec.ts`,
+`support-records.spec.tsx` and `operations.spec.tsx`.
+
+## A reissued mailbox showed the previous login's history (sweep-support 15)
+
+An owner removed a co-owner, then invited someone else as Support on the same
+shared mailbox; "Your history" filtered by restaurant and email only, so the
+new login read the former co-owner's staff changes. It now starts at the
+reading login's own staff row (`staff.created_at`), which a new login gets
+fresh. Check in `support-records-since.spec.ts`.
+## Undoing a visit after Support took a stamp back by hand (sweep-support 7)
+
+Support took a stamp back with a −1 adjustment, then a manager undid the same
+visit: the card fell to −1. `loyalty_unstamp()` now answers `adjusted` when
+the card has no stamp left to take (under the card lock), the route names it
+in both languages, and the lookup stops offering that undo. Check in
+`loyalty-redeem-invariants.spec.ts`.
+## Held-sale forms offered shifts SQL refuses, and missed new withdrawals (sweep-live 11)
+
+Approving a held MXN cash sale offered the open USD shift, and a closed shift
+that did not hold the confirmed time; `record_offline_sale` answers
+`shift_mismatch` to both. The shift choices now carry their currency and
+`heldShiftMisfit()` (the same rule as SQL) shows a refused shift as disabled
+with the reason, and preselects only one that fits. In the resolution form, a
+withdrawal recorded after the form opened stayed missing until the form was
+reopened, losing the typed reason; "Check withdrawals again" reloads them in
+place. Checks in `pos-offline-shift.spec.tsx` and
+`held-resolution-reload.react-component.spec.tsx`.
+## Receipt attribution offered Assign for part of a receipt (sweep-live 10)
+
+A manager assigning an MX$100 old receipt could type one MX$60 row and press
+Assign; `attribute_payment()` takes the whole remaining receipt or nothing, so
+it answered "changed". The form also listed orders with no room left. The
+route now sends the receipt's remaining amount and tip and each order's room
+(total less every earlier allocation, as SQL counts it); the form adds up in
+cents, names the gap and any order over its room, hides full orders, and keeps
+Assign off until the rows make the whole receipt. Check in
+`payment-attribution-rows.spec.tsx`.
 
 ## Tables & QR showed the whole debt after a part payment (sweep-live 5)
 

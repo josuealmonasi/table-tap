@@ -6,8 +6,8 @@ import type { Order } from "@/lib/types";
 import { useCounterPickup } from "../useCounterPickup";
 
 const socket = vi.hoisted(() => ({
-  change: (_payload: { new: Order }) => {},
-  status: (_status: string) => {},
+  change: (() => {}) as (payload: { new: Order }) => void,
+  status: (() => {}) as (status: string) => void,
   read: vi.fn(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));

@@ -29,7 +29,10 @@ describe("a read that grows with time reads every row", () => {
         // other — a row type's own semicolons make "the statement" useless.
         const before = src.slice(Math.max(0, m.index - 400), m.index);
         const call = before.lastIndexOf("everyRow");
-        const limit = /\.limit\((\d[\d_]*)\)/.exec(chain);
+        // A named limit counts when the same file sets it to a number (SUPPORT_RECORDS = 10).
+        const named = /\.limit\(([A-Z_][A-Z0-9_]*)\)/.exec(chain);
+        const constant = named ? new RegExp(`const ${named[1]} = (\\d[\\d_]*);`).exec(src) : null;
+        const limit = /\.limit\((\d[\d_]*)\)/.exec(chain) ?? constant;
         const paged = call !== -1 && !before.slice(call).includes(".from(") && /\.range\(/.test(chain);
         // One table's bill, one sitting, one order or one account is a
         // handful of rows whatever the window says.

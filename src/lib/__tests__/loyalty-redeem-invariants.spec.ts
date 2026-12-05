@@ -46,3 +46,15 @@ it("S15 both staff screens use saved request identity and receive the displayed 
     expect(messages.loyalty.saveRetry).toBeTruthy();
   }
 });
+it("an undo never takes a card below zero after a stamp was taken back by hand (sweep-support 7)", () => {
+  const undo = schema.match(/create or replace function public\.loyalty_unstamp\([\s\S]*?\$\$;/)?.[0] ?? "";
+  const floor = undo.indexOf("public.loyalty_progress(v_visit.card_id) < 1");
+  expect(floor, "the floor is checked").toBeGreaterThan(undo.indexOf("for update"));
+  expect(floor, "before the delete").toBeLessThan(undo.indexOf("delete from loyalty_visits"));
+  expect(undo).toContain("return 'adjusted'");
+  // The route names it, in both languages, and the lookup stops offering it.
+  expect(read("src/app/api/loyalty/visit/route.ts")).toContain('outcome === "adjusted"');
+  expect(read("src/app/api/loyalty/lookup/route.ts")).toContain("state.progress >= 1");
+  expect(en.apiErr.loyaltyVisitAdjusted).toBeTruthy();
+  expect(es.apiErr.loyaltyVisitAdjusted).toBeTruthy();
+});

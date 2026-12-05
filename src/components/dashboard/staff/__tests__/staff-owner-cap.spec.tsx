@@ -36,9 +36,12 @@ it.each(["en", "es"])("offers Owner to nobody new once the founder and staff own
   expect(html).toContain(translate(locale === "en" ? en : es, "apiErr.ownerCap", { n: MAX_STAFF_OWNERS }));
 });
 
-it("still offers Owner below the cap", () => {
-  state.locale = "en"; state.members = [member("cook", "kitchen")];
-  const html = renderToStaticMarkup(<StaffPanel restaurantId="r" />);
+it("applies the owner and Support caps to their own role options", () => {
+  state.locale = "en"; state.members = [member("cook", "kitchen"), member("help", "support")];
+  const html = renderToStaticMarkup(<StaffPanel restaurantId="r" supportSeats={1} />);
   expect(selects(html).every(hasOwner)).toBe(true);
   expect(html).not.toContain("data-owner-cap");
+  const hasSupport = (options: string) => options.includes('value="support"');
+  expect(selects(html).map(hasSupport)).toEqual([false, true, false]);
+  expect(selects(renderToStaticMarkup(<StaffPanel restaurantId="r" supportSeats={2} />)).every(hasSupport)).toBe(true);
 });

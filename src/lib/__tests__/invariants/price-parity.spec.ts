@@ -174,7 +174,8 @@ describe("price parity: the fixtures exercise what they claim", () => {
     const sites: [string, RegExp][] = [
       ["src/app/api/bill/pay/route.ts", /const dishes = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), dishes\)/],
       ["src/app/api/bill/discount/route.ts", /const food = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), food\)/],
-      ["src/app/api/bill/discount/approve/route.ts", /const food = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), food\)/],
+      ["src/app/api/bill/discount/approve/route.ts", /discountApprovalQuote\(coupon, orders,/],
+      ["src/lib/discount-approval.ts", /const food = couponBase\(orders\)[\s\S]*applyCoupon\(toAppliedCoupon\(coupon\), food\)/],
       ["src/app/api/bill/discount/options/route.ts", /const total = couponBase\(orders\)[\s\S]*couponProblem\(coupon, total\)/],
     ];
     for (const [file, re] of sites) expect(read(file), file).toMatch(re);

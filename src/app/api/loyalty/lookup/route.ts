@@ -5,6 +5,7 @@ import { frozenBlocks } from "@/lib/plan-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizeCode } from "@/lib/loyalty/code";
 import { standing } from "@/lib/loyalty/standing";
+import { allowedStampAdjustments } from "@/lib/loyalty/adjust-limits";
 import { localToday } from "@/lib/loyalty/day";
 import { CARD_COLUMNS, cardState, programOf, type CardRow } from "@/lib/loyalty/server";
 
@@ -51,6 +52,7 @@ export async function GET(req: NextRequest) {
     code,
     round: card.round_no,
     standing: standing(state.progress, state.ladder, state.done),
+    allowedAdjustments: allowedStampAdjustments(state.progress, card.goal),
     since: card.created_at.slice(0, 10),
     // Only today's may be undone, and not once a reward was spent after it:
     // either way the visit is part of the record. The same rule as
@@ -59,7 +61,8 @@ export async function GET(req: NextRequest) {
       id: v.id,
       day: v.visit_day,
       by: v.actor_email,
-      undoable: v.visit_day === today && lastSpent < Date.parse(v.created_at),
+      // And not when a stamp taken back by hand left nothing to undo.
+      undoable: v.visit_day === today && lastSpent < Date.parse(v.created_at) && state.progress >= 1,
     })),
     redeemed: (spent.data ?? []).map(r => ({ day: r.created_at.slice(0, 10), reward: r.reward, by: r.actor_email })),
     // Stamps added or taken back by hand, signed, with why (backlog 115).

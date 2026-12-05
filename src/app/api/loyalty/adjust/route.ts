@@ -7,7 +7,8 @@ import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { normalizeCode } from "@/lib/loyalty/code";
 import { loyaltyOn } from "@/lib/loyalty/server";
-import { adjustDelta, adjustReason, adjustStamps, type AdjustRefusal } from "@/lib/loyalty/adjust";
+import { adjustReason, adjustStamps, type AdjustRefusal } from "@/lib/loyalty/adjust";
+import { adjustDelta } from "@/lib/loyalty/adjust-limits";
 
 export const runtime = "nodejs";
 
