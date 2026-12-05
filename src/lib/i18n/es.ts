@@ -2398,7 +2398,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     loadFailed: "No pudimos cargar el correo de inventario. Vuelve a cargar la página.",
     confirmTitle: "Confirma el correo de inventario",
     confirmAction: "Sí, quiero recibirlo",
-    confirmDone: "Listo. Recibirás el correo de inventario de {restaurant}.",
+    confirmDone: "Tu correo quedó confirmado. Los informes de inventario de {restaurant} pueden empezar con el próximo envío si la programación está activada, o cuando se active.",
     confirmMissing: "Este enlace ya no es válido. Pídele al restaurante que te vuelva a agregar.",
     stopTitle: "Dejar de recibir el correo de inventario",
     stopAction: "Dejar de recibirlo",

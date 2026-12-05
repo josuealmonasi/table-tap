@@ -9988,6 +9988,14 @@ The adder's staff row is held `FOR SHARE` so a demotion cannot slip in before
 the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
+## Low-stock email could reach a stopped mailbox, or stop at one bad one (sweep-stock 2, 3, 4, 7, 8)
+
+The sender now reads the recipient's confirmation last, right before sending,
+and uses that row's stop link; retries keep the provider's 24-hour idempotency
+window from the first claim; one mailbox's lookup error no longer blocks the
+others; an `empty` day is rechecked against the current settings before it is
+saved; the confirmation copy says when reports start. Checks in
+`stock-email.spec.ts` and `confirmation-copy.spec.ts`.
 ## Support could act past its role on refunds, discounts, seats and stamps (sweep-support 6, 8–14)
 
 Support could retire a card refund under manager review (6), saw "Done" for a

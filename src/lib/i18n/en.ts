@@ -2399,7 +2399,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     loadFailed: "We could not load the inventory email settings. Reload the page.",
     confirmTitle: "Confirm the inventory email",
     confirmAction: "Yes, send it to me",
-    confirmDone: "You will now receive the inventory email from {restaurant}.",
+    confirmDone: "Your email address is confirmed. Inventory reports from {restaurant} can start at the next scheduled send if the schedule is on, or once it’s turned on.",
     confirmMissing: "This link is no longer valid. Ask the restaurant to add you again.",
     stopTitle: "Stop receiving the inventory email",
     stopAction: "Stop receiving it",

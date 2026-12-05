@@ -2,75 +2,11 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { recoverStockEmails } from "../stock-email";
 import { stockEmailWork } from "../stock-email-work";
-import type { RecoveryContext } from "../job";
+import { args, claim, day, finish, first, fixture, record, second } from "./stock-email-fixture";
 
 const { readStockEmail, sendMail } = vi.hoisted(() => ({ readStockEmail: vi.fn(), sendMail: vi.fn() }));
 vi.mock("@/lib/stock-email/read", () => ({ readStockEmail }));
 vi.mock("@/lib/mail", () => ({ sendMail }));
-
-const day = "2026-12-04";
-const plan = { allows_inventory: true, allows_costs: false };
-const args = { p_restaurant: "r1", p_day: day };
-const first = { id: "p1", email: "First@example.test", stop_token: "first", member_user_id: null as string | null, status: "confirmed" };
-const second = { ...first, id: "p2", email: "second@example.test", stop_token: "second" };
-const claim = vi.fn();
-const finish = vi.fn();
-const record = vi.fn();
-
-function fixture(scope: "low" | "all" = "all") {
-  const restaurant = {
-    id: "r1", name: "Bistro", owner_id: null as string | null, timezone: "America/Mexico_City",
-    low_stock_threshold: 5, plan_status: "active", suspended_at: null as string | null, plan_limits: { ...plan },
-    stock_email: { enabled: true, hour: 23, scope, days: [5], products: true, ingredients: true },
-    stock_email_sends: [] as { send_day: string; status: string; attempts: number; claimed_at: string }[],
-  };
-  const recipients = [{ ...first }, { ...second }];
-  const accepted = new Set<string>();
-  const staffIds = new Set<string>();
-  const users = new Map<string, { email: string; email_confirmed_at: string | null }>();
-  const db = {
-    rpc: claim,
-    auth: { admin: { getUserById: async (id: string) => ({ data: { user: users.get(id) ?? null } }) } },
-    from: (table: string) => {
-      const filters = new Map<string, unknown>();
-      let delivery: { restaurant_id: string; send_day: string; email_key: string } | undefined;
-      let offset = 0;
-      const lookup = () => {
-        switch (table) {
-          case "restaurants": {
-            const userId = String(filters.get("staff.user_id"));
-            return { ...restaurant, staff: staffIds.has(userId) ? [{ user_id: userId }] : [] };
-          }
-          case "stock_email_recipients":
-            return recipients.find(r => r.id === filters.get("id") && r.status === filters.get("status"));
-          case "stock_email_deliveries":
-            return accepted.has(`${delivery?.restaurant_id}/${delivery?.send_day}/${delivery?.email_key}`) ? delivery : null;
-          case "stock_email_sends":
-            return { send_day: filters.get("send_day"), claimed_at: "claim-time" };
-        }
-      };
-      const query = {
-        select: () => query, order: () => query, contains: () => query, gte: () => query, lte: () => query,
-        update: (value: unknown) => { finish(value, filters); return query; },
-        eq: (column: string, value: unknown) => { filters.set(column, value); return query; },
-        match: (value: typeof delivery) => { delivery = value; return query; },
-        range: (from: number) => { offset = from; return query; },
-        returns: async () => ({ data: table === "restaurants" ? (offset === 0 ? [restaurant] : [])
-          : recipients.filter(r => r.status === filters.get("status")).map(r => ({ ...r })) }),
-        single: async () => ({ data: lookup() }),
-        maybeSingle: async () => ({ data: lookup() }),
-        upsert: async (value: NonNullable<typeof delivery>) => {
-          record(value);
-          accepted.add(`${value.restaurant_id}/${value.send_day}/${value.email_key}`);
-          return {};
-        },
-      };
-      return query;
-    },
-  };
-  const context = { db, deadline: Date.now() + 10_000 } as unknown as RecoveryContext;
-  return { context, restaurant, recipients, staffIds, users };
-}
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -103,8 +39,35 @@ it("reads and mails only after the daily claim succeeds", async () => {
 it("finishes an empty low-only day without mailing", async () => {
   expect(await recoverStockEmails(fixture("low").context)).toMatchObject({ done: 1, failed: 0 });
   expect(finish).toHaveBeenCalledWith(expect.objectContaining({ status: "empty" }), expect.any(Map));
-  expect(finish.mock.calls[0][1].get("claimed_at")).toBe("claim-time");
+  expect(finish.mock.calls[0][1].get("claimed_at")).toBe(new Date().toISOString());
   expect(sendMail).not.toHaveBeenCalled();
+});
+
+it("leaves the day retryable when an empty stock read used superseded settings", async () => {
+  for (const change of [{ scope: "all" }, { ingredients: true }]) {
+    const f = fixture("low");
+    f.restaurant.plan_limits.allows_costs = true;
+    f.restaurant.stock_email.ingredients = false;
+    readStockEmail.mockImplementationOnce(async () => {
+      Object.assign(f.restaurant.stock_email, change);
+      return { products: [], ingredients: [] };
+    });
+    expect(await recoverStockEmails(f.context)).toMatchObject({ done: 0, failed: 1, pending: 1 });
+  }
+  expect(finish.mock.calls.map(([change]) => change.status)).toEqual(["failed", "failed"]);
+  expect(sendMail).not.toHaveBeenCalled();
+});
+
+it("does not submit for a mailbox whose stop completed while the restaurant read was in flight", async () => {
+  const f = fixture();
+  f.readRestaurant.mockImplementationOnce(async () => {
+    await Promise.resolve();
+    f.recipients[0].status = "stopped";
+  });
+
+  await recoverStockEmails(f.context);
+
+  expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: second.email }));
 });
 
 it.each(["unsubscribed", "disabled", "locked", "suspended", "downgraded"])(
@@ -167,6 +130,36 @@ it("records a previously accepted provider key and retries a concurrent submissi
     .mockResolvedValueOnce({ sent: false, status: 409, code: "concurrent_idempotent_requests" });
   expect(await recoverStockEmails(fixture().context)).toMatchObject({ done: 0, failed: 1 });
   expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ email_key: "first@example.test" }));
+});
+
+it("continues to another mailbox after a member lookup fails", async () => {
+  const f = fixture();
+  f.recipients[0].member_user_id = "user1";
+  f.getUserById.mockResolvedValueOnce({ data: { user: null }, error: { status: 503 } });
+
+  expect(await recoverStockEmails(f.context)).toMatchObject({ done: 0, failed: 1, pending: 1 });
+  expect(sendMail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: second.email }));
+  expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ email_key: second.email }));
+});
+
+it("does not retry an uncertain submission after its original provider key may have expired", async () => {
+  vi.setSystemTime(new Date("2026-12-05T07:00:00Z"));
+  const f = fixture();
+  f.restaurant.stock_email.hour = 0;
+  const stale = { send_day: day, status: "sending", attempts: 1, claimed_at: "2026-12-04T06:05:00Z" };
+  f.restaurant.stock_email_sends = [stale];
+
+  await recoverStockEmails(f.context);
+  expect(sendMail).not.toHaveBeenCalled();
+
+  // Reclaiming refreshes claimed_at, so a later claim cannot restart the provider window.
+  Object.assign(stale, { attempts: 2, claimed_at: "2026-12-05T06:30:00Z" });
+  await recoverStockEmails(f.context);
+  expect(sendMail).not.toHaveBeenCalled();
+
+  Object.assign(stale, { attempts: 1, claimed_at: "2026-12-04T22:00:00Z" });
+  await recoverStockEmails(f.context);
+  expect(sendMail.mock.calls.map(([mail]) => mail.to)).toEqual([first.email, second.email]);
 });
 
 it.each(["failed", "sending"])("retries yesterday's %s claim before 03:00 local only", async status => {
