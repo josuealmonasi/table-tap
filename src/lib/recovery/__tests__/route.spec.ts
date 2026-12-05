@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { jobs, context, drain, githubAuth, expired, heartbeat, rpc, probe, insert, mailConfigured } = vi.hoisted(() => ({
+const { jobs, context, drain, githubAuth, expired, heartbeat, rpc, probe, insert, mailConfigured, stockWork } = vi.hoisted(() => ({
   jobs: { stock: vi.fn(), refunds: vi.fn(), fees: vi.fn(), subscriptions: vi.fn(), disputes: vi.fn(), accounting: vi.fn(),
     price_notices: vi.fn(), price_moves: vi.fn(), price_catalogue: vi.fn(), price_recipients: vi.fn(),
-    trial_reminders: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() },
+    trial_reminders: vi.fn(), stock_email: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() },
   context: vi.fn(), drain: vi.fn(), githubAuth: vi.fn(), expired: vi.fn(), heartbeat: vi.fn(), rpc: vi.fn(),
-  probe: vi.fn(), insert: vi.fn(), mailConfigured: vi.fn(),
+  probe: vi.fn(), insert: vi.fn(), mailConfigured: vi.fn(), stockWork: vi.fn(),
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc,
@@ -27,6 +27,8 @@ vi.mock("../fees", () => ({ recoverFees: jobs.fees }));
 vi.mock("../subscriptions", () => ({ recoverSubscriptions: jobs.subscriptions }));
 vi.mock("../disputes", () => ({ recoverDisputes: jobs.disputes }));
 vi.mock("../price-notices", () => ({ recoverPriceNotices: jobs.price_notices }));
+vi.mock("../stock-email", () => ({ recoverStockEmails: jobs.stock_email }));
+vi.mock("../stock-email-work", () => ({ stockEmailWork: stockWork }));
 vi.mock("../daily-digest", () => ({ recoverDailyDigests: jobs.daily_digest }));
 vi.mock("../trial-reminders", () => ({ recoverTrialReminders: jobs.trial_reminders }));
 vi.mock("../price-recipients", () => ({ recoverPriceRecipients: jobs.price_recipients }));
@@ -61,6 +63,7 @@ beforeEach(() => {
   probe.mockResolvedValue({ data: null, error: { message: "RPC unavailable" } });
   insert.mockResolvedValue({ error: null });
   mailConfigured.mockReturnValue(true);
+  stockWork.mockResolvedValue([]);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
@@ -81,9 +84,9 @@ it("runs every job without a user session and returns uncached per-job counts", 
   const result = await GET(request("Bearer cron-test-secret"));
   expect(result.status).toBe(200);
   expect(result.headers.get("cache-control")).toBe("no-store");
-  expect(await result.json()).toEqual({ jobs: { stock: clean, refunds: clean, fees: clean, subscriptions: clean, disputes: clean, accounting: clean, price_notices: clean, price_moves: clean, price_catalogue: clean, price_recipients: clean, trial_reminders: clean, daily_digest: clean, checkouts: clean }, tickets: { ...drained, expired: 0 },
+  expect(await result.json()).toEqual({ jobs: { stock: clean, refunds: clean, fees: clean, subscriptions: clean, disputes: clean, accounting: clean, price_notices: clean, price_moves: clean, price_catalogue: clean, price_recipients: clean, trial_reminders: clean, daily_digest: clean, stock_email: clean, checkouts: clean }, tickets: { ...drained, expired: 0 },
     scheduler: { ok: true, status: "skipped: no scheduler on dev" } });
-  expect(context).toHaveBeenCalledTimes(13);
+  expect(context).toHaveBeenCalledTimes(14);
   expect(githubAuth).not.toHaveBeenCalled();
 });
 it("accepts the verified scheduler identity without a shared cron secret", async () => {
@@ -91,7 +94,7 @@ it("accepts the verified scheduler identity without a shared cron secret", async
   githubAuth.mockResolvedValue({ status: "authorized", heartbeatAt: null });
   expect((await GET(request("Bearer fixture-identity"))).status).toBe(200);
   expect(githubAuth).toHaveBeenCalledOnce();
-  expect(context).toHaveBeenCalledTimes(13);
+  expect(context).toHaveBeenCalledTimes(14);
   expect(heartbeat).not.toHaveBeenCalled();
 });
 it("skips every job on GitHub backup when the database recently succeeded", async () => {
@@ -111,7 +114,7 @@ it.each(["stale", "unreadable"])("runs the GitHub backup when the primary heartb
     heartbeatAt: state === "stale" ? new Date(Date.now() - 16 * 60_000).toISOString() : null,
   });
   expect(await (await GET(request("Bearer fixture-identity"))).json()).toMatchObject({ scheduler: { ok: false } });
-  expect(context).toHaveBeenCalledTimes(13);
+  expect(context).toHaveBeenCalledTimes(14);
   expect(heartbeat).not.toHaveBeenCalled();
 });
 it.each([
@@ -129,7 +132,7 @@ it.each([
 it("audit #648: the database's five-minute job POSTs with the same bearer, and nothing else gets in", async () => {
   const post = (authorization?: string) => new NextRequest("https://test/api/cron/recover", { method: "POST", headers: authorization ? { authorization } : {} });
   expect((await POST(post("Bearer cron-test-secret"))).status).toBe(200);
-  expect(context).toHaveBeenCalledTimes(13);
+  expect(context).toHaveBeenCalledTimes(14);
   vi.clearAllMocks(); githubAuth.mockResolvedValue({ status: "unauthorized" });
   for (const authorization of [undefined, "Bearer wrong", "Bearer cron-test-secreT"]) expect((await POST(post(authorization))).status).toBe(401);
   expect(context).not.toHaveBeenCalled();
@@ -188,6 +191,15 @@ it("uses the checkout flags for the configured Stripe mode", async () => {
   await POST(signed());
   expect(drain).toHaveBeenCalledOnce();
   Object.values(jobs).forEach(job => expect(job).toHaveBeenCalledOnce());
+});
+
+it("runs stock email recovery on an otherwise idle signed run when a report is due or retryable", async () => {
+  atMinute(30);
+  probe.mockResolvedValue({ data: idle, error: null });
+  stockWork.mockResolvedValue([{ kind: "send" }]);
+  expect((await POST(signed())).status).toBe(200);
+  expect(stockWork).toHaveBeenCalledOnce();
+  expect(jobs.stock_email).toHaveBeenCalledOnce();
 });
 
 it("preserves the unhealthy mail status on an otherwise idle signed run", async () => {

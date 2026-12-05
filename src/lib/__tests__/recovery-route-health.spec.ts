@@ -14,6 +14,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (tabl
   return q;
 } }) }));
 vi.mock("@/lib/recovery/context", () => ({ recoveryContext: () => ({}) }));
+vi.mock("@/lib/recovery/stock-email", () => ({ recoverStockEmails: () => ({}) }));
 vi.mock("@/lib/recovery/stock", () => ({ recoverStock: () => ({}) }));
 vi.mock("@/lib/recovery/refunds", () => ({ recoverRefunds: () => ({}) }));
 vi.mock("@/lib/recovery/fees", () => ({ recoverFees: () => ({}) }));

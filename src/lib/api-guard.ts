@@ -72,9 +72,9 @@ export async function actingManager(): Promise<Actor | null> {
 }
 
 /** A manager and their own restaurant's row, from the same single lookup. */
-export async function actingManagerWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
+export async function actingManagerWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant; userId: string } | null> {
   const found = await member();
-  return found && MANAGES(found.actor.role) ? { actor: found.actor, restaurant: found.restaurant } : null;
+  return found && MANAGES(found.actor.role) ? found : null;
 }
 
 /**
