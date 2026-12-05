@@ -20711,7 +20711,6 @@ end;
 $$;
 revoke all on function public.loyalty_adjust_v1(uuid, text, text, int, text) from public, anon, authenticated;
 grant execute on function public.loyalty_adjust_v1(uuid, text, text, int, text) to service_role;
-=======
 -- An unused ingredient can change how its pack and quantities are measured.
 create or replace function public.change_ingredient_unit_v1(
   p_restaurant uuid, p_ingredient uuid, p_unit text, p_pack_size numeric, p_pack_price numeric
