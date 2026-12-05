@@ -182,10 +182,15 @@ describe("a role is known everywhere or nowhere", () => {
     // the bills screen. The list is derived from one constant now — this keeps
     // the places that repeat it by hand in step.
     const { ROLES } = await import("@/lib/membership");
-    const hired = ROLES.filter(r => r !== "owner");
+    // Known to the database and to every guard, but not hireable yet: Support
+    // ships its screens and seat check first (backlog 114/116), and 116
+    // removes it from here. Nothing else may be listed.
+    const NOT_YET_HIRED: string[] = ["support"];
+    const hireable = ROLES.filter(r => !NOT_YET_HIRED.includes(r));
+    const hired = hireable.filter(r => r !== "owner");
 
     const api = read("src/app/api/staff/route.ts");
-    for (const role of ROLES) {
+    for (const role of hireable) {
       expect(api, `POST /api/staff refuses "${role}"`).toContain(`"${role}"`);
     }
 

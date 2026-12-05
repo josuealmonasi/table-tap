@@ -139,16 +139,16 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
  */
 async function recover(request: Request) {
   const scheduled = request.headers.has("x-recover-signature") && await signedRecoveryAuthorized(request, createAdminClient());
-  let backup = false;
+  let backupHealth: ReturnType<typeof schedulerHealth> | null = null;
   if (!scheduled && !cronAuthorized(request)) {
+    // One call claims the one-time token and reads the database's last healthy run.
     const github = await githubCronAuthorized(request);
-    if (github === "unavailable") return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
-    if (github !== "authorized") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    backup = true;
+    if (github.status === "unavailable") return NextResponse.json({ error: "Service unavailable" }, { status: 503 });
+    if (github.status !== "authorized") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    backupHealth = process.env.VERCEL_ENV === "production" ? schedulerHealth(true, github.heartbeatAt, false) : null;
+    if (backupHealth?.ok) return NextResponse.json({ skipped: "database_healthy", scheduler: backupHealth }, noStore);
   }
   const db = createAdminClient();
-  const backupHealth = backup && process.env.VERCEL_ENV === "production" ? await databaseSchedulerHealth(db) : null;
-  if (backupHealth?.ok) return NextResponse.json({ skipped: "database_healthy", scheduler: backupHealth }, noStore);
   // Safety net: the first run of every hour, and Vercel's daily cron, run every
   // job whatever the probe says, so a probe that drifts from a job's own
   // predicate delays that job by an hour at most, never forever.

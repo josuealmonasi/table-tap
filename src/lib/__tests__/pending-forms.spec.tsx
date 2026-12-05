@@ -62,9 +62,29 @@ it("S20b purchase restores its remounted fields from the parent sender", async (
   state.ui.render(() => <PurchaseDialog open={open} currency="MXN" ingredients={available} onClose={() => { open = false; }} />);
   state.ui.change(state.ui.all("select")[0], "milk"); state.ui.change(state.ui.all("input")[0], "2"); state.ui.change(state.ui.all("input")[1], "40"); await state.ui.submit();
   open = false; state.ui.render(); available = []; open = true; state.ui.render();
-  expect(state.ui.all("select")[0].props.value).toBe("milk"); expect(state.ui.text()).toContain("Milk"); expect(state.ui.all("input").map(n => n.props.value)).toEqual(["2", "40"]); locked();
+  expect(state.ui.all("dd").map(n => n.text)).toEqual(["Milk", "2", "40"]); locked();
+  expect(state.ui.all("input")).toHaveLength(0); expect(state.ui.all("select")).toHaveLength(0);
   state.fetch.mockResolvedValueOnce(Response.json({ ok: true })); await state.ui.submit(); expect(bodies()[1]).toEqual(bodies()[0]);
   open = true; state.ui.render(); expect(state.ui.all("input")[0].props.value).toBe("");
+});
+it("requires a positive purchase total before showing a preview or sending", async () => {
+  state.ui.render(() => <PurchaseDialog open currency="MXN" ingredients={ingredients} onClose={vi.fn()} />);
+  state.ui.change(state.ui.all("select")[0], "milk");
+  state.ui.change(state.ui.all("input")[0], "2");
+  const save = () => state.ui.all("button").find(n => n.props.type === "submit")!;
+  expect(save().disabled).toBe(true);
+  state.ui.change(state.ui.all("input")[1], "0.00");
+  expect(save().disabled).toBe(true);
+  expect(state.ui.text()).toContain("apiErr.purchaseTotalZero");
+  expect(state.ui.text()).not.toContain("costs.purchasePreview");
+  await state.ui.submit();
+  expect(state.fetch).not.toHaveBeenCalled();
+
+  state.ui.change(state.ui.all("input")[1], "0,01");
+  expect(save().disabled).toBe(false);
+  expect(state.ui.text()).toContain("costs.purchasePreview");
+  await state.ui.submit();
+  expect(bodies()[0].total).toBe("0,01");
 });
 it("S20b shelf count restores display units on reopen, and a refused retry is let go on purpose", async () => {
   let open = true, available = ingredients;
@@ -75,13 +95,15 @@ it("S20b shelf count restores display units on reopen, and a refused retry is le
   expect(bodies()[1]).toEqual(bodies()[0]); expect(bodies()[0].counts[0].counted).toBe(1500); locked();
   await discard(); expect(state.ui.all("input")[0].disabled).toBe(false);
 });
-it("S20b waste locks the visible choice, quantity, reason and note until resolved", async () => {
+it("S20b waste shows the frozen choice, quantity, reason and note as text until resolved", async () => {
   let choices = [{ kind: "ingredient", id: "milk", label: "Milk", unit: "ml" }] as WasteChoice[];
   state.ui.render(() => <WasteRecorder choices={choices} today={[]} currency="MXN" timeZone="UTC" canSeeCost />);
   state.ui.change(state.ui.all("select")[0], "ingredient:milk"); state.ui.change(state.ui.all("input")[0], "0.5");
+  state.ui.change(state.ui.all("input")[1], "Spilled");
   state.ui.all("button").find(n => n.props.role === "radio")!.props.onClick!(); state.ui.render(); await state.ui.submit(); choices = []; state.ui.render(); locked(); expect(state.ui.text()).toContain("Milk");
-  state.ui.change(state.ui.all("input")[0], "9"); expect(state.ui.all("input")[0].props.value).toBe("0.5");
-  expect(state.ui.all("button").filter(n => n.props.role === "radio").every(n => n.disabled)).toBe(true);
+  expect(state.ui.all("dd").map(n => n.text)).toEqual(["Milk", "0.5 costs.unitShort.l", "costs.reason.spoiled", "Spilled"]);
+  expect(state.ui.all("input")).toHaveLength(0); expect(state.ui.all("select")).toHaveLength(0);
+  expect(state.ui.all("button").filter(n => n.props.role === "radio")).toHaveLength(0);
   state.fetch.mockResolvedValueOnce(Response.json({ ok: true })); await state.ui.submit(); expect(bodies()[1]).toEqual(bodies()[0]);
   expect(state.ui.all("input")[0].props.value).toBe(""); expect(state.ui.all("select")[0].disabled).toBe(false);
 });
@@ -91,7 +113,7 @@ it.each([401, 403, 408, 425, 429, 503])("S20b purchase stays visible and locked 
   state.ui.change(state.ui.all("select")[0], "milk"); state.ui.change(state.ui.all("input")[0], "2"); state.ui.change(state.ui.all("input")[1], "40"); await state.ui.submit();
   open = false; state.ui.render(); open = true; state.ui.render();
   state.fetch.mockResolvedValueOnce(Response.json({ error: "try later" }, { status })); await state.ui.submit(); locked();
-  expect(state.ui.all("input").map(n => n.props.value)).toEqual(["2", "40"]); expect(bodies()[1]).toEqual(bodies()[0]);
+  expect(state.ui.all("dd").map(n => n.text)).toEqual(["Milk", "2", "40"]); expect(bodies()[1]).toEqual(bodies()[0]);
   state.fetch.mockResolvedValueOnce(Response.json({ error: "refused" }, { status: 422 })); await state.ui.submit();
   locked(); await discard();
   expect(state.ui.all("input")[0].disabled).toBe(false); state.ui.change(state.ui.all("input")[1], "60");

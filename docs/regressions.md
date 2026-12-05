@@ -9850,3 +9850,57 @@ A successful attempt clears the streak. Scheduled recovery and Platform health
 count rows with `recovery_failures = 3`, even when no rows are eligible for retry.
 Checks are in `recovery/__tests__/checkouts.spec.ts`, `refunds.spec.ts`,
 `card-openings.spec.ts`, `stripe-provenance.spec.ts` and `admin-health.spec.ts`.
+
+## Waste quantity follows the unit shown (bl104 finding 7)
+
+Waste accepted fractional dishes and ingredient amounts above the API ceiling.
+The form checks the same whole-dish rule and converts the shared ingredient
+ceiling to kg, litres or pieces for the field. A pending retry shows the
+saved values as text and resends the original request.
+Checks are in `waste-recorder.spec.tsx` and `pending-forms.spec.tsx`.
+
+## Purchase totals must be positive (bl104 finding 8)
+
+A delivery costing zero showed a zero-price preview and could be submitted.
+The form uses the route's total validator for the preview and Record action.
+The total field explains that a delivery sets the ingredient's price.
+Checks are in `pending-forms.spec.tsx` and `purchase-limits.spec.ts`.
+
+## Recipe lines show validation before Save (bl104 finding 9)
+
+Blank or zero amounts, repeated ingredients for the same choice and a 41st
+line were only rejected after Save. The editor uses the route's amount parser,
+ingredient-and-choice key and line limit. It flags invalid rows and disables
+adding a line at the limit. Checks are in `recipe-dialog.react-component.spec.tsx`.
+## Menu and promotion form limits (bl106)
+
+- **Product stock (bl104 #2).** Typing zero now saves a sold-out count. The
+  editor and products API enforce the same whole-number stock range.
+- **Modifier options (bl104 #4).** A duplicate option shows an inline message
+  and disables Add. Pressing Enter also leaves the group unchanged.
+- **Coupons (bl104 #6).** The form uses the API's percentage ceiling and
+  checks the order of the resolved timestamps before Save. The fixed code
+  is shown as text.
+- **Quantity deals (bl104 #11).** The editor displays and enforces the API's
+  1,000-unit and 20-tier limits for tiered deals.
+## Combo details name required choices before Add to cart (bl105 #1)
+
+The missing-choice message depended on pressing the disabled Add to cart button.
+The message now lists every component still missing a required choice, using
+the modifier rule shared with checkout. It clears when all choices are made and
+returns if a required selection is removed. Check in `combo-detail.react-component.spec.tsx`.
+
+## Till quick-add carries over after the quantity cap (bl105 #5)
+
+A tap reported success when the matching line had reached the quantity cap.
+Quick-add uses the same cap as server cart validation. It fills a matching line
+with room or starts a new one. When both the matching lines and the sale are
+full, the till shows the existing line-limit message. Check in `pos-cart-charging.spec.ts`.
+
+## Diner splits need at least one cent per part (bl105 #14)
+
+Start and resize offered part counts the database would refuse for small bills.
+Both use the route's share bounds and cap the count at the amount in cents.
+Start uses the current balance, and resize uses the amount saved on the split.
+A one-cent balance explains why it cannot be divided. A two-cent balance shows
+the fixed count in plain text. Check in `split-slots-screen.spec.tsx`.

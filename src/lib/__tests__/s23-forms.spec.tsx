@@ -45,9 +45,10 @@ it("K13: rejected combo and quantity saves retain their drafts", async () => {
     resetHooks(); expect(field(Form(props), "value", "Lunch")).toBeDefined();
   }
 });
-it("K14: editing keeps the printed code read-only and offers no Generate", () => {
+it("K14: editing shows the printed code as text and offers no Generate", () => {
   const form = CouponForm({ editing: coupon, currency: "MXN", onClose: close, onSave: vi.fn() });
-  expect(field(form, "value", coupon.code).readOnly).toBe(true);
+  expect(field(form, "tag", "code").children).toBe(coupon.code);
+  expect(nodes(form).some(p => p["aria-label"] === "coupons.code")).toBe(false);
   expect(nodes(form).some(p => p.children === "coupons.generate")).toBe(false);
 });
 it("K15: a saved 18:00Z coupon opens at noon in the restaurant zone", () => {
