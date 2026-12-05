@@ -40,7 +40,7 @@ export function tableStatuses(orders: TableOrder[]): Map<string, TableStatus> {
     if (order.currency) {
       found.balances = currencyBalances([...(found.balances ?? []), { currency: order.currency, amount: Number(order.total) - Number(order.collected ?? 0) }]);
       found.owed = found.balances.length === 1 ? found.balances[0].amount : 0;
-    } else found.owed = Math.round((found.owed + Number(order.total)) * 100) / 100;
+    } else found.owed = Math.round((found.owed + Number(order.total) - Number(order.collected ?? 0)) * 100) / 100;
     found.orders += 1;
     byTable.set(order.table_id, found);
   }
