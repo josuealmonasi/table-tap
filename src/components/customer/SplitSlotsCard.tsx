@@ -9,6 +9,8 @@ import { formatMoney } from "@/lib/format";
 import type { SplitState } from "@/hooks/useSplit";
 import SplitSlotSelector, { freeSelection } from "@/components/split/SplitSlotSelector";
 import { SEP } from "@/lib/separator";
+import { shareChoices } from "@/lib/split-shares";
+import SplitPeopleField from "./SplitPeopleField.react-component";
 
 interface Props {
   split: SplitState; outstanding: number; diner: string; busy: boolean; cardsEnabled: boolean;
@@ -49,11 +51,8 @@ export default function SplitSlotsCard({ split, outstanding, diner, busy, cardsE
       </button>
     </> : <p className="tt-muted">{t("slots.askWaiter")}</p>}
     {split.frozen ? <p className="tt-muted">{t("slots.frozen")}</p> : split.proposedBy === diner && <>
-      {resize && <label>{t("split.people")}
-        <select className="tt-input" value={split.shares} disabled={busy} onChange={e => resize(Number(e.target.value))}>
-          {Array.from({ length: 19 }, (_, n) => n + 2).map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
-      </label>}
+      {resize && <SplitPeopleField choices={shareChoices(Math.round(split.amount * 100))}
+        people={split.shares} busy={busy} onChange={resize} />}
       <button type="button" className="tt-btn tt-btn-ghost" disabled={busy} onClick={cancel}>{t("slots.cancel")}</button>
     </>}
   </div>;

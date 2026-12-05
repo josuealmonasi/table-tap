@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { messagesFor, translate } from "@/lib/i18n";
 import { reviewSale, type QueuedOfflineSale } from "@/lib/offline-review";
 vi.stubGlobal("React", React);
-vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor("en"), key, vars) }));
+vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: "en" }), useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor("en"), key, vars) }));
 const { default: RecoveryForm } = await import("@/components/dashboard/pos/RecoveryForm");
 
 it("shows the proven collector, original currency, method and review reason without dropping timestamp precision", () => {

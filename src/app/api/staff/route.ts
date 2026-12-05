@@ -52,7 +52,9 @@ export async function POST(req: NextRequest) {
   const { count: seatsUsed } = await createAdminClient()
     .from("staff")
     .select("id", { count: "exact", head: true })
-    .eq("restaurant_id", actor.restaurantId);
+    .eq("restaurant_id", actor.restaurantId)
+    // Support logins have their own seats (plan_limits.max_support).
+    .neq("role", "support");
   const frozen = await frozenBlocks(actor.restaurantId);
   if (frozen) return frozen;
 

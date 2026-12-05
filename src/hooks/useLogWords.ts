@@ -1,8 +1,9 @@
 "use client";
 
-import { useT } from "@/lib/i18n/context";
+import { useLocale, useT } from "@/lib/i18n/context";
 import { formatMoney } from "@/lib/format";
 import { parseLogDetail } from "@/lib/log-detail";
+import { legacyLogFields, logFieldWords } from "@/lib/log-field-words";
 
 /** The parts of a log row these words are made from. */
 export interface LogWordsRow {
@@ -25,13 +26,14 @@ export function useLogWords(currency: string): {
   specifics: (log: LogWordsRow) => string;
 } {
   const t = useT();
+  const { locale } = useLocale();
 
   /**
    * The specifics, in the reader's language: the server wrote them as fields
    * because it had no way of knowing who would read them.
    */
   const specifics = (log: LogWordsRow): string => {
-    const fields = parseLogDetail(log.detail);
+    const fields = parseLogDetail(log.detail) ?? (log.entity === "settings" ? legacyLogFields(log.detail) : null);
     if (!fields) return log.detail ?? log.target_email ?? "";
     const parts: string[] = [];
     if (fields.table) parts.push(t("dash.tableN", { label: fields.table }));
@@ -61,7 +63,9 @@ export function useLogWords(currency: string): {
     if (fields.explained) parts.push(fields.explained);
     const shown = ["stock", "currency", "table", "code", "orders", "amount", "method", "order", "left", "override", "note", "explained", ...MONEY_FIELDS];
     for (const [key, value] of Object.entries(fields)) {
-      if (!shown.includes(key)) parts.push(`${key}: ${value}`);
+      // Labelled in the reader's language: an owner reads "Pagar al final: Sí",
+      // never the column name it is stored under.
+      if (!shown.includes(key)) parts.push(logFieldWords(key, value, t, locale));
     }
     return parts.join(" · ");
   };

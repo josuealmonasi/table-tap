@@ -307,7 +307,7 @@ create table if not exists staff (
 alter table staff add column if not exists role text not null default 'kitchen';
 alter table staff drop constraint if exists staff_role_check;
 alter table staff add constraint staff_role_check
-  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen'));
+  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen', 'support'));
 
 create index if not exists staff_restaurant_idx on staff(restaurant_id);
 
@@ -832,7 +832,7 @@ create policy "team reads orders"
   -- Keep has_role: founding owners and co-owners qualify outside this role list.
   using (restaurant_id = any (array(
     select r.id from public.restaurants r
-    where public.has_role(r.id, array['manager', 'waiter', 'cashier'])
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'support'])
   )));
 
 -- INSERT/UPDATE on orders is done ONLY server-side via the secret key, which
@@ -916,7 +916,7 @@ alter table discount_requests enable row level security;
 drop policy if exists "team handles discount requests" on discount_requests;
 create policy "team handles discount requests"
   on discount_requests for select
-  using (has_role(restaurant_id, array['owner', 'manager', 'waiter', 'cashier']));
+  using (has_role(restaurant_id, array['owner', 'manager', 'waiter', 'cashier', 'support']));
 -- Never a customer's business: the ask names staff and carries a code.
 revoke all on discount_requests from anon;
 -- Only guarded routes may set the target, shown amount or decision.
@@ -1546,8 +1546,14 @@ declare
 begin
   if tg_op = 'UPDATE' then
     if old.restaurant_id = new.restaurant_id then
-      if v_what <> 'items' then return new; end if;
-      if not old.is_addon or new.is_addon then return new; end if;
+      if v_what = 'staff' then
+        -- A role change only matters when it crosses into or out of a
+        -- Support seat: those are counted apart from the team's (owner
+        -- 2026-12-04). Nested under 'staff': the other tables have no role.
+        if (new.role = 'support') = (old.role = 'support') then return new; end if;
+      elsif v_what <> 'items' then return new;
+      elsif not old.is_addon or new.is_addon then return new;
+      end if;
     end if;
   end if;
   -- Lock before counting, including secret-key staff invites. The weaker row
@@ -1559,6 +1565,16 @@ begin
     from restaurants r
    where r.id = new.restaurant_id;
 
+  -- Support has its own seats (max_support), apart from the team's max_staff.
+  -- Nested, never `v_what = 'staff' and new.role = …`: PL/pgSQL does not
+  -- promise to skip the second half, and tables/menus/items have no role.
+  if v_what = 'staff' then
+    if new.role = 'support' then
+      v_what := 'support';
+      select l.max_support into v_max from plan_limits l where l.plan = v_plan;
+    end if;
+  end if;
+
   if v_max is null then return new; end if;  -- unlimited, or no such restaurant
 
   if v_what = 'tables' then
@@ -1566,7 +1582,9 @@ begin
   elsif v_what = 'menus' then
     select count(*) into v_used from menus where restaurant_id = new.restaurant_id;
   elsif v_what = 'staff' then
-    select count(*) into v_used from staff where restaurant_id = new.restaurant_id;
+    select count(*) into v_used from staff where restaurant_id = new.restaurant_id and role <> 'support';
+  elsif v_what = 'support' then
+    select count(*) into v_used from staff where restaurant_id = new.restaurant_id and role = 'support';
   else
     -- "30 dishes" means dishes. An add-on rides along with the product that
     -- offers it and is not what an owner is counting when they read the limit.
@@ -2585,7 +2603,7 @@ drop policy if exists "the floor reads payments" on payments;
 drop policy if exists "management reads payments" on payments;
 create policy "management reads payments"
   on payments for select
-  using (has_role(restaurant_id, array['manager']));
+  using (has_role(restaurant_id, array['manager', 'support']));
 
 revoke all on payments from anon;
 grant select on payments to authenticated;
@@ -3023,7 +3041,7 @@ revoke all on refunds_due from anon;
 drop policy if exists "managers read refunds due" on refunds_due;
 create policy "managers read refunds due"
   on refunds_due for select
-  using (has_role(restaurant_id, array['manager']));
+  using (has_role(restaurant_id, array['manager', 'support']));
 
 -- The bell says so: money a diner must be given back is the owner's to act on.
 alter table notifications drop constraint if exists notifications_kind_check;
@@ -17024,6 +17042,30 @@ alter table public.cron_token_claims enable row level security;
 revoke all on cron_token_claims from anon, authenticated, public;
 grant select, insert, delete on public.cron_token_claims to service_role;
 
+create or replace function public.claim_github_recovery_token_v1(p_jti text, p_expires_at timestamptz)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  v_heartbeat_at timestamptz;
+begin
+  insert into public.cron_token_claims (jti, expires_at)
+    values (p_jti, p_expires_at) on conflict (jti) do nothing;
+  if not found then
+    return jsonb_build_object('claimed', false);
+  end if;
+
+  -- A failed heartbeat read must leave the token claimed so failover can run once.
+  begin
+    select at into v_heartbeat_at from public.recovery_runs
+      where source = 'database' and ok order by at desc limit 1;
+  exception when others then
+    v_heartbeat_at := null;
+  end;
+  return jsonb_build_object('claimed', true, 'heartbeat_at', v_heartbeat_at);
+end;
+$$;
+revoke all on function public.claim_github_recovery_token_v1(text, timestamptz) from public, anon, authenticated;
+grant execute on function public.claim_github_recovery_token_v1(text, timestamptz) to service_role;
+
 -- Self-serve signup stores only a short-lived request until the mailbox owner
 -- uses its link to choose a password. This table has no public RLS policies.
 create table if not exists pending_signups (
@@ -17065,6 +17107,10 @@ select cron.schedule('tabletap-recover', '*/5 * * * *', $job$
     timeout_milliseconds := 60000)
   from signed
 $job$);
+
+-- Keep claims through JWT clock tolerance, with the same one-day grace.
+select cron.schedule('tabletap-expire-cron-token-claims', '23 3 * * *',
+  $$delete from public.cron_token_claims where expires_at < now() - interval '24 hours'$$);
 
 -- Auth does not expose a restaurant-scoped sign-in read. Fetch only its team;
 -- listing all platform logins or calling Auth once per person does not scale.
@@ -20397,3 +20443,18 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.recovery_work_due_v1() from public, anon, authenticated, service_role;
 grant execute on function public.recovery_work_due_v1() to service_role;
+
+-- Support (owner design 2026-12-04): a per-restaurant role that resolves
+-- diners' complaints. It reads orders, payments, refunds owed and discount
+-- asks (policies above) and writes nothing through RLS; its decisions go
+-- through guarded routes up to the owner's limit below.
+-- Its own seats, apart from max_staff: one on every tier, more on the larger.
+alter table plan_limits add column if not exists max_support int not null default 1;
+update plan_limits set max_support = case plan when 'casa' then 2 when 'grupo' then 3 else 1 end
+  where max_support is distinct from (case plan when 'casa' then 2 when 'grupo' then 3 else 1 end);
+-- The most one Support decision may give back or take off, in pesos. Above it
+-- the request waits for a manager. The owner sets it; MX$1,000 until then.
+alter table restaurants add column if not exists support_limit numeric not null default 1000;
+alter table restaurants drop constraint if exists restaurants_support_limit_check;
+alter table restaurants add constraint restaurants_support_limit_check
+  check (support_limit >= 0 and support_limit <= 1000000);

@@ -1,5 +1,6 @@
 "use client";
 
+import type { DashboardRole } from "@/lib/nav";
 import type { PlanFeature } from "@/lib/plan";
 
 import { useEffect, useRef, useState } from "react";
@@ -29,7 +30,7 @@ export default function Navbar({
   restaurantLogo: string | null;
   restaurantLogoUrl?: string | null;
   /** Managers lose Settings/Staff; waiter/kitchen only get the orders board. */
-  role: "owner" | "manager" | "waiter" | "cashier" | "kitchen" | "admin";
+  role: DashboardRole;
   /** Which tier the restaurant is on, for the badge in the account menu. */
   plan?: string | null;
   /** Areas this restaurant's tier includes. */

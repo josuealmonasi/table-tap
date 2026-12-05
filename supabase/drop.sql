@@ -27,6 +27,9 @@ do $$ begin
     if exists (select 1 from cron.job where jobname = 'tabletap-recover') then
       perform cron.unschedule('tabletap-recover');
     end if;
+    if exists (select 1 from cron.job where jobname = 'tabletap-expire-cron-token-claims') then
+      perform cron.unschedule('tabletap-expire-cron-token-claims');
+    end if;
     if exists (select 1 from cron.job where jobname = 'tabletap-expire-pending-signups') then
       perform cron.unschedule('tabletap-expire-pending-signups');
     end if;
@@ -200,6 +203,7 @@ drop table if exists account_checkouts   cascade;
 drop table if exists customer_accounts   cascade;
 drop table if exists loyalty_redemptions cascade;
 drop table if exists loyalty_visits      cascade;
+drop function if exists public.claim_github_recovery_token_v1(text, timestamptz);
 drop table if exists recovery_nonces cascade;
 drop table if exists recovery_runs cascade;
 drop table if exists cron_token_claims cascade;
