@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 vi.mock("react", () => ({ useEffect: vi.fn(), useRef: (value: unknown) => ({ current: value }), useState: (value: unknown) => [value, vi.fn()] }));
-const { useRetryIntent } = await import("@/hooks/useRetryIntent");
+const { refusalSettles, useRetryIntent } = await import("@/hooks/useRetryIntent");
 
 it("says nothing is unconfirmed while the first send is still on its way", () => {
   // «Este pedido no se confirmó» over «Guardando…» read as an order that had
@@ -30,4 +30,16 @@ it("a form reopened mid-send still knows the send is out (cross-review of batch 
   // The form closes and reopens here; nothing it holds is consulted.
   expect(attempt.unconfirmed()).toBe(false);
   expect(attempt.sending()).toBe(true);
+});
+
+it("a first send settles on any refusal; a retry never does on its own", () => {
+  // The first send is the only request that ever carried its reference.
+  for (const status of [400, 401, 402, 403, 404, 409, 410, 422, 429]) expect(refusalSettles(status), String(status)).toBe(true);
+  // A timeout or a server error can arrive while the work goes on.
+  for (const status of [408, 425, 500, 502, 503]) expect(refusalSettles(status), String(status)).toBe(false);
+  // A retry follows a lost reply: the first request may have committed, or
+  // may still commit after this refusal, even one the writer gave.
+  for (const status of [400, 401, 402, 403, 404, 408, 409, 410, 422, 425, 429, 503]) {
+    expect(refusalSettles(status, true), `retry ${status}`).toBe(false);
+  }
 });

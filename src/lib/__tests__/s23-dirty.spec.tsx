@@ -11,6 +11,7 @@ vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => mocks.confir
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 import { DirtyCloseContext, useDirtyClose } from "@/hooks/useDirtyClose";
 import { Modal } from "@/components/ui/Modal";
+import { readFileSync } from "node:fs";
 const close = vi.fn();
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 beforeEach(() => {
@@ -50,4 +51,10 @@ it("K19: Escape opens a discard ask; Escape again cancels without closing the dr
   mocks.keydown!({ key: "Escape" });
   expect(mocks.confirm).toHaveBeenCalledTimes(1);
   answer(false); await flush(); expect(close).not.toHaveBeenCalled();
+});
+
+it("dirty forms register a shared discard guard", () => {
+  for (const file of ["src/components/dashboard/menu/ProductForm.tsx", "src/components/dashboard/costs/RecipeDialog.tsx", "src/components/dashboard/promotions/ComboForm.tsx"]) {
+    expect(readFileSync(file, "utf8"), file).toContain("useDirtyClose");
+  }
 });

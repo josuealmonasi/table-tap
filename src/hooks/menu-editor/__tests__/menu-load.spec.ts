@@ -1,5 +1,6 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MenuData } from "@/lib/menu-data";
+import { messagesFor, translate } from "@/lib/i18n";
 
 const state = vi.hoisted(() => ({
   refs: [] as { current: unknown }[], values: [] as unknown[], cursor: 0, refCursor: 0,
@@ -136,4 +137,29 @@ it("cross-review of batch 5, 5: a dish switched off and then copied is copied sw
   state.from.mockReturnValue({ insert: (row: Record<string, unknown>) => { inserted.push(row); return insert; } });
   expect(await Editor().duplicateProduct("dish")).toBe("copy");
   expect(inserted[0]).toMatchObject({ name: "Dish copy", price: 100, available: false });
+});
+
+it("the menu's load-failed toast names the Retry button it shows, never a page reload", () => {
+  // Reloading the page throws away the drafts the notice promises to keep.
+  for (const locale of ["en", "es"] as const) {
+    const toast = translate(messagesFor(locale), "menu.loadFailed");
+    expect(toast, locale).toContain(translate(messagesFor(locale), "fallback.retry"));
+    expect(toast, locale).not.toMatch(/reload the page|recarga la página/i);
+  }
+});
+
+describe("retaining the loaded menu", () => {
+  const menu: MenuData = {
+    menus: [{ id: "m", name: "Lunch", restaurant_id: "restaurant", active: true, sort_order: 0 }],
+    sections: [], products: [], addons: [], links: {},
+  };
+
+  it("failed reload retains the complete menu and exposes retry state", async () => {
+    const editor = Editor(); state.read.mockResolvedValueOnce(menu); await editor.reload();
+    state.read.mockRejectedValueOnce(new Error("offline")); await editor.reload();
+    const again = Editor();
+    expect(again.loading).toBe(false); expect(again.menus).toEqual(menu.menus);
+    expect(again).toHaveProperty("loadFailed", true); expect(again.reload).toBeTypeOf("function");
+    await expect(again.setProductAddons("dish", [])).rejects.toThrow();
+  });
 });

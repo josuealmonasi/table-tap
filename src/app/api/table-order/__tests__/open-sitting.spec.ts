@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
+import { readFileSync } from "node:fs";
 
 // bl33 #1: a waiter's round must land on the sitting that is open, or not at
 // all. A missing or closed sitting refuses before the round is accepted.
@@ -108,4 +109,11 @@ it("both age-expiry paths lock the sitting before checking for an unresolved pay
   expect(expire.indexOf("status = 'pending_payment'")).toBeLessThan(expire.indexOf("set closed_at ="));
   expect(definition("create_pay_now_order_v1")).toMatch(/from table_sessions[\s\S]*closed_at is null for share;[\s\S]*insert into orders/);
   expect(definition("close_session_if_clear_v3")).not.toContain("35 minutes");
+});
+
+const read = (file: string) => readFileSync(file, "utf8");
+
+it("a table order has a per-person ceiling", () => {
+  const route = read("src/app/api/table-order/route.ts");
+  expect(route).toContain('staffWriteLimited(actor.email, "table-order")');
 });

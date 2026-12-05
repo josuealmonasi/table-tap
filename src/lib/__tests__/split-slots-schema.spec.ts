@@ -90,3 +90,14 @@ it("split audit #3: retiring a refused attempt frees its slots, coupon and fee i
   expect(sql).toContain("revoke all on function public.retire_split_attempt_v1(uuid, uuid) from public, anon, authenticated;");
   expect(drop).toContain("drop function if exists public.retire_split_attempt_v1(uuid, uuid);");
 });
+
+const firstFunction = (name: string) => sql.slice(sql.indexOf(`create or replace function public.${name}(`)).split(/\n\$\$;|\nend \$\$;|\nend; \$\$;/)[0];
+
+it("a split share's page opens only while the split is locked and its orders unsettled, after the orders are locked", () => {
+  const open = firstFunction("diner_checkout_open");
+  const lock = open.indexOf("perform 1 from orders where id = any(v_new.order_ids) order by id for update;");
+  const guard = open.indexOf("and restaurant_id = v_new.restaurant_id and status = 'locked'");
+  expect(lock).toBeGreaterThan(-1);
+  expect(guard).toBeGreaterThan(lock);
+  expect(open).toContain("if exists (select 1 from orders where id = any(v_new.order_ids) and (paid or written_off)) then");
+});

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { A, B, TOKEN, database, job, state } from "./cloudprnt-fixture";
+import { readFileSync } from "node:fs";
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => database }));
 vi.mock("@/lib/rate-limit", () => ({ clientKey: () => "printer", isRateLimited: async () => false }));
@@ -198,4 +199,13 @@ describe("CloudPRNT queue rotation", () => {
     expect((await confirm(A, "500")).status).toBe(200);
     expect(state.jobs[0].consecutive_failures).toBe(1);
   });
+});
+
+const read = (file: string) => readFileSync(file, "utf8");
+
+it("a printer's allowance is its own: counted per restaurant after the token is verified", () => {
+  const route = read("src/app/api/print/cloudprnt/[token]/route.ts");
+  expect(route).toContain("cloudprnt:printer:${printer.restaurantId}");
+  expect(route).not.toMatch(/cloudprnt:\$\{clientKey/);
+  expect(route.indexOf("printerForToken(token)")).toBeLessThan(route.indexOf("isRateLimited("));
 });

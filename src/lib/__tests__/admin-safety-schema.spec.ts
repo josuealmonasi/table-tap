@@ -157,6 +157,9 @@ const NOT_BOOKS: Record<string, string> = {
   restaurant_admin_notes: "the platform team's support notes, not money collected or owed",
   digest_staff_stops: "mailbox opt-outs for the daily digest",
   daily_digest_batches: "email delivery state for the daily digest",
+  stock_email_recipients: "inventory mail contact addresses deleted with the restaurant",
+  stock_email_sends: "inventory mail delivery bookkeeping deleted with the restaurant",
+  stock_email_deliveries: "accepted inventory mail addresses deleted with the restaurant",
   digest_recipients: "outside contact addresses for the daily digest; deleted with the restaurant (privacy notice)",
   cash_withdrawal_retired_refs: "retry references of removed withdrawals; the removal itself is in user_logs",
 };
@@ -175,4 +178,36 @@ it("bg8: archives every cascading table that is not named as outside the books",
   // Every archive runs before the cascade.
   const cascade = body.indexOf("delete from restaurants");
   for (const t of tables.filter(t => !NOT_BOOKS[t])) expect(body.indexOf(`'${t}'`)).toBeLessThan(cascade);
+});
+
+const latestFunction = (name: string) => sql.slice(sql.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+it("keeps unapproved cash and unfinished fee shares before deletion, then archives approved receipts", () => {
+  const body = latestFunction("admin_delete_restaurant");
+  expect(body).toContain("from offline_sale_queue where restaurant_id = p_restaurant and approved_at is null");
+  expect(body).toContain("'outcome', 'offlineSale'");
+  expect(body).toContain("'outcome', 'refundFee'");
+  expect(body).toContain("fee_reconciled_at is null");
+  expect(body).toContain("f.refunded_cents <");
+  expect(body).toContain("round(");
+  expect(body).toContain("d.fee_request->>'amount'");
+  expect(body).toContain("'offline_sale_queue', q.pos_ref, to_jsonb(q)");
+  expect(body.indexOf("'outcome', 'refundFee'")).toBeLessThan(body.indexOf("if p_check_only"));
+});
+
+it("a saved provider fee request blocks deletion even beside a fee ledger row", () => {
+  // A MX$100 charge refunded in full outside the app: MX$3 of fee to return,
+  // a local share that rounds to zero, and a fee row with charge_cents > 0.
+  const body = latestFunction("admin_delete_restaurant");
+  expect(body).not.toContain("f.charge_cents > 0 or f.refunded_cents = f.cents");
+  expect(body).toMatch(/coalesce\(\(d\.fee_request->>'amount'\)::numeric, 0\) > 0[\s\S]*and f\.refunded_cents = f\.cents\)/);
+});
+
+const firstFunction = (name: string) => sql.slice(sql.indexOf(`create or replace function public.${name}(`)).split(/\n\$\$;|\nend \$\$;|\nend; \$\$;/)[0];
+
+it("a restaurant whose customers still owe on accounts is not deleted, and the admin is told why", () => {
+  const del = firstFunction("admin_delete_restaurant");
+  expect(del.indexOf("'accountsOwed'")).toBeGreaterThan(-1);
+  expect(del.indexOf("'accountsOwed'")).toBeLessThan(del.indexOf("'ready'"));
+  expect(readFileSync("src/app/api/admin/restaurants/route.ts", "utf8")).toContain('accountsOwed: "apiErr.restaurantDeleteAccountsOwed"');
 });

@@ -351,6 +351,20 @@ async function seedDemo(pg, production) {
             ($1, 'socio@example.test', 'pending', $4, $3, null)`,
     [rid, "demoDigestStopConfirmed00000000000000000000", DEMO_OWNER.email, "demoDigestStopPending0000000000000000000000"],
   );
+  // Show confirmed and pending addresses with delivery off. Drop/reseed
+  // removes these rows and the historical send through the restaurant FK.
+  const stockConfirmHash = randomBytes(32).toString("hex");
+  await pg.query(
+    `insert into stock_email_recipients (restaurant_id, email, status, stop_token, added_by, confirmed_at, confirm_token_hash)
+     values ($1, 'inventario@example.test', 'confirmed', $2, $3, now(), null),
+            ($1, 'compras@example.test', 'pending', $4, $3, null, $5)`,
+    [rid, randomBytes(32).toString("base64url"), DEMO_OWNER.email, randomBytes(32).toString("base64url"), stockConfirmHash],
+  );
+  await pg.query(
+    `insert into stock_email_sends (restaurant_id, send_day, status, claimed_at, finished_at)
+     values ($1, current_date - 1, 'sent', now() - interval '1 day', now() - interval '1 day')`,
+    [rid],
+  );
   await bulkInsert(
     pg,
     "user_logs",

@@ -90,6 +90,7 @@ export type Restaurant = {
   accepting_orders: boolean;
   /** Set while a platform admin has the restaurant suspended: no new sales. */
   suspended_at?: string | null;
+  stock_email?: unknown;
   suspended_reason?: string | null;
   /** IVA %, already included in menu prices (0 = no tax shown). */
   tax_pct: number;

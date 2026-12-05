@@ -28,6 +28,7 @@ import { createClient } from "@supabase/supabase-js";
 import { trackCollectionLogs, clearCollectionLogs } from "./attack-collection-logs.mjs";
 import { attackLoyalty } from "./attack-loyalty.mjs";
 import { attackAccounts } from "./attack-accounts.mjs";
+import { attackStockEmail } from "./attack-stock-email.mjs";
 import { attackStock } from "./attack-stock.mjs";
 import { attackRefunds } from "./attack-refunds.mjs";
 import { attackFeeCeiling } from "./attack-fees.mjs";
@@ -848,6 +849,7 @@ try {
   await attackTableJoin({ admin, base, who, home, ok, bad });
 
   await attackStock({ admin, ok, bad });
+  await attackStockEmail({ admin, base, who, home, neighbour, ok, bad });
   await attackCashShift({ ok, bad });
 
   // ── The visit card ─────────────────────────────────────────────────────
