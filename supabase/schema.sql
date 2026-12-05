@@ -20538,35 +20538,94 @@ $$;
 revoke all on function public.stock_email_claim_v1(uuid, date) from public, anon, authenticated;
 grant execute on function public.stock_email_claim_v1(uuid, date) to service_role;
 
+-- Review of #827. A login confirms an address only when Auth has verified that
+-- mailbox (a staff invite creates the login before anyone opens it), and the
+-- row remembers which login vouched for it so the sender can drop it the day
+-- that login leaves the team. A stop is kept as 'stopped' rather than deleted:
+-- nothing turns it back on except its holder confirming again from the inbox.
+alter table stock_email_recipients add column if not exists member_user_id uuid references auth.users(id) on delete cascade;
+alter table stock_email_recipients drop constraint if exists stock_email_recipients_status_check;
+alter table stock_email_recipients add constraint stock_email_recipients_status_check
+  check (status in ('pending', 'confirmed', 'stopped'));
+
+-- What went out: one row per mailbox per local day, written when the mail
+-- provider accepted it. A retry skips these, so a mailbox removed and added
+-- again, or a recipient ahead of a failure, gets the day's report once.
+create table if not exists stock_email_deliveries (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  send_day date not null,
+  email_key text not null check (email_key = lower(email_key)),
+  sent_at timestamptz not null default now(),
+  primary key (restaurant_id, send_day, email_key)
+);
+alter table public.stock_email_deliveries enable row level security;
+revoke all on stock_email_deliveries from anon, authenticated, public;
+grant select, insert, update, delete on public.stock_email_deliveries to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
 -- Adding an address counts the ten under the restaurant's row lock, so two
--- tabs adding at once cannot reach eleven. Answers 'confirmed' (a login of
--- this restaurant), 'added' (waits for its holder), 'exists', 'full' or
--- 'not_found'. The caller is checked by the route (owner or manager).
+-- tabs adding at once cannot reach eleven. Answers 'confirmed' (a verified
+-- login of this restaurant), 'added' (waits for its holder: a new address, a
+-- stopped one, or an invitation past its seven days, each with a fresh token),
+-- 'exists', 'full' or 'not_found'. Stopped rows do not count toward the ten.
 create or replace function public.add_stock_email_recipient_v1(
   p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text
 ) returns text language plpgsql security definer set search_path = '' as $$
 declare
   v_owner uuid;
-  v_member boolean;
+  v_member uuid;
+  v_row public.stock_email_recipients%rowtype;
 begin
   select owner_id into v_owner from public.restaurants where id = p_restaurant for update;
   if not found then return 'not_found'; end if;
-  if exists (select 1 from public.stock_email_recipients
-    where restaurant_id = p_restaurant and lower(email) = lower(p_email)) then
+  select * into v_row from public.stock_email_recipients
+    where restaurant_id = p_restaurant and lower(email) = lower(p_email);
+  if found and not (v_row.status = 'stopped'
+    or (v_row.status = 'pending' and v_row.confirm_sent_at < now() - interval '7 days')) then
     return 'exists';
   end if;
-  if (select count(*) from public.stock_email_recipients where restaurant_id = p_restaurant) >= 10 then
+  if (select count(*) from public.stock_email_recipients
+      where restaurant_id = p_restaurant and status <> 'stopped'
+        and id is distinct from v_row.id) >= 10 then
     return 'full';
   end if;
-  select exists (select 1 from auth.users u where lower(u.email) = lower(p_email)
-    and (u.id = v_owner or exists (select 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = u.id)))
-  into v_member;
+  if v_row.id is not null then
+    -- Someone who stopped it, or never answered, confirms again from the inbox.
+    update public.stock_email_recipients
+      set status = 'pending', confirm_token_hash = p_confirm_hash, confirm_sent_at = now(),
+          confirmed_at = null, member_user_id = null, added_by = p_actor
+      where id = v_row.id;
+    return 'added';
+  end if;
+  select u.id into v_member from auth.users u
+    where lower(u.email) = lower(p_email) and u.email_confirmed_at is not null
+      and (u.id = v_owner or exists (select 1 from public.staff st
+        where st.restaurant_id = p_restaurant and st.user_id = u.id))
+    limit 1;
   insert into public.stock_email_recipients
-    (restaurant_id, email, status, confirm_token_hash, stop_token, added_by, confirmed_at)
-  values (p_restaurant, p_email, case when v_member then 'confirmed' else 'pending' end,
-    case when v_member then null else p_confirm_hash end, p_stop_token, p_actor,
-    case when v_member then now() end);
-  return case when v_member then 'confirmed' else 'added' end;
+    (restaurant_id, email, status, confirm_token_hash, stop_token, added_by, confirmed_at, member_user_id)
+  values (p_restaurant, p_email, case when v_member is not null then 'confirmed' else 'pending' end,
+    case when v_member is not null then null else p_confirm_hash end, p_stop_token, p_actor,
+    case when v_member is not null then now() end, v_member);
+  return case when v_member is not null then 'confirmed' else 'added' end;
 end; $$;
 revoke all on function public.add_stock_email_recipient_v1(uuid, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.add_stock_email_recipient_v1(uuid, text, text, text, text) to service_role;
+
+-- The same, rechecking inside the lock that the caller is still the owner or a
+-- manager: a demotion between the route's check and this write refuses it.
+create or replace function public.add_stock_email_recipient_v2(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text, p_actor_user uuid
+) returns text language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if not exists (select 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_actor_user)
+    and not exists (select 1 from public.staff st where st.restaurant_id = p_restaurant
+      and st.user_id = p_actor_user and st.role in ('owner', 'manager')) then
+    return 'forbidden';
+  end if;
+  return public.add_stock_email_recipient_v1(p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
+end; $$;
+revoke all on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
