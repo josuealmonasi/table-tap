@@ -963,6 +963,30 @@ if (!signIn.error && theirs) {
   await admin.from("orders").delete().eq("note", PROBE);
 }
 
+// Support reads its queue and its ten-row history through scoped server
+// readers. A signed-in Support session reading these tables directly got raw
+// order notes, provider references, the whole payments ledger and the kitchen's
+// tickets and calls (sweep-support 5, 2026-12-05).
+{
+  const support = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error: supportErr } = await support.auth.signInWithPassword({ email: "soporte-demo@tabletap.shop", password: demo });
+  const home = restaurants.find(r => r.name === "Demo Bistro");
+  if (supportErr || !home) bad(`the Support read checks did not run — ${supportErr?.message ?? "no Demo Bistro"}`);
+  else {
+    for (const table of ["orders", "payments", "kitchen_tickets", "kitchen_requests"]) {
+      const { count } = await admin.from(table).select("*", { count: "exact", head: true }).eq("restaurant_id", home.id);
+      const { data, error } = await support.from(table).select("*").eq("restaurant_id", home.id).limit(1);
+      // The seed always has orders and payments; an empty one means this check proved nothing.
+      if (!count && (table === "orders" || table === "payments")) bad(`Support ${table} check had no rows to hide — seed is missing them`);
+      else if (!count) console.log(`  note     Support ${table}: none on dev to hide`);
+      else if (error || !data?.length) ok(`Support cannot read its own restaurant's ${table} directly (${count} exist)`);
+      else bad(`Support read its restaurant's ${table} directly`);
+    }
+    await support.auth.signOut();
+  }
+}
+
 if (fixture) await fixture.remove();
 
 console.log(failed === 0 ? "\nNothing is exposed.\n" : `\n${failed} PROBLEM(S) — fix before shipping.\n`);
