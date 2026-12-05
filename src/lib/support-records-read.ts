@@ -27,8 +27,16 @@ export interface SupportRecords {
   activity: UserLog[];
 }
 
-export async function readSupportRecords(restaurantId: string, email: string): Promise<SupportRecords> {
+export async function readSupportRecords(restaurantId: string, email: string, userId: string | null): Promise<SupportRecords> {
   const db = createAdminClient();
+  // "Your history" starts when this login joined: a mailbox reissued to a new
+  // person (a removed co-owner's, say) must not show the last one's activity
+  // (sweep-support 15). The staff row is per login, so a new login starts clean.
+  const { data: seat, error: seatError } = userId
+    ? await db.from("staff").select("created_at").eq("restaurant_id", restaurantId).eq("user_id", userId).maybeSingle()
+    : { data: null, error: null };
+  if (seatError) throw new Error("Could not read the activity");
+  const since = seat?.created_at ?? null;
   const newest = <T>(q: PromiseLike<{ data: T[] | null; error: unknown }>, what: string): Promise<T[]> =>
     Promise.resolve(q).then(({ data, error }) => {
       if (error) throw new Error(`Could not read ${what}`);
@@ -46,7 +54,8 @@ export async function readSupportRecords(restaurantId: string, email: string): P
         currency: c.currency, status: c.status }))
       .sort((a, b) => b.provider_created_at.localeCompare(a.provider_created_at)).slice(0, SUPPORT_RECORDS)),
     newest<UserLog>(db.from("user_logs").select("id, actor_email, entity, action, detail, target_role, target_email, created_at")
-      .eq("restaurant_id", restaurantId).eq("actor_email", email).order("created_at", { ascending: false }).limit(SUPPORT_RECORDS), "the activity"),
+      .eq("restaurant_id", restaurantId).eq("actor_email", email).gte("created_at", since ?? "1970-01-01T00:00:00Z")
+      .order("created_at", { ascending: false }).limit(SUPPORT_RECORDS), "the activity"),
   ]);
   return {
     orders: orders.map(o => ({ ...o, total: Number(o.total) })),

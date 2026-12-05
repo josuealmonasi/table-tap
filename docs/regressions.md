@@ -10002,3 +10002,11 @@ helper as its route. Checks in `support-queue.spec.ts`,
 `support-queue-read.spec.ts`, `support-queue.react-component.spec.tsx`,
 `support-decisions.spec.ts`, `staff-seat-limit.spec.ts`,
 `support-records.spec.tsx` and `operations.spec.tsx`.
+
+## A reissued mailbox showed the previous login's history (sweep-support 15)
+
+An owner removed a co-owner, then invited someone else as Support on the same
+shared mailbox; "Your history" filtered by restaurant and email only, so the
+new login read the former co-owner's staff changes. It now starts at the
+reading login's own staff row (`staff.created_at`), which a new login gets
+fresh. Check in `support-records-since.spec.ts`.
