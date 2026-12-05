@@ -7,7 +7,7 @@ import { orderCode } from "@/lib/types";
 import SaleBreakdown from "./SaleBreakdown";
 import type { OfflineComparison } from "@/lib/offline-comparison";
 import type { HeldSale } from "@/lib/offline-sales";
-import type { HeldShiftChoice } from "@/lib/held-shift";
+import { defaultHeldShift, heldShiftMisfit, type HeldShiftChoice } from "@/lib/held-shift";
 import HeldShiftPicker from "./HeldShiftPicker";
 import FixedField from "./FixedField";
 
@@ -29,7 +29,12 @@ export default function RecoveryForm({ sale, currentCurrency, busy, onClose, onS
   const [confirmed, setConfirmed] = useState(false);
   // A held cash sale that names its till's shift is recorded in the shift the manager confirms.
   const [shift, setShift] = useState<string | null>(null);
-  const shiftChosen = !sale.cashShiftId || Boolean(shift ?? shifts?.taken?.id ?? shifts?.open?.id);
+  // Only a shift SQL would take counts: same currency, and a closed one must
+  // hold the confirmed time (sweep-live 11).
+  const atIso = Number.isFinite(new Date(at).getTime()) ? new Date(at).toISOString() : "";
+  const options = [shifts?.taken, shifts?.open].filter((o): o is NonNullable<typeof o> => Boolean(o));
+  const picked = options.find(o => o.id === shift && heldShiftMisfit(o, currency, atIso) === null)?.id ?? defaultHeldShift(shifts, currency, atIso);
+  const shiftChosen = !sale.cashShiftId || picked !== null;
   const matchesCurrency = currency === currentCurrency;
   const ready = !comparing && shiftChosen && confirmed && reason.trim().length >= 8 && at && (sale.collectorContext || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(collector));
   return <Modal open onClose={onClose} title={t("recovery.review")} maxWidth={540}>
@@ -58,7 +63,7 @@ export default function RecoveryForm({ sale, currentCurrency, busy, onClose, onS
       <input className="tt-input" type="datetime-local" step="0.001" value={at} onChange={e => setAt(e.target.value)} />
     </label>
     <p className="tt-muted">{t("recovery.originalAt", { at: sale.at })}</p>
-    {sale.cashShiftId && !comparing && <HeldShiftPicker shifts={shifts} value={shift ?? shifts?.taken?.id ?? shifts?.open?.id ?? null} onChange={setShift} />}
+    {sale.cashShiftId && !comparing && <HeldShiftPicker shifts={shifts} currency={currency} at={atIso} value={picked} onChange={setShift} />}
     <label className="tt-field"><span>{t("recovery.reason")}</span>
       <textarea className="tt-input" value={reason} maxLength={500} onChange={e => setReason(e.target.value)} />
     </label>
@@ -67,6 +72,6 @@ export default function RecoveryForm({ sale, currentCurrency, busy, onClose, onS
     </label>
     <button type="button" className="tt-btn tt-btn-primary" disabled={busy || !ready}
       onClick={() => onSubmit({ reason: reason.trim(), collector: collector.trim() || undefined, at: new Date(at).toISOString(), currency,
-        ...(sale.cashShiftId ? { cashShiftId: shift ?? shifts?.taken?.id ?? shifts?.open?.id } : {}) })}>{t("recovery.approve")}</button>
+        ...(sale.cashShiftId && picked ? { cashShiftId: picked } : {}) })}>{t("recovery.approve")}</button>
   </Modal>;
 }
