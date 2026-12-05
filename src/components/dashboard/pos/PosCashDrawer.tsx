@@ -17,6 +17,7 @@ interface PosCashDrawerProps {
   heldSales?: number;
   /** Cash sales from any till waiting for a manager's review; the close refuses while any wait. */
   heldCash?: number;
+  onRefresh?: () => void;
 }
 
 /**
@@ -26,10 +27,11 @@ interface PosCashDrawerProps {
  * should hold until they have counted it — the register close, which they do
  * not open, is where that sum lives.
  */
-export default function PosCashDrawer({ shiftOpen, currency, shiftCurrency = currency, shiftId, heldSales = 0, heldCash = 0 }: PosCashDrawerProps) {
+export default function PosCashDrawer({ shiftOpen, currency, shiftCurrency = currency, shiftId, heldSales = 0, heldCash = 0, onRefresh }: PosCashDrawerProps) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
+  const refresh = onRefresh ?? (() => { if (navigator.onLine !== false) router.refresh(); });
   const [dialog, setDialog] = useState<"opening" | "withdrawal" | "close" | null>(null);
   return (
     <>
@@ -62,14 +64,14 @@ export default function PosCashDrawer({ shiftOpen, currency, shiftCurrency = cur
         kind={dialog === "opening" || dialog === "withdrawal" ? dialog : null}
         onClose={() => setDialog(null)}
         currency={dialog === "opening" ? currency : shiftCurrency}
-        onSaved={() => router.refresh()}
+        onSaved={refresh}
       />
       <CloseShiftDialog
         shiftId={shiftId}
         open={dialog === "close"}
         currency={shiftCurrency}
         onClose={() => setDialog(null)}
-        onClosed={() => router.refresh()}
+        onClosed={refresh}
       />
     </>
   );

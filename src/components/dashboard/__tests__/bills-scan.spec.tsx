@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: { restaurant?: string }) =>
   vars?.restaurant ? `${key}:${vars.restaurant}` : key }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
-vi.mock("@/hooks/useLiveOrders", () => ({ useLiveOrders: vi.fn() }));
+vi.mock("@/hooks/useLiveOrders", () => ({ useLiveOrders: () => ({ refresh, refreshing: false }) }));
 // A scan that is no open bill is looked up among this restaurant's sales; none here.
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => {
   const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: state.found, error: null }) };

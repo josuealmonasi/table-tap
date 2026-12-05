@@ -1685,6 +1685,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
   },
 
   pos: {
+    itemNoLongerForSale: "This item is no longer for sale.",
     offlineNoAccount: "Without a connection a sale cannot go on an account: take cash or use your terminal.",
     tooManyLines: "A sale holds up to {n} lines. Add to a line already in it, or ring the rest as another sale.",
     saleNeedsReview: "The sale is kept on this device. Ask a manager to check it.",

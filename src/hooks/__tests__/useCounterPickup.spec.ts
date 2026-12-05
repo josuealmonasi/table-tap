@@ -8,10 +8,12 @@ const state = vi.hoisted(() => ({ orders: [] as Order[], toast: vi.fn() }));
 // the observable result: a refused handover must still be ready to collect.
 vi.mock("react", () => ({
   useEffect: vi.fn(),
-  useState: (initial: Order[]) => {
-    state.orders = initial;
-    return [initial, (next: (previous: Order[]) => Order[]) => {
-      state.orders = next(state.orders);
+  useRef: (value: unknown) => ({ current: value }),
+  useCallback: (fn: unknown) => fn,
+  useState: (initial: { restaurantId: string; orders: Order[] }) => {
+    state.orders = initial.orders;
+    return [initial, (next: (previous: typeof initial) => typeof initial) => {
+      state.orders = next({ ...initial, orders: state.orders }).orders;
     }];
   },
 }));
