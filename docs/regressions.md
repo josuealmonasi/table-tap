@@ -9969,7 +9969,8 @@ The adder's staff row is held `FOR SHARE` so a demotion cannot slip in before
 the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
-### Undoing a visit after Support took a stamp back by hand
+
+## Undoing a visit after Support took a stamp back by hand (sweep-support 7)
 
 Support took a stamp back with a −1 adjustment, then a manager undid the same
 visit: the card fell to −1. `loyalty_unstamp()` now answers `adjusted` when
