@@ -4333,8 +4333,14 @@ a.tt-btn {
 }
 .tt-admin-expand strong {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+/* The restaurant's cell wraps instead of clipping: from 701px to the desktop
+   pivot its column is about 150px, and the chevron left "🍱 Test Restau…" with
+   its number cut off, and the Abrir link clipped to "…". The name takes a
+   second line and the row's buttons move under it. */
+.tt-admin-rest-name {
+  white-space: normal;
 }
 .tt-admin-expand svg { flex: none; transition: transform 0.15s ease; }
 .tt-admin-expand[aria-expanded="true"] svg { transform: rotate(180deg); }

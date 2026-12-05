@@ -112,7 +112,7 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
         {restaurants.map(r => (
           <Fragment key={r.id}>
           <div className="tt-admin-tr tt-admin-tr--rest">
-            <span className="tt-staff-cell" title={r.name}>
+            <span className="tt-staff-cell tt-admin-rest-name" title={r.name}>
               <button type="button" className="tt-admin-expand" aria-expanded={openId === r.id}
                 aria-controls={`admin-team-${r.id}`} aria-label={t(openId === r.id ? "admin.hideTeam" : "admin.showTeam", { name: r.name })}
                 onClick={() => setOpenId(open => toggledRow(open, r.id))}>
