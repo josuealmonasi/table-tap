@@ -713,6 +713,7 @@ myBill: "View my bill",
     signGot: "Received",
   },
   corte: {
+    shiftChangedReview: "The drawer changed shift while you were typing. This withdrawal now goes to the open shift, in {currency}. Check it and save again.",
     unverified: "{count} entries have no saved currency. They are left out of these totals; review them in the activity log.",
     title: "Register close",
     hint: "What was collected today, by person. Cash is what should be in the drawer.",
