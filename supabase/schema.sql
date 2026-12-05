@@ -825,6 +825,8 @@ create policy "owner reads staff profiles"
 --     and /api/order-status). The publishable key gets no order access at all.
 drop policy if exists "read order by id" on orders;   -- removed: was over-permissive
 drop policy if exists "owner reads orders" on orders; -- superseded by team read below
+-- Not support: its screens read through scoped server readers, and this
+-- policy would hand it raw notes and provider references (sweep-support 5).
 drop policy if exists "team reads orders" on orders;
 create policy "team reads orders"
   on orders for select
@@ -832,8 +834,6 @@ create policy "team reads orders"
   -- Keep has_role: founding owners and co-owners qualify outside this role list.
   using (restaurant_id = any (array(
     select r.id from public.restaurants r
-    -- Not support: its screens read through scoped server readers, and this
-    -- policy would hand it raw notes and provider references (sweep-support 5).
     where public.has_role(r.id, array['manager', 'waiter', 'cashier'])
   )));
 
@@ -10618,12 +10618,12 @@ revoke all on kitchen_tickets from anon;
 revoke all on kitchen_tickets from public, authenticated;
 grant select on kitchen_tickets to authenticated;
 grant all on kitchen_tickets to service_role;
+-- The floor and the pass; support has no screen that reads these (sweep-support 5).
 drop policy if exists "team reads kitchen tickets" on kitchen_tickets;
 create policy "team reads kitchen tickets" on kitchen_tickets for select to authenticated
   -- The pass keeps its wider team audience without a lookup per ticket.
   using (restaurant_id = any (array(
     select r.id from public.restaurants r
-    -- The floor and the pass; support has no screen that reads these (sweep-support 5).
     where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'kitchen'])
   )));
 
@@ -10734,12 +10734,12 @@ revoke all on kitchen_requests from anon;
 revoke all on kitchen_requests from public, authenticated;
 grant select on kitchen_requests to authenticated;
 grant all on kitchen_requests to service_role;
+-- The floor and the pass; support has no screen that reads these (sweep-support 5).
 drop policy if exists "team reads kitchen calls" on kitchen_requests;
 create policy "team reads kitchen calls" on kitchen_requests for select to authenticated
   -- Match ticket access without checking membership again for every call.
   using (restaurant_id = any (array(
     select r.id from public.restaurants r
-    -- The floor and the pass; support has no screen that reads these (sweep-support 5).
     where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'kitchen'])
   )));
 
