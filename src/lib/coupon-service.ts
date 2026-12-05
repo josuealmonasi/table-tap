@@ -45,7 +45,7 @@ export function couponQuote(coupon: CouponRow, subtotal: number): CouponQuote {
   return { id, code, staff_only, kind, value, min_subtotal, eligible_subtotal: subtotal };
 }
 
-const COLUMNS =
+export const COUPON_COLUMNS =
   "id, code, kind, value, min_subtotal, max_uses, uses_count, active, starts_at, ends_at, staff_only";
 
 /**
@@ -81,7 +81,7 @@ export async function findCoupon(
   const [{ data, error }, plan] = await Promise.all([
     createAdminClient()
       .from("coupons")
-      .select(COLUMNS)
+      .select(COUPON_COLUMNS)
       .eq("restaurant_id", restaurantId)
       .ilike("code", code) // codes are compared case-insensitively
       .maybeSingle(),

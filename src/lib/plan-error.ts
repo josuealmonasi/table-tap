@@ -7,7 +7,7 @@
  * the same reason: the Spanish lives with the rest of the Spanish.
  */
 
-export type PlanLimitKind = "tables" | "menus" | "items" | "staff";
+export type PlanLimitKind = "tables" | "menus" | "items" | "staff" | "support";
 
 export interface PlanLimitHit {
   kind: PlanLimitKind;
@@ -18,7 +18,7 @@ export interface PlanLimitHit {
 
 // Searched rather than anchored: Postgres wraps the message differently
 // depending on which client surfaced it.
-const SENTINEL = /tt_plan_limit (tables|menus|items|staff) ([a-z]+) (\d+)/;
+const SENTINEL = /tt_plan_limit (tables|menus|items|staff|support) ([a-z]+) (\d+)/;
 
 /** The ceiling that refused this write, or null if it failed for another reason. */
 export function parsePlanLimit(message: string | null | undefined): PlanLimitHit | null {
@@ -45,7 +45,7 @@ export function planLimitText(hit: PlanLimitHit): {
   vars: { plan: string; max: number };
 } {
   return {
-    key: hit.max === 0 ? `plan.none.${hit.kind}` : `plan.limit.${hit.kind}`,
+    key: hit.max === 0 && hit.kind !== "support" ? `plan.none.${hit.kind}` : `plan.limit.${hit.kind}`,
     vars: { plan: hit.plan, max: hit.max },
   };
 }
