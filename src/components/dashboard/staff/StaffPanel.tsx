@@ -204,7 +204,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                       value={role}
                       onChange={e => setRole(e.target.value as StaffRole)}
                     >
-                      {roles.filter(r => offered(r)).map(r => (
+                      {roles.map(r => offered(r) && (
                         <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>
                       ))}
                     </select>
