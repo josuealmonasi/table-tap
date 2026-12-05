@@ -78,6 +78,7 @@ describe("durable order returns", () => {
     from.mockImplementation(() => {
       let recovery = false;
       const q = { select: () => q, eq: () => q, neq: () => q, order: () => q,
+        limit: async () => ({ data: [], error: null }),
         is: () => { recovery = true; return q; },
         maybeSingle: async () => ({ data: { ...attempt, id: "operation", source: "stripe", status: "succeeded" }, error: null }),
         range: async (start: number) => ({ data: recovery && start === 0 ? [{ id: "operation" }] : [], error: null }) };

@@ -64,7 +64,7 @@ export async function supportSeatBlocks(
   const plan = await getPlan(restaurantId);
   if (!plan) return await apiError("apiErr.forbidden", 403);
   const max = plan.limits.max_support ?? 0;
-  if (used < max) return null;
+  if (hasRoom(used, max)) return null;
   return await apiError("plan.limit.support", 403, { plan: planLabel(plan.limits.plan), max });
 }
 
