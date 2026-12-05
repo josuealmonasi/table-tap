@@ -2,7 +2,6 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRetryIntent } from "@/hooks/useRetryIntent";
-import { useRouter } from "next/navigation";
 import { useT } from "@/lib/i18n/context";
 import { shortMessage } from "@/lib/stock-message";
 import { useToast } from "@/components/ui/Toast";
@@ -14,6 +13,7 @@ import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 import { DietaryTagsProvider } from "@/components/DietaryTagsContext";
 import type { CartItem } from "@/hooks/useCart";
 import { useLiveStock } from "@/hooks/useLiveStock";
+import { useStaffLiveValue } from "@/hooks/useStaffLiveValue";
 import { usePosCart } from "@/hooks/usePosCart";
 import { posSections } from "@/lib/pos-sections";
 import PosMenu from "@/components/dashboard/pos/PosMenu";
@@ -51,7 +51,7 @@ export default function TableOrderScreen({
   combos,
   closedNow,
   dietaryTags,
-  tables,
+  tables: initialTables,
   loyalty = false,
 }: {
   loyalty?: boolean;
@@ -72,9 +72,6 @@ export default function TableOrderScreen({
   const reviewedTotal = useRef(0);
   const t = useT();
   const toast = useToast();
-  const router = useRouter();
-  // The counter sells the same dishes; the counts here follow the kitchen.
-  useLiveStock(restaurant.id);
 
   const [showBill, setShowBill] = useState(false);
   const [tableId, setTableId] = useState("");
@@ -99,6 +96,10 @@ export default function TableOrderScreen({
   const pending = attempt.pending();
   const frozen = attempt.frozen<{ tableId: string; items: CartItem[]; note?: string }>();
   const sending = busy || sent !== null || pending;
+  const draft = lines.length > 0 || note.length > 0 || Boolean(openItem || openCombo || editing) || busy || pending;
+  const { refresh } = useLiveStock(restaurant.id, draft);
+  const tables = useStaffLiveValue("/api/table-order", restaurant.id, initialTables);
+  const selectedTable = tables.find(table => table.id === tableId);
 
   // The same quote the server re-runs from the database. No tip: a tip is
   // decided when somebody pays, and nobody is paying yet.
@@ -123,7 +124,7 @@ export default function TableOrderScreen({
 
   /** Send it to the kitchen, owing. */
   async function send(): Promise<void> {
-    if (inFlight.current || busy || (!attempt.pending() && (lines.length === 0 || !tableId))) return;
+    if (inFlight.current || busy || (!attempt.pending() && (lines.length === 0 || !selectedTable))) return;
     if (!attempt.pending()) reviewedTotal.current = pricing.total;
     inFlight.current = true;
     setBusy(true);
@@ -151,7 +152,7 @@ export default function TableOrderScreen({
       cart.clear();
       setNote("");
       // The board and the badges have a new ticket to show.
-      router.refresh();
+      refresh();
     } catch {
       toast(t("done.networkError"), "error");
     } finally {
@@ -193,7 +194,7 @@ export default function TableOrderScreen({
               restaurantId={restaurant.id}
               currency={restaurant.currency}
               tables={tables}
-              tableId={frozen?.tableId ?? tableId}
+              tableId={frozen?.tableId ?? selectedTable?.id ?? ""}
               onTable={setTableId}
               lines={frozen?.items ?? lines}
               items={items}
@@ -272,7 +273,7 @@ export default function TableOrderScreen({
 
         {showBill && tableId && <SettleTableDialog open restaurantId={restaurant.id} tableId={tableId}
           tableLabel={tables.find(table => table.id === tableId)?.label ?? ""} currency={restaurant.currency}
-          loyalty={loyalty} canApprove={false} canDiscount={false} onClose={() => setShowBill(false)} onSettled={() => router.refresh()} />}
+          loyalty={loyalty} canApprove={false} canDiscount={false} onClose={() => setShowBill(false)} onSettled={refresh} />}
 
         <PadSentModal sent={sent} onClose={() => setSent(null)} />
       </div>

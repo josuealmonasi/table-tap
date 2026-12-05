@@ -50,5 +50,7 @@ it("the saved close is answered before the held-cash check, which lives in SQL",
   const once = sql.split("create or replace function public.close_cash_shift_once(")[1]!.split("$$;")[0]!;
   expect(once.indexOf("return s.close_result")).toBeGreaterThan(-1);
   expect(once.indexOf("return s.close_result")).toBeLessThan(once.indexOf("public.close_cash_shift("));
-  expect(readFileSync("src/app/api/cash-shift/route.ts", "utf8")).not.toContain("heldCashWaiting");
+  const post = readFileSync("src/app/api/cash-shift/route.ts", "utf8").split("export async function POST(")[1];
+  expect(post).toBeDefined();
+  expect(post).not.toContain("heldCashWaiting");
 });

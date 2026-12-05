@@ -9,8 +9,22 @@ import { shiftNote } from "@/lib/cash-shift";
 import { uuidOf } from "@/lib/costs/guard";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
+import { heldCashWaiting } from "@/lib/held-cash";
 
 export const runtime = "nodejs";
+
+/** The till's close guard needs only the count, before the blind count starts. */
+export async function GET() {
+  const actor = await actingStaff();
+  if (!actor || !HOLDS_THE_DRAWER(actor.role)) return await apiError("apiErr.forbidden", 403);
+  try {
+    return NextResponse.json(await heldCashWaiting(createAdminClient(), actor.restaurantId), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch {
+    return await apiError("apiErr.generic", 500);
+  }
+}
 
 // POST /api/cash-shift — the cash drawer's shifts.
 //

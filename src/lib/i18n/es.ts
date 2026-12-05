@@ -1681,6 +1681,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
   },
 
   pos: {
+    itemNoLongerForSale: "Este producto ya no está a la venta.",
     offlineNoAccount: "Sin conexión no se puede cargar a una cuenta: cobra en efectivo o con tu terminal.",
     tooManyLines: "Una venta admite hasta {n} líneas. Suma a una línea que ya esté en ella o cobra el resto como otra venta.",
     saleNeedsReview: "La venta sigue guardada en este dispositivo. Pide a un gerente que la revise.",
