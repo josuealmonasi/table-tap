@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import useSWR from "swr";
 import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -19,6 +20,16 @@ interface IngredientsPanelProps {
   currency: string;
 }
 
+async function readUnitLock(path: string): Promise<{ unitLocked: boolean }> {
+  try {
+    const response = await fetch(path, { cache: "no-store" });
+    if (!response.ok) throw new Error(`Ingredient unit request returned ${response.status}`);
+    return await response.json();
+  } catch (cause) {
+    throw new Error("Could not read the ingredient unit", { cause });
+  }
+}
+
 /** What the restaurant buys, each in the pack it comes in, and how many recipes use it. */
 export default function IngredientsPanel({ ingredients, recipes, currency }: IngredientsPanelProps) {
   const t = useT();
@@ -34,6 +45,11 @@ export default function IngredientsPanel({ ingredients, recipes, currency }: Ing
     return items;
   }, [recipes]);
   const editing = ingredients.find(i => i.id === open) ?? null;
+  const { data: unitLock, error: unitLockError, isValidating } = useSWR(
+    editing ? `/api/costs/ingredients?id=${encodeURIComponent(editing.id)}` : null,
+    readUnitLock,
+    { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 0 },
+  );
 
   // The edit dialog closes before the confirmation opens: two dialogs at once
   // fight over the keyboard and take two Escapes to leave.
@@ -87,9 +103,15 @@ export default function IngredientsPanel({ ingredients, recipes, currency }: Ing
           })}
         </ul>
       )}
+      {editing && !unitLock && (
+        unitLockError
+          ? <p className="tt-field-error" role="alert">{t("apiErr.generic")}</p>
+          : <p className="tt-muted" role="status">{t("common.loading")}</p>
+      )}
       <IngredientDialog
-        open={open !== null}
+        open={open === "new" || Boolean(editing && unitLock && !isValidating)}
         ingredient={open === "new" ? null : editing}
+        unitLocked={unitLock?.unitLocked ?? false}
         currency={currency}
         onClose={() => setOpen(null)}
         onArchive={ingredient => void archive(ingredient)}

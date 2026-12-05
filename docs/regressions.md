@@ -3652,6 +3652,15 @@ copy stays open until its own confirmation. It uses the gate's own order, which
 fixture teardown removes. Apply the schema and run `pnpm api` before shipping;
 check that deployed printer firmware echoes `jobToken` on GET and DELETE.
 
+### An unused ingredient can change its unit (bl103)
+
+The ingredient dialog used to disable the unit selector on every saved
+ingredient and claim it was already in a recipe. An unused ingredient now
+shows an enabled selector. A recipe, count, movement, purchase, waste entry,
+or price history beyond creation locks the unit and the dialog shows plain text.
+The database rechecks these references under a row lock and rebases the
+initial price to the new unit and pack in the same transaction.
+
 ### Ingredient history survives recipe edits (J12)
 
 A recipe and the history of what was used were two places that had to agree.

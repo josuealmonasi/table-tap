@@ -592,6 +592,7 @@ drop function if exists public.stamp_ingredient_currency_v1();
 drop function if exists public.record_waste_v3(uuid, uuid, uuid, numeric, text, text, text, uuid, jsonb, jsonb);
 drop function if exists public.waste_choice_keys_v1(jsonb);
 drop function if exists public.costs_write_currency_v1(uuid);
+drop function if exists public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric);
 drop function if exists public.record_offline_sale_v4(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);
 drop function if exists public.track_ingredient_movement_v2();
 drop function if exists public.offline_ingredient_position_v1(uuid, uuid, timestamptz);
