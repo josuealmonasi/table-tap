@@ -15,6 +15,9 @@ import { recoverPriceMoves, recoverPriceCatalogue } from "@/lib/recovery/price-m
 import { recoverPriceRecipients } from "@/lib/recovery/price-recipients";
 import { recoverTrialReminders } from "@/lib/recovery/trial-reminders";
 import { recoverDailyDigests } from "@/lib/recovery/daily-digest";
+import { recoverStockEmails } from "@/lib/recovery/stock-email";
+import { stockEmailWork } from "@/lib/recovery/stock-email-work";
+import { STOCK_EMAIL_AGE_BASIS } from "@/lib/stock-email/schedule";
 import { signedRecoveryAuthorized } from "@/lib/recovery/signed-auth";
 import { schedulerHealth } from "@/lib/recovery/health.mjs";
 import { purgeAccounting } from "@/lib/recovery/accounting-purge";
@@ -69,6 +72,7 @@ async function runJobs() {
   // sequential budget would pass the route's 60 s.
   const checkouts = isolateJob("checkouts", () => recoverCheckouts(recoveryContext()));
   const digest = isolateJob("daily_digest", () => recoverDailyDigests(recoveryContext()));
+  const stockEmail = isolateJob("stock_email", () => recoverStockEmails(recoveryContext()));
   const jobs: Record<string, RecoveryJob> = { stock: recoverStock, refunds: recoverRefunds, fees: recoverFees, subscriptions: recoverSubscriptions, disputes: recoverDisputes,
     trial_reminders: recoverTrialReminders };
   const results: Record<string, RecoveryResult> = {};
@@ -90,6 +94,8 @@ async function runJobs() {
   console.info("Scheduled recovery", { job: "accounting", ...results.accounting });
   results.daily_digest = await digest;
   console.info("Scheduled recovery", { job: "daily_digest", ...results.daily_digest });
+  results.stock_email = await stockEmail;
+  console.info("Scheduled recovery", { job: "stock_email", ...results.stock_email });
   results.checkouts = await checkouts;
   console.info("Scheduled recovery", { job: "checkouts", ...results.checkouts });
   const drained = await tickets;
@@ -111,6 +117,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
     const { refunds_needs_review: refunds, checkouts_needs_review: checkouts } = due;
     if (typeof refunds !== "number" || !Number.isSafeInteger(refunds) || refunds < 0 ||
         typeof checkouts !== "number" || !Number.isSafeInteger(checkouts) || checkouts < 0) return null;
+    if ((await stockEmailWork(db, new Date(), AbortSignal.timeout(1500))).length) return null;
 
     const empty = (age_basis = "created_at"): RecoveryResult => ({
       done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis,
@@ -121,6 +128,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
         subscriptions: empty("restaurant_created_at_upper_bound"), disputes: empty(), trial_reminders: empty(),
         price_recipients: empty(), price_notices: empty(), price_moves: empty(), price_catalogue: empty(),
         accounting: empty("retention_expired_at"), daily_digest: empty("restaurant local 07:00"),
+        stock_email: empty(STOCK_EMAIL_AGE_BASIS),
         checkouts: { ...empty(), needs_review: checkouts },
       },
       // The full drain reports missing mail configuration even on an empty queue.

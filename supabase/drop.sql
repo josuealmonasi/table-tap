@@ -1,3 +1,11 @@
+drop table if exists stock_email_deliveries cascade;
+drop table if exists stock_email_sends cascade;
+drop table if exists stock_email_recipients cascade;
+drop function if exists public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid);
+drop function if exists public.add_stock_email_recipient_v1(uuid, text, text, text, text);
+drop function if exists public.stock_email_claim_v1(uuid, date);
+alter table if exists restaurants drop constraint if exists restaurants_stock_email_check;
+drop function if exists public.stock_email_ok(jsonb);
 drop view if exists trial_reminders_due;
 drop view if exists daily_digests_due_v3;
 drop view if exists daily_digests_due_v2;
