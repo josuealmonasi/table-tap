@@ -23,6 +23,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
 }) }));
 
 import { DELETE, GET, PATCH } from "../route";
+import { readFileSync } from "node:fs";
 
 const endpoint = "https://tabletap.shop/api/staff";
 const patch = () => PATCH(new NextRequest(endpoint, { method: "PATCH", body: JSON.stringify({ id: "member", role: "owner" }) }));
@@ -92,4 +93,21 @@ it("returns an empty preview only after its reads succeed", async () => {
   const response = await preview();
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ printer: false, accountsOpened: 0, role: "manager" });
+});
+
+const read = (file: string) => readFileSync(file, "utf8");
+
+it("a role change is frozen with a locked subscription, like an invitation", () => {
+  const patch = read("src/app/api/staff/route.ts").split("export async function PATCH")[1].split("export async function")[0];
+  expect(patch.indexOf("frozenBlocks(actor.restaurantId)")).toBeGreaterThan(-1);
+  expect(patch.indexOf("frozenBlocks(")).toBeLessThan(patch.indexOf('rpc("change_staff_role_v1"'));
+});
+
+it("removal resets the printer link and the opened accounts' links only when asked, after the login goes", () => {
+  const staff = read("src/app/api/staff/route.ts");
+  const del = staff.slice(staff.indexOf("export async function DELETE"));
+  expect(del.indexOf('rpc("remove_staff_login_v1"')).toBeGreaterThan(-1);
+  expect(del.indexOf('rpc("remove_staff_login_v1"')).toBeLessThan(del.indexOf("rotatePrintToken("));
+  expect(del).toContain("body.resetPrinter === true ? await rotatePrintToken(");
+  expect(del).toContain("accountsOpenedBy(actor.restaurantId, member.email)");
 });

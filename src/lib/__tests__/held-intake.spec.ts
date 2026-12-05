@@ -5,6 +5,7 @@ import type { Actor } from "@/lib/api-guard";
 import type { PosSaleBody } from "@/lib/pos-sale";
 import { receiveOffline } from "@/lib/offline-intake";
 import { ringOffline } from "@/lib/pos-offline";
+import { readFileSync } from "node:fs";
 
 const state = vi.hoisted(() => ({ calls: [] as { name: string; args: Record<string, unknown> }[] }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number, _: unknown, extra: object) => Response.json({ error, ...extra }, { status }) }));
@@ -123,4 +124,16 @@ describe("bl39 #4: a held receipt with more lines than a till sale may carry", (
     const res = await intake(wide(MAX_CART_LINES + 1));
     expect({ status: res.status, writes: state.calls }).toEqual({ status: 400, writes: [] });
   });
+});
+
+it("offline intake queues for review while suspended, and never rings directly", () => {
+  const intake = readFileSync("src/lib/offline-intake.ts", "utf8");
+  // The read itself is the order guard's intake step (order-guard-offline.ts).
+  const guard = readFileSync("src/lib/order-guard-offline.ts", "utf8");
+  expect(intake).toContain("await guard.intake(db)");
+  expect(guard).toContain('select("suspended_at")');
+  expect(intake).toContain("!blocked && !suspended && offlineCharge(body.offline)");
+  expect(intake).toContain('else if (suspended) reason = "apiErr.restaurantSuspended";');
+  // An unreadable restaurant counts as suspended: nothing is rung.
+  expect(guard).toContain("Boolean(stateError || !state || state.suspended_at)");
 });

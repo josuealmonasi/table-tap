@@ -16,16 +16,19 @@ const { POST } = await import("@/app/api/costs/purchases/route");
 const body = { ingredientId: "00000000-0000-4000-8000-000000000001", packs: 1, total: 100, packSize: 1000 };
 const send = (ref?: string) => POST(new NextRequest("https://test/api/costs/purchases", { method: "POST", body: JSON.stringify({ ...body, ref }) }));
 beforeEach(() => { state.error = null; state.rpcs = []; state.filters = []; state.log.mockClear(); });
-it("L4 ingredient names read with the service key belong to this restaurant", async () => {
+
+it("ingredient names read with the service key belong to this restaurant", async () => {
   expect((await send()).status).toBe(200);
   expect(state.filters).toContainEqual(["restaurant_id", "restaurant"]);
 });
-it("L4 reference purchases log inside their transaction, never again from a replaying route", async () => {
+
+it("reference purchases log inside their transaction, never again from a replaying route", async () => {
   await send(body.ingredientId); await send(body.ingredientId);
   expect(state.log).not.toHaveBeenCalled();
   expect(state.rpcs).toEqual(["record_purchase_v3", "record_purchase_v3"]);
 });
-it("L4 a different request under an old reference has its own 409 key", async () => {
+
+it("a different request under an old reference has its own 409 key", async () => {
   state.error = { code: "PT409" };
   const response = await send(body.ingredientId);
   expect(response.status).toBe(409);

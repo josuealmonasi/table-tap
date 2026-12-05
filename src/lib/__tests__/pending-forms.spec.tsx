@@ -17,6 +17,7 @@ import PurchaseDialog from "@/components/dashboard/costs/PurchaseDialog";
 import CountDialog from "@/components/dashboard/costs/CountDialog";
 import WasteRecorder, { type WasteChoice } from "@/components/dashboard/costs/WasteRecorder";
 import type { StockIngredient } from "@/lib/costs/stock-server";
+import PendingAttempt from "@/components/ui/PendingAttempt";
 const ingredients = [{ id: "milk", name: "Milk", unit: "ml", pack_size: 1000, pack_price: 20 }] as StockIngredient[];
 beforeEach(() => {
   vi.stubGlobal("React", React); state.ui = pendingHarness(); state.fetch.mockReset(); vi.stubGlobal("fetch", state.fetch);
@@ -140,4 +141,15 @@ it("a purchase reopened while its first send is out says nothing until the reply
   expect(state.ui.text()).not.toContain("pending.purchase");
   lose(new Error("lost reply")); await sending; state.ui.render();
   expect(state.ui.text()).toContain("pending.purchase");
+});
+
+it("discarding an uncertain attempt needs a deliberate confirmation after checking the books", () => {
+  const discard = vi.fn();
+  state.ui.render(() => <PendingAttempt message="pending.purchase" onDiscard={discard} />);
+  state.ui.all("button").find(node => node.text === "pending.discard")!.props.onClick!();
+  state.ui.render();
+  expect(discard).not.toHaveBeenCalled();
+  expect(state.ui.text()).toContain("pending.discardWarning");
+  state.ui.all("button").find(node => node.text === "pending.discardConfirm")!.props.onClick!();
+  expect(discard).toHaveBeenCalledOnce();
 });
