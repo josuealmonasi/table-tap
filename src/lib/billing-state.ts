@@ -39,7 +39,10 @@ export async function restaurantBilling(
   const { data: record, error: recordError } = await db.from("restaurant_billing_operations")
     .select("state").eq("restaurant_id", id).maybeSingle();
   if (recordError) throw new Error(`Billing record lookup failed: ${recordError.message}`);
-  const saved = record?.state as (Partial<BillingSnapshot> & { deletion_requested?: boolean }) | undefined;
+  const saved = record?.state as (Partial<BillingSnapshot> & {
+    deletion_requested?: boolean;
+    admin_plan_cancellations?: string[];
+  }) | undefined;
   if (!restaurant && !saved?.deletion_requested) throw new BillingError("apiErr.restaurantNotFound", 404);
   const owner = restaurant ?? { name: "", stripe_customer_id: null, stripe_subscription_id: null };
   const customers = new Set<string>(saved?.customers ?? []);
@@ -72,5 +75,7 @@ export async function restaurantBilling(
   const live = [...new Map(subscriptions.filter(s => !finishedSubscription(s.status)).map(s => [s.id, s])).values()];
   const open = [...new Map(sessions.filter(s => s.mode === "subscription").map(s => [s.id, s])).values()];
   const snapshot: BillingSnapshot = { customers: [...customers], sessions: open.map(s => s.id), subscriptions: live.map(s => s.id) };
-  return { restaurant: owner, exists: !!restaurant, live, sessions: open, snapshot };
+  const linkedSubscription = subscriptions.find(sub => sub.id === linked);
+  const adminPlanCancellations = saved?.admin_plan_cancellations ?? [];
+  return { restaurant: owner, exists: !!restaurant, live, sessions: open, snapshot, linkedSubscription, adminPlanCancellations };
 }

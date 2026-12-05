@@ -49,7 +49,7 @@ async function arrangeLiveSubscription(f) {
   const stripe = new Stripe(key, { apiVersion: "2025-08-27.basil" });
   const id = randomUUID();
   const name = `API live subscription probe ${id}`;
-  let customer, product;
+  let customer, product, subscription;
   const cleanup = async () => {
     const results = await Promise.allSettled([
       removeAdminProbe(f, id),
@@ -67,7 +67,7 @@ async function arrangeLiveSubscription(f) {
   try {
     customer = await stripe.customers.create({ name });
     product = await stripe.products.create({ name });
-    const subscription = await stripe.subscriptions.create({
+    subscription = await stripe.subscriptions.create({
       customer: customer.id,
       items: [{ price_data: { currency: "mxn", product: product.id, recurring: { interval: "month" }, unit_amount: 0 } }],
     });
@@ -78,7 +78,7 @@ async function arrangeLiveSubscription(f) {
       id, name, plan: "carta", plan_status: "active", stripe_customer_id: customer.id,
     });
     if (error) throw new Error(`Admin billing fixture: ${error.message}`);
-    f.adminBillingProbeId = id;
+    f.adminBillingProbe = { id, stripe, subscriptionId: subscription.id };
     return cleanup;
   } catch (error) {
     await cleanup();
@@ -247,11 +247,19 @@ export function adminOwnerCases(fx) {
     { name: "PATCH /api/admin/restaurants (unknown billing refused)", as: "platformAdmin", method: "PATCH",
       path: "/api/admin/restaurants", body: { id: r, plan: "casa", billing: "forever-free" }, expect: [400] },
     ...["test", "free"].map(billing => ({
-      name: `PATCH /api/admin/restaurants (${billing} billing refused with a live Stripe subscription)`,
+      name: `PATCH /api/admin/restaurants (${billing} billing cancels a live Stripe subscription)`,
       as: "platformAdmin", method: "PATCH", path: "/api/admin/restaurants", needsStripe: true,
       arrange: arrangeLiveSubscription,
-      body: f => ({ id: f.adminBillingProbeId, plan: "casa", billing }),
-      expect: [409], expectError: /ya paga con una suscripción de Stripe|already pays through a Stripe subscription/i,
+      body: f => ({ id: f.adminBillingProbe.id, plan: "casa", billing }),
+      expect: [200],
+      check: async (d, f) => {
+        const { id, stripe, subscriptionId } = f.adminBillingProbe;
+        const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+        const { data } = await f.admin.from("restaurants").select("plan, plan_status, stripe_subscription_id").eq("id", id).single();
+        return (subscription.status === "canceled" && d.canceledSubscriptions?.includes(subscriptionId)
+          && data?.plan === "casa" && data.plan_status === "active" && data.stripe_subscription_id === null)
+          || `expected a canceled subscription and an active Casa plan for ${id}`;
+      },
     })),
     // The emailed pay link opens Checkout only for a tier that was assigned and
     // is unpaid. Asked for another tier, it lands on the Plan screen instead.

@@ -4312,6 +4312,48 @@ a.tt-btn {
 .tt-admin-tr--rest {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) 132px 56px 90px 104px;
 }
+/* A login inside a restaurant's own row: no Restaurante column. */
+.tt-admin-tr--team {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 124px 60px;
+}
+/* The restaurant's name opens its team: a chevron that turns when open. */
+.tt-admin-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tt-admin-expand strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The restaurant's cell wraps instead of clipping: from 701px to the desktop
+   pivot its column is about 150px, and the chevron left "🍱 Test Restau…" with
+   its number cut off, and the Abrir link clipped to "…". The name takes a
+   second line and the row's buttons move under it. */
+.tt-admin-rest-name {
+  white-space: normal;
+}
+.tt-admin-expand svg { flex: none; transition: transform 0.15s ease; }
+.tt-admin-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .tt-admin-expand svg { transition: none; }
+}
+/* The opened team, under its restaurant's row. */
+.tt-admin-team {
+  margin: 0 0 8px 24px;
+  padding: 4px 8px 8px;
+  border-left: 2px solid var(--tt-cream);
+  overflow-x: auto;
+}
 /* The row's actions (suspend, delete) side by side in the last column. */
 .tt-admin-row-actions {
   display: flex;
@@ -4472,6 +4514,17 @@ a.tt-btn {
   .tt-admin-tr--rest > *:nth-child(6) {
     margin-top: 6px;
     justify-self: end;
+  }
+  /* A team login's last line is its role and its actions. */
+  .tt-admin-tr.tt-admin-tr--team {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tt-admin-tr--team > *:nth-child(4) {
+    margin-top: 6px;
+    justify-self: end;
+  }
+  .tt-admin-team {
+    margin-left: 8px;
   }
 }
 

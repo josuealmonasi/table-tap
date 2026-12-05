@@ -11,10 +11,13 @@ let finalBlocker: string | null;
 let planRefused = false;
 let allowed = true;
 const admin = { userId: "11111111-1111-4111-8111-111111111111", email: "admin@test.dev" };
+const assign = vi.fn(async (_db, input: { billing?: string; extendUntil?: string }) => planRefused
+  ? { ok: false, error: "apiErr.billingBusy", status: 409 }
+  : { ok: true, from: "carta", to: "caja", billing: input.billing ?? "unchanged", extendUntil: input.extendUntil,
+    canceledSubscriptions: input.billing === "free" ? ["sub_1"] : undefined });
 vi.mock("@/lib/admin", () => ({ getPlatformAdmin: async () => allowed ? admin : null, pendingPlatformAdmin: async () => false }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
-vi.mock("@/lib/admin-tier", () => ({ TIER_BILLING: ["next_bill", "payment_link", "free"], assignTier: async () => planRefused
-  ? { ok: false, error: "apiErr.billingBusy", status: 409 } : { ok: true, from: "carta", to: "caja", billing: "free" } }));
+vi.mock("@/lib/admin-tier", () => ({ TIER_BILLING: ["next_bill", "payment_link", "free"], assignTier: assign }));
 vi.mock("@/lib/user-log", () => ({ logUserChange: vi.fn() }));
 vi.mock("@/lib/billing-delete", () => ({ endRestaurantBilling: async () => { effects.push("billing"); } }));
 vi.mock("@/lib/billing-operation", () => ({
@@ -64,6 +67,7 @@ const request = (path: string, method: string, body: object) => new NextRequest(
 beforeEach(() => {
   events.length = 0; effects.length = 0; blocker = null; finalBlocker = null;
   auditFails = false; resultAuditFails = false; allowed = true; planRefused = false;
+  assign.mockClear();
   rpc.mockReset().mockImplementation(async (fn: string, args: { p_finalize?: boolean }) => {
     if (fn === "admin_close_restaurant_v2") {
       const refusal = args.p_finalize ? finalBlocker : blocker;
@@ -123,6 +127,22 @@ it("records successful and refused plan moves", async () => {
   planRefused = true;
   expect((await restaurants.PATCH(request("restaurants", "PATCH", { id: "33333333-3333-4333-8333-333333333333", plan: "caja" }))).status).toBe(409);
   expect(events.at(-1)).toMatchObject({ outcome: "refused", after_facts: { http_status: 409 } });
+});
+it("records the requested extension and the canceled Stripe contracts in the admin audit", async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const extendUntil = "2027-01-18";
+  const response = await restaurants.PATCH(request("restaurants", "PATCH", { id, plan: "caja", billing: "free", extendUntil }));
+  expect(response.status).toBe(200);
+  expect(assign).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ billing: "free", extendUntil }), admin.email);
+  expect(events[0]).toMatchObject({ outcome: "started", after_facts: { billing: "free", extend_until: extendUntil } });
+  expect(events[1]).toMatchObject({ outcome: "succeeded", after_facts: { canceled_subscriptions: "sub_1", extend_until: extendUntil } });
+});
+it("refuses non-admin plan management before creating an audit or changing billing", async () => {
+  allowed = false;
+  const response = await restaurants.PATCH(request("restaurants", "PATCH", { id: "33333333-3333-4333-8333-333333333333", extendUntil: "2027-01-18" }));
+  expect(response.status).toBe(403);
+  expect(events).toEqual([]);
+  expect(assign).not.toHaveBeenCalled();
 });
 it("rechecks after billing and leaves logins intact when a new refund wins", async () => {
   finalBlocker = "refund";

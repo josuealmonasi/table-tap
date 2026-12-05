@@ -40,6 +40,12 @@ describe("how a restaurant pays, as the admin list says it", () => {
       .toEqual({ text: "Sin suscripción · hasta el 23 nov, luego Carta", tone: "warn" });
   });
 
+  it("shows the confirmed date of a Stripe extension", () => {
+    const until = "2026-12-12T18:00:00Z";
+    expect(line({ stripe_subscription_id: "sub_1", plan_status: "trialing", plan_period_ends_at: until }))
+      .toEqual({ text: "Stripe · prueba hasta el 12 dic", tone: "ok" });
+  });
+
   it("Carta is free; any other tier with no subscription was assigned at no charge", () => {
     expect(line({ plan: "carta" }).text).toBe("Gratis");
     expect(line({ plan: "grupo" }).text).toBe("Asignado sin cobro");

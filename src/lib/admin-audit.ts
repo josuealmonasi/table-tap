@@ -16,6 +16,7 @@ type AuditBody = Record<string, unknown>;
 export interface AdminAuditContext<Body extends AuditBody = AuditBody> {
   targetId?: string;
   body: Body | null;
+  resultFacts?: Facts;
 }
 type Handler<Body extends AuditBody> = (req: NextRequest, audit: AdminAuditContext<Body>) => Promise<Response>;
 type Db = ReturnType<typeof createAdminClient>;
@@ -31,6 +32,10 @@ function requestedFacts(body: Record<string, unknown>, action: Action): Facts {
   if (typeof body.password === "string") facts[action === "login.create" ? "password_set" : "password_reset"] = true;
   // Who receives the restaurant; who it came from is in the before facts.
   if (action === "restaurant.owner_transfer" && typeof body.userId === "string") facts.new_owner_id = body.userId;
+  if (action === "restaurant.plan") {
+    if (typeof body.billing === "string") facts.billing = body.billing;
+    if (typeof body.extendUntil === "string") facts.extend_until = body.extendUntil;
+  }
   if (action === "plan.price") {
     if (typeof body.newPrice === "number") facts.new_price = body.newPrice;
     if (typeof body.effectiveAt === "string") facts.effective_at = body.effectiveAt;
@@ -96,6 +101,7 @@ export function auditedAdminAction<Body extends AuditBody>(action: Action, handl
     try {
       await append(response.ok ? "succeeded" : response.status < 500 ? "refused" : "uncertain", {
         ...(response.ok ? requested : {}), http_status: response.status,
+        ...context.resultFacts,
         ...(response.ok && action.endsWith(".delete") ? { deleted: true } : {}),
       });
     } catch {
