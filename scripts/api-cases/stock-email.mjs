@@ -73,12 +73,18 @@ export function stockEmailCases() {
       body: { enabled: false, hour: 22 }, expect: [200],
       arrange: f => restaurantState(f, { plan_status: "locked", stock_email: { enabled: true, hour: 8 } }),
       check: data => (data.settings?.enabled === false && data.settings?.hour === 8) || "locked settings changed beyond disabling" },
-    { name: "POST /api/stock-email (confirmed team login)", as: "owner", method: "POST", path: PATH,
-      body: { email: MANAGER }, expect: [200],
+    // A staff login confirms from its inbox like anyone else: a platform admin
+    // can create one already marked verified (sweep-stock 1). With mail
+    // configured the invitation goes out (200, pending); without it, as in CI,
+    // the route answers 503 and expires the invitation. Never confirmed.
+    { name: "POST /api/stock-email (team login waits for its inbox)", as: "owner", method: "POST", path: PATH,
+      body: { email: MANAGER }, expect: [200, 503],
       arrange: async f => () => remove(f, "email", MANAGER),
-      check: async (_data, f) => {
+      check: async (data, f) => {
         const row = await readRecipient(f, "email", MANAGER);
-        return (row?.status === "confirmed" && row.member_user_id) ? true : "verified team login was not tied to the recipient";
+        if (row?.status === "confirmed" || row?.member_user_id) return "a team login was confirmed without its inbox";
+        if (data?.error && !/correo de confirmación|confirmation email/i.test(data.error)) return `unexpected refusal: ${data.error}`;
+        return row ? true : "no invitation row was recorded";
       } },
     { name: "POST /api/stock-email (invalid address)", as: "owner", method: "POST", path: PATH,
       body: { email: "invalid" }, expect: [400], expectError: /correo válido|valid email address/i },

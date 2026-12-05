@@ -9976,3 +9976,15 @@ off, and refuses a never-charged legacy ceiling outright
 out by the same rule (`account-limit-currency.ts`). The picker refuses a
 null limit currency and says a manager must set the limit again. Check in
 `account-picker-currency.spec.tsx` and `account-limit-currency.spec.ts`.
+## Inventory email trusted Auth's verified flag, and kept old stop links (sweep-stock 1, 5, 6)
+
+`add_stock_email_recipient_v1` confirmed any team login that Auth marked as
+verified. A platform admin can create a login already marked verified, so a
+mistyped address would have received the inventory report without anyone
+confirming it. Only the owner's own login now confirms at once; staff confirm
+from the inbox. Re-adding a stopped address kept its old stop token, so a
+forwarded report could cancel the new subscription; it now gets the new one.
+The adder's staff row is held `FOR SHARE` so a demotion cannot slip in before
+the insert. These were checked on dev in a rolled-back transaction
+(owner confirmed, manager pending, waiter forbidden, new stop token). The
+same checks fail on the old SQL.
