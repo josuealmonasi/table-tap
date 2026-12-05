@@ -7,10 +7,10 @@ import { useToast } from "@/components/ui/Toast";
 import { dateLocale, formatMoney } from "@/lib/format";
 import { SEP } from "@/lib/separator";
 import { orderCode } from "@/lib/order-code";
-import { attributionEntriesOk, attributionEntryProblem, attributionEvidenceOk, type AttributionEntry } from "@/lib/payment-attribution-rules";
+import { attributionEntriesOk, attributionEntryProblem, attributionEvidenceOk, attributionGap, overCapacity, type AttributionEntry, type AttributionRemaining } from "@/lib/payment-attribution-rules";
 
 interface Receipt { id: string; amount: number; tip: number; currency: string | null; created_at: string }
-interface Dish { id: string; total: number; currency: string; status: string; table_label: string | null }
+interface Dish { id: string; total: number; capacity: number; currency: string; status: string; table_label: string | null }
 interface Props { receipts: Receipt[]; timeZone: string }
 
 export default function PaymentAttribution({ receipts, timeZone }: Props) {
@@ -20,6 +20,7 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
   const router = useRouter();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [orders, setOrders] = useState<Dish[]>([]);
+  const [remaining, setRemaining] = useState<AttributionRemaining>({ amount: 0, tip: 0 });
   const [currency, setCurrency] = useState("");
   const [evidence, setEvidence] = useState("");
   const [breakdownUnknown, setBreakdownUnknown] = useState(false);
@@ -31,9 +32,18 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
     if (!typed || (typed.amount.trim() === "" && typed.tip.trim() === "")) return [];
     return [{ orderId: o.id, amount: Number(typed.amount || 0), tip: Number(typed.tip || 0) }];
   });
-  const problemOf = (id: string) => { const row = rows.find(r => r.orderId === id); return row ? attributionEntryProblem(row) : null; };
+  const problemOf = (o: Dish) => {
+    const row = rows.find(r => r.orderId === o.id);
+    if (!row) return null;
+    return attributionEntryProblem(row) ?? (overCapacity(row.amount, o.capacity) ? "overCapacity" : null);
+  };
   const entries: AttributionEntry[] = rows;
-  const entriesOk = attributionEntriesOk(entries);
+  // SQL takes the whole remaining receipt or nothing (sweep-live 10).
+  const gap = attributionGap(entries, remaining);
+  const entriesOk = attributionEntriesOk(entries) && gap.amount === 0 && gap.tip === 0
+    && orders.every(o => problemOf(o) === null);
+  // An order with nothing left to take cannot be offered.
+  const assignable = orders.filter(o => o.capacity > 0);
   if (!receipts.length) return null;
   async function open(p: Receipt) {
     setBusy(true);
@@ -41,7 +51,7 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
       const res = await fetch(`/api/payment-attribution?id=${p.id}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      setOrders(data.orders); setAmounts({}); setReceipt(p); setCurrency(p.currency ?? ""); setEvidence(""); setBreakdownUnknown(false);
+      setOrders(data.orders); setRemaining(data.remaining); setAmounts({}); setReceipt(p); setCurrency(p.currency ?? ""); setEvidence(""); setBreakdownUnknown(false);
     } catch { toast(t("done.networkError"), "error"); }
     finally { setBusy(false); }
   }
@@ -64,7 +74,7 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
       <button className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={() => void open(p)}>{t("attribution.assign")}</button>
     </div>)}
     <Modal open={receipt !== null} onClose={() => { if (!busy) setReceipt(null); }} title={t("attribution.title")} maxWidth={560}>
-      <p>{t("attribution.amount", { amount: currency ? formatMoney(Number(receipt?.amount ?? 0), currency) : Number(receipt?.amount ?? 0).toFixed(2), tip: Number(receipt?.tip ?? 0) })}</p>
+      <p>{t("attribution.amount", { amount: currency ? formatMoney(remaining.amount, currency) : remaining.amount.toFixed(2), tip: currency ? formatMoney(remaining.tip, currency) : remaining.tip.toFixed(2) })}</p>
       <p className="tt-muted">{t("attribution.help")}</p>
       <label className="tt-field">{t("attribution.currency")}
         <select className="tt-input" value={currency} onChange={e => setCurrency(e.target.value)} disabled={!!receipt?.currency}>
@@ -76,7 +86,7 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
         <input className="tt-input" value={evidence} maxLength={500} onChange={e => setEvidence(e.target.value)} />
       </label>
       <label><input type="checkbox" checked={breakdownUnknown} onChange={e => setBreakdownUnknown(e.target.checked)} /> {t("attribution.unknownTip")}</label>
-      {orders.filter(o => !currency || o.currency === currency).map(o => <div key={o.id} className="tt-section">
+      {assignable.filter(o => !currency || o.currency === currency).map(o => <div key={o.id} className="tt-section">
         <strong style={{ display: "block" }}>{o.table_label ?? orderCode(o.id)}&nbsp;·&nbsp;{formatMoney(Number(o.total), o.currency)}</strong>
         {o.status === "cancelled" && <p className="tt-muted">{t("attribution.cancelled")}</p>}
         <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.inclusive")}
@@ -85,11 +95,15 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
         <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.tip")}
           <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.tip ?? ""}
             onChange={e => setAmounts(s => ({ ...s, [o.id]: { amount: s[o.id]?.amount ?? "", tip: e.target.value } }))} /></label>
-        {problemOf(o.id) && <p className="tt-field-error" role="alert">{t(`attribution.problem.${problemOf(o.id)}`)}</p>}
+        {problemOf(o) && <p className="tt-field-error" role="alert">{t(`attribution.problem.${problemOf(o)}`, { amount: formatMoney(o.capacity, o.currency) })}</p>}
       </div>)}
-      {orders.length > 0 && currency && entries.length === 0 && <p className="tt-muted">{t("attribution.needOne")}</p>}
-      {!orders.length && <p>{t("returns.reviewHelp")}</p>}
-      <button className="tt-btn tt-btn-primary" disabled={busy || !orders.length || !currency || !attributionEvidenceOk(evidence) || !entriesOk} onClick={() => void save()}>{t("attribution.assign")}</button>
+      {assignable.length > 0 && currency && entries.length === 0 && <p className="tt-muted">{t("attribution.needOne")}</p>}
+      {currency && entries.length > 0 && (gap.amount !== 0 || gap.tip !== 0) && <p className="tt-field-error" role="alert">
+        {t("attribution.mustTotal", {
+          amount: formatMoney(remaining.amount, currency), tip: formatMoney(remaining.tip, currency),
+          typed: formatMoney(remaining.amount - gap.amount / 100, currency), typedTip: formatMoney(remaining.tip - gap.tip / 100, currency) })}</p>}
+      {!assignable.length && <p>{t("returns.reviewHelp")}</p>}
+      <button className="tt-btn tt-btn-primary" disabled={busy || !assignable.length || !currency || !attributionEvidenceOk(evidence) || !entriesOk} onClick={() => void save()}>{t("attribution.assign")}</button>
     </Modal>
   </section>;
 }

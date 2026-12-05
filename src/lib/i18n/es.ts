@@ -708,6 +708,7 @@ myBill: "Ver mi cuenta",
     signGot: "Recibió",
   },
   corte: {
+    shiftChangedReview: "La caja cambió de turno mientras escribías. Este retiro ahora va al turno abierto, en {currency}. Revísalo y guarda de nuevo.",
     unverified: "{count} movimientos no tienen moneda guardada. No se suman a estos totales; revísalos en la actividad.",
     title: "Corte de caja",
     hint: "Lo cobrado hoy, por persona. El efectivo es lo que debe estar en el cajón.",
@@ -1332,10 +1333,12 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     inclusive: "Importe con propina",
     tip: "Propina dentro del importe",
     needOne: "Escribe el importe que recibió al menos un pedido.",
+    mustTotal: "Las filas deben sumar el recibo completo: {amount} con {tip} de propina. Ahora suman {typed} con {typedTip}.",
     problem: {
       amount: "Escribe un importe mayor que cero para este pedido, o borra su propina.",
       tip: "La propina no puede ser negativa.",
       tipOverAmount: "La propina no puede ser mayor que el importe que la incluye.",
+      overCapacity: "Este pedido puede recibir como máximo {amount} más.",
     },
   },
 

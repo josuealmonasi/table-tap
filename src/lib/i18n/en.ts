@@ -713,6 +713,7 @@ myBill: "View my bill",
     signGot: "Received",
   },
   corte: {
+    shiftChangedReview: "The drawer changed shift while you were typing. This withdrawal now goes to the open shift, in {currency}. Check it and save again.",
     unverified: "{count} entries have no saved currency. They are left out of these totals; review them in the activity log.",
     title: "Register close",
     hint: "What was collected today, by person. Cash is what should be in the drawer.",
@@ -1332,10 +1333,12 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     inclusive: "Amount including tip",
     tip: "Tip inside that amount",
     needOne: "Enter the amount at least one order received.",
+    mustTotal: "The rows must add up to the whole receipt: {amount} with {tip} in tips. They add up to {typed} with {typedTip}.",
     problem: {
       amount: "Enter an amount above zero for this order, or clear its tip.",
       tip: "The tip can't be negative.",
       tipOverAmount: "The tip can't be larger than the amount it is inside.",
+      overCapacity: "This order can take at most {amount} more.",
     },
   },
 
