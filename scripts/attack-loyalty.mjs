@@ -97,6 +97,29 @@ export async function attackLoyalty({ admin, post, who, home, ok, bad }) {
     if (visits === 1) ok("three scans of one card at once record one visit");
     else bad(`three scans at once recorded ${visits} visits`);
 
+    // Stamps by hand (backlog 115): owner, manager or Support, with a reason,
+    // never past the card's goal. The card holds one visit of two here.
+    const hand = (cardId) => admin.from("loyalty_adjustments").select("id", { count: "exact", head: true }).eq("card_id", cardId)
+      .then(({ count: n, error }) => { if (error) throw new Error(`could not count adjustments: ${error.message}`); return n ?? 0; });
+    for (const role of ["kitchen", "waiter", "cashier"]) {
+      await post("/api/loyalty/adjust", { code: CARD, delta: 1, reason: "attack probe" }, who[role]);
+    }
+    if ((await hand(ours.id)) === 0) ok("the floor and the kitchen cannot add stamps by hand");
+    else bad("a floor or kitchen login added stamps by hand");
+    await post("/api/loyalty/adjust", { code: NEIGHBOUR_CARD, delta: 1, reason: "attack probe" }, who.support);
+    if ((await hand(theirs.id)) === 0) ok("Support cannot add stamps to another restaurant's card");
+    else bad("Support added stamps to another restaurant's card");
+    await post("/api/loyalty/adjust", { code: CARD, delta: 1, reason: "" }, who.support);
+    if ((await hand(ours.id)) === 0) ok("a stamp by hand needs a reason");
+    else bad("a stamp by hand was added with no reason");
+    // One stamp of room left; three hands add one each at once.
+    await Promise.all([1, 2, 3].map(() => post("/api/loyalty/adjust", { code: CARD, delta: 1, reason: "attack race" }, who.support)));
+    const raced = await hand(ours.id);
+    if (raced === 1) ok("three stamps by hand at once never fill a card past its goal");
+    else bad(`three stamps by hand at once left ${raced} adjustment(s) on a card with room for one`);
+    // Leave the card as the next cases expect it: one visit, nothing by hand.
+    await admin.from("loyalty_adjustments").delete().eq("card_id", ours.id);
+
     // Ready it with a past day, then two people spend it at once.
     // Bank enough visits for the NEXT round too: otherwise a second redemption
     // is refused for insufficient visits and the missing round check hides.

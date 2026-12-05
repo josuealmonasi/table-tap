@@ -80,7 +80,7 @@ export async function cardState(card: CardRow, programReward: string): Promise<C
  * failed would invite another tap. Redemptions save their whole answer under
  * the lock instead: a waiter told one failed used to spend the NEXT reward.
  */
-async function standingAfter(
+export async function standingAfter(
   restaurantId: string,
   code: string,
   answered: { progress: number; goal: number },

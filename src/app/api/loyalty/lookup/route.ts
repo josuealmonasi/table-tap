@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { actingManager } from "@/lib/api-guard";
+import { actingCardKeeper, actingManager } from "@/lib/api-guard";
 import { frozenBlocks } from "@/lib/plan-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizeCode } from "@/lib/loyalty/code";
@@ -11,10 +11,11 @@ import { CARD_COLUMNS, cardState, programOf, type CardRow } from "@/lib/loyalty/
 export const runtime = "nodejs";
 
 // GET /api/loyalty/lookup?c=… — one of this restaurant's cards, with every
-// visit and who stamped it. Owner or manager: this is where a stamp with no
-// sale behind it shows up, so it names the staff the diner's page never does.
+// visit and who stamped it. Owner, manager or Support: this is where a stamp
+// with no sale behind it shows up, so it names the staff the diner's page
+// never does, and where Support adds or takes back stamps (backlog 115).
 export async function GET(req: NextRequest) {
-  const actor = await actingManager();
+  const actor = await actingCardKeeper();
   if (!actor) return await apiError("apiErr.forbidden", 403);
 
   const code = normalizeCode(req.nextUrl.searchParams.get("c") ?? "");
@@ -30,13 +31,15 @@ export async function GET(req: NextRequest) {
   if (!card) return await apiError("apiErr.loyaltyNotHere", 404);
 
   const program = await programOf(actor.restaurantId);
-  const [state, visits, spent, restaurant] = await Promise.all([
+  const [state, visits, spent, restaurant, adjusted] = await Promise.all([
     cardState(card, program?.reward ?? ""),
     db.from("loyalty_visits").select("id, visit_day, actor_email, created_at").eq("card_id", card.id)
       .order("visit_day", { ascending: false }).limit(100),
     db.from("loyalty_redemptions").select("reward, actor_email, created_at").eq("card_id", card.id)
       .order("created_at", { ascending: false }).limit(50),
     db.from("restaurants").select("timezone").eq("id", actor.restaurantId).single(),
+    db.from("loyalty_adjustments").select("id, delta, reason, actor_email, created_at").eq("card_id", card.id)
+      .order("created_at", { ascending: false }).limit(50),
   ]);
   if (!state) return await apiError("apiErr.generic", 500);
   const today = localToday(restaurant.data?.timezone ?? null);
@@ -59,6 +62,8 @@ export async function GET(req: NextRequest) {
       undoable: v.visit_day === today && lastSpent < Date.parse(v.created_at),
     })),
     redeemed: (spent.data ?? []).map(r => ({ day: r.created_at.slice(0, 10), reward: r.reward, by: r.actor_email })),
+    // Stamps added or taken back by hand, signed, with why (backlog 115).
+    adjusted: (adjusted.data ?? []).map(a => ({ id: a.id, day: a.created_at.slice(0, 10), delta: a.delta, reason: a.reason, by: a.actor_email })),
   });
 }
 

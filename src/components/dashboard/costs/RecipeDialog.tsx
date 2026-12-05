@@ -9,16 +9,17 @@ import { formatMoney } from "@/lib/format";
 import { percent } from "@/lib/costs/display";
 import { MAX_RECIPE_LINES, MAX_RECIPE_QUANTITY, quantityRefusal, recipeLineKey, recipeQuantity } from "@/lib/costs/input";
 import { unitMargin } from "@/lib/costs/margins";
-import { recipeBook, unitCosts, type Ingredient, type RecipeLine } from "@/lib/costs/recipe-cost";
-import type { CostedProduct } from "@/lib/costs/server";
+import { recipeBook, unitCosts, type RecipeLine } from "@/lib/costs/recipe-cost";
+import type { CostedItem } from "@/lib/costs/margins";
 import { useDirty } from "@/hooks/useDirty";
 import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { useCostsSend } from "@/hooks/useCostsSend";
-import RecipeLineRow, { choiceOf, choiceValue, type DraftLine } from "./RecipeLineRow";
+import RecipeLineRow, { choiceOf, choiceValue, type DraftLine, type RecipeIngredient } from "./RecipeLineRow";
+import RecipeIngredientForm from "./RecipeIngredientForm.react-component";
 
 interface RecipeDialogProps {
-  product: CostedProduct | null;
-  ingredients: Ingredient[];
+  product: CostedItem | null;
+  ingredients: RecipeIngredient[];
   recipes: RecipeLine[];
   feeRate: number;
   taxPct: number;
@@ -45,7 +46,7 @@ const draftOf = (line: RecipeLine): DraftLine => ({
   when: line.mod_label && line.mod_option ? choiceValue(line.mod_label, line.mod_option) : "",
 });
 
-function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, onClose }: Omit<RecipeDialogProps, "product"> & { product: CostedProduct }) {
+function RecipeForm({ product, ingredients: savedIngredients, recipes, feeRate, taxPct, currency, onClose }: Omit<RecipeDialogProps, "product"> & { product: CostedItem }) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
@@ -53,8 +54,14 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
   const [lines, setLines] = useState<DraftLine[]>(() => recipes.filter(r => r.item_id === product.id).map(draftOf));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<RecipeIngredient[]>([]);
+  const [creatingFor, setCreatingFor] = useState<string | null>(null);
+  const [ingredientDirty, setIngredientDirty] = useState(false);
+  const [ingredientBusy, setIngredientBusy] = useState(false);
+  const ingredients = [...savedIngredients, ...created.filter(i => !savedIngredients.some(saved => saved.id === i.id))];
+  const showIngredientForm = creatingFor !== null || ingredients.length === 0;
   const dirty = useDirty(lines);
-  const close = useDirtyClose(dirty, onClose, busy);
+  const close = useDirtyClose(dirty || ingredientDirty, onClose, busy || ingredientBusy);
   const money = (n: number) => formatMoney(n, currency);
   const choices = useMemo(
     () => product.modifiers.flatMap(m => m.options.map(o => ({ value: choiceValue(m.label, o), label: `${m.label}: ${o}` }))),
@@ -87,6 +94,16 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
   const update = (key: string, change: Partial<DraftLine>) =>
     setLines(ls => ls.map(l => (l.key === key ? { ...l, ...change } : l)));
 
+  function addIngredient(ingredient: RecipeIngredient): void {
+    setCreated(list => [...list, ingredient]);
+    if (creatingFor !== null) update(creatingFor, { ingredientId: ingredient.id });
+    else setLines(list => [...list, { key: String(nextKey++), ingredientId: ingredient.id, quantity: "", when: "" }]);
+    setCreatingFor(null);
+    setIngredientDirty(false);
+    toast(t("costs.saved", { name: ingredient.name }));
+    router.refresh();
+  }
+
   async function save(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!canSave) return;
@@ -106,15 +123,22 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
   }
 
   return (
-    <form className="tt-prodform" onSubmit={e => void save(e)}>
+    <div className="tt-prodform">
       <p className="tt-muted tt-costs-hint">
         {t("costs.recipePrice", { price: money(preview.price), net: money(preview.net) })}
       </p>
       <p className="tt-muted tt-costs-hint">{t("costs.recipeHint")}</p>
-      {ingredients.length === 0 ? (
-        <p className="tt-costs-warning">{t("costs.recipeNoIngredients")}</p>
+      {showIngredientForm ? (
+        <RecipeIngredientForm currency={currency} onCreated={addIngredient} onBusyChange={setIngredientBusy}
+          onDraftChange={setIngredientDirty} onCancel={() => {
+            if (ingredients.length === 0) close();
+            else {
+              setCreatingFor(null);
+              setIngredientDirty(false);
+            }
+          }} />
       ) : (
-        <>
+        <form className="tt-prodform" onSubmit={save}>
           {lines.length === 0 && <p className="tt-muted">{t("costs.recipeEmpty")}</p>}
           <ul className="tt-recipe-lines">
             {lines.map((l, index) => (
@@ -126,6 +150,7 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
                 error={rowErrors[index]}
                 onChange={change => update(l.key, change)}
                 onRemove={() => setLines(ls => ls.filter(x => x.key !== l.key))}
+                onCreate={() => setCreatingFor(l.key)}
               />
             ))}
           </ul>
@@ -138,27 +163,27 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
             + {t("costs.recipeAdd")}
           </button>
           {atLimit && <p className="tt-muted tt-costs-hint">{t("apiErr.recipeTooLong", { n: MAX_RECIPE_LINES })}</p>}
-        </>
+          {preview.cost !== null && preview.margin !== null && (
+            <p className="tt-costs-preview" role="status">
+              <strong>
+                {t("costs.recipeCost", {
+                  cost: money(preview.cost),
+                  margin: money(preview.margin),
+                  pct: preview.marginPct === null ? "—" : percent(preview.marginPct),
+                })}
+              </strong>
+              <span className="tt-muted">{t("costs.recipeCostDefault")}</span>
+            </p>
+          )}
+          {error && <p className="tt-field-error" role="alert">{error}</p>}
+          <div className="tt-prodform-actions">
+            <button type="submit" className="tt-btn tt-btn-primary" disabled={!canSave}>
+              {busy ? t("common.saving") : t("common.save")}
+            </button>
+            <button type="button" className="tt-btn tt-btn-ghost" onClick={close}>{t("common.cancel")}</button>
+          </div>
+        </form>
       )}
-      {preview.cost !== null && preview.margin !== null && (
-        <p className="tt-costs-preview" role="status">
-          <strong>
-            {t("costs.recipeCost", {
-              cost: money(preview.cost),
-              margin: money(preview.margin),
-              pct: preview.marginPct === null ? "—" : percent(preview.marginPct),
-            })}
-          </strong>
-          <span className="tt-muted">{t("costs.recipeCostDefault")}</span>
-        </p>
-      )}
-      {error && <p className="tt-field-error" role="alert">{error}</p>}
-      <div className="tt-prodform-actions">
-        <button type="submit" className="tt-btn tt-btn-primary" disabled={!canSave}>
-          {busy ? t("common.saving") : t("common.save")}
-        </button>
-        <button type="button" className="tt-btn tt-btn-ghost" onClick={close}>{t("common.cancel")}</button>
-      </div>
-    </form>
+    </div>
   );
 }

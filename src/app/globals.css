@@ -7800,6 +7800,18 @@ a.tt-user-plan:hover {
   gap: 8px;
   margin-top: 10px;
 }
+/* Stamps by hand: −3…+3 in one even row, at 360px too. */
+.tt-stamp-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.tt-stamp-steps .tt-btn {
+  min-width: 0;
+  padding-inline: 0;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
 .tt-loyalty-preview .tt-card-image {
   max-width: 240px;
 }

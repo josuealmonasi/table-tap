@@ -11,7 +11,7 @@ describe("a read that grows with time reads every row", () => {
     // because the cap wins. A window over a growing table pages
     // (`everyRow`), or says how few it wants (a limit at or under the cap),
     // or only counts.
-    const GROWING = ["orders", "payments", "user_logs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions",
+    const GROWING = ["orders", "payments", "user_logs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments",
       "waste_entries", "ingredient_purchases", "ingredient_counts", "ingredient_prices", "cash_movements",
       "coupon_redemptions", "dish_ratings", "print_jobs", "notifications", "terminal_deposits", "menu_stockouts"];
     const files = walk("src").filter(f => /\.(ts|tsx)$/.test(f) && !f.includes("__tests__"));

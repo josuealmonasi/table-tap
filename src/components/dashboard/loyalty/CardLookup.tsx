@@ -11,6 +11,8 @@ interface CardLookupProps {
   /** The program is on, so the card can be stamped here. A reward already
    *  earned is redeemed from here either way. */
   active: boolean;
+  /** Support's view of a card: see `CardLookupResult`. */
+  support?: boolean;
 }
 
 /**
@@ -18,7 +20,7 @@ interface CardLookupProps {
  * diner's phone with the camera. Typing twelve characters from a screen held
  * out across a counter is the slow way, and it was the only one this page had.
  */
-export default function CardLookup({ active }: CardLookupProps) {
+export default function CardLookup({ active, support = false }: CardLookupProps) {
   const t = useT();
   const [typed, setTyped] = useState("");
   const [card, setCard] = useState<LookedUp | null>(null);
@@ -115,7 +117,7 @@ export default function CardLookup({ active }: CardLookupProps) {
       {error && <p className="tt-field-error" role="alert">{error}</p>}
 
       {!card && !error && !scanning && <p className="tt-muted" style={{ fontSize: 13 }}>{t("loyaltyAdmin.lookupHint")}</p>}
-      {card && <CardLookupResult card={card} active={active} onChanged={look} onDeleted={clearDeleted} />}
+      {card && <CardLookupResult card={card} active={active} onChanged={look} onDeleted={clearDeleted} support={support} />}
     </section>
   );
 }

@@ -132,6 +132,18 @@ Soporte" (`restaurants.support_limit`, default MX$1,000, 0 to 1,000,000),
 owner only: a manager decides above it, so a manager setting it would set their
 own workload. The platform console does not create Support logins.
 
+**Stamps by hand (backlog 115).** Owner, manager or Support may add or take
+back one to three stamps on a card with a reason (3–120 characters), from the
+card lookup (`/api/loyalty/adjust`, guard `actingCardKeeper`). Support sees the
+lookup on its own screen, only while the program runs, with no stamp-against-a-
+sale, redeem, undo, email or delete — those stay the floor's and the managers'.
+Each change is a signed row in `loyalty_adjustments` (delta, reason, actor) and
+a `loyalty.adjusted` line in the activity log; `loyalty_progress()` counts it,
+so the diner's card, the lookup and a redemption all agree. `loyalty_adjust_v1`
+locks the card and refuses to go below zero (`belowZero`) or past the card's
+goal (`aboveGoal`: a full card waits for its reward). The form disables a step
+the card cannot take, and the lookup lists the adjustments under the visits.
+
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the
 restaurant; `GET/POST /api/admin/restaurants/notes`). Reads are audited as
@@ -1405,6 +1417,16 @@ business's profit.
   dishes inside it. A recipe is replaced whole (`replace_recipe`), and a
   trigger refuses a line joining a product and an ingredient of different
   restaurants, whoever writes it.
+  The recipe editor can create an ingredient on the current line from its
+  name, fixed unit, pack size and pack price. An empty ingredient list opens
+  the same form and selects the result on the first line. The ingredient is
+  saved immediately. The recipe is saved separately. Owners and managers on
+  Casa and Grupo can also open this editor from the product dialog in **Menú**.
+  Creating a product there offers to add its recipe once, with an option to
+  dismiss the prompt.
+  From Menú the editor reads `GET /api/costs/recipe?item=` (owner and manager,
+  Costs plans only, the product scoped to the caller's restaurant) and saves
+  with the same `PUT` as Costos.
 - **One unit's margin** is costed with the first option of each single
   choice, which is how a menu lists its default. **The last 30 days** are
   costed from what was actually sold, choices and extras included, with an
