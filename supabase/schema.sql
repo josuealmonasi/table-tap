@@ -20458,3 +20458,115 @@ alter table restaurants add column if not exists support_limit numeric not null 
 alter table restaurants drop constraint if exists restaurants_support_limit_check;
 alter table restaurants add constraint restaurants_support_limit_check
   check (support_limit >= 0 and support_limit <= 1000000);
+
+-- Low-inventory email (backlog 117, owner 2026-12-04): its own morning email
+-- of what is running out and when to buy it. Off until the owner or a manager
+-- turns it on; the settings say what goes in it and when it goes out, in the
+-- restaurant's own time. Every hour's full recovery run sends what is due, so
+-- the idle probe (recovery_work_due_v1) does not need to know about it.
+alter table restaurants add column if not exists stock_email jsonb not null default '{"enabled": false}'::jsonb;
+create or replace function public.stock_email_ok(p jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select jsonb_typeof(p) = 'object'
+    and jsonb_typeof(p -> 'enabled') = 'boolean'
+    and (not (p ? 'products') or jsonb_typeof(p -> 'products') = 'boolean')
+    and (not (p ? 'ingredients') or jsonb_typeof(p -> 'ingredients') = 'boolean')
+    and (not (p ? 'scope') or p ->> 'scope' in ('low', 'all'))
+    and (not (p ? 'hour') or (jsonb_typeof(p -> 'hour') = 'number' and (p ->> 'hour') ~ '^([0-9]|1[0-9]|2[0-3])$'))
+    and (not (p ? 'days') or (jsonb_typeof(p -> 'days') = 'array'
+      and jsonb_array_length(p -> 'days') between 1 and 7
+      and not exists (select 1 from jsonb_array_elements(p -> 'days') as d(day) where d.day::text !~ '^[0-6]$')))
+    and not exists (select 1 from jsonb_object_keys(p) as k(key)
+      where k.key not in ('enabled', 'products', 'ingredients', 'scope', 'hour', 'days'));
+$$;
+alter table restaurants drop constraint if exists restaurants_stock_email_check;
+alter table restaurants add constraint restaurants_stock_email_check check (public.stock_email_ok(stock_email));
+
+-- Who receives it: at most ten addresses. A login of this restaurant (the
+-- owner, its team) is confirmed when added; any other address receives
+-- nothing until its holder confirms from that inbox, as digest_recipients
+-- does, so a typo cannot send the stock list to a stranger. Every email
+-- carries the address's own stop link. Only the server reads or writes them.
+create table if not exists stock_email_recipients (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  email text not null check (char_length(email) between 3 and 254),
+  status text not null default 'pending' check (status in ('pending', 'confirmed')),
+  confirm_token_hash text unique,
+  confirm_sent_at timestamptz not null default now(),
+  stop_token text not null unique,
+  added_by text not null,
+  created_at timestamptz not null default now(),
+  confirmed_at timestamptz
+);
+create unique index if not exists stock_email_recipients_address on stock_email_recipients (restaurant_id, lower(email));
+alter table public.stock_email_recipients enable row level security;
+revoke all on stock_email_recipients from anon, authenticated, public;
+grant select, insert, update, delete on public.stock_email_recipients to service_role;
+
+-- One row per restaurant and local day: the claim that makes the send happen
+-- once. 'empty' is a day with nothing to report (no email). A failed send, or
+-- one stuck 'sending' for 15 minutes, may be claimed again, five times at most;
+-- the mail provider's idempotency key covers a send that did go out.
+create table if not exists stock_email_sends (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  send_day date not null,
+  status text not null check (status in ('sending', 'sent', 'failed', 'empty')),
+  attempts int not null default 1 check (attempts between 1 and 5),
+  claimed_at timestamptz not null default now(),
+  finished_at timestamptz,
+  primary key (restaurant_id, send_day)
+);
+alter table public.stock_email_sends enable row level security;
+revoke all on stock_email_sends from anon, authenticated, public;
+grant select, insert, update, delete on public.stock_email_sends to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.stock_email_claim_v1(p_restaurant uuid, p_day date) returns boolean
+language sql volatile security invoker set search_path = '' as $$
+  with claimed as (
+    insert into public.stock_email_sends as s (restaurant_id, send_day, status)
+    values (p_restaurant, p_day, 'sending')
+    on conflict (restaurant_id, send_day) do update
+      set status = 'sending', attempts = s.attempts + 1, claimed_at = now(), finished_at = null
+      where s.attempts < 5 and (s.status = 'failed'
+        or (s.status = 'sending' and s.claimed_at < now() - interval '15 minutes'))
+    returning 1
+  )
+  select exists (select 1 from claimed);
+$$;
+revoke all on function public.stock_email_claim_v1(uuid, date) from public, anon, authenticated;
+grant execute on function public.stock_email_claim_v1(uuid, date) to service_role;
+
+-- Adding an address counts the ten under the restaurant's row lock, so two
+-- tabs adding at once cannot reach eleven. Answers 'confirmed' (a login of
+-- this restaurant), 'added' (waits for its holder), 'exists', 'full' or
+-- 'not_found'. The caller is checked by the route (owner or manager).
+create or replace function public.add_stock_email_recipient_v1(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_owner uuid;
+  v_member boolean;
+begin
+  select owner_id into v_owner from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if exists (select 1 from public.stock_email_recipients
+    where restaurant_id = p_restaurant and lower(email) = lower(p_email)) then
+    return 'exists';
+  end if;
+  if (select count(*) from public.stock_email_recipients where restaurant_id = p_restaurant) >= 10 then
+    return 'full';
+  end if;
+  select exists (select 1 from auth.users u where lower(u.email) = lower(p_email)
+    and (u.id = v_owner or exists (select 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = u.id)))
+  into v_member;
+  insert into public.stock_email_recipients
+    (restaurant_id, email, status, confirm_token_hash, stop_token, added_by, confirmed_at)
+  values (p_restaurant, p_email, case when v_member then 'confirmed' else 'pending' end,
+    case when v_member then null else p_confirm_hash end, p_stop_token, p_actor,
+    case when v_member then now() end);
+  return case when v_member then 'confirmed' else 'added' end;
+end; $$;
+revoke all on function public.add_stock_email_recipient_v1(uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.add_stock_email_recipient_v1(uuid, text, text, text, text) to service_role;
