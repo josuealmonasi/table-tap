@@ -236,9 +236,11 @@ export function navItemsFor(
       },
     ];
   }
-  // Support's own screens come with its dashboard (backlog 114); until then it
-  // is shown nothing rather than falling through to the owner's list below.
-  if (role === "support") return [];
+  // Support has its own screen and nothing else (backlog 114): the requests
+  // it decides. Never the owner's list below.
+  if (role === "support") {
+    return [{ href: "/dashboard/support", icon: "Bills", titleKey: "support.title", shortKey: "support.short", descKey: "support.desc" }];
+  }
   // The kitchen only gets its board. Waiter and cashier also get open bills:
   // one asks for a discount on a table, the other collects at the till, and
   // both need the same screen to do it.
@@ -273,7 +275,7 @@ export function navItemsFor(
  */
 export const DASHBOARD_PAGES = [
   "accounts", "admin", "analytics", "bills", "costs", "held-sales", "loyalty", "orders", "plan", "pos",
-  "profile", "promotions", "settings", "staff", "table-order", "tables", "waste",
+  "profile", "promotions", "settings", "staff", "support", "table-order", "tables", "waste",
 ];
 
 /** The tab a path belongs to: the longest matching tab, a menu's page to Menús, a page without a tab to none. */

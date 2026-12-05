@@ -24,6 +24,7 @@ market is Mexico — prices in MXN, interface in Spanish with English alongside.
 | **Kitchen** | `/dashboard/orders` | live preparation tickets and waiter calls, with no amounts, payment state or customer receipts |
 | **Waiter** | orders + open bills + the pad | take the order, carry it out, collect in parts, ask for a discount or a write-off |
 | **Cashier** | orders + open bills | take money at the till, see their own takings |
+| **Support** | `/dashboard/support` only | decide discounts and card refunds up to the owner's limit, in arrival order |
 | **Manager** | most of the dashboard | the menu, promotions, approvals, the daily count |
 | **Owner** | all of it | plan, billing, staff, Stripe, settings |
 | **Platform admin** | `/dashboard/admin` | every restaurant and login, ours alone |
@@ -102,6 +103,18 @@ already paid but not yet synced refuses the change. A subscription from an
 ended or replaced assignment's Checkout grants no tier. A lift (`DELETE
 /api/admin/restaurants/suspend { id, suspendedAt }`) clears only the suspension
 the admin saw; a newer one answers 409 and asks to reload.
+
+**Support's queue (backlog 114).** A Support login sees one screen,
+`/dashboard/support` ("Solicitudes"), and is sent there from `/dashboard/orders`.
+It lists every request waiting for a decision — a waiter's pending discount, a
+card payment owed back (`refundsDue`), an order refund still to finish
+(`orderRefunds`) — oldest first, the id breaking ties, never re-sorted.
+`supportDecision` mirrors `actingDecider`: an amount above
+`restaurants.support_limit` is a manager's, and so is any return that is not a
+card refund (cash goes back from a drawer Support does not work; a refund under
+review is a manager's). Those rows stay in the line, disabled, saying who
+decides, so the queue never looks shorter than it is. The buttons call the same
+routes the owner's screens do, which enforce the limit again.
 
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the

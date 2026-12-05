@@ -14,6 +14,7 @@ import { DEV_URL } from "./dev-url.mjs";
 import { apiInScope, pageInScope, reportScope } from "./gate-scope.mjs";
 import { sessionCookieHeader } from "./session-cookie.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 const prod = process.argv.includes("--prod");
 process.loadEnvFile(join(process.cwd(), prod ? ".env.production.local" : ".env.development.local"));
@@ -33,6 +34,7 @@ const ROLES = [
   { email: "demo-waiter@tabletap.shop", password, role: "waiter" },
   { email: "demo-cashier@tabletap.shop", password, role: "cashier" },
   { email: "demo-kitchen@tabletap.shop", password, role: "kitchen" },
+  { email: DEMO_SUPPORT_EMAIL, password, role: "support" },
 ];
 
 // Page → who should be able to open it, and text ONLY that page prints.
@@ -49,6 +51,8 @@ const SERVES = ["owner", "manager", "waiter", "cashier"];
 const ALL = ["owner", "manager", "waiter", "cashier", "kitchen"];
 
 const PAGES = {
+  // Support's one screen; every other page sends it here (backlog 114).
+  "/dashboard/support": { allow: ["support"], marker: "En orden de llegada" },
   "/dashboard/held-sales": { allow: MANAGES, marker: "Las ventas recibidas aquí están a salvo" },
   "/dashboard": { allow: MANAGES, marker: "Pedidos entrantes en vivo" },
   // "Activos" rather than a column heading: the board only renders "En
@@ -109,8 +113,9 @@ const ROUTES = [
   { m: "POST", p: "/api/menu/duplicate", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/pos/recover", allow: MANAGES },
   { m: "POST", p: "/api/pos/recover", body: {}, allow: MANAGES, passes: 400 },
-  { m: "GET", p: "/api/order-refunds", allow: MANAGES },
-  { m: "POST", p: "/api/order-refunds", body: {}, allow: MANAGES, passes: 400 },
+  // Support decides card refunds up to the owner's limit (backlog 114).
+  { m: "GET", p: "/api/order-refunds", allow: [...MANAGES, "support"] },
+  { m: "POST", p: "/api/order-refunds", body: {}, allow: [...MANAGES, "support"], passes: 400 },
   { m: "GET", p: "/api/payment-attribution", allow: MANAGES },
   { m: "POST", p: "/api/payment-attribution", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/badges", allow: ALL },

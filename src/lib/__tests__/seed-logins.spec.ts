@@ -67,8 +67,8 @@ describe("demo login lifetime", () => {
     await expect(seedMock(pg)).rejects.toThrow("SUPABASE_SECRET_KEY missing");
     expect(pg.query).not.toHaveBeenCalled();
   });
-  it("still deletes the five logins when explicitly dropping the demo", async () => {
+  it("still deletes the six logins when explicitly dropping the demo", async () => {
     await expect(dropMock(database())).resolves.toBe(1);
-    expect(auth.deleteUser).toHaveBeenCalledTimes(5);
+    expect(auth.deleteUser).toHaveBeenCalledTimes(6);
   });
 });

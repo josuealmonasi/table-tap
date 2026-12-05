@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/current-user";
 import type { Modifier } from "@/lib/types";
 import { requireMembership } from "@/lib/page-guard";
@@ -23,6 +24,8 @@ export const dynamic = "force-dynamic";
  */
 export default async function WastePage() {
   const membership = await requireMembership();
+  // Support works only from its queue (backlog 114).
+  if (membership.role === "support") redirect("/dashboard/support");
   const r = membership.restaurant;
   const plan = await getPlan(r.id);
   const crumbs = [{ labelKey: "nav.dashboard", href: "/dashboard" }, { labelKey: "nav.waste" }];
