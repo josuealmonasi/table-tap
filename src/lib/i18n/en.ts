@@ -1331,6 +1331,12 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     amount: "Assign {amount}, including {tip} in recorded tips.",
     inclusive: "Amount including tip",
     tip: "Tip inside that amount",
+    needOne: "Enter the amount at least one order received.",
+    problem: {
+      amount: "Enter an amount above zero for this order, or clear its tip.",
+      tip: "The tip can't be negative.",
+      tipOverAmount: "The tip can't be larger than the amount it is inside.",
+    },
   },
 
   heldResolve: {

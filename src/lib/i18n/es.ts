@@ -1331,6 +1331,12 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     amount: "Asigna {amount}, incluidos {tip} de propina registrada.",
     inclusive: "Importe con propina",
     tip: "Propina dentro del importe",
+    needOne: "Escribe el importe que recibió al menos un pedido.",
+    problem: {
+      amount: "Escribe un importe mayor que cero para este pedido, o borra su propina.",
+      tip: "La propina no puede ser negativa.",
+      tipOverAmount: "La propina no puede ser mayor que el importe que la incluye.",
+    },
   },
 
   heldResolve: {

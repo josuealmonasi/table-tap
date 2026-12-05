@@ -19,6 +19,7 @@ import {
 import { StaffTableSkeleton } from "@/components/ui/DashSkeletons";
 import { useRowMemory } from "@/hooks/useRowMemory";
 import AddInDialog from "@/components/ui/AddInDialog";
+import { MAX_STAFF_OWNERS } from "@/lib/staff-owner-limit";
 
 interface StaffPanelProps {
   restaurantId: string;
@@ -63,6 +64,11 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
   const firstRole = roles[0] ?? "cashier";
   const [role, setRole] = useState<StaffRole>(firstRole);
   const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
+  // The founding owner is not a staff row but holds one of the owner places,
+  // as the staff_owner_cap trigger counts it. At the cap, Owner is offered to
+  // nobody new; an existing owner keeps it shown on their own row.
+  const ownersFull = members.filter(m => m.role === "owner").length + 1 >= MAX_STAFF_OWNERS;
+  const offered = (r: StaffRole, current?: StaffRole): boolean => r !== "owner" || !ownersFull || current === "owner";
 
   /** Returns whether the invite landed, so a failure keeps the dialog open. */
   async function handleAdd(e: React.FormEvent): Promise<boolean> {
@@ -152,7 +158,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                     >
                       {/* A member already in a role this tier no longer offers keeps
                           it shown, so the select never claims a role they lack. */}
-                      {ALL_ROLES.filter(r => roles.includes(r) || r === m.role).map(r => (
+                      {ALL_ROLES.filter(r => (roles.includes(r) && offered(r, m.role)) || r === m.role).map(r => (
                         <option key={r} value={r}>{t(`dash.${r}`)}</option>
                       ))}
                     </select>
@@ -198,11 +204,16 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                       value={role}
                       onChange={e => setRole(e.target.value as StaffRole)}
                     >
-                      {roles.map(r => (
+                      {roles.filter(r => offered(r)).map(r => (
                         <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>
                       ))}
                     </select>
                   </label>
+                  {ownersFull && roles.includes("owner") && (
+                    <p className="tt-muted" style={{ fontSize: 12, margin: 0 }} data-owner-cap>
+                      {t("apiErr.ownerCap", { n: MAX_STAFF_OWNERS })}
+                    </p>
+                  )}
                   <div className="tt-prodform-actions">
                     <button
                       type="submit"

@@ -6,6 +6,7 @@ import { dateLocale, formatMoney } from "@/lib/format";
 import { HELD_DISPOSITIONS, type HeldResolutionDetails, type HeldDisposition } from "@/lib/held-resolution";
 import type { HeldSale } from "@/lib/offline-sales";
 import type { CashMovement } from "@/lib/cash-drawer";
+import FixedField from "./FixedField";
 
 interface Props {
   sale: HeldSale;
@@ -81,14 +82,14 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
         <label className="tt-field"><span>{t("heldResolve.amount")}</span>
           <input className="tt-input" type="number" required min={0} max={1_000_000} step="0.01" disabled={noCash} value={noCash ? "0" : amount} onChange={e => setAmount(e.target.value)} />
         </label>
-        <label className="tt-field"><span>{t("recovery.collector")}</span>
-          <input className="tt-input" required maxLength={254} value={collector} disabled={Boolean(sale.collector)} onChange={e => setCollector(e.target.value)} />
-        </label>
-        <label className="tt-field"><span>{t("recovery.currency")}</span>
-          <select className="tt-input" value={currency} disabled={Boolean(sale.currency)} onChange={e => setCurrency(e.target.value)}>
+        {sale.collector ? <FixedField label={t("recovery.collector")} value={collector} /> : <label className="tt-field"><span>{t("recovery.collector")}</span>
+          <input className="tt-input" required maxLength={254} value={collector} onChange={e => setCollector(e.target.value)} />
+        </label>}
+        {sale.currency ? <FixedField label={t("recovery.currency")} value={currency} /> : <label className="tt-field"><span>{t("recovery.currency")}</span>
+          <select className="tt-input" value={currency} onChange={e => setCurrency(e.target.value)}>
             {['MXN', 'USD'].map(c => <option key={c}>{c}</option>)}
           </select>
-        </label>
+        </label>}
         <label className="tt-field"><span>{t("recovery.at")}</span>
           <input className="tt-input" type="datetime-local" required step="0.001" value={at} onChange={e => setAt(e.target.value)} />
         </label>
