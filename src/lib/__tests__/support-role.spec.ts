@@ -56,3 +56,14 @@ describe("the Support role", () => {
     expect(badgesFor("support", { approvals: 3 } as Parameters<typeof badgesFor>[1])).toEqual({});
   });
 });
+
+describe("the decision limit", () => {
+  it("lets a manager decide any amount and Support up to its limit, never a non-number", async () => {
+    const { withinDecisionLimit } = await import("@/lib/api-guard");
+    expect(withinDecisionLimit({ limit: null }, 1_000_000)).toBe(true);
+    expect(withinDecisionLimit({ limit: 1000 }, 1000)).toBe(true);
+    expect(withinDecisionLimit({ limit: 1000 }, 1000.01)).toBe(false);
+    expect(withinDecisionLimit({ limit: 1000 }, Number.NaN)).toBe(false);
+    expect(withinDecisionLimit({ limit: 0 }, 1)).toBe(false);
+  });
+});

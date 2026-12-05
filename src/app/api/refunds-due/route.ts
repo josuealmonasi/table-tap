@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
-import { actingManager } from "@/lib/api-guard";
+import { actingDecider, withinDecisionLimit } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { refundDue } from "@/lib/refund-due";
 
@@ -19,13 +19,25 @@ export const runtime = "nodejs";
  * billing dispute with the restaurant is no reason to keep it from them.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const actor = await actingManager();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const decider = await actingDecider();
+  if (!decider) return await apiError("apiErr.forbidden", 403);
+  const { actor } = decider;
 
   const body = await jsonBody<{ id?: unknown }>(req);
   if (!body || typeof body.id !== "string") return await apiError("apiErr.invalidRequest", 400);
 
-  const answer = await refundDue(createAdminClient(), actor.restaurantId, body.id, actor.email);
+  const db = createAdminClient();
+  // Support gives back up to the owner's limit; above it the refund waits for
+  // a manager. The amount is fixed when the row is written.
+  if (decider.limit !== null) {
+    const { data: due, error } = await db.from("refunds_due").select("amount")
+      .eq("id", body.id).eq("restaurant_id", actor.restaurantId).maybeSingle();
+    if (error) return await apiError("apiErr.verifyOrders", 503);
+    if (!due) return await apiError("apiErr.orderNotFound", 404);
+    if (!withinDecisionLimit(decider, Number(due.amount))) return await apiError("apiErr.supportOverLimit", 403);
+  }
+
+  const answer = await refundDue(db, actor.restaurantId, body.id, actor.email);
   if (!answer.ok) return await apiError(answer.error, answer.status);
   return NextResponse.json({ ok: true, amount: answer.amount, alreadyInStripe: answer.alreadyInStripe, feePending: answer.feePending ?? false });
 }
