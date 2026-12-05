@@ -173,9 +173,11 @@ describe("the stamp button and the stamp are one decision", () => {
     // "Sellar tarjeta" on a restaurant whose program is off, or whose plan
     // lacks the card, would be a button into "the visit card is switched off".
     // The screens and the route ask the same function, or they drift.
-    for (const page of ["src/app/dashboard/bills/page.tsx", "src/app/dashboard/pos/page.tsx"]) {
-      expect(read(page), `${page} decides the scanner by itself`).toMatch(/loyalty=\{await loyaltyOn\(/);
+    expect(read("src/app/dashboard/bills/page.tsx")).toMatch(/loyalty=\{await loyaltyOn\(/);
+    for (const screen of ["pos", "table-order"]) {
+      expect(read(`src/app/dashboard/${screen}/page.tsx`)).toContain("loyalty={data.staffLoyalty}");
     }
+    expect(read("src/lib/ordering-data.ts")).toMatch(/staffLoyalty = includeSoldOut \? await loyaltyOn\(/);
     expect(read("src/app/api/loyalty/stamp/route.ts"), "the stamp route no longer asks loyaltyOn").toMatch(/await loyaltyOn\(/);
     // …and the diner's offer: a card is offered only where the route will make one.
     expect(read("src/lib/menu-shell.ts"), "the diner's offer decides by itself").toMatch(/cache\(activeProgramOf\)/);

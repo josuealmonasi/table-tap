@@ -29,7 +29,9 @@ export interface TableStatus {
   orders: number;
 }
 
-export function tableStatuses(orders: Order[]): Map<string, TableStatus> {
+type TableOrder = Pick<Order, "table_id" | "status" | "paid" | "written_off" | "account_id" | "currency" | "total" | "collected">;
+
+export function tableStatuses(orders: TableOrder[]): Map<string, TableStatus> {
   const byTable = new Map<string, TableStatus>();
 
   for (const order of unpaidOrders(orders)) {
