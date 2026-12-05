@@ -9969,3 +9969,16 @@ The adder's staff row is held `FOR SHARE` so a demotion cannot slip in before
 the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
+## Staff screens refreshed too often, too late, or not at all (sweep-live 1, 3, 4, 7, 8, 9)
+
+Live refreshes could wipe an open cart or note, render twice for one local
+sale, storm during a burst of events, skip catching up after a reconnect, drop
+an item edit when its menu closed, miss new tables and held-cash changes, and
+leave the pickup strip stale after a rejoin. `useStaffLiveRefresh` now waits
+for drafts and connectivity, debounces (400 ms, 2 s bound), and catches up only
+after a successful rejoin; the order pad and the till poll their own reads
+(`GET /api/table-order`, `GET /api/cash-shift`, both in the api gate); pickup
+reconciles from a fresh snapshot. Checks in
+`staff-live-refresh.react-component.spec.tsx`,
+`staff-live-screens.react-component.spec.tsx` and
+`counter-pickup-recovery.react-component.spec.tsx`.

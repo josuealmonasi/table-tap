@@ -23,6 +23,10 @@ export function cashCases(fx) {
     { name: "POST /api/cash-drawer (no shift open: nothing to take out of)", as: "cashier", method: "POST",
       path: "/api/cash-drawer", body: { kind: "withdrawal", amount: 50 }, expect: [409],
       expectError: /turno abierto|shift is open/i },
+    // The till's held-cash count for its close guard (sweep-live 8).
+    { name: "GET /api/cash-shift (held cash awaiting review)", as: "cashier", method: "GET", path: "/api/cash-shift", expect: [200],
+      check: d => Number.isInteger(d) && d >= 0 || `answered ${JSON.stringify(d)}` },
+    { name: "GET /api/cash-shift (the kitchen holds no drawer)", as: "kitchen", method: "GET", path: "/api/cash-shift", expect: [403] },
     { name: "POST /api/cash-shift (the cashier opens a shift)", as: "cashier", method: "POST",
       path: "/api/cash-shift", body: { action: "open", amount: "1,250.50", ref: openRef }, expect: [200],
       check: async (d, f) => {
