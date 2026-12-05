@@ -8,6 +8,11 @@ vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: Reac
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
 vi.mock("@/lib/print-window", () => ({ printWhenReady: vi.fn() }));
+// The staff reprint is the 80 mm PDF in the reserved window (2026-12-04).
+const shown = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ticket-print", async original => ({ ...await original<typeof import("@/lib/ticket-print")>(), showPdf: shown }));
+const pdf = (version?: unknown): Response => new Response(new Blob(["%PDF"]), { headers: {
+  "content-type": "application/pdf", ...(version ? { "x-receipt-version": encodeURIComponent(JSON.stringify(version)) } : {}) } });
 import OrderDetailDialog from "../OrderDetailDialog";
 let host: HTMLDivElement, root: Root;
 const order: Order = { id: "one", restaurant_id: "r1", table_id: null, table_label: null, subtotal: 70, tax_pct: 0, note: null,
@@ -21,7 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks(); popup.closed = false;
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-    bodies.push(JSON.parse(init.body as string)); return Response.json({ html: "<p>Receipt</p>", version: { adjustmentIds: [], returnCopy: "signed-financial-copy" } });
+    bodies.push(JSON.parse(init.body as string)); return pdf({ adjustmentIds: [], returnCopy: "signed-financial-copy" });
   }));
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -41,13 +46,16 @@ it("reserves staff receipt paper before the request can consume the click", asyn
   await act(async () => root.render(<OrderDetailDialog order={order} currency="MXN" open onClose={vi.fn()} />));
   await print();
   expect(window.open).toHaveBeenCalledTimes(1);
+  expect(shown).not.toHaveBeenCalled();
+  await act(async () => answer(pdf()));
+  expect(shown).toHaveBeenCalledOnce(); expect(shown.mock.calls[0]![0]).toBe(popup);
+  expect(JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string)).toMatchObject({ orderId: "one", to: "receipt", format: "pdf" });
+  // Never the email's HTML on paper.
   expect(popup.document.write).not.toHaveBeenCalled();
-  await act(async () => answer(Response.json({ html: "<p>Receipt</p>" })));
-  expect(popup.document.write).toHaveBeenCalledWith(expect.stringContaining("<p>Receipt</p>"));
   expect(popup.close).not.toHaveBeenCalled();
 });
 
-it.each(["refused", "lost", "missing HTML"])("closes staff paper with a visible failure when the read is %s", async failure => {
+it.each(["refused", "lost", "not a PDF"])("closes staff paper with a visible failure when the read is %s", async failure => {
   if (failure === "lost") vi.mocked(fetch).mockRejectedValue(new Error("lost"));
   else vi.mocked(fetch).mockResolvedValue(Response.json(failure === "refused" ? { error: "Try again" } : {}, { status: failure === "refused" ? 503 : 200 }));
   await act(async () => root.render(<OrderDetailDialog order={order} currency="MXN" open onClose={vi.fn()} />));

@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
 import { reserveReceiptPopup } from "@/lib/receipt-popup";
+import { fetchTicketPdf } from "@/lib/ticket-print";
 import { formatMoney, dateLocale } from "@/lib/format";
 import { boardOrderCode, hasOrderMoney, type BoardOrder } from "@/lib/kitchen-ticket";
 import { statusMeta } from "@/lib/order-status";
@@ -44,7 +45,7 @@ export default function OrderDetailDialog({
   const t = useT();
   const { locale } = useLocale();
   const toast = useToast();
-  const [busy, setBusy] = useState<"kitchen" | "receipt" | "pdf" | null>(null);
+  const [busy, setBusy] = useState<"kitchen" | "receipt" | null>(null);
   const issued = useRef<{ orderId: string; version?: ReceiptVersion }>({ orderId: order.id });
   if (issued.current.orderId !== order.id) issued.current = { orderId: order.id };
   const placed = new Date(order.created_at);
@@ -58,67 +59,50 @@ export default function OrderDetailDialog({
    */
   async function print(to: "kitchen" | "receipt"): Promise<void> {
     if (busy || (to === "receipt" && !money)) return;
-    const paper = to === "receipt" ? reserveReceiptPopup(reason => {
-      // A blocked pop-up must not look like a printed ticket.
-      toast(t(reason === "blocked" ? "pos.printBlocked" : "receiptPrint.failed"), "error");
-    }) : undefined;
+    if (to === "receipt") return printTicket();
     setBusy(to);
-    const copy = issued.current;
     try {
       const res = await fetch("/api/orders/print", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: order.id, to, ...(to === "receipt" ? { version: copy.version } : {}) }),
+        body: JSON.stringify({ orderId: order.id, to }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        queued?: boolean;
-        html?: string;
-        error?: string;
-        version?: ReceiptVersion;
-      };
+      const data = (await res.json().catch(() => ({}))) as { queued?: boolean; error?: string };
       if (!res.ok) {
         toast(data.error ?? t("done.networkError"), "error");
         return;
       }
-      if (to === "kitchen") {
-        if (data.queued === true) toast(t("orders.sentToKitchen"));
-        else toast(t("orders.kitchenCopyNotQueued"), "error");
-        return;
-      }
-      if (typeof data.html !== "string" || !data.html.trim()) throw new Error("Missing receipt");
-      // Keep the version this print issued, even if another return completes
-      // before the person asks for a second copy in this dialog.
-      if (issued.current === copy && data.version) copy.version = data.version;
-      paper?.print(data.html, boardOrderCode(order));
+      if (data.queued === true) toast(t("orders.sentToKitchen"));
+      else toast(t("orders.kitchenCopyNotQueued"), "error");
     } catch {
-      toast(t(to === "receipt" ? "receiptPrint.failed" : "done.networkError"), "error");
+      toast(t("done.networkError"), "error");
     } finally {
-      paper?.close();
       setBusy(null);
     }
   }
 
-  /** The 80 mm ticket as a PDF, in a tab opened now so a pop-up blocker lets it through. */
-  async function ticketPdf(): Promise<void> {
-    if (busy || !money) return;
-    const tab = window.open("", "_blank");
-    setBusy("pdf");
+  /**
+   * The customer's 80 mm ticket (legal data, visit card, the order's QR) in a
+   * window opened during the click, so a pop-up blocker lets it through. The
+   * viewer prints or saves it; the email's HTML never goes on paper here.
+   */
+  async function printTicket(): Promise<void> {
+    const paper = reserveReceiptPopup(reason => {
+      // A blocked pop-up must not look like a printed ticket.
+      toast(t(reason === "blocked" ? "pos.printBlocked" : "receiptPrint.failed"), "error");
+    });
+    setBusy("receipt");
+    const copy = issued.current;
     try {
-      const res = await fetch("/api/orders/print", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: order.id, to: "receipt", format: "pdf", version: issued.current.version }),
-      });
-      if (!res.ok || res.headers.get("content-type") !== "application/pdf") throw new Error("No ticket");
-      // Keep the copy this PDF issued, as the HTML print does.
-      const version = res.headers.get("x-receipt-version");
-      if (version && issued.current.version === undefined) issued.current.version = JSON.parse(decodeURIComponent(version));
-      const url = URL.createObjectURL(await res.blob());
-      if (tab) tab.location.href = url; else window.location.href = url;
+      const ticket = await fetchTicketPdf({ orderId: order.id, version: copy.version });
+      // Keep the version this print issued, even if another return completes
+      // before the person asks for a second copy in this dialog.
+      if (issued.current === copy && ticket.version) copy.version = ticket.version;
+      paper.printPdf(ticket.blob);
     } catch {
-      tab?.close();
       toast(t("receiptPrint.failed"), "error");
     } finally {
+      paper.close();
       setBusy(null);
     }
   }
@@ -235,14 +219,6 @@ export default function OrderDetailDialog({
           onClick={() => void print("receipt")}
         >
           {busy === "receipt" ? t("common.saving") : t("orders.printReceipt")}
-        </button>}
-        {money && <button
-          type="button"
-          className="tt-btn tt-btn-ghost"
-          disabled={busy !== null}
-          onClick={() => void ticketPdf()}
-        >
-          {busy === "pdf" ? t("common.saving") : t("saleTicket.download")}
         </button>}
       </div>
     </Modal>

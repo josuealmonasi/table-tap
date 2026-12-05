@@ -11,6 +11,7 @@ import IconPicker from "./IconPicker";
 import ModifiersEditor from "./ModifiersEditor";
 import DishPhotoField from "./DishPhotoField";
 import ProductStockFields from "./ProductStockFields";
+import { isProductStock } from "@/lib/product-stock";
 import ProductChips from "./ProductChips";
 
 interface ProductFormProps {
@@ -98,7 +99,8 @@ export default function ProductForm({
     );
   }
 
-  const countedStock = stock.trim() === "" ? null : Math.max(0, Math.floor(Number(stock) || 0));
+  const countedStock = stock.trim() === "" ? null : Number(stock);
+  const stockValid = !inventoryAllowed || isProductStock(countedStock);
   const stockInput = !initial
     ? { stock: inventoryAllowed ? countedStock : null }
     : inventoryAllowed && countedStock !== openedStock
@@ -109,7 +111,7 @@ export default function ProductForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (duplicateGroups) return;
+    if (duplicateGroups || !stockValid) return;
     setSaving(true);
     try {
       await onSubmit(
@@ -238,7 +240,7 @@ export default function ProductForm({
         <button
           type="submit"
           className="tt-btn tt-btn-primary tt-btn-sm"
-          disabled={!name || !dirty || saving}
+          disabled={!name || !dirty || saving || !stockValid}
         >
           {saving ? t("common.saving") : submitLabel}
         </button>

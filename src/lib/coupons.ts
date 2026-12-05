@@ -1,3 +1,10 @@
+export const MAX_COUPON_PERCENT = 100;
+
+/** An open end is allowed. A bounded coupon must end after it starts. */
+export function couponEndsTooSoon(startsAt: string | null, endsAt: string | null): boolean {
+  return startsAt !== null && endsAt !== null && Date.parse(endsAt) <= Date.parse(startsAt);
+}
+
 // Coupon code format. Everything about the shape of a code lives here, so
 // changing it later (longer codes, a different grouping) is a one-file edit.
 

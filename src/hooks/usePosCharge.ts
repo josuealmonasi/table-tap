@@ -15,6 +15,7 @@ import { useToast } from "@/components/ui/Toast";
 import { shortMessage } from "@/lib/stock-message";
 import { formatMoney } from "@/lib/format";
 import { reserveReceiptPopup, type ReceiptPopup } from "@/lib/receipt-popup";
+import { fetchTicketPdf } from "@/lib/ticket-print";
 import type { Restaurant } from "@/lib/types";
 import type { AccountListItem } from "@/hooks/useOpenAccounts";
 import type { usePosCart } from "@/hooks/usePosCart";
@@ -133,6 +134,19 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     paper?.print(html, restaurant.name);
   }
 
+  /**
+   * A sale the server recorded prints as the 80 mm ticket (legal data, visit
+   * card, the order's QR). Only when that PDF cannot be had — a sale put on an
+   * account, or the PDF request failing — does the email's HTML go on paper.
+   */
+  async function printSale(orderId: string | null, html: string, paper: ReceiptPopup): Promise<void> {
+    if (orderId) {
+      try { paper.printPdf((await fetchTicketPdf({ orderId })).blob); return; }
+      catch { /* The sale is recorded; the HTML ticket is better than none. */ }
+    }
+    printReceipt(html, paper);
+  }
+
   /** Paper opened only if it turns out to be needed: the email fallback. */
   function reserveLate(): ReceiptPopup | undefined {
     if (details.noTicket || !printsAtTill) return undefined;
@@ -140,7 +154,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     const open = () => real ??= reserveReceiptPopup(reason => {
       toast(t(reason === "blocked" ? "pos.printBlocked" : "pos.printFailed"), "error");
     });
-    return { print: (html, title) => open().print(html, title), close: () => real?.close() };
+    return { print: (html, title) => open().print(html, title), printPdf: pdf => open().printPdf(pdf), close: () => real?.close() };
   }
 
   /**
@@ -333,7 +347,10 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       else if (data.receipt === "sent") toast(t("pos.receiptSent"));
       // No address, or an address the mail never reached: it prints.
       // A card sends its ticket automatically; printing here would make an unwanted paper copy.
-      if (data.receiptHtml && paper && !cardEmailActive) printReceipt(data.receiptHtml, paper);
+      if (data.receiptHtml && paper && !cardEmailActive) {
+        const saleId = !data.onAccount && typeof data.orderId === "string" ? data.orderId : null;
+        await printSale(saleId, data.receiptHtml, paper);
+      }
       setTicket({
         code: data.code,
         total: data.total,

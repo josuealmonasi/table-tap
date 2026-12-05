@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { formatMoney } from "@/lib/format";
-import { useT } from "@/lib/i18n/context";
+import { dateLocale, formatMoney } from "@/lib/format";
+import { useLocale, useT } from "@/lib/i18n/context";
 import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { useDirty } from "@/hooks/useDirty";
 import { promoCost, typedTiers } from "@/lib/promo-math";
@@ -12,6 +12,7 @@ import ProductPicker from "./ProductPicker";
 import PickedProducts from "./PickedProducts";
 import { DeleteIcon } from "@/components/ui/icons";
 import type { PromotionWithItems } from "@/lib/promotions";
+import { MAX_TIER_QTY, MAX_TIERS } from "@/lib/promotion-input";
 
 /**
  * Builds a quantity deal: "buy N, pay for M" (2x1, 3x1) or bracket pricing
@@ -37,6 +38,7 @@ export default function QuantityForm({
   onCancel?: () => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const [kind, setKind] = useState<"bogo" | "tiered">(
     initial?.kind === "tiered" ? "tiered" : "bogo",
   );
@@ -62,6 +64,8 @@ export default function QuantityForm({
 
   // Every row must be a real break: a blank price used to save "2 for MX$0".
   const { tiers: parsedTiers, complete: tiersComplete } = typedTiers(tiers);
+  const tierQtyTooHigh = tiers.some(row => Number(row.qty) > MAX_TIER_QTY);
+  const tierLimitsOk = !tierQtyTooHigh && tiers.length <= MAX_TIERS;
 
   const buy = Math.floor(Number(buyQty));
   const pay = Math.floor(Number(payQty));
@@ -82,11 +86,11 @@ export default function QuantityForm({
     name.trim() &&
     picked.length > 0 &&
     !badTier &&
-    (kind === "bogo" ? validBogo : tiersComplete);
+    (kind === "bogo" ? validBogo : tiersComplete && tierLimitsOk);
 
   /** What the customer pays at the deal quantity, using the first product. */
   const preview = (() => {
-    if (!firstItem) return null;
+    if (!firstItem || (kind === "tiered" && !tierLimitsOk)) return null;
     const qty = kind === "bogo" ? buy : Math.max(...parsedTiers.map(x => x.qty), 0);
     if (!qty) return null;
     const cost = promoCost(
@@ -107,6 +111,7 @@ export default function QuantityForm({
       className="tt-promo-form"
       onSubmit={async e => {
         e.preventDefault();
+        if (!ready || saving) return;
         await onSubmit({
           kind,
           name: name.trim(),
@@ -200,6 +205,8 @@ export default function QuantityForm({
                 className="tt-input tt-qty-input"
                 type="number"
                 min="1"
+                max={MAX_TIER_QTY}
+                aria-invalid={Number(row.qty) > MAX_TIER_QTY || undefined}
                 value={row.qty}
                 onChange={e =>
                   setTiers(prev =>
@@ -233,20 +240,27 @@ export default function QuantityForm({
               )}
             </div>
           ))}
+          <p className={tierQtyTooHigh ? "tt-field-error" : "tt-muted"} aria-live="polite">
+            {t("promos.tierQtyLimit", { max: MAX_TIER_QTY.toLocaleString(dateLocale(locale)) })}
+          </p>
           {/* Save is off until the breaks make sense; say which part does not. */}
-          {!tiersComplete ? (
+          {tierLimitsOk && !tiersComplete ? (
             <span className="tt-muted" style={{ fontSize: 13 }} aria-live="polite">{t("promos.tierPriceNeeded")}</span>
-          ) : badTier ? (
+          ) : tierLimitsOk && badTier ? (
             <span className="tt-warn" style={{ fontSize: 13 }} aria-live="polite">{t("promos.noSaving")}</span>
           ) : null}
           <button
             type="button"
             className="tt-btn tt-btn-ghost tt-btn-sm"
             style={{ alignSelf: "flex-start" }}
-            onClick={() => setTiers(prev => [...prev, { qty: "", price: "" }])}
+            disabled={tiers.length >= MAX_TIERS}
+            onClick={() => setTiers(prev => prev.length >= MAX_TIERS ? prev : [...prev, { qty: "", price: "" }])}
           >
             {t("promos.addTier")}
           </button>
+          <p className={tiers.length > MAX_TIERS ? "tt-field-error" : "tt-muted"}>
+            {t("promos.tierCountLimit", { max: MAX_TIERS })}
+          </p>
         </div>
       )}
 

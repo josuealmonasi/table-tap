@@ -10,7 +10,7 @@ import type { Mail } from "@/lib/mail";
 import { buildReceipt, receiptModel } from "@/lib/receipt";
 import { readOrderReceipt } from "@/lib/receipt-source";
 import { ticketPdf } from "@/lib/ticket-pdf";
-import { ticketPlace, ticketText } from "@/lib/ticket-place";
+import { ticketHeaderLines, ticketPlace, ticketText } from "@/lib/ticket-place";
 import { ticketLoyalty } from "@/lib/ticket-loyalty";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { DEFAULT_LOCALE, messagesFor, translate } from "@/lib/i18n";
@@ -41,10 +41,11 @@ export async function renderTicketMail(
   const t = (key: string, vars?: Record<string, string | number>) => translate(messages, key, vars);
   const where = { name: place?.name ?? "TableTap", timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE, locale: "es-MX" };
   const source = await readOrderReceipt(db, orderIds, true, orderIds);
-  const receipt = buildReceipt(source.orders, where, t, source.payment);
+  const issuer = await ticketPlace(db, restaurantId, t);
+  const receipt = buildReceipt(source.orders, { ...where, header: ticketHeaderLines(issuer) }, t, source.payment);
   const model = receiptModel(source.orders, where, t, source.payment);
   const site = siteOrigin();
-  const pdf = await ticketPdf(model, await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t),
+  const pdf = await ticketPdf(model, issuer, ticketText(t), ticketLoyalty(source, t),
     new URL(`/dashboard/bills?order=${orderIds[0]}`, site).toString());
   const stop = new URL(`/tickets/stop?t=${stopSecret}`, site).toString();
   const footer = t("cardEmail.footer", { restaurant: where.name });

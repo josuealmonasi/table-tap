@@ -30,6 +30,10 @@ export function printableReceipt(receiptHtml: string, title: string): string {
     color: #000 !important;
     font-size: 12px !important;
   }
+  /* The email's slip sits on a grey page; paper is the slip alone. */
+  body > div { background: #fff !important; }
+  body > div > div { max-width: none !important; border: 0 !important; padding: 0 !important; }
+  body [style*="color:#70707a"] { color: #000 !important; }
   /* No grey on a thermal head: it dithers into something faint and speckled. */
   body [style*="color:#6E7A74"], body [style*="color: #6E7A74"] { color: #000 !important; }
   body [style*="border-top"] { border-top-color: #000 !important; }

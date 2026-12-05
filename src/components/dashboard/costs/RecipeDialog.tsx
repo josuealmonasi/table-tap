@@ -7,7 +7,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useT } from "@/lib/i18n/context";
 import { formatMoney } from "@/lib/format";
 import { percent } from "@/lib/costs/display";
-import { recipeQuantity } from "@/lib/costs/input";
+import { MAX_RECIPE_LINES, MAX_RECIPE_QUANTITY, quantityRefusal, recipeLineKey, recipeQuantity } from "@/lib/costs/input";
 import { unitMargin } from "@/lib/costs/margins";
 import { recipeBook, unitCosts, type Ingredient, type RecipeLine } from "@/lib/costs/recipe-cost";
 import type { CostedProduct } from "@/lib/costs/server";
@@ -61,11 +61,26 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
     [product.modifiers],
   );
 
-  const recipe: RecipeLine[] = lines.flatMap(l => {
-    const quantity = recipeQuantity(l.quantity);
-    if (!l.ingredientId || quantity === null) return [];
-    const choice = choiceOf(l.when);
-    return [{ item_id: product.id, ingredient_id: l.ingredientId, quantity, mod_label: choice?.[0] ?? null, mod_option: choice?.[1] ?? null }];
+  const rows = lines.map(l => {
+    const [label, option] = choiceOf(l.when) ?? [null, null];
+    return { line: l, label, option, quantity: recipeQuantity(l.quantity), identity: recipeLineKey(l.ingredientId, label, option) };
+  });
+  const counts = new Map<string, number>();
+  for (const { line, identity } of rows) {
+    if (line.ingredientId) counts.set(identity, (counts.get(identity) ?? 0) + 1);
+  }
+  const rowErrors = rows.map(({ line, quantity, identity }, index) => {
+    if (index >= MAX_RECIPE_LINES) return t("apiErr.recipeTooLong", { n: MAX_RECIPE_LINES });
+    if (!line.ingredientId) return t("costs.recipeIngredientRequired");
+    if (quantity === null) return t(quantityRefusal(line.quantity, "costs.recipeAmountRequired"), { max: MAX_RECIPE_QUANTITY });
+    if ((counts.get(identity) ?? 0) > 1) return t("apiErr.recipeDuplicate");
+    return null;
+  });
+  const atLimit = lines.length >= MAX_RECIPE_LINES;
+  const canSave = !busy && ingredients.length > 0 && !rowErrors.some(Boolean);
+  const recipe: RecipeLine[] = rows.flatMap(({ line, label, option, quantity }) => {
+    if (!line.ingredientId || quantity === null) return [];
+    return [{ item_id: product.id, ingredient_id: line.ingredientId, quantity, mod_label: label, mod_option: option }];
   });
   const preview = unitMargin(product, recipeBook(recipe), unitCosts(ingredients, currency), feeRate, taxPct);
 
@@ -74,14 +89,14 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
 
   async function save(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    if (!canSave) return;
     setBusy(true);
     setError(null);
     const failed = await send("/api/costs/recipe", "PUT", {
       itemId: product.id,
-      lines: lines.map(l => {
-        const choice = choiceOf(l.when);
-        return { ingredientId: l.ingredientId, quantity: l.quantity, modLabel: choice?.[0], modOption: choice?.[1] };
-      }),
+      lines: rows.map(({ line, label, option }) => ({
+        ingredientId: line.ingredientId, quantity: line.quantity, modLabel: label ?? undefined, modOption: option ?? undefined,
+      })),
     });
     setBusy(false);
     if (failed) return setError(failed);
@@ -102,12 +117,13 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
         <>
           {lines.length === 0 && <p className="tt-muted">{t("costs.recipeEmpty")}</p>}
           <ul className="tt-recipe-lines">
-            {lines.map(l => (
+            {lines.map((l, index) => (
               <RecipeLineRow
                 key={l.key}
                 line={l}
                 ingredients={ingredients}
                 choices={choices}
+                error={rowErrors[index]}
                 onChange={change => update(l.key, change)}
                 onRemove={() => setLines(ls => ls.filter(x => x.key !== l.key))}
               />
@@ -116,10 +132,12 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
           <button
             type="button"
             className="tt-btn tt-btn-ghost tt-btn-sm"
-            onClick={() => setLines(ls => [...ls, { key: String(nextKey++), ingredientId: "", quantity: "", when: "" }])}
+            disabled={atLimit}
+            onClick={() => setLines(ls => ls.length >= MAX_RECIPE_LINES ? ls : [...ls, { key: String(nextKey++), ingredientId: "", quantity: "", when: "" }])}
           >
             + {t("costs.recipeAdd")}
           </button>
+          {atLimit && <p className="tt-muted tt-costs-hint">{t("apiErr.recipeTooLong", { n: MAX_RECIPE_LINES })}</p>}
         </>
       )}
       {preview.cost !== null && preview.margin !== null && (
@@ -136,7 +154,7 @@ function RecipeForm({ product, ingredients, recipes, feeRate, taxPct, currency, 
       )}
       {error && <p className="tt-field-error" role="alert">{error}</p>}
       <div className="tt-prodform-actions">
-        <button type="submit" className="tt-btn tt-btn-primary" disabled={busy || ingredients.length === 0}>
+        <button type="submit" className="tt-btn tt-btn-primary" disabled={!canSave}>
           {busy ? t("common.saving") : t("common.save")}
         </button>
         <button type="button" className="tt-btn tt-btn-ghost" onClick={close}>{t("common.cancel")}</button>
