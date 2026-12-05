@@ -28,6 +28,8 @@ export default async function OrdersPage() {
 
   const membership = await getMembership();
   if (!membership) redirect("/dashboard");
+  // Everything that sends staff "home" sends them here; Support's home is its queue.
+  if (membership.role === "support") redirect("/dashboard/support");
   const r = membership.restaurant;
   const kitchen = membership.role === "kitchen";
 
