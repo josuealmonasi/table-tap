@@ -17,7 +17,7 @@ it("returns a pending fee separately from a completed customer refund", async ()
   const response = await POST(request());
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ ok: true, alreadyInStripe: true, feePending: true });
-  expect(refundDue).toHaveBeenCalledWith({ admin: true }, "r1", "due", "manager");
+  expect(refundDue).toHaveBeenCalledWith({ admin: true }, "r1", "due", "manager", undefined, undefined);
 });
 
 it("still refuses anyone who cannot manage the restaurant", async () => {

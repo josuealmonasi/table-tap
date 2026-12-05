@@ -9983,3 +9983,15 @@ helper as its route. Checks in `support-queue.spec.ts`,
 `support-queue-read.spec.ts`, `support-queue.react-component.spec.tsx`,
 `support-decisions.spec.ts`, `staff-seat-limit.spec.ts`,
 `support-records.spec.tsx` and `operations.spec.tsx`.
+
+## Support's limit was checked per request, in no currency, before the write (sweep-support 1–4)
+
+The routes compared one request's number with the limit: an older US$900
+refund passed an MX$1,000 limit, an MX$1,600 return paid on two cards passed
+as two MX$800 operations, two orders of one table each took MX$600 off, and a
+limit the owner lowered while a decision loaded did not bind it. Support's
+writes now go through database wrappers that count the whole bill or the
+whole return, in the restaurant's currency only, under the money lock with the
+limit read `FOR SHARE`. Proved on dev in a rolled-back transaction (16 checks;
+13 fail without the SQL); route mapping in `support-decisions.spec.ts`, the
+wrapper's delegation in `price-parity.spec.ts`, the grants in `rls-check.mjs`.

@@ -122,6 +122,11 @@ for (const [fn, args] of [
   // Answers a card's ticket address: the server's sender only.
   ["ticket_email_address_for_send", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_claim: crypto.randomUUID(), p_ids: [crypto.randomUUID()] }],
   ["loyalty_redeem", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon" }],
+  // Support's capped money writers (sweep-support 1-4): server only.
+  ["support_may_decide_v1", { p_restaurant: crypto.randomUUID(), p_actor_user: crypto.randomUUID(), p_amount: 1, p_currency: "MXN" }],
+  ["approve_discount_request_support_v1", { p_request: crypto.randomUUID(), p_restaurant: crypto.randomUUID(), p_actor: "anon", p_amount: 1, p_actor_user: crypto.randomUUID() }],
+  ["start_refund_attempt_support_v1", { p_restaurant: crypto.randomUUID(), p_operation: crypto.randomUUID(), p_actor_user: crypto.randomUUID() }],
+  ["start_refund_due_attempt_support_v1", { p_restaurant: crypto.randomUUID(), p_due: crypto.randomUUID(), p_refundable_cents: 1, p_refund_ids: [], p_actor_user: crypto.randomUUID() }],
   ["loyalty_redeem_once", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon", p_step: 2, p_round: 0, p_request_key: crypto.randomUUID() }],
   ["loyalty_progress", { p_card: crypto.randomUUID() }],
 ]) {
