@@ -19,10 +19,10 @@ export async function attackStockEmail({ admin, base, who, home, neighbour, ok, 
     })).status;
   }
 
-  async function stillListed(restaurantId, recipientId) {
-    const { data, error } = await recipients().select("id").eq("restaurant_id", restaurantId).eq("id", recipientId).maybeSingle();
+  async function recipientStatus(restaurantId, recipientId) {
+    const { data, error } = await recipients().select("status").eq("restaurant_id", restaurantId).eq("id", recipientId).maybeSingle();
     if (error) throw error;
-    return Boolean(data);
+    return data?.status;
   }
 
   const { data: original, error: originalError } = await settings();
@@ -36,7 +36,7 @@ export async function attackStockEmail({ admin, base, who, home, neighbour, ok, 
     if (error) throw error;
 
     const removed = await request("DELETE", { id: otherId, restaurantId: neighbour.id }, who.manager);
-    if (removed === 404 && await stillListed(neighbour.id, otherId)) ok("a manager cannot remove another restaurant's recipient");
+    if (removed === 404 && await recipientStatus(neighbour.id, otherId) === "confirmed") ok("a manager cannot remove another restaurant's recipient");
     else bad(`foreign recipient removal answered ${removed} or changed the foreign row`);
 
     const roles = [["kitchen", who.kitchen], ["waiter", who.waiter], ["support", who.kitchen]];
@@ -54,22 +54,22 @@ export async function attackStockEmail({ admin, base, who, home, neighbour, ok, 
       const { data: after, error: afterError } = await settings();
       if (afterError) throw afterError;
       if (denied.every(status => status === 403) && JSON.stringify(after.stock_email) === JSON.stringify(original.stock_email) &&
-          await stillListed(home.id, id)) ok(`${role} cannot read or change inventory email settings and recipients`);
+          await recipientStatus(home.id, id) === "confirmed") ok(`${role} cannot read or change inventory email settings and recipients`);
       else bad(`${role} reached inventory email settings or recipients (${denied.join("/")})`);
     }
 
     // The public stop token can only stop its own recipient. The caller's
     // session and any restaurant or recipient supplied in JSON cannot retarget it.
     const stopped = await request("POST", { token: otherToken, restaurantId: home.id, id }, who.manager, `${PATH}/stop`);
-    if (stopped === 200 && await stillListed(home.id, id) && !(await stillListed(neighbour.id, otherId))) {
+    if (stopped === 200 && await recipientStatus(home.id, id) === "confirmed" && await recipientStatus(neighbour.id, otherId) === "stopped") {
       ok("a foreign stop token affects only its own recipient, regardless of the signed-in tenant");
     } else bad(`foreign stop token answered ${stopped} or touched the wrong recipient`);
 
     const oneClick = await fetch(`${base}${PATH}/stop?t=${token}`, {
       method: "POST", body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }),
     });
-    if (oneClick.status === 200 && !(await stillListed(home.id, id))) ok("one-click unsubscribe removes only its recipient");
-    else bad(`one-click unsubscribe answered ${oneClick.status} or left the recipient`);
+    if (oneClick.status === 200 && await recipientStatus(home.id, id) === "stopped") ok("one-click unsubscribe stops only its recipient");
+    else bad(`one-click unsubscribe answered ${oneClick.status} or left the recipient active`);
   } catch (error) {
     bad(`inventory email access: ${error.message}`);
   } finally {

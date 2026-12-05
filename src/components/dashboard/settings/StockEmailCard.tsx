@@ -2,16 +2,18 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useToast } from "@/components/ui/Toast";
-import type { DigestRecipient } from "@/lib/digest-recipients";
 import { useT } from "@/lib/i18n/context";
-import { WEEKDAYS, type StockEmailSettings } from "@/lib/stock-email/settings";
+import { confirmationCutoff, type StockEmailRecipient } from "@/lib/stock-email/recipient-status";
+import { stockEmailSections, WEEKDAYS, type StockEmailSettings } from "@/lib/stock-email/settings";
 
 type Settings = Required<StockEmailSettings>;
 interface StockEmailResponse {
   settings?: Settings;
-  recipients: DigestRecipient[];
+  recipients: StockEmailRecipient[];
   max?: number;
   error?: string;
+  locked?: boolean;
+  canDisable?: boolean;
 }
 
 const PATH = "/api/stock-email";
@@ -24,7 +26,9 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
   const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [saved, setSaved] = useState<Settings | null>(null);
-  const [recipients, setRecipients] = useState<DigestRecipient[]>([]);
+  const [recipients, setRecipients] = useState<StockEmailRecipient[]>([]);
+  const [access, setAccess] = useState({ locked: false, canDisable: false });
+  const [inviteCutoff, setInviteCutoff] = useState("");
   const [max, setMax] = useState(10);
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,6 +45,8 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
         setSettings(data.settings);
         setSaved(data.settings);
         setRecipients(data.recipients);
+        setInviteCutoff(confirmationCutoff(Date.now()));
+        setAccess({ locked: data.locked === true, canDisable: data.canDisable === true });
         if (data.max) setMax(data.max);
       } catch {
         if (!controller.signal.aborted) setFailed(true);
@@ -60,6 +66,7 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
       const data: StockEmailResponse = await response.json();
       if (!response.ok) { toast(data.error ?? t("apiErr.generic"), "error"); return; }
       setRecipients(data.recipients);
+      setInviteCutoff(confirmationCutoff(Date.now()));
       if (data.settings) {
         setSettings(data.settings);
         setSaved(data.settings);
@@ -75,8 +82,15 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
 
   function save(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (settings) void change("PATCH", settings);
+    if (settings) void change("PATCH", access.locked ? { enabled: false } : settings);
   }
+
+  const hasPlanSection = productsAllowed || ingredientsAllowed;
+  const sections = settings && stockEmailSections(settings, productsAllowed, ingredientsAllowed);
+  const needsSection = Boolean(settings?.enabled && !sections?.products && !sections?.ingredients);
+  const canEdit = hasPlanSection && !access.locked;
+  const canToggle = canEdit || (saved?.enabled && (!access.locked || access.canDisable));
+  const hasRoom = recipients.filter(recipient => recipient.status !== "stopped").length < max;
 
   function add(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -99,12 +113,16 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
           <label className="tt-settings-toggle">
             <span>{t("stockEmail.enable")}</span>
             <span className="tt-switch">
-              <input type="checkbox" checked={settings.enabled} disabled={busy}
+              <input type="checkbox" checked={settings.enabled} disabled={busy || !canToggle}
                 onChange={e => setSettings({ ...settings, enabled: e.target.checked })} />
               <span className="tt-switch-track" />
             </span>
           </label>
-          {settings.enabled && <>
+          {access.locked && <p className="tt-muted">{t("stockEmail.locked")}</p>}
+          {needsSection && <p className="tt-muted" role="status">
+            {t(hasPlanSection ? "stockEmail.noSections" : "stockEmail.noPlanSections")}
+          </p>}
+          {settings.enabled && canEdit && <>
             {productsAllowed && <label className="tt-settings-toggle">
               <span>{t("stockEmail.products")}</span>
               <input type="checkbox" checked={settings.products} disabled={busy}
@@ -143,19 +161,29 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
             </div>
           </>}
           <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm"
-            disabled={busy || settings === saved}>{t("common.save")}</button>
+            disabled={busy || settings === saved || needsSection || !canToggle}>{t("common.save")}</button>
         </form>
         <p className="tt-muted">{t("stockEmail.recipients", { max })}</p>
         {recipients.length > 0 && <ul style={{ listStyle: "none", padding: 0 }}>
-          {recipients.map(recipient => <li key={recipient.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <span style={{ flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>{recipient.email}</span>
-            {recipient.status === "pending" && <span className="tt-badge">{t("stockEmail.pending")}</span>}
-            <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy}
-              aria-label={t("stockEmail.remove", { email: recipient.email })}
-              onClick={() => void change("DELETE", { id: recipient.id })}>{t("common.remove")}</button>
-          </li>)}
+          {recipients.map(recipient => {
+            const stopped = recipient.status === "stopped";
+            const pending = recipient.status === "pending";
+            const expired = pending && Date.parse(recipient.confirm_sent_at) < Date.parse(inviteCutoff);
+            return <li key={recipient.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <span style={{ flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>{recipient.email}</span>
+              {(stopped || pending) && <span className="tt-badge">
+                {t(stopped ? "stockEmail.stopped" : expired ? "stockEmail.expired" : "stockEmail.pending")}
+              </span>}
+              {canEdit && (stopped || expired) && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm"
+                disabled={busy || (stopped && !hasRoom)} aria-label={t("stockEmail.resendTo", { email: recipient.email })}
+                onClick={() => void change("POST", { email: recipient.email })}>{t("stockEmail.resend")}</button>}
+              {canEdit && !stopped && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy}
+                aria-label={t("stockEmail.remove", { email: recipient.email })}
+                onClick={() => void change("DELETE", { id: recipient.id })}>{t("common.remove")}</button>}
+            </li>;
+          })}
         </ul>}
-        {recipients.length < max && <form className="tt-add-section" onSubmit={add}>
+        {canEdit && hasRoom && <form className="tt-add-section" onSubmit={add}>
           <input className="tt-input" type="email" required value={email} aria-label={t("stockEmail.address")}
             placeholder={t("stockEmail.address")} onChange={e => setEmail(e.target.value)} />
           <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm"

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { jobs, context, drain, githubAuth, expired, heartbeat, rpc, probe, insert, mailConfigured } = vi.hoisted(() => ({
+const { jobs, context, drain, githubAuth, expired, heartbeat, rpc, probe, insert, mailConfigured, stockWork } = vi.hoisted(() => ({
   jobs: { stock: vi.fn(), refunds: vi.fn(), fees: vi.fn(), subscriptions: vi.fn(), disputes: vi.fn(), accounting: vi.fn(),
     price_notices: vi.fn(), price_moves: vi.fn(), price_catalogue: vi.fn(), price_recipients: vi.fn(),
     trial_reminders: vi.fn(), stock_email: vi.fn(), daily_digest: vi.fn(), checkouts: vi.fn() },
   context: vi.fn(), drain: vi.fn(), githubAuth: vi.fn(), expired: vi.fn(), heartbeat: vi.fn(), rpc: vi.fn(),
-  probe: vi.fn(), insert: vi.fn(), mailConfigured: vi.fn(),
+  probe: vi.fn(), insert: vi.fn(), mailConfigured: vi.fn(), stockWork: vi.fn(),
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc,
@@ -28,6 +28,7 @@ vi.mock("../subscriptions", () => ({ recoverSubscriptions: jobs.subscriptions })
 vi.mock("../disputes", () => ({ recoverDisputes: jobs.disputes }));
 vi.mock("../price-notices", () => ({ recoverPriceNotices: jobs.price_notices }));
 vi.mock("../stock-email", () => ({ recoverStockEmails: jobs.stock_email }));
+vi.mock("../stock-email-work", () => ({ stockEmailWork: stockWork }));
 vi.mock("../daily-digest", () => ({ recoverDailyDigests: jobs.daily_digest }));
 vi.mock("../trial-reminders", () => ({ recoverTrialReminders: jobs.trial_reminders }));
 vi.mock("../price-recipients", () => ({ recoverPriceRecipients: jobs.price_recipients }));
@@ -62,6 +63,7 @@ beforeEach(() => {
   probe.mockResolvedValue({ data: null, error: { message: "RPC unavailable" } });
   insert.mockResolvedValue({ error: null });
   mailConfigured.mockReturnValue(true);
+  stockWork.mockResolvedValue([]);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
@@ -189,6 +191,15 @@ it("uses the checkout flags for the configured Stripe mode", async () => {
   await POST(signed());
   expect(drain).toHaveBeenCalledOnce();
   Object.values(jobs).forEach(job => expect(job).toHaveBeenCalledOnce());
+});
+
+it("runs stock email recovery on an otherwise idle signed run when a report is due or retryable", async () => {
+  atMinute(30);
+  probe.mockResolvedValue({ data: idle, error: null });
+  stockWork.mockResolvedValue([{ kind: "send" }]);
+  expect((await POST(signed())).status).toBe(200);
+  expect(stockWork).toHaveBeenCalledOnce();
+  expect(jobs.stock_email).toHaveBeenCalledOnce();
 });
 
 it("preserves the unhealthy mail status on an otherwise idle signed run", async () => {

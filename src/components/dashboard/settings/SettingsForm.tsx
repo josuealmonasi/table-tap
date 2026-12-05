@@ -8,6 +8,7 @@ import TicketFontCard from "./TicketFontCard";
 import type { Restaurant } from "@/lib/types";
 import type { Role } from "@/lib/membership";
 import { useSettings } from "@/hooks/useSettings";
+import { parseStockEmail } from "@/lib/stock-email/settings";
 import Breadcrumb from "@/components/layout/Breadcrumb";
 import PaymentsCard from "./PaymentsCard";
 import CoverCard from "./CoverCard";
@@ -116,7 +117,7 @@ export default function SettingsForm({
             save={save}
           />
 
-          {(isOwner || role === "manager") && (inventoryAllowed || costsAllowed) && (
+          {(isOwner || role === "manager") && (inventoryAllowed || costsAllowed || parseStockEmail(restaurant.stock_email)?.enabled) && (
             <StockEmailCard productsAllowed={inventoryAllowed} ingredientsAllowed={costsAllowed} />
           )}
 

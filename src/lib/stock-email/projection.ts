@@ -10,7 +10,7 @@ export function projectStock(items: StockItem[], localToday: string) {
     // Inventory corrections can offset the window's recorded consumption.
     const avgDaily = Math.max(0, item.usedLast14Days) / 14;
     const noRecentUse = avgDaily === 0;
-    const daysLeft = noRecentUse || item.onHand === null ? null : item.onHand / avgDaily;
+    const daysLeft = noRecentUse || item.onHand === null ? null : Math.max(0, item.onHand / avgDaily);
     let buyBy: string | null = null;
     if (daysLeft !== null) {
       const day = new Date(`${localToday}T00:00:00Z`);

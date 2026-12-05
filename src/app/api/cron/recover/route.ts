@@ -16,6 +16,7 @@ import { recoverPriceRecipients } from "@/lib/recovery/price-recipients";
 import { recoverTrialReminders } from "@/lib/recovery/trial-reminders";
 import { recoverDailyDigests } from "@/lib/recovery/daily-digest";
 import { recoverStockEmails } from "@/lib/recovery/stock-email";
+import { stockEmailWork } from "@/lib/recovery/stock-email-work";
 import { STOCK_EMAIL_AGE_BASIS } from "@/lib/stock-email/schedule";
 import { signedRecoveryAuthorized } from "@/lib/recovery/signed-auth";
 import { schedulerHealth } from "@/lib/recovery/health.mjs";
@@ -116,6 +117,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
     const { refunds_needs_review: refunds, checkouts_needs_review: checkouts } = due;
     if (typeof refunds !== "number" || !Number.isSafeInteger(refunds) || refunds < 0 ||
         typeof checkouts !== "number" || !Number.isSafeInteger(checkouts) || checkouts < 0) return null;
+    if ((await stockEmailWork(db, new Date(), AbortSignal.timeout(1500))).length) return null;
 
     const empty = (age_basis = "created_at"): RecoveryResult => ({
       done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis,

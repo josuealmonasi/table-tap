@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { projectStock } from "../projection";
 
+it("clamps days left to zero and keeps the negative count visible", () => {
+  const [row] = projectStock([{ name: "Rice", unit: "g", onHand: -200, usedLast14Days: 1400 }], "2026-12-04");
+  expect(row).toMatchObject({ daysLeft: 0, onHand: -200, buyBy: "2026-12-04" });
+});
+
 it("projects fourteen days of use, floors the purchase date and crosses calendar months", () => {
   const [row] = projectStock([{ name: "Rice", unit: "g", onHand: 9, usedLast14Days: 28 }], "2026-12-30");
   expect(row).toMatchObject({ avgDaily: 2, daysLeft: 4.5, buyBy: "2027-01-02", noRecentUse: false });

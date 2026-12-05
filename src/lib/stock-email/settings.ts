@@ -10,6 +10,13 @@ export interface StockEmailSettings {
 export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const;
 const KEYS = new Set(["enabled", "products", "ingredients", "scope", "hour", "days"]);
 
+export function stockEmailSections(settings: StockEmailSettings, productsAllowed: boolean, ingredientsAllowed: boolean) {
+  return {
+    products: (settings.products ?? true) && productsAllowed,
+    ingredients: (settings.ingredients ?? true) && ingredientsAllowed,
+  };
+}
+
 function integerIn(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
 }
