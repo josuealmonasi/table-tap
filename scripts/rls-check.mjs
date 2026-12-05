@@ -24,6 +24,7 @@ import { DEV_URL } from "./dev-url.mjs";
 import { everyLogin } from "./logins.mjs";
 import { sessionCookieHeader } from "./session-cookie.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 refuseProduction("rls", "it plants rows, and asks for writes on a real restaurant that must be refused");
 process.loadEnvFile(join(process.cwd(), ".env.development.local"));
@@ -970,7 +971,7 @@ if (!signIn.error && theirs) {
 {
   const support = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
     { auth: { persistSession: false, autoRefreshToken: false } });
-  const { error: supportErr } = await support.auth.signInWithPassword({ email: "soporte-demo@tabletap.shop", password: demo });
+  const { error: supportErr } = await support.auth.signInWithPassword({ email: DEMO_SUPPORT_EMAIL, password: demo });
   const home = restaurants.find(r => r.name === "Demo Bistro");
   if (supportErr || !home) bad(`the Support read checks did not run — ${supportErr?.message ?? "no Demo Bistro"}`);
   else {
