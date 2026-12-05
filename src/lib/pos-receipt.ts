@@ -9,6 +9,12 @@ import { getLocale } from "@/lib/i18n/server";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { dateLocale } from "@/lib/format";
 import type { OrderLineItem } from "@/lib/types";
+import { readOrderReceipt } from "@/lib/receipt-source";
+import { ticketHeaderLines, ticketPlace } from "@/lib/ticket-place";
+import type { TicketPlace } from "@/lib/ticket-pdf";
+import { ticketPdfFile, ticketSite, type TicketWhere } from "@/lib/ticket-pdf-response";
+
+type Db = ReturnType<typeof createAdminClient>;
 
 export interface SaleReceiptInput {
   db: ReturnType<typeof createAdminClient>;
@@ -21,7 +27,7 @@ export interface SaleReceiptInput {
     discount: number;
     total: number;
   };
-  restaurant: { name?: string; currency: unknown; timezone: unknown };
+  restaurant: { id?: unknown; name?: string; currency: unknown; timezone: unknown };
   method: "cash" | "card" | "account";
   body: { email?: unknown; noReceipt?: unknown; loyaltyCode?: unknown };
 }
@@ -71,6 +77,10 @@ export async function saleReceipt({
         loyalty = decorated.loyalty;
       }
     }
+    const tr = (key: string, vars?: Record<string, string | number>) => translate(messages, key, vars);
+    // The slip's legal header, as the 80 mm ticket prints it; read once for
+    // the email and its PDF. Best effort: never holds back the sale's ticket.
+    const issuer = typeof restaurant.id === "string" ? await ticketPlace(db, restaurant.id, tr).catch(() => null) : null;
     const built = buildReceipt(
       [
         {
@@ -91,16 +101,23 @@ export async function saleReceipt({
         name: (restaurant as { name?: string }).name ?? "TableTap",
         timeZone: (restaurant.timezone as string | null) ?? DEFAULT_TIME_ZONE,
         locale: dateLocale(locale),
+        header: issuer ? ticketHeaderLines(issuer) : [],
       },
-      (key, vars) => translate(messages, key, vars),
+      tr,
     );
     if (wantsMail) {
+      const attachment = typeof restaurant.id !== "string" ? null : await tillTicketPdf(db, restaurant.id, order.id, {
+        name: (restaurant as { name?: string }).name ?? "TableTap",
+        timeZone: (restaurant.timezone as string | null) ?? DEFAULT_TIME_ZONE,
+        locale: dateLocale(locale),
+      }, tr, issuer);
       const mail = await sendMail({
         to: address,
         subject: built.subject,
         text: built.text,
         html: built.html,
         fromName: (restaurant as { name?: string }).name ?? "TableTap",
+        ...(attachment ? { attachments: [attachment] } : {}),
       });
       receipt = mail.sent ? "sent" : "failed";
       // Asked for by email and it did not go: hand back the ticket so the
@@ -121,4 +138,17 @@ export async function saleReceipt({
   }
 
   return { receipt, receiptHtml };
+}
+
+/**
+ * The 80 mm ticket for the till's email, read back from the recorded sale so
+ * it is the same paper the reprint gives. Best effort: a PDF that cannot be
+ * drawn never holds back the receipt itself.
+ */
+async function tillTicketPdf(db: Db, restaurantId: string, orderId: string, where: TicketWhere,
+  t: (key: string, vars?: Record<string, string | number>) => string, issuer: TicketPlace | null): Promise<{ filename: string; content: Buffer } | null> {
+  try {
+    const source = await readOrderReceipt(db, [orderId], true, [orderId]);
+    return await ticketPdfFile(db, restaurantId, source, where, t, ticketSite(), issuer ?? undefined);
+  } catch { return null; }
 }

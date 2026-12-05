@@ -84,7 +84,9 @@ export default function LoyaltyOffer({ offer, asked = false }: LoyaltyOfferProps
         <p className="tt-muted" style={{ margin: 0 }}>{t("loyaltyOffer.saveHint")}</p>
         {card.email && <p className="tt-muted">{t(card.email === "submitted" ? "cardEmail.pending" : "cardEmail.failed")}</p>}
         <CardDownload face={card.face} qr={card.qr} />
-        <Link className="tt-accent" href={rewardsPath(card.face.printedCode.replace(/-/g, ""), pathname)}>
+        {/* The same size as the save hint above it, centred under the card. */}
+        <Link className="tt-accent" style={{ fontSize: 12, textAlign: "center", alignSelf: "center" }}
+          href={rewardsPath(card.face.printedCode.replace(/-/g, ""), pathname)}>
           {t("loyaltyOffer.checkLater")}
         </Link>
       </section>

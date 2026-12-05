@@ -81,7 +81,7 @@ vi.mock("@/lib/receipt", () => ({
   receiptModel: () => ({ code: "ORD-1" }),
 }));
 vi.mock("@/lib/ticket-pdf", () => ({ ticketPdf: async () => Buffer.from(`%PDF-${++state.renders}`) }));
-vi.mock("@/lib/ticket-place", () => ({ ticketPlace: async () => ({ name: "Demo Bistro" }), ticketText: () => ({}) }));
+vi.mock("@/lib/ticket-place", () => ({ ticketPlace: async () => ({ name: "Demo Bistro" }), ticketHeaderLines: () => [], ticketText: () => ({}) }));
 vi.mock("@/lib/ticket-loyalty", () => ({ ticketLoyalty: () => null }));
 
 const { drainTicketEmails, drainTicketEmailQueue, batchKeyFor } = await import("@/lib/ticket-email");

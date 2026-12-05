@@ -12,6 +12,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
 import { dateLocale } from "@/lib/format";
 import { printableReceipt } from "@/lib/print-document";
+import { ticketPdfFile, ticketPdfResponse, ticketSite } from "@/lib/ticket-pdf-response";
+import { ticketHeaderLines, ticketPlace } from "@/lib/ticket-place";
 import { canReadOrderReceipt, canReadSlotReceipt } from "@/lib/receipt-access";
 import { canonicalReceiptId } from "@/lib/receipt-ids";
 
@@ -53,6 +55,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     orderIds?: string[];
     email?: string;
     delivery?: "print";
+    /** With delivery "print": the 80 mm ticket instead of the email's HTML. */
+    format?: "html" | "pdf";
     paymentId?: string;
     version?: ReceiptVersion;
   }>(req);
@@ -117,27 +121,39 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const t = (key: string, vars?: Record<string, string | number>) =>
     translate(messages, key, vars);
 
-  const receipt = buildReceipt(
-    source.orders,
-    {
-      name: restaurant?.name ?? "TableTap",
-      timeZone: restaurant?.timezone ?? DEFAULT_TIME_ZONE,
-      locale: dateLocale(locale),
-    },
-    t,
-    source.payment,
-  );
+  const where = {
+    name: restaurant?.name ?? "TableTap",
+    timeZone: restaurant?.timezone ?? DEFAULT_TIME_ZONE,
+    locale: dateLocale(locale),
+  };
+  // The diner's paper is the same 80 mm ticket the till prints (owner,
+  // 2026-12-04): the email's layout on paper looked like an email.
+  if (printing && body.format === "pdf") {
+    // Fonts, a QR and maybe a logo per request: the staff route's throttle too.
+    if (await isRoomLimited(req, "ticket-pdf", 30)) return await apiError("apiErr.tooManyRequests", 429);
+    try { return await ticketPdfResponse(req, db, source.restaurantId, source, where, t); }
+    catch { return await apiError("apiErr.generic", 503); }
+  }
+  // The slip's legal header, as the 80 mm ticket prints it. Best effort: a
+  // failed read leaves the name alone, never the diner without a receipt.
+  const place = await ticketPlace(db, source.restaurantId, t).catch(() => null);
+  const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [] }, t, source.payment);
   // Slot receipts already have their immutable payment id. Order copies keep
   // the included adjustment ids: an empty list still names the original bill.
   // The print/save path uses the same renderer as POS and email, without
   // sending mail or recording an email timestamp.
   if (printing) return NextResponse.json({ html: printableReceipt(receipt.html, receipt.subject), ...(source.version ? { version: source.version } : {}) });
+  // The 80 mm ticket rides along, as on the card's automatic email: the
+  // thermal-looking copy with the legal data and the visit card. A PDF that
+  // cannot be drawn never holds back the receipt itself.
+  const attachment = await ticketPdfFile(db, source.restaurantId, source, where, t, ticketSite(req.nextUrl.origin), place ?? undefined).catch(() => null);
   const result = await sendMail({
     to: address,
     subject: receipt.subject,
     text: receipt.text,
     html: receipt.html,
     fromName: restaurant?.name ?? "TableTap",
+    ...(attachment ? { attachments: [attachment] } : {}),
   });
 
   // Only a timestamp, and only when it actually went. If mail is not

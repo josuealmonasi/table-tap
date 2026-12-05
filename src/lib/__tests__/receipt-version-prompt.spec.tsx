@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-vi.mock("@/lib/print-window", () => ({ printWhenReady: vi.fn() }));
+vi.mock("@/lib/ticket-print", () => ({ showPdf: vi.fn() }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: React.ReactNode }) => children }));
 import ReceiptPrompt from "@/components/customer/ReceiptPrompt";
@@ -14,7 +14,12 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host); bodies = [];
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-    bodies.push(JSON.parse(init.body as string)); return Response.json({ html: "<html>receipt</html>", version: { adjustmentIds: [] } });
+    const body = JSON.parse(init.body as string); bodies.push(body);
+    const version = { adjustmentIds: [] };
+    // A print asks for the 80 mm PDF; the copy it issued comes back in a header.
+    if (body.delivery === "print") return new Response(new Blob(["%PDF"]), { headers: {
+      "content-type": "application/pdf", "x-receipt-version": encodeURIComponent(JSON.stringify(version)) } });
+    return Response.json({ ok: true, version });
   }));
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -33,7 +38,7 @@ it("uses the issued original version for a later print and email in the same pro
 });
 it("sends a slot payment identity instead of substituting the table's orders", async () => {
   await act(async () => root.render(<ReceiptPrompt open paymentId="payment" onClose={vi.fn()} />));
-  await print(); expect(bodies[0]).toEqual({ paymentId: "payment", orderIds: [], delivery: "print" });
+  await print(); expect(bodies[0]).toEqual({ paymentId: "payment", orderIds: [], delivery: "print", format: "pdf" });
 });
 it("does not reuse one bill's issued version for a different bill", async () => {
   await act(async () => root.render(<ReceiptPrompt open orderIds={["first"]} onClose={vi.fn()} />)); await print();
