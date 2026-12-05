@@ -55,6 +55,10 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shownFor, setShownFor] = useState<typeof kind>(null);
+  // The shift the cashier was looking at when the form opened. A live refresh
+  // can swap the props for a newer shift while the amount is being typed; the
+  // withdrawal must not quietly go to that one (sweep-live finding 2).
+  const [reviewedShift, setReviewedShift] = useState<{ shiftId?: string; currency: string }>({ shiftId, currency });
 
   const frozen = attempt.frozen<{ amount: string; note: string; purpose: "tips" | "other" }>();
   const pending = attempt.pending();
@@ -66,11 +70,20 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
     setNote(frozen?.note ?? "");
     setPurpose(frozen?.purpose ?? "other");
     setError(null);
+    setReviewedShift({ shiftId, currency });
   }
+  const shiftChanged = kind === "withdrawal" && !pending
+    && (reviewedShift.shiftId !== shiftId || reviewedShift.currency !== currency);
 
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!kind || inFlight.current) return;
+    if (shiftChanged) {
+      // Kept as typed; sent only once the cashier has seen the shift it goes to.
+      setReviewedShift({ shiftId, currency });
+      setError(t("corte.shiftChangedReview", { currency }));
+      return;
+    }
     if (!attempt.pending()) reviewedCurrency.current = currency;
     inFlight.current = true;
     setBusy(true);
