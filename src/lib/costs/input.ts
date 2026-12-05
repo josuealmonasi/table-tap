@@ -28,6 +28,7 @@ export const MAX_INGREDIENTS = 500;
 export const MAX_RECIPE_LINES = 40;
 export const MAX_PACK_SIZE = 1_000_000;
 export const MAX_PACK_PRICE = 1_000_000;
+export const MAX_PURCHASE_PACKS = 10_000;
 export const MAX_RECIPE_QUANTITY = 100_000;
 export const MAX_TERMINAL_FEE_PCT = 15;
 
@@ -79,6 +80,13 @@ export function packPrice(raw: unknown): number | null {
   return price === null ? null : round2(price);
 }
 
+/** A delivery total becomes the ingredient's new price. */
+export function purchaseTotal(raw: unknown): number | "apiErr.purchaseTotal" | "apiErr.purchaseTotalZero" {
+  const total = packPrice(raw);
+  if (total === null) return "apiErr.purchaseTotal";
+  return total > 0 ? total : "apiErr.purchaseTotalZero";
+}
+
 /** How much of an ingredient one product takes: more than nothing, three decimals. */
 /**
  * Which refusal a quantity gets: "1,500" could be 1.5 or 1500 and says so,
@@ -91,6 +99,12 @@ export function quantityRefusal(raw: unknown, key: string): string {
 export function recipeQuantity(raw: unknown): number | null {
   const quantity = decimal(raw, MAX_RECIPE_QUANTITY, 3);
   return quantity !== null && quantity > 0 ? quantity : null;
+}
+
+/** Only one row per ingredient for each choice, including the default recipe. */
+export function recipeLineKey(ingredientId: string, label: string | null, option: string | null): string {
+  // An empty choice and no choice are the same line, as the route always treated them.
+  return JSON.stringify([ingredientId.toLowerCase(), label ?? "", option ?? ""]);
 }
 
 /** A terminal's fee as a percentage of the sale, 0–15. */

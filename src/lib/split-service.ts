@@ -1,3 +1,4 @@
+import { billOrderSessionIds, readBillFlagOrders, type BillOrderSession } from "@/lib/bill-flag-orders";
 import { dinerCheckoutOrders } from "@/lib/diner-checkout-orders";
 import { ordersTipBase, splitTipPrincipal } from "@/lib/tip-base";
 import { splitResumptions } from "@/lib/split-slots-resume";
@@ -60,34 +61,34 @@ export async function splitInProgress(
   tableId: string,
   sessionId?: string,
 ): Promise<boolean> {
-  const db = createAdminClient();
-  let owedQuery = db
-    .from("orders")
-    .select("session_id")
-    .eq("restaurant_id", restaurantId)
-    .eq("table_id", tableId)
-    .eq("paid", false)
-    .is("account_id", null)
-    .eq("written_off", false)
-    .neq("status", "pending_payment")
-    .neq("status", "cancelled");
-  if (sessionId) owedQuery = owedQuery.eq("session_id", sessionId);
-  const { data: owed, error: owedError } = await owedQuery;
-  // Thrown, never "no": paying the whole bill is refused while shares of it
-  // are being collected, and a failed read answered "no split".
-  if (owedError) throw new Error(`Could not read the table's orders: ${owedError.message}`);
+  const orders = await readBillFlagOrders(restaurantId, tableId, sessionId);
+  return splitInProgressForOrders(restaurantId, orders);
+}
 
-  const sessions = [...new Set((owed ?? []).map(o => o.session_id).filter(Boolean))] as string[];
+export function splitInProgressFromRows(
+  orders: readonly BillOrderSession[],
+  lockedSplit: BillOrderSession | undefined,
+): boolean {
+  const sessionId = lockedSplit?.session_id;
+  return Boolean(sessionId) && orders.some(order => order.session_id === sessionId);
+}
+
+export async function splitInProgressForOrders(
+  restaurantId: string,
+  orders: readonly BillOrderSession[],
+): Promise<boolean> {
+  const sessions = billOrderSessionIds(orders);
   if (sessions.length === 0) return false;
 
-  const { count, error: countError } = await db
+  const { data, error } = await createAdminClient()
     .from("bill_splits")
-    .select("id", { count: "exact", head: true })
+    .select("session_id")
     .eq("restaurant_id", restaurantId)
     .in("session_id", sessions)
-    .eq("status", "locked");
-  if (countError) throw new Error(`Could not read the table's splits: ${countError.message}`);
-  return (count ?? 0) > 0;
+    .eq("status", "locked")
+    .limit(1);
+  if (error) throw new Error(`Could not read the table's splits: ${error.message}`);
+  return splitInProgressFromRows(orders, data?.[0]);
 }
 
 /**

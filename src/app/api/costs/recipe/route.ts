@@ -6,7 +6,7 @@ import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { actingManager } from "@/lib/api-guard";
 import { costsBlocks, uuidOf } from "@/lib/costs/guard";
-import { MAX_RECIPE_LINES, quantityRefusal, recipeQuantity } from "@/lib/costs/input";
+import { MAX_RECIPE_LINES, quantityRefusal, recipeLineKey, recipeQuantity } from "@/lib/costs/input";
 import type { Modifier } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -67,7 +67,7 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     const option = typeof raw.modOption === "string" && raw.modOption ? raw.modOption : null;
     if ((label === null) !== (option === null)) return await apiError("apiErr.recipeChoice", 400);
     if (label !== null && option !== null && !offered(modifiers, label, option)) return await apiError("apiErr.recipeChoice", 400);
-    const key = `${ingredientId}|${label ?? ""}|${option ?? ""}`;
+    const key = recipeLineKey(ingredientId, label, option);
     if (seen.has(key)) return await apiError("apiErr.recipeDuplicate", 400);
     seen.add(key);
     lines.push({ ingredient_id: ingredientId, quantity, mod_label: label, mod_option: option });

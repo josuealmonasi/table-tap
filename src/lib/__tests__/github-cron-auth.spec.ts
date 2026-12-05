@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyGetKey } from "jose";
 import { githubCronAuthorized } from "@/lib/github-cron-auth";
 
-const db = vi.hoisted(() => ({ from: vi.fn(), upsert: vi.fn(), select: vi.fn(), delete: vi.fn(), lt: vi.fn() }));
+const db = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db }));
 
 const now = Math.floor(Date.now() / 1000);
@@ -24,11 +24,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("VERCEL_ENV", "production");
-  db.from.mockReturnValue(db);
-  db.upsert.mockReturnValue(db);
-  db.select.mockReturnValue({ throwOnError: async () => ({ data: [{ jti: claims.jti }] }) });
-  db.delete.mockReturnValue(db);
-  db.lt.mockReturnValue({ throwOnError: async () => ({ error: null }) });
+  db.rpc.mockResolvedValue({ data: { claimed: true, heartbeat_at: new Date(now * 1000).toISOString() }, error: null });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -37,39 +33,32 @@ const sign = (patch: Record<string, unknown> = {}, key = privateKey) =>
   new SignJWT({ ...claims, ...patch }).setProtectedHeader({ alg: "RS256", kid: "fixture" }).sign(key);
 
 it.each(["schedule", "workflow_dispatch"])("accepts a signed production recovery job (%s)", async event_name => {
-  expect(await githubCronAuthorized(request(await sign({ event_name })), keys)).toBe("authorized");
+  expect(await githubCronAuthorized(request(await sign({ event_name })), keys)).toEqual({
+    status: "authorized",
+    heartbeatAt: new Date(now * 1000).toISOString(),
+  });
 });
 
 it("accepts the first claim and refuses the same token when no row was inserted", async () => {
   const token = await sign();
-  const claim = vi.fn().mockResolvedValueOnce({ data: [{ jti: claims.jti }] }).mockResolvedValueOnce({ data: [] });
-  db.select.mockReturnValue({ throwOnError: claim });
-  const started = Date.now();
+  db.rpc.mockResolvedValueOnce({ data: { claimed: true, heartbeat_at: null }, error: null })
+    .mockResolvedValueOnce({ data: { claimed: false }, error: null });
 
-  expect(await githubCronAuthorized(request(token), keys)).toBe("authorized");
-  expect(await githubCronAuthorized(request(token), keys)).toBe("unauthorized");
-  expect(db.from).toHaveBeenCalledWith("cron_token_claims");
-  expect(db.upsert).toHaveBeenCalledWith(
-    { jti: claims.jti, expires_at: new Date(claims.exp * 1000).toISOString() },
-    { onConflict: "jti", ignoreDuplicates: true },
-  );
-  expect(db.select).toHaveBeenCalledWith("jti");
-  expect(db.lt).toHaveBeenCalledOnce();
-  const [column, cutoff] = db.lt.mock.calls[0];
-  expect(column).toBe("expires_at");
-  expect(Date.parse(cutoff)).toBeGreaterThanOrEqual(started - 86_400_000);
-  expect(Date.parse(cutoff)).toBeLessThanOrEqual(Date.now() - 86_400_000);
+  expect(await githubCronAuthorized(request(token), keys)).toEqual({ status: "authorized", heartbeatAt: null });
+  expect(await githubCronAuthorized(request(token), keys)).toEqual({ status: "unauthorized" });
+  const call = ["claim_github_recovery_token_v1", {
+    p_jti: claims.jti,
+    p_expires_at: new Date(claims.exp * 1000).toISOString(),
+  }];
+  expect(db.rpc.mock.calls).toEqual([call, call]);
 });
 
-it("fails closed when the claim write errors", async () => {
-  db.select.mockReturnValue({ throwOnError: vi.fn().mockRejectedValue(new Error("offline")) });
-  expect(await githubCronAuthorized(request(await sign()), keys)).toBe("unavailable");
-  expect(db.delete).not.toHaveBeenCalled();
-});
-
-it("accepts a claimed token when cleanup fails", async () => {
-  db.lt.mockReturnValue({ throwOnError: vi.fn().mockRejectedValue(new Error("offline")) });
-  expect(await githubCronAuthorized(request(await sign()), keys)).toBe("authorized");
+it.each([
+  { data: null, error: { message: "offline" } },
+  { data: null, error: null },
+])("fails closed when the RPC does not confirm whether it claimed the token (%j)", async reply => {
+  db.rpc.mockResolvedValue(reply);
+  expect(await githubCronAuthorized(request(await sign()), keys)).toEqual({ status: "unavailable" });
 });
 
 it.each([
@@ -83,42 +72,42 @@ it.each([
   { runner_environment: "self-hosted" }, { exp: now - 60 }, { nbf: now + 60 }, { iat: now - 600 },
   { jti: "" }, { jti: 42 },
 ])("refuses an identity outside the exact trusted job (%j)", async patch => {
-  expect(await githubCronAuthorized(request(await sign(patch)), keys)).toBe("unauthorized");
-  expect(db.upsert).not.toHaveBeenCalled();
+  expect(await githubCronAuthorized(request(await sign(patch)), keys)).toEqual({ status: "unauthorized" });
+  expect(db.rpc).not.toHaveBeenCalled();
 });
 
 it.each(["exp", "iat", "nbf", "jti"])("requires the signed %s claim", async field => {
   const payload: Record<string, unknown> = { ...claims };
   delete payload[field];
   const token = await new SignJWT(payload).setProtectedHeader({ alg: "RS256", kid: "fixture" }).sign(privateKey);
-  expect(await githubCronAuthorized(request(token), keys)).toBe("unauthorized");
-  expect(db.upsert).not.toHaveBeenCalled();
+  expect(await githubCronAuthorized(request(token), keys)).toEqual({ status: "unauthorized" });
+  expect(db.rpc).not.toHaveBeenCalled();
 });
 
 it("refuses a forged signature and a symmetric algorithm", async () => {
-  expect(await githubCronAuthorized(request(await sign({}, wrongKey)), keys)).toBe("unauthorized");
+  expect(await githubCronAuthorized(request(await sign({}, wrongKey)), keys)).toEqual({ status: "unauthorized" });
   const token = await new SignJWT(claims).setProtectedHeader({ alg: "HS256" })
     .sign(new TextEncoder().encode("unit-only-signing-material-with-enough-bytes"));
-  expect(await githubCronAuthorized(request(token), keys)).toBe("unauthorized");
-  expect(db.upsert).not.toHaveBeenCalled();
+  expect(await githubCronAuthorized(request(token), keys)).toEqual({ status: "unauthorized" });
+  expect(db.rpc).not.toHaveBeenCalled();
 });
 
 it.each(["development", "preview", undefined])("never accepts the production identity in %s", async env => {
   vi.stubEnv("VERCEL_ENV", env);
   const lookup = vi.fn(() => { throw new Error("must not read keys"); });
-  expect(await githubCronAuthorized(request(await sign()), lookup)).toBe("unauthorized");
+  expect(await githubCronAuthorized(request(await sign()), lookup)).toEqual({ status: "unauthorized" });
   expect(lookup).not.toHaveBeenCalled();
 });
 
 it("refuses malformed or oversized authorization without reading keys", async () => {
   const lookup = vi.fn(() => { throw new Error("must not read keys"); });
   for (const value of ["", "Basic fake", "Bearer fake", `Bearer ${"a".repeat(8192)}.b.c`]) {
-    expect(await githubCronAuthorized(new Request(claims.aud, { headers: { authorization: value } }), lookup)).toBe("unauthorized");
+    expect(await githubCronAuthorized(new Request(claims.aud, { headers: { authorization: value } }), lookup)).toEqual({ status: "unauthorized" });
   }
   expect(lookup).not.toHaveBeenCalled();
 });
 
 it("keeps recovery closed when signing keys cannot be read", async () => {
   const lookup = vi.fn(async () => { throw new Error("provider unavailable"); });
-  expect(await githubCronAuthorized(request(await sign()), lookup)).toBe("unauthorized");
+  expect(await githubCronAuthorized(request(await sign()), lookup)).toEqual({ status: "unauthorized" });
 });
