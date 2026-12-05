@@ -8,12 +8,15 @@ vi.mock("@/lib/membership", () => ({ MANAGES: (r: string) => r === "owner" || r 
   getMember: async () => ({ user: { email: "staff@test" }, membership: f.role ? { role: f.role, restaurant: { id: "10000000-0000-4000-8000-000000000001" } } : null }) }));
 vi.mock("@/lib/current-user", () => ({ currentUser: async () => ({ email: "staff@test" }) }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => ({ limits: {} }) }));
-vi.mock("@/lib/loyalty/server", () => ({ loyaltyOn: async () => f.enabled, CARD_COLUMNS: "id, goal, steps, round_no",
+vi.mock("@/lib/loyalty/server", () => ({ activeProgramOf: async () => f.enabled ? { reward: "Coffee" } : null, CARD_COLUMNS: "id, goal, steps, round_no",
   programOf: async () => ({ reward: "Coffee" }), cardState: async () => ({ progress: 5, ladder: [{ visits: 8, reward: "Coffee" }], done: [] }) }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "es" }));
-vi.mock("@/lib/table-membership", () => ({ openSittingAt: async () => ids.sessionId,
-  tableMember: async (_req: unknown, restaurantId: string, tableId: string, sessionId: string) =>
-    f.member ? { restaurantId, tableId, sessionId: sessionId === ids.sessionId ? sessionId : "other", closed: f.closed } : null }));
+vi.mock("@/lib/table-membership", () => {
+  const sitting = () => ({ id: ids.sessionId, loyalty_card_id: "card", closed_at: f.closed ? "closed" : null });
+  return { openTableSitting: async () => sitting(),
+    tableMemberWithSitting: async (_req: unknown, restaurantId: string, tableId: string, sessionId: string) =>
+      f.member ? { member: { restaurantId, tableId, sessionId: sessionId === ids.sessionId ? sessionId : "other", closed: f.closed }, sitting: sitting() } : null };
+});
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (...args: unknown[]) => { f.rpc(...args); return { data: f.result, error: f.failed ? {} : null }; },
   from: (table: string) => {

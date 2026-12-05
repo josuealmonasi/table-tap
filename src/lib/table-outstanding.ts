@@ -86,6 +86,14 @@ export async function tableOutstanding(
   const all = unpaidOrders(rows);
   const orders = currency ? all.filter(o => o.currency === currency) : all;
   const coverage = await paymentCoverageDetails(restaurantId, orders);
+  return outstandingFromOrders(orders, coverage, currency);
+}
+
+export function outstandingFromOrders(
+  orders: OwedOrder[],
+  coverage: Awaited<ReturnType<typeof paymentCoverageDetails>>,
+  currency?: string,
+): Outstanding {
   const currencies = [...new Set(orders.map(o => o.currency))];
   const grouped = currencies.map(currency => {
     const own = orders.filter(o => o.currency === currency);

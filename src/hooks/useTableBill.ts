@@ -1,17 +1,19 @@
 "use client";
 
 import { pollAfterSettle } from "@/lib/poll-after-settle";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { myOrderIds } from "@/lib/my-orders";
 import { recallSitting } from "@/lib/table-binding";
 import { tableBill, type TableBill } from "@/lib/table-bill";
 import type { Order } from "@/lib/types";
-import { BILL_POLL_MS } from "@/lib/poll";
+import { BILL_POLL_MS, SPLIT_POLL_MS } from "@/lib/poll";
 import type { PhoneMembership } from "@/lib/table-member-client";
+import { readDinerSplit, type DinerSplitPoll, type DinerSplitWatch } from "@/lib/diner-split-read";
 
 interface BillReader {
   refresh: () => Promise<void>;
   refreshAfterCurrent: () => Promise<void>;
+  splitChanged: () => void;
   update: (watching: boolean, admissionKey: string) => void;
 }
 
@@ -41,6 +43,7 @@ export function useTableBill(
   party: number;
   /** The table has frozen a split: it settles through the shares now. */
   dividing: boolean;
+  splitPoll: DinerSplitPoll;
 } {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [staffBill, setStaffBill] = useState(false);
@@ -48,25 +51,45 @@ export function useTableBill(
   const [dividing, setDividing] = useState(false);
   const [loading, setLoading] = useState(false);
   const reader = useRef<BillReader | null>(null);
+  const splitWatch = useRef<DinerSplitWatch | null>(null);
   const admissionKey = `${admission?.status ?? ""}:${admission?.sessionId ?? ""}:${admission?.provisional === true}`;
 
   const reload = useCallback(() => { void reader.current?.refresh(); }, []);
   const reloadAfterOrder = useCallback(() => { void reader.current?.refreshAfterCurrent(); }, []);
+  const splitPoll = useMemo<DinerSplitPoll>(() => ({
+    watch(watch) {
+      splitWatch.current = watch;
+      reader.current?.splitChanged();
+      return () => { if (splitWatch.current === watch) splitWatch.current = null; };
+    },
+    refresh: () => reader.current?.refreshAfterCurrent() ?? Promise.resolve(),
+  }), []);
 
   useEffect(() => {
     if (!tableId) { setLoading(false); return; }
     let currentSignal: AbortSignal | undefined;
     let previousAdmission: string | undefined;
     let billOpen = false;
-    const read = async (signal: AbortSignal): Promise<void> => {
+    let billDueAt = 0;
+    const read = async (signal: AbortSignal, scheduled: boolean): Promise<void> => {
       if (signal.aborted) return;
-      currentSignal = signal;
+      const watch = billOpen ? splitWatch.current : null;
+      const readSplit = async (target: DinerSplitWatch): Promise<void> => {
+        const result = await readDinerSplit(target.url, signal).catch(() => undefined);
+        if (!signal.aborted && splitWatch.current === target) target.receive(result);
+      };
+      if (scheduled && watch && Date.now() < billDueAt) {
+        await readSplit(watch);
+        return;
+      }
       setLoading(true);
       // Our own sitting, so a bill we opened stays ours to settle.
       const sitting = recallSitting(restaurantId);
       const mine = sitting?.tableId === tableId ? `&sessionId=${sitting.sessionId}` : "";
+      const split = watch ? `&splitSessionId=${encodeURIComponent(watch.sessionId)}&splitOwn=${encodeURIComponent(watch.own)}` : "";
+      let answeredSplit = false;
       try {
-        const r = await fetch(`/api/bill?restaurantId=${restaurantId}&tableId=${tableId}${mine}&own=${encodeURIComponent(myOrderIds(restaurantId).join(","))}`, { signal });
+        const r = await fetch(`/api/bill?restaurantId=${restaurantId}&tableId=${tableId}${mine}&own=${encodeURIComponent(myOrderIds(restaurantId).join(","))}${split}`, { signal });
         if (signal.aborted) return;
         if (r.status === 403) { setOrders(null); return; }
         if (!r.ok) return;
@@ -76,18 +99,34 @@ export function useTableBill(
         setStaffBill(Boolean(d.staffBill));
         setParty(Number(d.party) || 0);
         setDividing(Boolean(d.dividing));
+        if (watch && splitWatch.current === watch && d.splitState) {
+          watch.receive(d.splitState);
+          answeredSplit = true;
+        }
       } catch {
         // Keep the last known bill. An empty bill would look settled.
       } finally {
+        billDueAt = Date.now() + BILL_POLL_MS;
         if (currentSignal === signal) setLoading(false);
+        // The bill and split keep their individual access and failure rules.
+        if (watch && !answeredSplit && !signal.aborted && splitWatch.current === watch) await readSplit(watch);
       }
     };
-    const poll = pollAfterSettle(read, BILL_POLL_MS, {
+    const poll = pollAfterSettle(async (signal, scheduled) => {
+      currentSignal = signal;
+      try { await read(signal, scheduled); }
+      finally { if (currentSignal === signal) currentSignal = undefined; }
+    }, BILL_POLL_MS, {
       immediate: false, pauseWhenHidden: true, refreshOnVisible: true, refreshOnFocus: true, cancelOnStop: true,
-    }, () => billOpen ? BILL_POLL_MS : null);
+    }, () => {
+      if (!billOpen) return null;
+      if (!splitWatch.current) return BILL_POLL_MS;
+      return Math.min(SPLIT_POLL_MS, Math.max(0, billDueAt - Date.now()));
+    });
     reader.current = {
       refresh: poll.refresh,
       refreshAfterCurrent: poll.refreshAfterCurrent,
+      splitChanged() { void (currentSignal ? poll.refreshAfterCurrent() : poll.refresh()); },
       update(nextWatching, nextAdmission) {
         billOpen = nextWatching;
         const admissionChanged = previousAdmission !== undefined && previousAdmission !== nextAdmission;
@@ -116,5 +155,6 @@ export function useTableBill(
     staffBill,
     party,
     dividing,
+    splitPoll,
   };
 }

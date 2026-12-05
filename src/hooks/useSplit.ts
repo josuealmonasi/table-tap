@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { useT } from "@/lib/i18n/context";
 import { SPLIT_POLL_MS } from "@/lib/poll";
+import { readDinerSplit, type DinerSplitPoll, type DinerSplitRead } from "@/lib/diner-split-read";
 
 /** What the table is doing about its bill, from this phone's point of view. */
 export interface SplitState {
@@ -39,6 +40,7 @@ export function useSplit(
   /** This phone's own unpaid orders — what it would owe on top of its share. */
   ownOrderIds: string[] = [],
   quote?: { expectedCents: number; currency: string },
+  poll?: DinerSplitPoll,
 ): {
   split: SplitState | null;
   diner: string;
@@ -59,21 +61,40 @@ export function useSplit(
   const [disabled, setDisabled] = useState(false);
   const start = useRef<{ key: string; ref: string } | null>(null);
   const sending = useRef(false);
+  const own = ownOrderIds.join(",");
   const key = active && tableId && sessionId
-    ? `/api/split?sessionId=${sessionId}&restaurantId=${restaurantId}&tableId=${tableId}&own=${encodeURIComponent(ownOrderIds.join(","))}` : null;
-  const { data, error: readError, mutate } = useSWR<{ split: SplitState | null; diner: string }>(key, async url => {
+    ? `/api/split?sessionId=${sessionId}&restaurantId=${restaurantId}&tableId=${tableId}&own=${encodeURIComponent(own)}` : null;
+  const { data: standalone, error: standaloneError, mutate } = useSWR<DinerSplitRead>(poll ? null : key, async url => {
     try {
-      const res = await fetch(url, { cache: "no-store" });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error ?? t("slots.readFailed"));
+      const result = await readDinerSplit(url);
       // A confirmed empty bill ends the old start; a failed read cannot do that.
       if (!sending.current && result.split === null) start.current = null;
       return result;
     } catch { throw new Error(t("slots.readFailed")); }
   }, { refreshInterval: SPLIT_POLL_MS });
+  const [shared, setShared] = useState<{ key: string; data?: DinerSplitRead; failed: boolean }>();
+  const lastShared = useRef<{ key: string; result: DinerSplitRead | undefined } | null>(null);
+  useEffect(() => {
+    if (!poll || !key || !sessionId) return;
+    return poll.watch({ sessionId, own, url: key, receive(result) {
+      lastShared.current = { key, result };
+      if (!sending.current && result?.split === null) start.current = null;
+      setShared(previous => ({ key, data: result ?? (previous?.key === key ? previous.data : undefined), failed: !result }));
+    } });
+  }, [poll, key, own, sessionId]);
+  const current = shared?.key === key ? shared : undefined;
+  const data = poll ? current?.data : standalone;
+  const readError = poll ? current?.failed : standaloneError;
   const split = data?.split ?? null;
   const diner = data?.diner ?? "";
   async function read(): Promise<void> {
+    if (poll) {
+      const before = lastShared.current;
+      await poll.refresh();
+      const fresh = lastShared.current;
+      if (fresh !== before && fresh?.key === key && fresh.result?.split === null) start.current = null;
+      return;
+    }
     const fresh = await mutate();
     if (fresh?.split === null) start.current = null;
   }

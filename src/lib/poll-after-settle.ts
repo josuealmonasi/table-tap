@@ -36,7 +36,7 @@ function boundedRead(read: (signal: AbortSignal) => Promise<unknown>, timeoutMs:
 /** A slow read must finish before the next wait starts, including after a
  * refusal. A read that never answers fails after `readTimeoutMs(interval)`. */
 export function pollAfterSettle(
-  read: (signal: AbortSignal) => Promise<unknown>, interval: number | null, options: PollOptions = {},
+  read: (signal: AbortSignal, scheduled: boolean) => Promise<unknown>, interval: number | null, options: PollOptions = {},
   nextInterval?: () => number | null,
 ): SettlingPoll {
   let stopped = false;
@@ -44,7 +44,8 @@ export function pollAfterSettle(
   let queued: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const refresh = (): Promise<void> => {
+  const refresh = (): Promise<void> => run(false);
+  function run(scheduled: boolean): Promise<void> {
     if (stopped) return Promise.resolve();
     if (running) return running;
     clearTimeout(timer);
@@ -53,7 +54,7 @@ export function pollAfterSettle(
       return Promise.resolve();
     }
     const attempt = controller = new AbortController();
-    running = Promise.resolve().then(() => stopped ? undefined : boundedRead(read, readTimeoutMs(interval), attempt)).then(() => {}, () => {
+    running = Promise.resolve().then(() => stopped ? undefined : boundedRead(signal => read(signal, scheduled), readTimeoutMs(interval), attempt)).then(() => {}, () => {
       // A failed read still gets another try; callers keep their last good answer.
     }).finally(() => {
       running = undefined;
@@ -61,12 +62,12 @@ export function pollAfterSettle(
       schedule();
     });
     return running;
-  };
+  }
   function schedule(): void {
     clearTimeout(timer);
     const delay = nextInterval ? nextInterval() : interval;
     if (!stopped && delay !== null && (!options.pauseWhenHidden || document.visibilityState !== "hidden")) {
-      timer = setTimeout(() => void refresh(), delay);
+      timer = setTimeout(() => void run(true), delay);
     }
   }
   const visible = () => { if (document.visibilityState !== "hidden") void refresh(); };

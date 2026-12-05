@@ -3,11 +3,13 @@ import React, { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useTableBill } from "@/hooks/useTableBill";
-import { BILL_POLL_MS } from "@/lib/poll";
+import { useSplit } from "@/hooks/useSplit";
+import { BILL_POLL_MS, SPLIT_POLL_MS } from "@/lib/poll";
 import { rememberSitting } from "@/lib/table-binding";
 
 type Admission = Parameters<typeof useTableBill>[3];
 let bill: ReturnType<typeof useTableBill>;
+let split: ReturnType<typeof useSplit>;
 let root: Root;
 let finish: (response: Response) => void;
 const fetchBill = vi.fn<typeof fetch>();
@@ -15,6 +17,12 @@ const reply = (party = 0) => Response.json({ orders: [], party });
 
 function Probe({ admission, watching }: { admission?: Admission; watching?: boolean }) {
   bill = useTableBill("restaurant", "table", watching, admission);
+  return null;
+}
+
+function BillAndSplit({ sessionId = "session" }: { sessionId?: string }) {
+  bill = useTableBill("restaurant", "table", true);
+  split = useSplit("restaurant", "table", sessionId, true, ["mine"], undefined, bill.splitPoll);
   return null;
 }
 
@@ -93,4 +101,44 @@ it("pauses a scheduled poll and resumes once when the tab returns", async () => 
   await act(async () => finish(reply()));
   await act(async () => { await vi.advanceTimersByTimeAsync(BILL_POLL_MS); });
   expect(fetchBill).toHaveBeenCalledTimes(3);
+});
+
+it("alternates combined and split-only ticks and keeps the bill deadline when a split read is slow", async () => {
+  const splitState = { split: null, diner: "member" };
+  await act(async () => root.render(<BillAndSplit />));
+  expect(fetchBill.mock.calls.map(([url]) => String(url))).toEqual([
+    expect.stringMatching(/^\/api\/bill\?.*&splitSessionId=session&splitOwn=mine$/),
+  ]);
+  await act(async () => finish(Response.json({ orders: [], party: 2, splitState })));
+  expect(split.ready).toBe(true);
+  expect(bill.party).toBe(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(SPLIT_POLL_MS); });
+  expect(String(fetchBill.mock.calls[1][0])).toMatch(/^\/api\/split\?sessionId=session.*&own=mine$/);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); finish(Response.json(splitState)); });
+  expect(fetchBill).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(BILL_POLL_MS - SPLIT_POLL_MS - 2_000); });
+  expect(fetchBill).toHaveBeenCalledTimes(3);
+  expect(String(fetchBill.mock.calls[2][0])).toContain("splitSessionId=session");
+});
+
+it("falls back to the separately scoped split read if the bill omits it", async () => {
+  rememberSitting("restaurant", "old", "table");
+  await act(async () => root.render(<BillAndSplit />));
+  expect(String(fetchBill.mock.calls[0][0])).toContain("&sessionId=old&");
+  await act(async () => finish(reply(3)));
+  expect(bill.party).toBe(3);
+  expect(String(fetchBill.mock.calls[1][0])).toMatch(/^\/api\/split\?sessionId=session/);
+  await act(async () => finish(Response.json({ split: null, diner: "member" })));
+  expect(split.ready).toBe(true);
+  expect(split.diner).toBe("member");
+});
+
+it("ignores an in-flight split answer for a previous sitting", async () => {
+  await act(async () => root.render(<BillAndSplit />));
+  await act(async () => root.render(<BillAndSplit sessionId="next" />));
+  await act(async () => finish(Response.json({ orders: [], splitState: { split: null, diner: "old" } })));
+  expect(split.ready).toBe(false);
+  expect(String(fetchBill.mock.calls[1][0])).toContain("splitSessionId=next");
+  await act(async () => finish(Response.json({ orders: [], splitState: { split: null, diner: "new" } })));
+  expect(split.diner).toBe("new");
 });

@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
 import { actingFrontOfHouse } from "@/lib/api-guard";
 import { MANAGES } from "@/lib/membership";
-import { tableMember, openSittingAt } from "@/lib/table-membership";
+import { tableMemberWithSitting, openTableSitting } from "@/lib/table-membership";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { cardState, CARD_COLUMNS, programOf } from "./server";
+import { cardState, CARD_COLUMNS, programOf, type LoyaltyProgram } from "./server";
 import { standing } from "./standing";
 import type { ReceiptCard } from "./attachment";
 
@@ -27,14 +27,16 @@ export async function attachmentAccess(req: NextRequest, body: AttachmentTarget)
     }
     if ([body.orderId, body.sessionId, body.tableId].filter(Boolean).length !== 1) return null;
     if (body.orderId && !uuid(body.orderId) || body.sessionId && !uuid(body.sessionId) || body.tableId && !uuid(body.tableId)) return null;
-    const sessionId = body.tableId ? await openSittingAt(actor.restaurantId, body.tableId as string) : body.sessionId;
+    const sitting = body.tableId ? await openTableSitting(actor.restaurantId, body.tableId as string) : null;
+    const sessionId = body.tableId ? sitting?.id : body.sessionId;
     return { restaurantId: actor.restaurantId, actor: actor.email, staff: true, fullEmail: MANAGES(actor.role),
-      orderId: (body.orderId as string) || null, sessionId: (sessionId as string) || null };
+      orderId: (body.orderId as string) || null, sessionId: (sessionId as string) || null, sitting };
   }
   if (body.orderId || body.preview || !uuid(body.restaurantId) || !uuid(body.tableId) || !uuid(body.sessionId)) return null;
-  const member = await tableMember(req, body.restaurantId, body.tableId, body.sessionId);
-  if (!member || member.closed || member.sessionId !== body.sessionId) return null;
-  return { restaurantId: member.restaurantId, actor: "diner", staff: false, fullEmail: false, orderId: null, sessionId: member.sessionId };
+  const verified = await tableMemberWithSitting(req, body.restaurantId, body.tableId, body.sessionId);
+  if (!verified || verified.member.closed || verified.member.sessionId !== body.sessionId) return null;
+  const { member, sitting } = verified;
+  return { restaurantId: member.restaurantId, actor: "diner", staff: false, fullEmail: false, orderId: null, sessionId: member.sessionId, sitting };
 }
 
 export type AttachmentAccess = NonNullable<Awaited<ReturnType<typeof attachmentAccess>>>;
@@ -42,6 +44,7 @@ export type AttachmentAccess = NonNullable<Awaited<ReturnType<typeof attachmentA
 /** Read failures must not masquerade as an empty card or an empty bill. */
 interface AttachmentRow { loyalty_card_id: string | null; paid?: boolean; status?: string; closed_at?: string | null }
 export async function attachmentRow(access: AttachmentAccess): Promise<AttachmentRow | null> {
+  if (access.sitting) return access.sitting;
   const db = createAdminClient();
   const { data, error } = access.orderId
     ? await db.from("orders").select("loyalty_card_id, paid, status")
@@ -52,12 +55,12 @@ export async function attachmentRow(access: AttachmentAccess): Promise<Attachmen
   return data;
 }
 
-export async function receiptCard(restaurantId: string, cardId: string): Promise<ReceiptCard | null> {
+export async function receiptCard(restaurantId: string, cardId: string, loadedProgram?: LoyaltyProgram): Promise<ReceiptCard | null> {
   const { data, error } = await createAdminClient().from("loyalty_cards").select(`${CARD_COLUMNS}, code`)
     .eq("restaurant_id", restaurantId).eq("id", cardId).maybeSingle();
   if (error) throw new Error("Could not read attached loyalty card");
   if (!data) return null;
-  const program = await programOf(restaurantId, true);
+  const program = loadedProgram ?? await programOf(restaurantId, true);
   const state = await cardState(data, program?.reward ?? "");
   if (!state) throw new Error("Could not read attached loyalty progress");
   return { cardId: data.id, suffix: data.code.slice(-4), progress: state.progress, goal: data.goal,

@@ -21,6 +21,7 @@ import PlaceIdentity from "./PlaceIdentity";
 import type { PlaceIdentity as Identity } from "@/lib/place-identity";
 import { useSplit } from "@/hooks/useSplit";
 import { useBillPayment } from "@/hooks/useBillPayment";
+import type { DinerSplitPoll } from "@/lib/diner-split-read";
 
 interface BillSheetProps {
   open: boolean;
@@ -36,6 +37,7 @@ interface BillSheetProps {
   /** The sitting this phone is bound to; without one there is no table to
    *  divide a bill with. */
   sessionId?: string | null;
+  splitPoll?: DinerSplitPoll;
   /**
    * A waiter opened this bill and is settling it in person.
    *
@@ -84,6 +86,7 @@ export default function BillSheet({
   restaurant,
   identity,
   sessionId = null,
+  splitPoll,
   tableId,
   tableLabel,
   photoOf,
@@ -131,6 +134,7 @@ export default function BillSheet({
     open && Boolean(sessionId),
     bill.mine.orders.filter(o => !o.paid).map(o => o.id),
     { expectedCents: Math.round(bill.total * 100), currency },
+    splitPoll,
   );
 
   // What this bill can actually be settled with. Every route that charges a

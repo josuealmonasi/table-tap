@@ -4,7 +4,7 @@ import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { getPlan } from "@/lib/plan-server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { loyaltyOn } from "@/lib/loyalty/server";
+import { activeProgramOf } from "@/lib/loyalty/server";
 import { normalizeCode } from "@/lib/loyalty/code";
 import { attachmentErrors } from "@/lib/loyalty/attachment";
 import { cardEmailFor } from "@/lib/loyalty/card-email";
@@ -13,9 +13,9 @@ import { attachmentAccess, attachmentRow, cardForSale, receiptCard, type Attachm
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function enabled(restaurantId: string): Promise<boolean> {
+async function attachmentProgram(restaurantId: string) {
   const plan = await getPlan(restaurantId);
-  return loyaltyOn(restaurantId, plan?.limits ?? null);
+  return activeProgramOf(restaurantId, plan?.limits ?? null);
 }
 
 /** Current attachment and availability; no complete bearer code leaves a bill. */
@@ -25,12 +25,13 @@ export async function GET(req: NextRequest) {
     const params = Object.fromEntries(req.nextUrl.searchParams);
     const access = await attachmentAccess(req, { ...params, preview: params.preview === "true" });
     if (!access) return await apiError("apiErr.forbidden", 403);
-    if (!(await enabled(access.restaurantId))) return NextResponse.json({ enabled: false, card: null });
+    const program = await attachmentProgram(access.restaurantId);
+    if (!program) return NextResponse.json({ enabled: false, card: null });
     if (params.preview === "true") return NextResponse.json({ enabled: true, card: null });
     if (!access.orderId && !access.sessionId) return NextResponse.json({ enabled: false, card: null });
     const row = await attachmentRow(access);
     const open = row && !row.paid && !row.closed_at && row.status !== "cancelled";
-    const card = open && row.loyalty_card_id ? await receiptCard(access.restaurantId, row.loyalty_card_id) : null;
+    const card = open && row.loyalty_card_id ? await receiptCard(access.restaurantId, row.loyalty_card_id, program) : null;
     // Where this sale's ticket will be emailed: masked for the floor, whole
     // for owner and manager, nothing for a diner's phone at the table.
     const email = card && access.staff ? await cardEmailFor(access.restaurantId, card.cardId ?? "", access.fullEmail) : null;
@@ -53,12 +54,13 @@ export async function POST(req: NextRequest) {
     if (!access) return await apiError("apiErr.forbidden", 403);
     const code = typeof body.code === "string" ? normalizeCode(body.code) : null;
     if (!code && !(body.remove === true && access.staff)) return await apiError("rewards.invalid", 400);
-    if (!(await enabled(access.restaurantId))) return await apiError("loyaltyAttach.off", 409);
+    const program = await attachmentProgram(access.restaurantId);
+    if (!program) return await apiError("loyaltyAttach.off", 409);
     const db = createAdminClient();
     if (body.preview === true) {
       const id = code ? await cardForSale(access.restaurantId, code) : null;
       if (!id) return await apiError("loyaltyAttach.unknown", 404);
-      const card = await receiptCard(access.restaurantId, id);
+      const card = await receiptCard(access.restaurantId, id, program);
       if (!card) return await apiError("loyaltyAttach.unknown", 404);
       return NextResponse.json({ outcome: "attached", card: card ? { suffix: card.suffix, progress: card.progress, goal: card.goal } : null });
     }
