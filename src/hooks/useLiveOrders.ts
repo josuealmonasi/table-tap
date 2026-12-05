@@ -2,7 +2,7 @@
 
 import { useStaffLiveRefresh } from "./useStaffLiveRefresh";
 
-/** Invalidate the staff order view, using its own reader when it has one. */
-export function useLiveOrders(restaurantId: string, read?: () => Promise<boolean>): void {
-  useStaffLiveRefresh("orders", restaurantId, read);
+/** Reread staff order views along with their server data, such as the table list. */
+export function useLiveOrders(restaurantId: string): void {
+  useStaffLiveRefresh("orders", restaurantId);
 }

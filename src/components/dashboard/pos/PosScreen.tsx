@@ -54,8 +54,8 @@ import { readLastSale } from "@/lib/pos-last-sale";
 export default function PosScreen({
   restaurant,
   categories,
-  items: initialItems,
-  extras: initialExtras,
+  items,
+  extras,
   extrasByProduct,
   promos,
   combos,
@@ -109,7 +109,7 @@ export default function PosScreen({
   const toast = useToast();
   const router = useRouter();
   // Two tills sell at once; the counts on the tiles follow the kitchen.
-  const { items, extras } = useLiveStock(restaurant.id, initialItems, initialExtras);
+  useLiveStock(restaurant.id);
 
   const cart = usePosCart(restaurant.id, true, MAX_TILL_LINES);
   /** A line into the sale, or the reason it does not fit (bl39 #4). */

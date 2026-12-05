@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { everyRow } from "@/lib/paged";
 import { tableStatuses } from "@/lib/table-status";
 
-/** The same balances for the initial QR page and subsequent staff refreshes. */
+/** Read every open table balance for the QR page. */
 export async function readTableStatuses(db: SupabaseClient, restaurantId: string) {
   const orders = await everyRow((from, to) => db
     .from("orders")

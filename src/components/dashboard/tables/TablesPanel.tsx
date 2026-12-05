@@ -43,7 +43,7 @@ export default function TablesPanel({
   restaurantName,
   fastFood,
   tables,
-  statuses: initialStatuses,
+  statuses,
   currency,
   tablesAllowed = true,
   tablesUnlockWith = "servicio",
@@ -51,8 +51,7 @@ export default function TablesPanel({
 }: TablesPanelProps) {
   const t = useT();
   const toast = useToast();
-  const statuses = useLiveTableStatuses(restaurantId, initialStatuses);
-  const statusMap = useMemo(() => new Map(Object.entries(statuses ?? {})), [statuses]);
+  const statusMap = useLiveTableStatuses(restaurantId, statuses);
   const { busy, addTable, renameTable, deleteTable } = useTables(restaurantId);
   const [newLabel, setNewLabel] = useState("");
 

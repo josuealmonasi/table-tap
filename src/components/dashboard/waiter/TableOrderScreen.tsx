@@ -44,8 +44,8 @@ import PadSentModal from "./PadSentModal";
 export default function TableOrderScreen({
   restaurant,
   categories,
-  items: initialItems,
-  extras: initialExtras,
+  items,
+  extras,
   extrasByProduct,
   promos,
   combos,
@@ -74,7 +74,7 @@ export default function TableOrderScreen({
   const toast = useToast();
   const router = useRouter();
   // The counter sells the same dishes; the counts here follow the kitchen.
-  const { items, extras } = useLiveStock(restaurant.id, initialItems, initialExtras);
+  useLiveStock(restaurant.id);
 
   const [showBill, setShowBill] = useState(false);
   const [tableId, setTableId] = useState("");
