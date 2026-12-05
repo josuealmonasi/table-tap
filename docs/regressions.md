@@ -10068,3 +10068,15 @@ a payment changes no order row, so no realtime event moved it either.
 `readTableStatuses` now subtracts `order_coverage` as Bills does (the
 no-currency branch too), and the page reads again every 30 s while visible,
 through the live-refresh coordinator. Check in `read-table-statuses.spec.ts`.
+
+## Support's limit was checked per request, in no currency, before the write (sweep-support 1–4)
+
+The routes compared one request's number with the limit: an older US$900
+refund passed an MX$1,000 limit, an MX$1,600 return paid on two cards passed
+as two MX$800 operations, two orders of one table each took MX$600 off, and a
+limit the owner lowered while a decision loaded did not bind it. Support's
+writes now go through database wrappers that count the whole bill or the
+whole return, in the restaurant's currency only, under the money lock with the
+limit read `FOR SHARE`. Proved on dev in a rolled-back transaction (16 checks;
+13 fail without the SQL); route mapping in `support-decisions.spec.ts`, the
+wrapper's delegation in `price-parity.spec.ts`, the grants in `rls-check.mjs`.
