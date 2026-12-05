@@ -4120,11 +4120,16 @@ delivery. A locked subscription pauses delivery and lets the owner turn
 the email off while keeping the saved schedule.
 
 The list holds up to ten active addresses. Enabling with no recipient records
-adds the verified owner's address. A verified restaurant login can confirm a
-new address when added. Other addresses confirm from their mailbox within
-seven days. Unsubscribing or removing an address keeps a stopped record and
-frees its slot. Re-adding a stopped address or an expired invitation sends a
-fresh confirmation link.
+adds the verified owner's address, which is confirmed at once because it
+already receives the account's mail. Every other address, team logins
+included, confirms from its mailbox within seven days: Auth's verified flag is
+no proof of the mailbox, since a platform admin can create a login already
+marked verified. Unsubscribing or removing an address keeps a stopped record
+and frees its slot. Re-adding a stopped address or an expired invitation sends
+a fresh confirmation link and gives the address a new unsubscribe token, so an
+old forwarded report cannot stop the new subscription. Adding an address holds
+the adder's staff row until the insert commits, so a demotion in between makes
+the add refuse.
 
 Products qualify as low at or below the restaurant's stock threshold. Product
 use is the past 14 days of paid, noncancelled orders and recorded product
