@@ -22,8 +22,23 @@ import { can } from "@/lib/plan";
 import { uuidOf } from "@/lib/costs/guard";
 import { readOrderIntent, writeOrderIntent } from "@/lib/order-intent";
 import { orderCode, type OrderLineItem } from "@/lib/types";
+import { readWaiterTables } from "@/lib/read-waiter-tables";
 
 export const runtime = "nodejs";
+
+export async function GET() {
+  const actor = await actingStaff();
+  if (!actor || !TAKES_TABLE_ORDERS(actor.role)) return await apiError("apiErr.forbidden", 403);
+  const blocked = await guardOrder({ channel: "waiter", restaurantId: actor.restaurantId }).access();
+  if (blocked) return blocked;
+  try {
+    return NextResponse.json(await readWaiterTables(actor.restaurantId), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch {
+    return await apiError("apiErr.generic", 500);
+  }
+}
 
 /**
  * POST /api/table-order — a waiter takes an order at a table.

@@ -3,7 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { messagesFor, translate } from "@/lib/i18n";
-import { attributionEntryProblem } from "@/lib/payment-attribution-rules";
+import { attributionEntryProblem, attributionGap, overCapacity } from "@/lib/payment-attribution-rules";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "es" }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -33,7 +33,12 @@ beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); state.locale = "en";
   host = document.createElement("div"); root = createRoot(host);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
-    orders: [{ id: "order-1", total: 100, currency: "MXN", status: "delivered", table_label: "Mesa 1" }],
+    remaining: { amount: 100, tip: 10 },
+    orders: [
+      { id: "order-1", total: 100, capacity: 100, currency: "MXN", status: "delivered", table_label: "Mesa 1" },
+      { id: "order-2", total: 80, capacity: 30, currency: "MXN", status: "delivered", table_label: "Mesa 2" },
+      { id: "order-3", total: 50, capacity: 0, currency: "MXN", status: "delivered", table_label: "Mesa 3" },
+    ],
   }) }));
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
@@ -49,9 +54,37 @@ it.each(["en", "es"] as const)("keeps Assign off until one order has an amount, 
   expect(assign().disabled).toBe(true);
   expect(host.textContent).toContain(t("attribution.problem.tipOverAmount"));
 
-  await type(tip, "5");
+  await type(amount, "100"); await type(tip, "10");
   expect(assign().disabled).toBe(false);
   expect(host.querySelector(".tt-field-error")).toBeNull();
+});
+
+// sweep-live 10: SQL takes the whole remaining receipt and no order past what
+// it can still take; the form used to offer Assign for anything less.
+it.each(["en", "es"] as const)("keeps Assign off until the rows make the whole receipt, and names an order over its room (%s)", async locale => {
+  state.locale = locale;
+  const [evidence, , amount, tip, amount2, tip2] = await openReceipt();
+  expect(host.textContent, "an order with no room left is not offered").not.toContain("Mesa 3");
+  await type(evidence, "RECIBO-12345");
+  await type(amount, "60"); await type(tip, "6");
+  expect(assign().disabled).toBe(true);
+  expect(host.textContent).toContain(translate(messagesFor(locale), "attribution.mustTotal", {
+    amount: "$100.00", tip: "$10.00", typed: "$60.00", typedTip: "$6.00" }).split("$")[0]);
+
+  await type(amount2, "40"); await type(tip2, "4");
+  expect(assign().disabled, "Mesa 2 can take only 30").toBe(true);
+  expect(host.textContent).toContain(t("attribution.problem.overCapacity").split("{")[0]);
+
+  await type(amount, "70"); await type(tip, "7"); await type(amount2, "30"); await type(tip2, "3");
+  expect(assign().disabled).toBe(false);
+  expect(host.querySelector(".tt-field-error")).toBeNull();
+});
+
+it("adds up in cents, so 0.1 + 0.2 makes 0.3", () => {
+  expect(attributionGap([{ orderId: "a", amount: 0.1, tip: 0 }, { orderId: "b", amount: 0.2, tip: 0 }], { amount: 0.3, tip: 0 }))
+    .toEqual({ amount: 0, tip: 0 });
+  expect(overCapacity(30.001, 30)).toBe(false);
+  expect(overCapacity(30.01, 30)).toBe(true);
 });
 
 it("does not drop a tip typed on a row with no amount", async () => {

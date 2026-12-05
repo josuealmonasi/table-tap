@@ -61,7 +61,8 @@ export async function GET(req: NextRequest) {
       id: v.id,
       day: v.visit_day,
       by: v.actor_email,
-      undoable: v.visit_day === today && lastSpent < Date.parse(v.created_at),
+      // And not when a stamp taken back by hand left nothing to undo.
+      undoable: v.visit_day === today && lastSpent < Date.parse(v.created_at) && state.progress >= 1,
     })),
     redeemed: (spent.data ?? []).map(r => ({ day: r.created_at.slice(0, 10), reward: r.reward, by: r.actor_email })),
     // Stamps added or taken back by hand, signed, with why (backlog 115).

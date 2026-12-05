@@ -21,12 +21,14 @@ const RETRY_MS = 30_000;
  * manager to see — it is never thrown away, because it is
  * the only record of money already taken.
  */
-export function useOfflineSales(restaurantId: string, uploadOnly = false) {
+export function useOfflineSales(restaurantId: string, uploadOnly = false, liveRefresh?: { refresh: () => void; hold: () => () => void }) {
   const router = useRouter();
   const t = useT();
   const [online, setOnline] = useState(true);
   const [held, setHeld] = useState<HeldSale[]>([]);
   const sending = useRef<Promise<void> | null>(null);
+  const refreshPage = liveRefresh?.refresh;
+  const holdRefresh = liveRefresh?.hold;
 
   const refresh = useCallback(() => setHeld(readHeld().filter(s => s.restaurantId === restaurantId)), [restaurantId]);
 
@@ -36,8 +38,11 @@ export function useOfflineSales(restaurantId: string, uploadOnly = false) {
     if (!navigator.onLine) return Promise.resolve();
     sending.current = Promise.resolve().then(async () => {
       let sent = 0;
+      let resumeRefresh: (() => void) | undefined;
       try {
-        for (const sale of readHeld().filter(s => s.restaurantId === restaurantId).sort((a, b) => a.at.localeCompare(b.at))) {
+        const sales = readHeld().filter(s => s.restaurantId === restaurantId).sort((a, b) => a.at.localeCompare(b.at));
+        if (sales.length > 0) resumeRefresh = holdRefresh?.();
+        for (const sale of sales) {
           if (posSendInFlight(restaurantId, sale.posRef)) continue;
           let res: Response;
           try {
@@ -62,11 +67,15 @@ export function useOfflineSales(restaurantId: string, uploadOnly = false) {
       } finally {
         sending.current = null;
         refresh();
-        if (sent > 0) router.refresh();
+        if (sent > 0) {
+          if (refreshPage) refreshPage();
+          else if (navigator.onLine !== false) router.refresh();
+        }
+        resumeRefresh?.();
       }
     });
     return sending.current;
-  }, [restaurantId, refresh, router, t, uploadOnly]);
+  }, [restaurantId, refresh, router, t, uploadOnly, refreshPage, holdRefresh]);
 
   useEffect(() => {
     refresh();

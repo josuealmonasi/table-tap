@@ -23,6 +23,7 @@ export default function ItemDetailScreen({
   onBack,
   onAdd,
   initialLine,
+  unavailableMessage,
   promos = [],
   cartLines = [],
 }: {
@@ -33,6 +34,8 @@ export default function ItemDetailScreen({
   onAdd: (line: OrderLineItem) => void;
   /** Editing an existing cart line: prefills choices and relabels the button. */
   initialLine?: OrderLineItem;
+  /** Keep the draft visible when this item can no longer be added. */
+  unavailableMessage?: string;
   /** The quantity deals on sale, priced exactly as the cart prices them. */
   promos?: CartPromo[];
   /** Every other line in the cart — when editing, without the line edited. */
@@ -107,6 +110,7 @@ export default function ItemDetailScreen({
   const { total: lineTotal, full: fullPrice, step, promoName } = deal;
 
   function handleAdd() {
+    if (unavailableMessage) return;
     if (missing.length > 0) {
       setShowMissing(true);
       return;
@@ -215,7 +219,8 @@ export default function ItemDetailScreen({
           and nine dietary tags pushes this well past the fold, and an
           "Add to cart" you have to go looking for is the one control on the
           screen that must never need finding. */}
-      {missing.length > 0 && (
+      {unavailableMessage && <p className="tt-req-note" role="status">{unavailableMessage}</p>}
+      {!unavailableMessage && missing.length > 0 && (
         <p className="tt-req-note" role="status">
           {t("item.chooseFirst", { groups: missing.join(", ") })}
         </p>
@@ -234,7 +239,7 @@ export default function ItemDetailScreen({
         <button
           className="tt-btn tt-btn-primary"
           style={{ flex: 1 }}
-          disabled={missing.length > 0}
+          disabled={Boolean(unavailableMessage) || missing.length > 0}
           onClick={handleAdd}
         >
           <span>{t(initialLine ? "item.updateItem" : "item.addToCart")}</span>

@@ -21,7 +21,13 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "en", setLocale: () => {} }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/hooks/useLiveOrders", () => ({ useLiveOrders: vi.fn() }));
+vi.mock("@/hooks/useLiveOrders", async () => {
+  const { useTransition } = await import("react");
+  return { useLiveOrders: () => {
+    const [refreshing, startRefresh] = useTransition();
+    return { refreshing, refresh: () => startRefresh(state.refresh) };
+  } };
+});
 vi.mock("@/hooks/usePaymentCodeOrders", () => ({ usePaymentCodeOrders: () => null }));
 vi.mock("@/hooks/usePendingPhones", () => ({ usePendingPhones: () => ({ pending: [] }) }));
 vi.mock("@/hooks/useServiceRequests", () => ({ useServiceRequests: () => ({ requests: state.requests, markDone: state.markDone }) }));

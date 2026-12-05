@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Breadcrumb from "@/components/layout/Breadcrumb";
 import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
@@ -92,15 +92,13 @@ export default function BillsPanel({
 }) {
   const t = useT();
   const toast = useToast();
-  const router = useRouter();
 
   // Another waiter collects on a table and this list finds out by itself.
-  useLiveOrders(restaurantId);
+  const { refresh, refreshing } = useLiveOrders(restaurantId);
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<OpenBill | null>(null);
   // The table being collected on, if any.
   const [settling, setSettling] = useState<OpenBill | null>(null);
-  const [refreshing, startRefresh] = useTransition();
   const [refreshingBills, setRefreshingBills] = useState<Set<string>>(new Set());
   useEffect(() => {
     if (!refreshing) setRefreshingBills(new Set());
@@ -329,7 +327,7 @@ export default function BillsPanel({
           onClose={() => setSettling(null)}
           onSettled={() => {
             setRefreshingBills(prev => new Set(prev).add(settling.tableId ?? settling.key));
-            startRefresh(() => router.refresh());
+            refresh();
           }}
           // The same promotion dialog the row opens, reached without leaving
           // the table: one dialog at a time, so collecting steps aside for it.
@@ -346,7 +344,7 @@ export default function BillsPanel({
           currency={currency}
           canApprove={canApprove}
           onClose={() => setChosen(null)}
-          onApplied={() => router.refresh()}
+          onApplied={refresh}
         />
       )}
     </div>

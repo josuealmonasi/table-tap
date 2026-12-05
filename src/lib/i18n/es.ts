@@ -1333,10 +1333,12 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     inclusive: "Importe con propina",
     tip: "Propina dentro del importe",
     needOne: "Escribe el importe que recibió al menos un pedido.",
+    mustTotal: "Las filas deben sumar el recibo completo: {amount} con {tip} de propina. Ahora suman {typed} con {typedTip}.",
     problem: {
       amount: "Escribe un importe mayor que cero para este pedido, o borra su propina.",
       tip: "La propina no puede ser negativa.",
       tipOverAmount: "La propina no puede ser mayor que el importe que la incluye.",
+      overCapacity: "Este pedido puede recibir como máximo {amount} más.",
     },
   },
 
@@ -1355,7 +1357,8 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     reason: "Motivo de la resolución (8–500 caracteres)",
     payout: "Retiro registrado",
     choosePayout: "Elige el retiro correspondiente",
-    recordPayout: "Primero registra la devolución como retiro en el turno abierto y vuelve a abrir este formulario.",
+    recordPayout: "Primero registra la devolución como retiro en el turno abierto y vuelve a buscar.",
+    reloadPayouts: "Volver a buscar retiros",
     cash_receipt_id: "Recibo de efectivo: {id}",
     payment_id: "Pago en efectivo: {id}",
     payout_id: "Retiro: {id}",
@@ -1406,6 +1409,10 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     shiftOpen: "Turno abierto (desde {from})",
     shiftHelp: "El efectivo se registra en el turno que confirmes. Un turno cerrado lo muestra como efectivo que llegó después de su corte.",
     shiftNone: "Ningún turno puede recibir esta venta. Abre un turno de caja para aprobarla.",
+    shiftMisfit: {
+      currency: "este turno cuenta {currency}, no la moneda de esta venta",
+      window: "la hora confirmada queda fuera de este turno cerrado",
+    },
     reason: "Motivo de aprobación o corrección (mínimo 8 caracteres)",
     confirm: "Verifiqué el importe cobrado, el método, la moneda, la persona que cobró y la fecha de la venta.",
     approve: "Aprobar y recuperar",
@@ -1683,6 +1690,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
   },
 
   pos: {
+    itemNoLongerForSale: "Este producto ya no está a la venta.",
     offlineNoAccount: "Sin conexión no se puede cargar a una cuenta: cobra en efectivo o con tu terminal.",
     tooManyLines: "Una venta admite hasta {n} líneas. Suma a una línea que ya esté en ella o cobra el resto como otra venta.",
     saleNeedsReview: "La venta sigue guardada en este dispositivo. Pide a un gerente que la revise.",
@@ -2149,6 +2157,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     loyaltyVisitGone: "Esa visita ya no existe.",
     loyaltyVisitOld: "Solo se pueden quitar las visitas de hoy.",
     loyaltyVisitSpent: "Ya se canjeó una recompensa después de este sello, así que no se puede quitar.",
+    loyaltyVisitAdjusted: "Este sello ya se quitó a mano, así que no queda nada que deshacer.",
     alreadySuspended: "Este restaurante ya está suspendido.",
     notSuspended: "Este restaurante no está suspendido.",
     suspendedAtRequired: "No sabemos qué suspensión estás viendo. Vuelve a cargar la página e inténtalo de nuevo.",
@@ -2390,7 +2399,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     loadFailed: "No pudimos cargar el correo de inventario. Vuelve a cargar la página.",
     confirmTitle: "Confirma el correo de inventario",
     confirmAction: "Sí, quiero recibirlo",
-    confirmDone: "Listo. Recibirás el correo de inventario de {restaurant}.",
+    confirmDone: "Tu correo quedó confirmado. Los informes de inventario de {restaurant} pueden empezar con el próximo envío si la programación está activada, o cuando se active.",
     confirmMissing: "Este enlace ya no es válido. Pídele al restaurante que te vuelva a agregar.",
     stopTitle: "Dejar de recibir el correo de inventario",
     stopAction: "Dejar de recibirlo",

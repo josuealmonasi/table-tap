@@ -46,6 +46,7 @@ interface PosChargeInput {
   canEmailReceipt: boolean;
   /** What the till prices the sale at: offline, it is also what is charged. */
   pricing: PricedCart;
+  liveRefresh?: { refresh: () => void; hold: () => () => void };
   /** The device's own store, for a sale rung with no connection. */
   offline: {
     hold: (sale: HeldSale) => boolean;
@@ -64,11 +65,12 @@ interface PosChargeInput {
  * when the server says it is settled — a hung request or a restarted tablet
  * must not erase money already taken.
  */
-export function usePosCharge({ collector, collectorContext, cashShiftId, restaurant, cart, details, canEmailReceipt, pricing, offline }: PosChargeInput) {
+export function usePosCharge({ collector, collectorContext, cashShiftId, restaurant, cart, details, canEmailReceipt, pricing, offline, liveRefresh }: PosChargeInput) {
   const t = useT();
   const { locale } = useLocale();
   const toast = useToast();
   const router = useRouter();
+  const refresh = liveRefresh?.refresh ?? (() => { if (navigator.onLine !== false) router.refresh(); });
   const { lines } = cart;
   const { tipPct, tipCustom } = details;
   const accountRequest = useRef<string | null>(null);
@@ -242,6 +244,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     }
     setBusy(true);
     inFlight.current = true;
+    const resumeRefresh = liveRefresh?.hold();
     try {
       // Saving a card address is optional: a failed save must never hold up collected money.
       if (!retriedAccount && canEmailReceipt && details.saveCardEmail && details.emailConsent && details.loyaltyCard && details.email.trim() && !details.noTicket && details.cardEmail === null) {
@@ -367,7 +370,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       cart.clear();
       details.reset();
       // The kitchen board and the badges have a new ticket to show.
-      router.refresh();
+      refresh();
     } catch {
       if (sale) showHeld(sale, false, paper, Boolean(saleEmail));
       toast(t("done.networkError"), "error");
@@ -376,6 +379,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       paper?.close();
       inFlight.current = false;
       setBusy(false);
+      resumeRefresh?.();
     }
   }
 

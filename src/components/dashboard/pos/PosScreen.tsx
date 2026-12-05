@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useT } from "@/lib/i18n/context";
 import { useLiveStock } from "@/hooks/useLiveStock";
+import { useStaffLiveValue } from "@/hooks/useStaffLiveValue";
 import ScanToCollect from "@/components/dashboard/ScanToCollect";
 import AttachCard from "@/components/dashboard/loyalty/AttachCard.react-component";
 import StampCard from "@/components/dashboard/loyalty/StampCard";
@@ -70,7 +71,7 @@ export default function PosScreen({
   shiftOpen = false,
   shiftCurrency,
   shiftId,
-  heldCashWaiting = 0,
+  heldCashWaiting: initialHeldCashWaiting = 0,
   counterOrders = [],
   bestSellers = [],
 }: {
@@ -108,8 +109,6 @@ export default function PosScreen({
   const t = useT();
   const toast = useToast();
   const router = useRouter();
-  // Two tills sell at once; the counts on the tiles follow the kitchen.
-  useLiveStock(restaurant.id);
 
   const cart = usePosCart(restaurant.id, true, MAX_TILL_LINES);
   /** A line into the sale, or the reason it does not fit (bl39 #4). */
@@ -120,14 +119,16 @@ export default function PosScreen({
   }
   const { lines } = cart;
   const details = usePosSaleDetails();
-  // The connection, and the sales this device is holding until it returns.
-  const offline = useOfflineSales(restaurant.id);
   const [attachingCard, setAttachingCard] = useState(false);
-  const [editing, setEditing] = useState<CartItem | null>(null);
+  const [editing, setEditing] = useState<{ line: CartItem; item: MenuItem } | null>(null);
   const [openItem, setOpenItem] = useState<MenuItem | null>(null);
   const [openCombo, setOpenCombo] = useState<Combo | null>(null);
   const [search, setSearch] = useState("");
   const { tipPct, tipCustom } = details;
+  // Two tills sell at once; the counts on the tiles follow the kitchen.
+  const liveRefresh = useLiveStock(restaurant.id, Boolean(editing || openItem || openCombo));
+  const offline = useOfflineSales(restaurant.id, false, liveRefresh);
+  const heldCashWaiting = useStaffLiveValue("/api/cash-shift", restaurant.id, initialHeldCashWaiting, shiftOpen);
 
   /** The same arithmetic the server will redo from the database. */
   const pricing = useMemo(
@@ -160,6 +161,7 @@ export default function PosScreen({
     canEmailReceipt,
     pricing,
     offline,
+    liveRefresh,
   });
   /**
    * The till is not to be typed into.
@@ -234,7 +236,15 @@ export default function PosScreen({
     setEditing(null);
   }
 
-  const dish = editing ? items.find(i => i.id === editing.itemId) : openItem;
+  function editLine(line: CartItem): void {
+    const item = items.find(i => i.id === line.itemId);
+    if (item) setEditing({ line, item });
+  }
+
+  const draftItem = editing?.item ?? openItem;
+  const latestDish = draftItem && items.find(item => item.id === draftItem.id);
+  const dish = latestDish ?? draftItem;
+  const unavailable = Boolean(draftItem && (!latestDish || !latestDish.available));
 
   return (
     <ConfirmProvider>
@@ -259,7 +269,7 @@ export default function PosScreen({
                 onFound={id => router.push(`/dashboard/bills?order=${id}`)}
               />
               {loyalty && <StampCard saleId={stampSale} canOverride={canRecover} onSaleUsed={() => setStampSale(null)} />}
-              <PosCashDrawer shiftId={shiftId} shiftOpen={shiftOpen} shiftCurrency={shiftCurrency} currency={restaurant.currency} heldSales={offline.held.length} heldCash={heldCashWaiting} />
+              <PosCashDrawer shiftId={shiftId} shiftOpen={shiftOpen} shiftCurrency={shiftCurrency} currency={restaurant.currency} heldSales={offline.held.length} heldCash={heldCashWaiting} onRefresh={liveRefresh.refresh} />
             </div>
           </header>
 
@@ -296,7 +306,7 @@ export default function PosScreen({
               onRetryAccount={() => void charge("account")}
               canChargeAccount={canChargeAccount}
               onChangeQty={cart.changeQty}
-              onEdit={setEditing}
+              onEdit={editLine}
               onCharge={setPending}
               onChargeAccount={account => charge("account", account)}
               onRepeat={lines.length === 0 && lastSale.length > 0 ? repeat : undefined}
@@ -357,11 +367,12 @@ export default function PosScreen({
                 item={dish}
                 extras={extrasFor(dish)}
                 currency={restaurant.currency}
-                initialLine={editing ?? undefined}
+                initialLine={editing?.line}
+                unavailableMessage={unavailable ? t("pos.itemNoLongerForSale") : undefined}
                 onBack={closeDish}
                 onAdd={line => {
                   if (editing) {
-                    if (!sending) cart.replace(editing.cartId, line);
+                    if (!sending) cart.replace(editing.line.cartId, line);
                     setEditing(null);
                   } else {
                     if (!sending) addLine(line);
@@ -369,7 +380,7 @@ export default function PosScreen({
                   }
                 }}
                 promos={promos}
-                cartLines={editing ? lines.filter(l => l.cartId !== editing.cartId) : lines}
+                cartLines={editing ? lines.filter(l => l.cartId !== editing.line.cartId) : lines}
               />
             </DietaryTagsProvider>
           </DetailOverlay>
