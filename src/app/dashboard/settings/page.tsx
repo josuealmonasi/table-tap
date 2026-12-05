@@ -80,6 +80,7 @@ export default async function SettingsPage() {
         deferredPayAllowed={deferredPay}
         deferredPayUnlocksWith={deferredPayUnlocksWith}
         inventoryAllowed={inventory}
+        costsAllowed={plan ? can(plan.limits, "costs") : false}
         cardsEnabled={cardsEnabled}
         printerConfigured={printerConfigured}
         currencyLockedUntil={currencyLockedUntil}

@@ -4074,3 +4074,40 @@ openers serialize with order creation on that sitting. Order-board and pickup
 moves compare the status and preparation revision together. Sending a ticket
 back starts a new revision so a handoff queued in an earlier cycle cannot
 finish it.
+
+## Low-inventory email (backlog 117)
+
+Owners and managers can turn on a separate inventory email in Settings. It
+starts off. They choose products, ingredients, low stock or all tracked
+inventory, a local send hour (07:00 by default), and days of the week (every
+day by default). An enabled schedule needs at least one selected section
+included in the plan. A downgrade that leaves no eligible section pauses
+delivery. A locked subscription pauses delivery and lets the owner turn
+the email off while keeping the saved schedule.
+
+The list holds up to ten active addresses. Enabling with no recipient records
+adds the verified owner's address. A verified restaurant login can confirm a
+new address when added. Other addresses confirm from their mailbox within
+seven days. Unsubscribing or removing an address keeps a stopped record and
+frees its slot. Re-adding a stopped address or an expired invitation sends a
+fresh confirmation link.
+
+Products qualify as low at or below the restaurant's stock threshold. Product
+use is the past 14 days of paid, noncancelled orders and recorded product
+waste. Ingredients use the stock screen's purchase suggestions and net use
+from sales and waste. Each section ranks items by estimated days remaining
+and gives a buy-by date one day before projected depletion, rounded down and
+clamped to today. Days remaining are clamped at zero even if an estimate shows
+a negative balance. An ingredient without a count shows an unknown balance.
+Items unused in the past 14 days appear last.
+
+Recovery checks for due schedules and retryable claims on each idle probe.
+Yesterday's failed or stale claim is retryable before 03:00 restaurant time.
+Recovery skips suspended restaurants, rechecks settings, plan entitlements
+and mailbox confirmation before each send, and verifies that each
+login-confirmed mailbox still belongs to the current owner or team member.
+Each provider acceptance is recorded by restaurant, local report date and
+lowercase address. Retries skip addresses already recorded and reuse the
+same provider key for each outstanding mailbox. Low-stock-only reports with
+nothing to report are suppressed. Both the confirmation and stop pages require
+a POST. Each message also carries a one-click unsubscribe for its own address.
