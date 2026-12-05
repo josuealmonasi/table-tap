@@ -1394,9 +1394,10 @@ business's profit.
 - **Ingredients** are bought in packs and used in units: a 1 kg bag at
   MX$380 is MX$0.38 a gram. The pack's size may be typed in kg or l and is
   stored in g, ml or pieces; what one unit costs is a generated column
-  (`pack_price / pack_size`), never typed. A unit is fixed once the
-  ingredient exists — 18 in a recipe means 18 g. Removing one archives it
-  (`archive_ingredient`), and takes it out of every recipe in the same
+  (`pack_price / pack_size`), never typed. An unused ingredient's unit can be
+  corrected along with its pack. Recipe or inventory references and price
+  history beyond the initial price fix the unit for subsequent edits.
+  Removing one archives it (`archive_ingredient`) and takes it out of every recipe in the same
   transaction: a recipe counting an ingredient nobody buys is a made-up cost.
 - **Costs keep their currency.** `ingredients`, `ingredient_prices`,
   `ingredient_purchases` and `waste_entries` carry the currency they were typed

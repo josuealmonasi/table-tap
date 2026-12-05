@@ -15,6 +15,7 @@ interface IngredientDialogProps {
   open: boolean;
   /** The one being edited, or null for a new one. */
   ingredient: Ingredient | null;
+  unitLocked: boolean;
   currency: string;
   onClose: () => void;
   onArchive: (ingredient: Ingredient) => void;
@@ -35,7 +36,7 @@ export default function IngredientDialog({ open, ingredient, ...rest }: Ingredie
   );
 }
 
-function IngredientForm({ ingredient, currency, onClose, onArchive }: Omit<IngredientDialogProps, "open">) {
+function IngredientForm({ ingredient, unitLocked, currency, onClose, onArchive }: Omit<IngredientDialogProps, "open">) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
@@ -67,12 +68,15 @@ function IngredientForm({ ingredient, currency, onClose, onArchive }: Omit<Ingre
     setError(null);
     const body = { name, supplier: supplier.trim() || undefined, leadDays: lead };
     const pack = { packSize: size, packUnit, packPrice: price };
+    const changedUnit = original !== null && unit !== original.unit;
     const failed = original && start
       ? await send("/api/costs/ingredients", "PATCH", {
         id: original.id, ...body,
-        ...(size !== amount(start.size) || packUnit !== start.unit
+        ...(changedUnit ? { unit } : {}),
+        ...(changedUnit || size !== amount(start.size) || packUnit !== start.unit
           ? { packSize: size, packUnit, originalPackSize: original.pack_size } : {}),
-        ...(price !== String(original.pack_price) ? { packPrice: price, originalPackPrice: original.pack_price } : {}),
+        ...(changedUnit || price !== String(original.pack_price)
+          ? { packPrice: price, originalPackPrice: original.pack_price } : {}),
       })
       : await send("/api/costs/ingredients", "POST", { ...body, ...pack, unit });
     setBusy(false);
@@ -89,13 +93,20 @@ function IngredientForm({ ingredient, currency, onClose, onArchive }: Omit<Ingre
         <input className="tt-input" value={name} onChange={e => setName(e.target.value)} maxLength={80}
           placeholder={t("costs.namePlaceholder")} autoFocus required />
       </label>
-      <label className="tt-field">
-        <span className="tt-mod-label">{t("costs.unit")}</span>
-        <select className="tt-input" value={unit} disabled={ingredient !== null} onChange={e => chooseUnit(e.target.value as IngredientUnit)}>
-          {INGREDIENT_UNITS.map(u => <option key={u} value={u}>{t(`costs.unitName.${u}`)}</option>)}
-        </select>
-        {ingredient && <span className="tt-muted tt-costs-hint">{t("costs.unitFixed")}</span>}
-      </label>
+      {unitLocked ? (
+        <div className="tt-field">
+          <span className="tt-mod-label">{t("costs.unit")}</span>
+          <span>{t(`costs.unitName.${unit}`)}</span>
+          <span className="tt-muted tt-costs-hint">{t("costs.unitFixed")}</span>
+        </div>
+      ) : (
+        <label className="tt-field">
+          <span className="tt-mod-label">{t("costs.unit")}</span>
+          <select className="tt-input" value={unit} onChange={e => chooseUnit(e.target.value as IngredientUnit)}>
+            {INGREDIENT_UNITS.map(u => <option key={u} value={u}>{t(`costs.unitName.${u}`)}</option>)}
+          </select>
+        </label>
+      )}
       <div className="tt-field">
         <span className="tt-mod-label" id="tt-pack-label">{t("costs.pack")}</span>
         <div className="tt-costs-pack" role="group" aria-labelledby="tt-pack-label">
