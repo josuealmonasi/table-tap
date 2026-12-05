@@ -250,6 +250,7 @@ export function fakeDb(rows: Row[], stripeAccount: string | null = "acct_1") {
       let patch: Partial<Row> | null = null;
       let from = 0; let to = Infinity;
       let either: (row: Row) => boolean = () => true;
+      let after: (row: Row) => boolean = () => true;
       const source = table === "refunds_due" ? rows : table === "fee_returns" ? state.returns
         : table === "fee_reconcile_queue" ? state.queue : [];
       const matches = () =>
@@ -257,7 +258,7 @@ export function fakeDb(rows: Row[], stripeAccount: string | null = "acct_1") {
           r =>
             Object.entries(where).every(([k, v]) => (r as unknown as Record<string, unknown>)[k] === v) &&
             (!nullCol || (r as unknown as Record<string, unknown>)[nullCol] == null) &&
-            (!notNullCol || (r as unknown as Record<string, unknown>)[notNullCol] != null) && either(r),
+            (!notNullCol || (r as unknown as Record<string, unknown>)[notNullCol] != null) && either(r) && after(r),
         ).slice(from, to + 1);
       const q = {
         select: () => q,
@@ -265,6 +266,12 @@ export function fakeDb(rows: Row[], stripeAccount: string | null = "acct_1") {
         limit: (n: number) => ((to = n - 1), q),
         range: (a: number, b: number) => ((from = a), (to = b), q),
         or: (filter: string) => {
+          const cursor = /^created_at\.gt\.([^,]+),and\(created_at\.eq\.([^,]+),id\.gt\.([^)]+)\)$/.exec(filter);
+          if (cursor) {
+            const [, timestamp, tied, id] = cursor;
+            after = r => "created_at" in r && (String(r.created_at) > timestamp || (r.created_at === tied && r.id > id));
+            return q;
+          }
           const below = /^fee_target_cents\.is\.null,fee_target_cents\.lt\.(\d+)$/.exec(filter);
           either = below
             ? r => { const t = (r as { fee_target_cents?: number | null }).fee_target_cents; return t == null || t < Number(below[1]); }

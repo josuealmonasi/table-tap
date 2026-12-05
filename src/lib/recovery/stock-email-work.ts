@@ -47,10 +47,29 @@ export function stockEmailEligibility(restaurant: StockRestaurant, now: Date) {
 }
 
 type Eligibility = NonNullable<ReturnType<typeof stockEmailEligibility>>;
-export type StockEmailWork = { restaurant: StockRestaurant; day: string } & (
-  | { kind: "send"; eligibility: Eligibility; retry: boolean }
-  | { kind: "expire"; claimedAt: string }
-);
+export interface StockEmailSendWork {
+  kind: "send";
+  restaurant: StockRestaurant;
+  day: string;
+  eligibility: Eligibility;
+  retry: boolean;
+  firstClaimedAt?: string;
+}
+export type StockEmailWork = StockEmailSendWork | { kind: "expire"; restaurant: StockRestaurant; day: string; claimedAt: string };
+
+export function canRetryStockEmailDay(restaurant: StockRestaurant, day: string, now: Date): boolean {
+  const timezone = stockEmailTimezone(restaurant);
+  return inStockEmailRetryWindow(now, timezone) && day === previousStockEmailDay(now, timezone);
+}
+
+export async function readStockEmailRestaurant(db: Db, restaurantId: string, memberId?: string | null) {
+  const query = db.from("restaurants").select(memberId ? `${STOCK_RESTAURANT_COLUMNS}, staff(user_id)` : STOCK_RESTAURANT_COLUMNS)
+    .eq("id", restaurantId);
+  const { data, error } = await (memberId ? query.eq("staff.user_id", memberId) : query)
+    .maybeSingle<StockRestaurant & { staff?: { user_id: string }[] }>();
+  if (error) throw new Error("Could not recheck the inventory email restaurant", { cause: error });
+  return data;
+}
 
 const staleClaim = (send: Send, now: Date): boolean =>
   send.status === "sending" && Date.parse(send.claimed_at) < now.getTime() - 15 * 60_000;
@@ -83,13 +102,15 @@ export async function stockEmailWork(db: Db, now: Date, signal?: AbortSignal): P
     const eligibility = stockEmailEligibility(restaurant, now);
     if (!eligibility) continue;
     if (prior && retryWindow && retryable(prior, now)) {
-      work.push({ kind: "send", restaurant, day: yesterday, eligibility, retry: true });
+      work.push({ kind: "send", restaurant, day: yesterday, eligibility, retry: true,
+        firstClaimedAt: prior.attempts === 1 ? prior.claimed_at : undefined });
     }
     const today = dueStockEmailDay(eligibility.settings, now, timezone);
     if (!today) continue;
     const current = restaurant.stock_email_sends.find(send => send.send_day === today);
     if (!current || retryable(current, now)) {
-      work.push({ kind: "send", restaurant, day: today, eligibility, retry: false });
+      work.push({ kind: "send", restaurant, day: today, eligibility, retry: false,
+        firstClaimedAt: current?.attempts === 1 ? current.claimed_at : undefined });
     }
   }
   return work;

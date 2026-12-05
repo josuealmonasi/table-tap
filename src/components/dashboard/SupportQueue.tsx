@@ -32,13 +32,14 @@ export default function SupportQueue({ items, limit, currency }: SupportQueuePro
   const [busy, setBusy] = useState<string | null>(null);
 
   // A payment whose currency is not verified yet says so, as Cuentas does.
-  const money = (item: SupportItem): string => item.currency ? formatMoney(item.amount, item.currency)
-    : `${item.amount.toFixed(2)}${SEP}${t("refunds.currencyUnknown")}`;
+  const money = (item: SupportItem, amount = item.amount): string => item.currency ? formatMoney(amount, item.currency)
+    : `${amount.toFixed(2)}${SEP}${t("refunds.currencyUnknown")}`;
   const when = (iso: string): string => new Date(iso).toLocaleString(dateLocale(locale), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
   async function send(item: SupportItem, approve: boolean): Promise<void> {
+    const amount = item.kind === "orderRefund" ? item.outstandingAmount : item.amount;
     if (approve && !await confirm({
-      title: t(`support.confirm.${item.kind}`, { amount: money(item) }),
+      title: t(`support.confirm.${item.kind}`, { amount: money(item, amount) }),
       message: t("support.confirmBody"),
       confirmLabel: t(item.kind === "discount" ? "support.approve" : "support.refund"),
     })) return;
@@ -50,7 +51,9 @@ export default function SupportQueue({ items, limit, currency }: SupportQueuePro
         : ["/api/order-refunds", { id: item.id }];
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
-      toast(res.ok ? t(approve ? "support.done" : "support.rejected") : (data.error ?? t("done.networkError")), res.ok ? undefined : "error");
+      if (!res.ok) toast(data.error ?? t("done.networkError"), "error");
+      else if (item.kind === "orderRefund") toast(t(data.completed ? "returns.done" : "returns.pending"), undefined);
+      else toast(t(approve ? "support.done" : "support.rejected"));
       router.refresh();
     } catch {
       toast(t("done.networkError"), "error");
@@ -78,6 +81,7 @@ export default function SupportQueue({ items, limit, currency }: SupportQueuePro
       <ol className="tt-support-queue" style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {items.map(item => {
           const decision = supportDecision(item, limit);
+          const blocker = item.kind === "discount" ? item.approvalBlocker : null;
           return (
             <li key={`${item.kind}:${item.id}`} className="tt-bill-row tt-bill-approval" data-support-item={item.kind}>
               <div className="tt-bill-main">
@@ -88,15 +92,19 @@ export default function SupportQueue({ items, limit, currency }: SupportQueuePro
                   {SEP}{when(item.createdAt)}
                 </span>
                 <strong className="tt-bill-name">{money(item)}</strong>
+                {item.kind === "orderRefund" && item.outstandingAmount !== item.amount && (
+                  <span className="tt-bill-sub">{t("support.outstanding", { amount: money(item, item.outstandingAmount) })}</span>
+                )}
                 {where(item) && <span className="tt-bill-sub">{where(item)}</span>}
+                {blocker && <span className="tt-muted tt-bill-sub">{t(blocker)}</span>}
                 {item.kind === "refundDue" && item.feeOnly && <span className="tt-muted tt-bill-sub">{t("refunds.feePending")}</span>}
               </div>
               <div className="tt-bill-actions-row">
                 {decision === "decide" ? <>
-                  <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy !== null}
+                  {!blocker && <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy !== null}
                     onClick={() => void send(item, true)}>
                     {t(item.kind === "discount" ? "support.approve" : "support.refund")}
-                  </button>
+                  </button>}
                   {item.kind === "discount" && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy !== null}
                     onClick={() => void send(item, false)}>{t("support.reject")}</button>}
                 </> : (

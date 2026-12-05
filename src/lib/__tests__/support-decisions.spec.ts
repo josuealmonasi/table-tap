@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
   decider: null as null | { actor: { restaurantId: string; email: string; role: string }; limit: number | null },
   manager: null as null | { restaurantId: string; email: string; role: string },
   due: { amount: 500 } as { amount: number } | null,
-  operation: { id: "op1", source: "stripe", original_collector: "cashier@x.test", amount: 500 },
+  operation: { id: "op1", source: "stripe", status: "pending", original_collector: "cashier@x.test", amount: 500 },
 }));
 vi.mock("@/lib/api-guard", async () => {
   const real = await vi.importActual<typeof import("@/lib/api-guard")>("@/lib/api-guard");
@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.manager = null;
   state.due = { amount: 500 };
-  state.operation = { id: "op1", source: "stripe", original_collector: "cashier@x.test", amount: 500 };
+  state.operation = { id: "op1", source: "stripe", status: "pending", original_collector: "cashier@x.test", amount: 500 };
 });
 
 describe("Support decides within the owner's limit", () => {
@@ -65,7 +65,7 @@ describe("Support decides within the owner's limit", () => {
   it("finishes a card refund within the limit and refuses one over it", async () => {
     state.decider = support(1000);
     expect((await orderRefunds(post("/api/order-refunds", { id: "op1" }))).status).toBe(200);
-    expect(executeOrderRefund).toHaveBeenCalledWith("r1", "op1", "soporte@x.test");
+    expect(executeOrderRefund).toHaveBeenCalledWith("r1", "op1", "soporte@x.test", undefined, { allowReview: false });
     state.decider = support(100);
     expect((await orderRefunds(post("/api/order-refunds", { id: "op1" }))).status).toBe(403);
     expect(executeOrderRefund).toHaveBeenCalledTimes(1);
@@ -76,6 +76,14 @@ describe("Support decides within the owner's limit", () => {
     state.operation = { ...state.operation, source: "cash" };
     const res = await orderRefunds(post("/api/order-refunds", { id: "op1", confirmReturned: true, drawer: "me" }));
     expect((await res.json()).error).toBe("apiErr.supportCashRefund");
+  });
+
+  it("refuses manager review for Support before invoking the refund executor", async () => {
+    state.decider = support(1000);
+    state.operation.status = "review";
+    const res = await orderRefunds(post("/api/order-refunds", { id: "op1" }));
+    expect(res.status).toBe(403);
+    expect(executeOrderRefund).not.toHaveBeenCalled();
   });
 
   it("cannot prepare or attribute a refund: choosing what goes back is a manager's", async () => {

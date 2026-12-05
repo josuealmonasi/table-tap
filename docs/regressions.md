@@ -9957,6 +9957,25 @@ disabled fields, which read as "locked until something else is done". They are
 now plain text (`FixedField`). Fields stay editable when the value is unknown.
 Check in `offline-recovery-ui.spec.tsx`.
 
+## A withdrawal typed for one shift was sent to the next (sweep-live 2)
+
+The withdrawal form took its shift from props, and a live refresh swaps those
+props. A cashier typing a withdrawal while a manager closed shift A and opened
+shift B sent it against B without seeing that. The form now remembers the
+shift and currency it opened for. If either changes, the first press keeps the
+typed amount and says which shift and currency it now goes to; the second
+press sends it. A pending retry still sends its frozen body unchanged. Check in
+`pending-forms.spec.tsx`.
+
+## Account picker guessed a legacy ceiling's currency (sweep-live 6)
+
+#833 fell back to the current balance's currency for a ceiling from before
+`credit_currency`. The database uses the latest charge that was not written
+off, and refuses a never-charged legacy ceiling outright
+(`limit_unapproved`). The accounts list now carries `limitCurrency`, worked
+out by the same rule (`account-limit-currency.ts`). The picker refuses a
+null limit currency and says a manager must set the limit again. Check in
+`account-picker-currency.spec.tsx` and `account-limit-currency.spec.ts`.
 ## Inventory email trusted Auth's verified flag, and kept old stop links (sweep-stock 1, 5, 6)
 
 `add_stock_email_recipient_v1` confirmed any team login that Auth marked as
@@ -9982,3 +10001,54 @@ reconciles from a fresh snapshot. Checks in
 `staff-live-refresh.react-component.spec.tsx`,
 `staff-live-screens.react-component.spec.tsx` and
 `counter-pickup-recovery.react-component.spec.tsx`.
+## Low-stock email could reach a stopped mailbox, or stop at one bad one (sweep-stock 2, 3, 4, 7, 8)
+
+The sender now reads the recipient's confirmation last, right before sending,
+and uses that row's stop link; retries keep the provider's 24-hour idempotency
+window from the first claim; one mailbox's lookup error no longer blocks the
+others; an `empty` day is rechecked against the current settings before it is
+saved; the confirmation copy says when reports start. Checks in
+`stock-email.spec.ts` and `confirmation-copy.spec.ts`.
+## Support could act past its role on refunds, discounts, seats and stamps (sweep-support 6, 8–14)
+
+Support could retire a card refund under manager review (6), saw "Done" for a
+refund Stripe left pending (8), was offered refunds the cap check refused
+because the queue showed the outstanding rather than the original amount (9),
+was offered Approve on discounts the approval refuses, e.g. an expired coupon
+(10), got a bare error when the Support seat pool was full (11), was offered
+stamp changes SQL refuses (12), saw legacy receipts in the restaurant's
+currency instead of their own (13), and the queue could skip rows while it
+shrank (14, now keyset on created_at, id). Each screen now reads the same
+helper as its route. Checks in `support-queue.spec.ts`,
+`support-queue-read.spec.ts`, `support-queue.react-component.spec.tsx`,
+`support-decisions.spec.ts`, `staff-seat-limit.spec.ts`,
+`support-records.spec.tsx` and `operations.spec.tsx`.
+
+## Undoing a visit after Support took a stamp back by hand (sweep-support 7)
+
+Support took a stamp back with a −1 adjustment, then a manager undid the same
+visit: the card fell to −1. `loyalty_unstamp()` now answers `adjusted` when
+the card has no stamp left to take (under the card lock), the route names it
+in both languages, and the lookup stops offering that undo. Check in
+`loyalty-redeem-invariants.spec.ts`.
+## Held-sale forms offered shifts SQL refuses, and missed new withdrawals (sweep-live 11)
+
+Approving a held MXN cash sale offered the open USD shift, and a closed shift
+that did not hold the confirmed time; `record_offline_sale` answers
+`shift_mismatch` to both. The shift choices now carry their currency and
+`heldShiftMisfit()` (the same rule as SQL) shows a refused shift as disabled
+with the reason, and preselects only one that fits. In the resolution form, a
+withdrawal recorded after the form opened stayed missing until the form was
+reopened, losing the typed reason; "Check withdrawals again" reloads them in
+place. Checks in `pos-offline-shift.spec.tsx` and
+`held-resolution-reload.react-component.spec.tsx`.
+## Receipt attribution offered Assign for part of a receipt (sweep-live 10)
+
+A manager assigning an MX$100 old receipt could type one MX$60 row and press
+Assign; `attribute_payment()` takes the whole remaining receipt or nothing, so
+it answered "changed". The form also listed orders with no room left. The
+route now sends the receipt's remaining amount and tip and each order's room
+(total less every earlier allocation, as SQL counts it); the form adds up in
+cents, names the gap and any order over its room, hides full orders, and keeps
+Assign off until the rows make the whole receipt. Check in
+`payment-attribution-rows.spec.tsx`.

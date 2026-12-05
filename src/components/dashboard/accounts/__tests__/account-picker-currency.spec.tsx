@@ -39,8 +39,15 @@ it("offers the account when the sale is in the ceiling's currency", async () => 
   expect((await render("MXN")).disabled).toBe(false);
 });
 
-it("falls back to the debt's currency for an account approved before credit_currency existed", async () => {
-  state.accounts = [account({ credit_currency: null, currency: "MXN", owed: 50, balances: [{ currency: "MXN", amount: 50 }] })];
-  expect((await render("USD")).disabled).toBe(true);
-  expect((await render("MXN")).disabled).toBe(false);
+it("measures a legacy ceiling in its last charge's currency, as the server reports it", async () => {
+  // Paid off, so no balance says which currency; the server's limitCurrency does.
+  state.accounts = [account({ credit_currency: null, limitCurrency: "USD", owed: 0, balances: [] })];
+  expect((await render("MXN")).disabled).toBe(true);
+  expect((await render("USD")).disabled).toBe(false);
+});
+
+it.each(["en", "es"] as const)("refuses a legacy ceiling nobody approved and says a manager must set it (%s)", async locale => {
+  state.locale = locale; state.accounts = [account({ credit_currency: null, limitCurrency: null })];
+  expect((await render("MXN")).disabled).toBe(true);
+  expect(host.textContent).toContain(translate(messagesFor(locale), "apiErr.accountLimitUnapproved"));
 });
