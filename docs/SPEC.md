@@ -115,6 +115,11 @@ card refund (cash goes back from a drawer Support does not work; a refund under
 review is a manager's). Those rows stay in the line, disabled, saying who
 decides, so the queue never looks shorter than it is. The buttons call the same
 routes the owner's screens do, which enforce the limit again.
+Below the queue Support reads, and cannot change, the ten newest orders,
+payments, returns and disputes, and its own entries in the activity log —
+never the rest of the log, which carries hires and role changes. These are read
+on the server with the admin client, scoped to the restaurant (and to Support's
+own email for the log), so no RLS policy is widened for the role.
 
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the

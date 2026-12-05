@@ -1,0 +1,24 @@
+import { cases as allocationCases } from "./allocations.mjs";
+import { feeCases, stampCase } from "./refund-fees.mjs";
+import { closeCase, splitCases } from "./bills.mjs";
+import { changeCase, journalCases } from "./accounts.mjs";
+import { saleCases, auditCases } from "./offline.mjs";
+import { dayCase } from "./shifts.mjs";
+import { cases as couponCases } from "./checkout.mjs";
+import { loyaltyCase, kitchenCases } from "./orders.mjs";
+
+export const cases = [
+  ...allocationCases,
+  ...feeCases,
+  closeCase,
+  changeCase,
+  ...saleCases,
+  stampCase,
+  ...splitCases,
+  ...journalCases,
+  ...auditCases,
+  dayCase,
+  loyaltyCase,
+  ...couponCases,
+  ...kitchenCases,
+];
