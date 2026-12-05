@@ -4,13 +4,11 @@ import { withSavedCosts } from "./saved-costs";
 import { readContributionReturns } from "./returns";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { withReturnComponents } from "@/lib/return-components";
-import { feesKeptSince } from "@/lib/report-fees";
 import { everyRow } from "@/lib/paged";
 import type { Modifier } from "@/lib/types";
 import { recipeBook, unitCosts, type Ingredient, type RecipeLine } from "./recipe-cost";
-import { withProcessingFees } from "./processing-fees";
-import { readTerminalFees } from "./terminal-fees";
-import { feeRate, type FeePayment, type FeeRate } from "./fees";
+import { readCostsFees } from "./read-fees";
+import type { FeeRate } from "./fees";
 import { periodContribution, unitMargins, type CostedItem, type PeriodContribution, type SoldOrder, type UnitMargin } from "./margins";
 import { priceRises, type PriceChange, type PriceRise } from "./price-rises";
 
@@ -49,7 +47,7 @@ export async function readCosts(restaurantId: string, now = new Date()): Promise
   // them to current menu margins would treat pesos and dollars as equal.
   const restaurant = await db.from("restaurants").select("currency, tax_pct, terminal_fee_pct, timezone").eq("id", restaurantId).single();
   if (restaurant.error || !restaurant.data) throw new Error(`Could not read the restaurant: ${restaurant.error?.message}`);
-  const [ingredients, recipes, items, menus, changes, orders, payments] = await Promise.all([
+  const [ingredients, recipes, items, menus, changes, orders, { fees, unverifiedFees }] = await Promise.all([
     everyRow<Ingredient>((a, b) => db.from("ingredients")
       .select("id, name, unit, pack_size, pack_price, unit_cost, supplier, lead_days, currency")
       .eq("restaurant_id", restaurantId).is("archived_at", null).order("id").range(a, b), "the ingredients"),
@@ -68,9 +66,7 @@ export async function readCosts(restaurantId: string, now = new Date()): Promise
       .select("id, currency, items, total, service_fee, tip, tax_pct")
       .eq("restaurant_id", restaurantId).eq("currency", restaurant.data.currency).eq("paid", true).neq("status", "cancelled")
       .gte("created_at", since).order("id").range(a, b), "the period's sales"),
-    everyRow<FeePayment>((a, b) => db.from("payments")
-      .select("amount, method, currency, stripe_payment_intent, stripe_account_id")
-      .eq("restaurant_id", restaurantId).eq("currency", restaurant.data.currency).gte("created_at", since).order("id").range(a, b), "the period's payments"),
+    readCostsFees(db, restaurantId, restaurant.data, since, now.toISOString()),
   ]);
 
   const taxPct = Number(restaurant.data.tax_pct) || 0;
@@ -87,12 +83,6 @@ export async function readCosts(restaurantId: string, now = new Date()): Promise
   const lines = recipes.map(l => ({ ...l, quantity: Number(l.quantity) }));
   const book = recipeBook(lines);
   const costs = unitCosts(typed, restaurant.data.currency);
-  // What we kept, from the same ledger the month's ceiling reads: net of
-  // whatever a refund gave back, on payments settled in the window.
-  const platformFees = await feesKeptSince(restaurantId, since, restaurant.data.currency);
-  const terminalFees = await readTerminalFees(db, restaurantId, restaurant.data.currency, since, now.toISOString(),
-    restaurant.data.timezone ?? "America/Mexico_City", terminalFeePct);
-  const fees = feeRate(await withProcessingFees(payments), platformFees.kept, terminalFeePct, terminalFees);
   const returns = await readContributionReturns(db, restaurantId, restaurant.data.currency, since, now.toISOString());
 
   return {
@@ -103,7 +93,7 @@ export async function readCosts(restaurantId: string, now = new Date()): Promise
     margins: unitMargins(products, book, costs, fees.rate, taxPct),
     period: periodContribution(await withSavedCosts(db, restaurantId, await withReturnComponents(db, restaurantId, orders)), fees.rate, returns),
     fees,
-    unverifiedFees: platformFees.unverified,
+    unverifiedFees,
     rises: priceRises(changes, typed, products, book, costs, fees.rate, taxPct),
     terminalFeePct,
     taxPct,

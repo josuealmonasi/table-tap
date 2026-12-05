@@ -29,6 +29,7 @@ interface ProductFormProps {
   submitLabel: string;
   onSubmit: (input: ProductInput, addonIds: string[]) => Promise<void> | void;
   onCancel: () => void;
+  onOpenRecipe?: () => void;
 }
 
 /** Add/edit form for a product, including which add-on items it offers. */
@@ -42,6 +43,7 @@ export default function ProductForm({
   submitLabel,
   onSubmit,
   onCancel,
+  onOpenRecipe,
 }: ProductFormProps) {
   const t = useT();
   const [name, setName] = useState(initial?.name ?? "");
@@ -228,6 +230,15 @@ export default function ProductForm({
         onToggleAddon={toggleAddon}
         currency={currency}
       />
+
+      {onOpenRecipe && (
+        <section className="tt-field">
+          <h4 className="tt-mod-label">{t("menu.recipe")}</h4>
+          <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm"
+            disabled={dirty || saving} onClick={onOpenRecipe}>{t("menu.editRecipe")}</button>
+          {dirty && <p className="tt-muted tt-costs-hint">{t("menu.saveBeforeRecipe")}</p>}
+        </section>
+      )}
 
       <div className="tt-prodform-actions">
         <button

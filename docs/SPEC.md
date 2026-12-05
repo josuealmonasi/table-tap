@@ -1417,6 +1417,16 @@ business's profit.
   dishes inside it. A recipe is replaced whole (`replace_recipe`), and a
   trigger refuses a line joining a product and an ingredient of different
   restaurants, whoever writes it.
+  The recipe editor can create an ingredient on the current line from its
+  name, fixed unit, pack size and pack price. An empty ingredient list opens
+  the same form and selects the result on the first line. The ingredient is
+  saved immediately. The recipe is saved separately. Owners and managers on
+  Casa and Grupo can also open this editor from the product dialog in **Menú**.
+  Creating a product there offers to add its recipe once, with an option to
+  dismiss the prompt.
+  From Menú the editor reads `GET /api/costs/recipe?item=` (owner and manager,
+  Costs plans only, the product scoped to the caller's restaurant) and saves
+  with the same `PUT` as Costos.
 - **One unit's margin** is costed with the first option of each single
   choice, which is how a menu lists its default. **The last 30 days** are
   costed from what was actually sold, choices and extras included, with an
