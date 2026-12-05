@@ -50,6 +50,7 @@ export async function DELETE(req: NextRequest) {
   if (outcome === "gone") return await apiError("apiErr.loyaltyVisitGone", 404);
   if (outcome === "old") return await apiError("apiErr.loyaltyVisitOld", 409);
   if (outcome === "spent") return await apiError("apiErr.loyaltyVisitSpent", 409);
+  if (outcome === "adjusted") return await apiError("apiErr.loyaltyVisitAdjusted", 409);
   if (outcome !== "done") {
     console.error("loyalty visit undo answered", outcome);
     return await apiError("apiErr.generic", 500);

@@ -9989,6 +9989,13 @@ the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
 
+## Undoing a visit after Support took a stamp back by hand (sweep-support 7)
+
+Support took a stamp back with a −1 adjustment, then a manager undid the same
+visit: the card fell to −1. `loyalty_unstamp()` now answers `adjusted` when
+the card has no stamp left to take (under the card lock), the route names it
+in both languages, and the lookup stops offering that undo. Check in
+`loyalty-redeem-invariants.spec.ts`.
 ## Held-sale forms offered shifts SQL refuses, and missed new withdrawals (sweep-live 11)
 
 Approving a held MXN cash sale offered the open USD shift, and a closed shift

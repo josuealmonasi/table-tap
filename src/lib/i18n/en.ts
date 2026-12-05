@@ -2157,6 +2157,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     loyaltyVisitGone: "That visit is already gone.",
     loyaltyVisitOld: "Only today's visits can be taken back.",
     loyaltyVisitSpent: "A reward was redeemed after this stamp, so it can't be taken back.",
+    loyaltyVisitAdjusted: "This stamp was already taken back by hand, so there is nothing left to undo.",
     alreadySuspended: "This restaurant is already suspended.",
     notSuspended: "This restaurant is not suspended.",
     suspendedAtRequired: "We can't tell which suspension you are looking at. Reload the page and try again.",

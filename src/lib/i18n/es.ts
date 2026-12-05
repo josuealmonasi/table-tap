@@ -2154,6 +2154,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     loyaltyVisitGone: "Esa visita ya no existe.",
     loyaltyVisitOld: "Solo se pueden quitar las visitas de hoy.",
     loyaltyVisitSpent: "Ya se canjeó una recompensa después de este sello, así que no se puede quitar.",
+    loyaltyVisitAdjusted: "Este sello ya se quitó a mano, así que no queda nada que deshacer.",
     alreadySuspended: "Este restaurante ya está suspendido.",
     notSuspended: "Este restaurante no está suspendido.",
     suspendedAtRequired: "No sabemos qué suspensión estás viendo. Vuelve a cargar la página e inténtalo de nuevo.",
