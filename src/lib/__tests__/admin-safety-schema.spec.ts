@@ -140,6 +140,7 @@ const NOT_BOOKS: Record<string, string> = {
   promotions: "an offer's terms; what it took off is on the orders", promotion_items: "an offer's terms",
   coupons: "a code's terms; each use is in coupon_redemptions", loyalty_programs: "the card's terms",
   loyalty_cards: "a diner's card; rewards given are in loyalty_redemptions", loyalty_visits: "stamps, no money",
+  loyalty_adjustments: "stamps added or taken back by hand, no money",
   restaurant_tables: "the floor plan", staff: "logins, removed with the restaurant",
   dish_ratings: "diner opinions", notifications: "the bell", print_jobs: "printer queue",
   kitchen_tickets: "a projection of orders", kitchen_requests: "a projection of service requests",

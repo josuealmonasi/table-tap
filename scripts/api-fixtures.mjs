@@ -1,3 +1,4 @@
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 import { apiAccountFixtures } from "./api-account-fixtures.mjs";
 import { accountToRestore } from "./lent-stripe-account.mjs";
 // ============================================================================
@@ -51,6 +52,7 @@ export async function setup(env, base) {
     waiter: await cookieFor("demo-waiter@tabletap.shop"),
     cashier: await cookieFor("demo-cashier@tabletap.shop"),
     kitchen: await cookieFor("demo-kitchen@tabletap.shop"),
+    support: await cookieFor(DEMO_SUPPORT_EMAIL),
     // The platform admin has a password of its own. Missing, the admin cases
     // would sign in as nobody and be refused — which reads as working.
     platformAdmin: env.PLATFORM_ADMIN_PASSWORD

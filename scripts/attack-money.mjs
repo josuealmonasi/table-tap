@@ -1,3 +1,4 @@
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 import { attackSplitSlots } from "./attack-split-slots.mjs";
 import { memberFixture } from "./table-member-fixture.mjs";
 import { attackTableJoin } from "./attack-table-join.mjs";
@@ -127,6 +128,7 @@ const who = {
   kitchen: await cookieFor("demo-kitchen@tabletap.shop"),
   cashier: await cookieFor("demo-cashier@tabletap.shop"),
   manager: await cookieFor("demo-manager@tabletap.shop"),
+  support: await cookieFor(DEMO_SUPPORT_EMAIL),
 };
 
 // A table of our own, made for this and nothing else. Borrowing a real one

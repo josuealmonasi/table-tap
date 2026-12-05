@@ -59,6 +59,8 @@ export type LogAction =
   | "paused"
   | "resumed"
   | "stamped"
+  /** Stamps added or taken back by hand, with a reason (backlog 115). */
+  | "adjusted"
   | "redeemed"
   /** Put on a customer's account: delivered, not yet paid. */
   | "charged"

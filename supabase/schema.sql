@@ -20629,3 +20629,85 @@ begin
 end; $$;
 revoke all on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
+
+-- ============================================================================
+-- Stamps by hand (backlog 115, owner 2026-12-04). Support, a manager or the
+-- owner adds or takes back one to three stamps on a diner's card, with a short
+-- reason: a visit the till missed, a stamp given twice. A visit is one row per
+-- card per day, so an adjustment cannot be a visit; it is its own row, signed,
+-- and `loyalty_progress()` counts it. Every reader of a card's standing goes
+-- through that function, so the diner's card, the lookup and a redemption all
+-- see the same number.
+-- ============================================================================
+create table if not exists loyalty_adjustments (
+  id            uuid primary key default gen_random_uuid(),
+  card_id       uuid not null references loyalty_cards(id) on delete cascade,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  delta         int not null check (delta between -3 and 3 and delta <> 0),
+  reason        text not null check (char_length(btrim(reason)) between 3 and 120),
+  actor_email   text not null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists loyalty_adjustments_card_idx on loyalty_adjustments(card_id, created_at desc);
+create index if not exists loyalty_adjustments_restaurant_idx on loyalty_adjustments(restaurant_id, created_at desc);
+-- Server only, like the visits: every read and write goes through a route.
+alter table loyalty_adjustments enable row level security;
+revoke all on loyalty_adjustments from anon, authenticated;
+-- RLS does not guard TRUNCATE; the blanket revoke ran before this table existed.
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.loyalty_progress(p_card uuid)
+returns int
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select (select count(*)::int from loyalty_visits where card_id = p_card)
+       + coalesce((select sum(delta)::int from loyalty_adjustments where card_id = p_card), 0)
+       - coalesce((select sum(visits_used)::int from loyalty_redemptions where card_id = p_card), 0);
+$$;
+revoke all on function public.loyalty_progress(uuid) from public, anon, authenticated;
+grant execute on function public.loyalty_progress(uuid) to service_role;
+
+-- Add or take back stamps. The card is locked, so two hands on one card are
+-- served one after the other and the bounds hold: never below zero, never past
+-- the card's goal (a full card waits for its reward; more stamps would be a
+-- reward nobody earned). Returns nothing when the card is not this
+-- restaurant's or the program is closed.
+create or replace function public.loyalty_adjust_v1(p_restaurant uuid, p_code text, p_actor text, p_delta int, p_reason text)
+returns table (card_id uuid, progress int, goal int, refusal text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_card     loyalty_cards%rowtype;
+  v_progress int;
+begin
+  if p_delta is null or p_delta = 0 or p_delta not between -3 and 3
+     or char_length(btrim(coalesce(p_reason, ''))) not between 3 and 120 then
+    raise exception 'tt_loyalty_adjust_invalid' using errcode = '22023';
+  end if;
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select * into v_card from loyalty_cards c
+   where c.code = p_code and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  v_progress := public.loyalty_progress(v_card.id);
+  if v_progress + p_delta < 0 then
+    return query select v_card.id, v_progress, v_card.goal, 'belowZero'::text;
+    return;
+  end if;
+  if v_progress + p_delta > v_card.goal then
+    return query select v_card.id, v_progress, v_card.goal, 'aboveGoal'::text;
+    return;
+  end if;
+  insert into loyalty_adjustments (card_id, restaurant_id, delta, reason, actor_email, created_at)
+  values (v_card.id, p_restaurant, p_delta, btrim(p_reason), p_actor, clock_timestamp());
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, null::text;
+end;
+$$;
+revoke all on function public.loyalty_adjust_v1(uuid, text, text, int, text) from public, anon, authenticated;
+grant execute on function public.loyalty_adjust_v1(uuid, text, text, int, text) to service_role;
