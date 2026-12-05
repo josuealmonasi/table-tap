@@ -3816,7 +3816,7 @@ grant execute on function public.loyalty_stamp(uuid, text, text) to service_role
 -- earned on, and taking it back left the card owing visits (a count below
 -- zero that every screen showed as nought). Locked on the card like the stamp
 -- and the redemption, so an undo and a redemption at the same instant cannot
--- both go through. Answers what happened: done, gone, old or spent.
+-- both go through. Answers what happened: done, gone, old, spent or adjusted.
 create or replace function public.loyalty_unstamp(p_restaurant uuid, p_visit uuid, p_today date)
 returns text
 language plpgsql
@@ -3841,6 +3841,9 @@ begin
               where r.card_id = v_visit.card_id and r.created_at >= v_visit.created_at) then
     return 'spent';
   end if;
+  -- A stamp already taken back by hand (loyalty_adjustments) leaves nothing to
+  -- undo: removing the visit too left the card at -1 (sweep-support 7).
+  if public.loyalty_progress(v_visit.card_id) < 1 then return 'adjusted'; end if;
 
   delete from loyalty_visits v where v.id = p_visit;
   return 'done';
