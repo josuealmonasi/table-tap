@@ -10001,3 +10001,12 @@ reconciles from a fresh snapshot. Checks in
 `staff-live-refresh.react-component.spec.tsx`,
 `staff-live-screens.react-component.spec.tsx` and
 `counter-pickup-recovery.react-component.spec.tsx`.
+
+## Tables & QR showed the whole debt after a part payment (sweep-live 5)
+
+A waiter collected MX$40 of a MX$100 table and Tables & QR still said MX$100,
+even after a reload: the page read order totals without payment coverage, and
+a payment changes no order row, so no realtime event moved it either.
+`readTableStatuses` now subtracts `order_coverage` as Bills does (the
+no-currency branch too), and the page reads again every 30 s while visible,
+through the live-refresh coordinator. Check in `read-table-statuses.spec.ts`.

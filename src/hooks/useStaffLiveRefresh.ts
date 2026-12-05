@@ -128,5 +128,5 @@ export function useStaffLiveRefresh(
     };
   }, [table, tableOrdersOnly, restaurantId, invalidate]);
 
-  return { refresh, hold, refreshing: requested || transitioning };
+  return { refresh, invalidate, hold, refreshing: requested || transitioning };
 }
