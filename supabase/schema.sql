@@ -20572,10 +20572,16 @@ grant select, insert, update, delete on public.stock_email_deliveries to service
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
 -- Adding an address counts the ten under the restaurant's row lock, so two
--- tabs adding at once cannot reach eleven. Answers 'confirmed' (a verified
--- login of this restaurant), 'added' (waits for its holder: a new address, a
--- stopped one, or an invitation past its seven days, each with a fresh token),
--- 'exists', 'full' or 'not_found'. Stopped rows do not count toward the ten.
+-- tabs adding at once cannot reach eleven. Answers 'confirmed' (the owner's
+-- own verified login, which already receives the account's mail), 'added'
+-- (waits for its holder to confirm from the inbox: a new address, a stopped
+-- one, or an invitation past its seven days, each with fresh confirm and stop
+-- tokens), 'exists', 'full' or 'not_found'. Stopped rows do not count toward
+-- the ten. A staff login confirms from its inbox like anyone else: a platform
+-- admin can create one already marked verified, so Auth's flag is no proof
+-- that the mailbox is the right one (sweep-stock 1, 2026-12-05). A re-added
+-- address gets a new stop token, or an old forwarded report could stop the
+-- new subscription (sweep-stock 6).
 create or replace function public.add_stock_email_recipient_v1(
   p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text
 ) returns text language plpgsql security definer set search_path = '' as $$
@@ -20601,15 +20607,12 @@ begin
     -- Someone who stopped it, or never answered, confirms again from the inbox.
     update public.stock_email_recipients
       set status = 'pending', confirm_token_hash = p_confirm_hash, confirm_sent_at = now(),
-          confirmed_at = null, member_user_id = null, added_by = p_actor
+          confirmed_at = null, member_user_id = null, added_by = p_actor, stop_token = p_stop_token
       where id = v_row.id;
     return 'added';
   end if;
   select u.id into v_member from auth.users u
-    where lower(u.email) = lower(p_email) and u.email_confirmed_at is not null
-      and (u.id = v_owner or exists (select 1 from public.staff st
-        where st.restaurant_id = p_restaurant and st.user_id = u.id))
-    limit 1;
+    where u.id = v_owner and lower(u.email) = lower(p_email) and u.email_confirmed_at is not null;
   insert into public.stock_email_recipients
     (restaurant_id, email, status, confirm_token_hash, stop_token, added_by, confirmed_at, member_user_id)
   values (p_restaurant, p_email, case when v_member is not null then 'confirmed' else 'pending' end,
@@ -20622,16 +20625,19 @@ grant execute on function public.add_stock_email_recipient_v1(uuid, text, text, 
 
 -- The same, rechecking inside the lock that the caller is still the owner or a
 -- manager: a demotion between the route's check and this write refuses it.
+-- The caller's staff row is held FOR SHARE until the insert commits, so a
+-- demotion (which takes the staff row, not the restaurant's) waits for this
+-- add or makes it refuse (sweep-stock 5).
 create or replace function public.add_stock_email_recipient_v2(
   p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text, p_actor_user uuid
 ) returns text language plpgsql security definer set search_path = '' as $$
 begin
   perform 1 from public.restaurants where id = p_restaurant for update;
   if not found then return 'not_found'; end if;
-  if not exists (select 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_actor_user)
-    and not exists (select 1 from public.staff st where st.restaurant_id = p_restaurant
-      and st.user_id = p_actor_user and st.role in ('owner', 'manager')) then
-    return 'forbidden';
+  if not exists (select 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_actor_user) then
+    perform 1 from public.staff st where st.restaurant_id = p_restaurant
+      and st.user_id = p_actor_user and st.role in ('owner', 'manager') for share;
+    if not found then return 'forbidden'; end if;
   end if;
   return public.add_stock_email_recipient_v1(p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
 end; $$;

@@ -708,6 +708,7 @@ myBill: "Ver mi cuenta",
     signGot: "Recibió",
   },
   corte: {
+    shiftChangedReview: "La caja cambió de turno mientras escribías. Este retiro ahora va al turno abierto, en {currency}. Revísalo y guarda de nuevo.",
     unverified: "{count} movimientos no tienen moneda guardada. No se suman a estos totales; revísalos en la actividad.",
     title: "Corte de caja",
     hint: "Lo cobrado hoy, por persona. El efectivo es lo que debe estar en el cajón.",
