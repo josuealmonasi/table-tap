@@ -61,6 +61,7 @@ for (const table of [
   "plan_price_changes", "plan_price_notices", "platform_admins", "platform_admin_audit", "restaurant_admin_notes", "trial_rfcs", "webhook_heartbeats", "restaurant_accounting_records", "terms_acceptances", "rate_limits", "restaurant_tables",
   "icon_groups", "icon_group_items",
   "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "ticket_email_outbox", "recovery_nonces", "recovery_runs", "cron_token_claims", "digest_recipients",
+  "stock_email_recipients", "stock_email_sends",
   "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
   "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
   // A customer's name and what they owe: read only through the routes.
@@ -189,6 +190,9 @@ if (signIn.error || !mine || !theirs) {
       `${mine.name} cannot read ${theirs.name}'s ${table}`,
       await asUser.from(table).select("id").eq("restaurant_id", theirs.id).limit(1),
     );
+  }
+  for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"]]) {
+    verdict(`${mine.name} cannot read ${table} with a signed-in session`, await asUser.from(table).select(key).limit(1));
   }
   // And must not be able to write into their tables either.
   const { error: wErr } = await asUser

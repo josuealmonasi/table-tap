@@ -157,6 +157,8 @@ const NOT_BOOKS: Record<string, string> = {
   restaurant_admin_notes: "the platform team's support notes, not money collected or owed",
   digest_staff_stops: "mailbox opt-outs for the daily digest",
   daily_digest_batches: "email delivery state for the daily digest",
+  stock_email_recipients: "inventory mail contact addresses deleted with the restaurant",
+  stock_email_sends: "inventory mail delivery bookkeeping deleted with the restaurant",
   digest_recipients: "outside contact addresses for the daily digest; deleted with the restaurant (privacy notice)",
   cash_withdrawal_retired_refs: "retry references of removed withdrawals; the removal itself is in user_logs",
 };

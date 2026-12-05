@@ -110,6 +110,10 @@ export const PUBLIC = [
   "/digest/stop",
   "/digest/confirm?t=layoutPreviewToken0000000000000000000000000",
   "/digest/stop?t=layoutPreviewToken0000000000000000000000000",
+  "/stock-email/confirm",
+  "/stock-email/stop",
+  `/stock-email/confirm?t=${"A".repeat(43)}`,
+  `/stock-email/stop?t=${"A".repeat(43)}`,
   "/rewards",
   // Where the auth emails land: one button that posts the token. Opening it
   // spends nothing, so a made-up token shows the real screen.

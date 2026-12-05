@@ -12,6 +12,7 @@ import Breadcrumb from "@/components/layout/Breadcrumb";
 import PaymentsCard from "./PaymentsCard";
 import CoverCard from "./CoverCard";
 import InventoryCard from "./InventoryCard";
+import StockEmailCard from "./StockEmailCard";
 import TicketTimesCard from "./TicketTimesCard";
 import { DEFAULT_TICKET_LATE_MINUTES, DEFAULT_TICKET_WARN_MINUTES } from "@/lib/ticket-wait";
 import PrintingCard from "./PrintingCard";
@@ -31,6 +32,7 @@ interface SettingsFormProps {
   deferredPayUnlocksWith?: string | null;
   /** Whether the plan includes counting stock. */
   inventoryAllowed?: boolean;
+  costsAllowed?: boolean;
   /** Whether a Stripe account is connected and charging. Decides what the diner sees. */
   cardsEnabled?: boolean;
   /** Whether a printer address has been issued. Never the address itself —
@@ -48,6 +50,7 @@ export default function SettingsForm({
   deferredPayAllowed = false,
   deferredPayUnlocksWith = null,
   inventoryAllowed = false,
+  costsAllowed = false,
   cardsEnabled = false,
   printerConfigured = false,
   currencyLockedUntil = null,
@@ -112,6 +115,10 @@ export default function SettingsForm({
             saving={saving}
             save={save}
           />
+
+          {(isOwner || role === "manager") && (inventoryAllowed || costsAllowed) && (
+            <StockEmailCard productsAllowed={inventoryAllowed} ingredientsAllowed={costsAllowed} />
+          )}
 
           <TaxCard restaurant={restaurant} saving={saving} save={save} />
         </div>

@@ -4074,3 +4074,27 @@ openers serialize with order creation on that sitting. Order-board and pickup
 moves compare the status and preparation revision together. Sending a ticket
 back starts a new revision so a handoff queued in an earlier cycle cannot
 finish it.
+
+## Low-inventory email (backlog 117)
+
+Owners and managers can turn on a separate inventory email in Settings. It
+starts off. They choose products, ingredients, low stock or all tracked
+inventory, a local send hour (07:00 by default), and days of the week (every
+day by default). Product inventory and ingredient costs follow their plan
+entitlements. The list holds up to ten addresses and defaults to the owner's
+address when enabled with an empty list. Restaurant logins are confirmed when
+added. Outside addresses must confirm from their mailbox within seven days.
+
+Products qualify as low at or below the restaurant's stock threshold. Product
+use is the past 14 days of paid, noncancelled orders and recorded product
+waste. Ingredients use the stock screen's purchase suggestions and net use
+from sales and waste. Each section ranks items by estimated days remaining
+and gives a buy-by date one day before projected depletion, rounded down and
+clamped to today. An ingredient without a count shows an unknown balance.
+Items unused in the past 14 days appear last.
+
+Recovery claims each eligible restaurant's local date and sends one message
+per confirmed address, using its own idempotency key. Low-stock-only reports
+with nothing to report are suppressed. Both the confirmation and stop pages
+require a POST. Each message also carries a one-click unsubscribe for its
+own address.

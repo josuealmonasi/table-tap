@@ -1,0 +1,167 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { useToast } from "@/components/ui/Toast";
+import type { DigestRecipient } from "@/lib/digest-recipients";
+import { useT } from "@/lib/i18n/context";
+import { WEEKDAYS, type StockEmailSettings } from "@/lib/stock-email/settings";
+
+type Settings = Required<StockEmailSettings>;
+interface StockEmailResponse {
+  settings?: Settings;
+  recipients: DigestRecipient[];
+  max?: number;
+  error?: string;
+}
+
+const PATH = "/api/stock-email";
+
+export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: {
+  productsAllowed: boolean;
+  ingredientsAllowed: boolean;
+}): React.JSX.Element {
+  const t = useT();
+  const toast = useToast();
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [saved, setSaved] = useState<Settings | null>(null);
+  const [recipients, setRecipients] = useState<DigestRecipient[]>([]);
+  const [max, setMax] = useState(10);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch(PATH, { signal: controller.signal });
+        if (!response.ok) throw new Error("Could not load stock email");
+        const data: StockEmailResponse = await response.json();
+        if (controller.signal.aborted || !data.settings) return;
+        setSettings(data.settings);
+        setSaved(data.settings);
+        setRecipients(data.recipients);
+        if (data.max) setMax(data.max);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, []);
+
+  async function change(method: "PATCH" | "POST" | "DELETE", body: StockEmailSettings | { email: string } | { id: string }): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const response = await fetch(PATH, {
+        method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const data: StockEmailResponse = await response.json();
+      if (!response.ok) { toast(data.error ?? t("apiErr.generic"), "error"); return; }
+      setRecipients(data.recipients);
+      if (data.settings) {
+        setSettings(data.settings);
+        setSaved(data.settings);
+      }
+      if (method === "POST") setEmail("");
+      toast(t("stockEmail.saved"));
+    } catch {
+      toast(t("done.networkError"), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (settings) void change("PATCH", settings);
+  }
+
+  function add(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    void change("POST", { email });
+  }
+
+  function toggleDay(day: number): void {
+    if (!settings) return;
+    const days = settings.days.includes(day) ? settings.days.filter(value => value !== day) : [...settings.days, day];
+    if (days.length) setSettings({ ...settings, days: days.sort((a, b) => a - b) });
+  }
+
+  return (
+    <section className="tt-section" id="stock-email">
+      <div className="tt-section-head"><h3 className="tt-serif" style={{ margin: 0 }}>{t("stockEmail.title")}</h3></div>
+      {failed && <p className="tt-field-error" role="alert">{t("stockEmail.loadFailed")}</p>}
+      {!settings && !failed && <p role="status" className="tt-muted">{t("common.loading")}</p>}
+      {settings && <>
+        <form onSubmit={save}>
+          <label className="tt-settings-toggle">
+            <span>{t("stockEmail.enable")}</span>
+            <span className="tt-switch">
+              <input type="checkbox" checked={settings.enabled} disabled={busy}
+                onChange={e => setSettings({ ...settings, enabled: e.target.checked })} />
+              <span className="tt-switch-track" />
+            </span>
+          </label>
+          {settings.enabled && <>
+            {productsAllowed && <label className="tt-settings-toggle">
+              <span>{t("stockEmail.products")}</span>
+              <input type="checkbox" checked={settings.products} disabled={busy}
+                onChange={e => setSettings({ ...settings, products: e.target.checked })} />
+            </label>}
+            {ingredientsAllowed && <label className="tt-settings-toggle">
+              <span>{t("stockEmail.ingredients")}</span>
+              <input type="checkbox" checked={settings.ingredients} disabled={busy}
+                onChange={e => setSettings({ ...settings, ingredients: e.target.checked })} />
+            </label>}
+            <label className="tt-field"><span className="tt-mod-label">{t("stockEmail.scope")}</span>
+              <select className="tt-input" value={settings.scope} disabled={busy}
+                onChange={e => setSettings({ ...settings, scope: e.target.value === "all" ? "all" : "low" })}>
+                <option value="low">{t("stockEmail.low")}</option><option value="all">{t("stockEmail.all")}</option>
+              </select>
+            </label>
+            <label className="tt-field"><span className="tt-mod-label">{t("stockEmail.hour")}</span>
+              <select className="tt-input" value={settings.hour} disabled={busy}
+                onChange={e => setSettings({ ...settings, hour: Number(e.target.value) })}>
+                {Array.from({ length: 24 }, (_, hour) =>
+                  <option key={hour} value={hour}>{String(hour).padStart(2, "0")}:00</option>)}
+              </select>
+            </label>
+            <div className="tt-field">
+              <span className="tt-mod-label" id="stock-email-days">{t("stockEmail.days")}</span>
+              <div className="tt-chips" role="group" aria-labelledby="stock-email-days">
+                {WEEKDAYS.map(day => {
+                  const selected = settings.days.includes(day);
+                  return <button key={day} type="button" aria-pressed={selected}
+                    disabled={busy || (selected && settings.days.every(value => value === day))}
+                    className={`tt-chip${selected ? " tt-chip-on" : ""}`} onClick={() => toggleDay(day)}>
+                    {t(`stockEmail.weekday.d${day}`)}
+                  </button>;
+                })}
+              </div>
+            </div>
+          </>}
+          <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm"
+            disabled={busy || settings === saved}>{t("common.save")}</button>
+        </form>
+        <p className="tt-muted">{t("stockEmail.recipients", { max })}</p>
+        {recipients.length > 0 && <ul style={{ listStyle: "none", padding: 0 }}>
+          {recipients.map(recipient => <li key={recipient.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <span style={{ flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>{recipient.email}</span>
+            {recipient.status === "pending" && <span className="tt-badge">{t("stockEmail.pending")}</span>}
+            <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy}
+              aria-label={t("stockEmail.remove", { email: recipient.email })}
+              onClick={() => void change("DELETE", { id: recipient.id })}>{t("common.remove")}</button>
+          </li>)}
+        </ul>}
+        {recipients.length < max && <form className="tt-add-section" onSubmit={add}>
+          <input className="tt-input" type="email" required value={email} aria-label={t("stockEmail.address")}
+            placeholder={t("stockEmail.address")} onChange={e => setEmail(e.target.value)} />
+          <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm"
+            disabled={busy || !email.trim()}>{t("stockEmail.add")}</button>
+        </form>}
+      </>}
+    </section>
+  );
+}

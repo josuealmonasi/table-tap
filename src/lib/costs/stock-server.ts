@@ -32,6 +32,8 @@ export interface StockView {
   onHand: Record<string, number | null>;
   lastCounts: Record<string, CountRecord>;
   suggestions: Suggestion[];
+  /** Net use (sales and waste) in the recent window, by ingredient id. */
+  recent: Record<string, number>;
   coverDays: number;
   waste: WasteEntry[];
   wasteByReason: Record<WasteReason, number>;
@@ -47,8 +49,7 @@ const daysAgo = (now: Date, days: number) => new Date(now.getTime() - days * 86_
  * the reads reach back to the oldest of those. Movements include every dish
  * made, whether or not it has been paid for.
  */
-export async function readStock(restaurantId: string, now = new Date()): Promise<StockView> {
-  const db = createAdminClient();
+export async function readStock(restaurantId: string, now = new Date(), db = createAdminClient()): Promise<StockView> {
   const scoped = <T>(table: string, columns: string, what: string, since?: string, order = "id") =>
     everyRow<T>((a, b) => {
       let q = db.from(table).select(columns).eq("restaurant_id", restaurantId);
@@ -110,6 +111,7 @@ export async function readStock(restaurantId: string, now = new Date()): Promise
     ingredients: typed.sort((a, b) => a.name.localeCompare(b.name)),
     onHand: Object.fromEntries(expected),
     lastCounts: Object.fromEntries(lastCounts),
+    recent: Object.fromEntries(recent),
     suggestions: purchaseList(typed, expected, recent, USE_WINDOW_DAYS, coverDays),
     coverDays,
     waste: listed.slice(0, 100).map(w => ({ ...w, quantity: Number(w.quantity), cost: w.cost === null ? null : Number(w.cost) })),
