@@ -9904,3 +9904,14 @@ Both use the route's share bounds and cap the count at the amount in cents.
 Start uses the current balance, and resize uses the amount saved on the split.
 A one-cent balance explains why it cannot be divided. A two-cent balance shows
 the fixed count in plain text. Check in `split-slots-screen.spec.tsx`.
+
+## The Equipo page crashed on a Support member (backlog 114–116)
+
+Support 1/2 added the role to the app's role list and to the demo seed, but the
+team list kept its own hand-written role union. A Support member reached
+`StaffPanel` with no icon in `ROLE_ICON`, React rendered `undefined`, and the
+owner's whole Equipo page showed "Algo se rompió". CI reported it as "page did
+not become ready (nothing in flight)", which looked like a flake for two runs.
+`StaffRole` is now `Role` from `membership.ts`, so every label and icon map is
+checked by tsc against the one list. Browser gates now end a readiness timeout
+with its reason (`[no page root]` here) instead of guessing.
