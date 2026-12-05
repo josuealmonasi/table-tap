@@ -51,8 +51,8 @@ export default function TablesPanel({
 }: TablesPanelProps) {
   const t = useT();
   const toast = useToast();
-  const statusMap = useLiveTableStatuses(restaurantId, statuses);
-  const { busy, addTable, renameTable, deleteTable } = useTables(restaurantId);
+  const { statusMap, refresh } = useLiveTableStatuses(restaurantId, statuses);
+  const { busy, addTable, renameTable, deleteTable } = useTables(restaurantId, refresh);
   const [newLabel, setNewLabel] = useState("");
 
   async function submitAdd(e: React.FormEvent): Promise<boolean> {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from "react";
+import React, { act, startTransition, Suspense, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TableStatus } from "@/lib/table-status";
@@ -49,10 +49,14 @@ interface OrderingProps {
   items: MenuItem[];
   linkedExtra?: boolean;
   heldCash?: number;
+  draft?: boolean;
 }
 
-function Ordering({ items, linkedExtra = false, heldCash = 0 }: OrderingProps) {
-  useLiveStock("restaurant");
+let refresh: () => void;
+let hold: () => () => void;
+
+function Ordering({ items, linkedExtra = false, heldCash = 0, draft = false }: OrderingProps) {
+  ({ refresh, hold } = useLiveStock("restaurant", draft));
   return <>{items.map(item => <span key={item.id}>{item.id}:{item.stock} </span>)}
     {linkedExtra && <button>Extra cheese</button>}
     <button disabled={heldCash > 0}>Close drawer</button>
@@ -61,7 +65,7 @@ function Ordering({ items, linkedExtra = false, heldCash = 0 }: OrderingProps) {
 
 function Tables({ added = false }: { added?: boolean }) {
   const ids = added ? ["table", "newTable"] : ["table"];
-  const statuses = useLiveTableStatuses("restaurant", added ? tableStatuses : emptyStatuses);
+  const { statusMap: statuses } = useLiveTableStatuses("restaurant", added ? tableStatuses : emptyStatuses);
   return <>{ids.map(id => <span key={id}>{id}:{statuses.get(id)?.owed ?? 0} </span>)}</>;
 }
 
@@ -70,8 +74,8 @@ function Bills() {
   return null;
 }
 
-function notice(id = "dish") {
-  fake.change({ eventType: "UPDATE", new: { id } });
+function notice(id = "dish", tableId?: string) {
+  fake.change({ eventType: "UPDATE", new: { id, table_id: tableId ?? null }, old: {} });
 }
 
 function showTab(visible: boolean) {
@@ -79,8 +83,8 @@ function showTab(visible: boolean) {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-async function tick() {
-  await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+async function tick(ms = 400) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 
 beforeEach(() => {
@@ -169,7 +173,7 @@ it("shows a newly occupied table and its balance after an order notice", async (
   await act(async () => root.render(<Tables />));
   fake.refresh.mockImplementation(() => root.render(<Tables added />));
 
-  notice("order");
+  notice("order", "newTable");
   await tick();
   expect(host.textContent).toContain("newTable:200");
 });
@@ -208,4 +212,78 @@ it("coalesces hidden bill-list changes into a full refresh for its server data",
   showTab(true);
   await tick();
   expect(fake.refresh).toHaveBeenCalledTimes(1);
+});
+
+it("defers offline and draft refreshes until both blockers are gone", async () => {
+  let online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  await act(async () => root.render(<Ordering items={[dish]} />));
+  notice();
+  online = false;
+  await tick();
+  expect(fake.refresh).not.toHaveBeenCalled();
+  await act(async () => root.render(<Ordering items={[dish]} draft />));
+  online = true;
+  window.dispatchEvent(new Event("online"));
+  notice();
+  await tick();
+  expect(fake.refresh).not.toHaveBeenCalled();
+  await act(async () => root.render(<Ordering items={[dish]} />));
+  await tick();
+  expect(fake.refresh).toHaveBeenCalledTimes(1);
+});
+
+it("shares a refresh for local success and its stock notice and ignores counter orders on Tables", async () => {
+  await act(async () => root.render(<Tables />));
+  notice("counter");
+  await tick();
+  expect(fake.refresh).not.toHaveBeenCalled();
+  await act(async () => root.render(<Ordering items={[dish]} />));
+  const finishWrite = hold();
+  notice();
+  await tick(800);
+  expect(fake.refresh).not.toHaveBeenCalled();
+  await act(async () => {
+    refresh();
+    finishWrite();
+  });
+  notice();
+  await tick();
+  expect(fake.refresh).toHaveBeenCalledTimes(1);
+});
+
+it("bounds a stream of changes, follows an in-flight refresh once, and catches up only on rejoin", async () => {
+  let update!: () => void;
+  let resolve!: () => void;
+  let waiting = true;
+  const hold = new Promise<void>(done => { resolve = () => { waiting = false; done(); }; });
+  function Page() {
+    const [version, setVersion] = useState(0);
+    update = () => setVersion(previous => previous + 1);
+    if (version === 1 && waiting) throw hold;
+    return <Ordering items={[dish]} />;
+  }
+  await act(async () => root.render(<Suspense fallback={null}><Page /></Suspense>));
+  fake.refresh.mockImplementation(() => startTransition(() => update()));
+  for (let n = 0; n < 8; n++) {
+    notice();
+    await tick(250);
+  }
+  expect(fake.refresh).toHaveBeenCalledTimes(1);
+  notice();
+  await tick();
+  notice();
+  await tick();
+  expect(fake.refresh).toHaveBeenCalledTimes(1);
+  await act(async () => resolve());
+  await tick();
+  expect(fake.refresh).toHaveBeenCalledTimes(2);
+  fake.status("CHANNEL_ERROR");
+  await tick();
+  fake.status("TIMED_OUT");
+  await tick();
+  expect(fake.refresh).toHaveBeenCalledTimes(2);
+  fake.status("SUBSCRIBED");
+  await tick();
+  expect(fake.refresh).toHaveBeenCalledTimes(3);
 });

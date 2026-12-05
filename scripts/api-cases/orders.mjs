@@ -91,6 +91,10 @@ export function orderBoardCases(fx) {
 export function tableOrderCases(fx) {
   const { table, dish } = fx;
   return [
+    // The order pad's live table list (sweep-live 8): this restaurant's tables, for floor staff only.
+    { name: "GET /api/table-order (the waiter's live table list)", as: "waiter", method: "GET", path: "/api/table-order", expect: [200],
+      check: d => Array.isArray(d) && d.some(t => t.id === table.id) && d.every(t => typeof t.label === "string") || `answered ${JSON.stringify(d).slice(0, 200)}` },
+    { name: "GET /api/table-order (the kitchen has no order pad)", as: "kitchen", method: "GET", path: "/api/table-order", expect: [403] },
     // A waiter takes an order at a table. Unpaid: the table settles at the end.
     // `note: MARK` is not decoration: teardown deletes orders by that note, so a
     // case that places one without it leaves it behind for good. This one did,
