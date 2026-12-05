@@ -825,6 +825,8 @@ create policy "owner reads staff profiles"
 --     and /api/order-status). The publishable key gets no order access at all.
 drop policy if exists "read order by id" on orders;   -- removed: was over-permissive
 drop policy if exists "owner reads orders" on orders; -- superseded by team read below
+-- Not support: its screens read through scoped server readers, and this
+-- policy would hand it raw notes and provider references (sweep-support 5).
 drop policy if exists "team reads orders" on orders;
 create policy "team reads orders"
   on orders for select
@@ -832,7 +834,7 @@ create policy "team reads orders"
   -- Keep has_role: founding owners and co-owners qualify outside this role list.
   using (restaurant_id = any (array(
     select r.id from public.restaurants r
-    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'support'])
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier'])
   )));
 
 -- INSERT/UPDATE on orders is done ONLY server-side via the secret key, which
@@ -2600,10 +2602,12 @@ drop policy if exists "the floor reads payments" on payments;
 -- the table itself; but this policy let any waiter or cashier select every
 -- collector's receipts for the restaurant directly, while the takings route
 -- refused them (Codex sweep 2). Owners pass through has_role.
+-- Not support: its payment history is ten rows through a server reader, not
+-- the whole ledger (sweep-support 5, 2026-12-05).
 drop policy if exists "management reads payments" on payments;
 create policy "management reads payments"
   on payments for select
-  using (has_role(restaurant_id, array['manager', 'support']));
+  using (has_role(restaurant_id, array['manager']));
 
 revoke all on payments from anon;
 grant select on payments to authenticated;
@@ -10614,11 +10618,13 @@ revoke all on kitchen_tickets from anon;
 revoke all on kitchen_tickets from public, authenticated;
 grant select on kitchen_tickets to authenticated;
 grant all on kitchen_tickets to service_role;
+-- The floor and the pass; support has no screen that reads these (sweep-support 5).
 drop policy if exists "team reads kitchen tickets" on kitchen_tickets;
 create policy "team reads kitchen tickets" on kitchen_tickets for select to authenticated
   -- The pass keeps its wider team audience without a lookup per ticket.
   using (restaurant_id = any (array(
-    select r.id from public.restaurants r where public.works_at(r.id)
+    select r.id from public.restaurants r
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'kitchen'])
   )));
 
 -- Build from an allowlist at every depth: removing just price missed extras,
@@ -10728,11 +10734,13 @@ revoke all on kitchen_requests from anon;
 revoke all on kitchen_requests from public, authenticated;
 grant select on kitchen_requests to authenticated;
 grant all on kitchen_requests to service_role;
+-- The floor and the pass; support has no screen that reads these (sweep-support 5).
 drop policy if exists "team reads kitchen calls" on kitchen_requests;
 create policy "team reads kitchen calls" on kitchen_requests for select to authenticated
   -- Match ticket access without checking membership again for every call.
   using (restaurant_id = any (array(
-    select r.id from public.restaurants r where public.works_at(r.id)
+    select r.id from public.restaurants r
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'kitchen'])
   )));
 
 create or replace function public.sync_kitchen_request()
