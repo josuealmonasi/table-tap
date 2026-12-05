@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { readFileSync } from "node:fs";
 interface Deposit { id: string; restaurant_id: string; sales_day: string; currency: string | null; expected: number; received: number }
 const state = vi.hoisted(() => ({ role: "manager", rows: [] as Deposit[], log: vi.fn(), priced: vi.fn() }));
 vi.mock("@/lib/api-guard", () => ({ actingManager: async () => state.role === "manager" ? { restaurantId: "r", email: "manager@example.com" } : null }));
@@ -99,4 +100,12 @@ it.each([-80, "-80.00", "-80,50"])("C7: records a signed terminal bank debit %s"
 it.each(["--80", "-", "-80.001", -100000001, "NaN", "Infinity"])("C7: refuses malformed or unbounded signed movements %s", async received => {
   expect((await deposits.POST(request({ day: "2026-10-20", currency: "MXN", received }))).status).toBe(400);
   expect(state.rows).toHaveLength(0);
+});
+
+const read = (file: string) => readFileSync(file, "utf8");
+
+it("verifying a legacy terminal deposit has the same guard as the deposit routes", () => {
+  const verify = read("src/app/api/terminal/deposits/verify/route.ts");
+  expect(verify).toContain(`(await frozenBlocks(actor.restaurantId)) ?? (await planBlocks(actor.restaurantId, "pos"))`);
+  expect(verify.indexOf("planBlocks(")).toBeLessThan(verify.indexOf('.from("terminal_deposits")'));
 });

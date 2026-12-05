@@ -79,3 +79,8 @@ describe("promoPricingError — bogo", () => {
     ).toBeNull();
   });
 });
+
+it("promotion refusals return translation keys and variables", () => {
+  expect(promoPricingError({ kind: "combo", comboPrice: 90, items: [{ itemId: "p", qty: 1 }] }, new Map([["p", { id: "p", price: 80 }]])))
+    .toEqual({ key: "apiErr.comboNotCheaper", vars: { regular: "80.00" } });
+});

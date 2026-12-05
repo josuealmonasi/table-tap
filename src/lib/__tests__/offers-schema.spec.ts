@@ -50,3 +50,16 @@ it("promotion database checks reject sub-cent prices, missing tiers and buy-N-pa
   expect(sql).toContain("promotions_tier_whole_cents check (kind <> 'tiered' or public.tiers_sound_v2(tiers))");
   expect(fn("tiers_sound_v2")).toMatch(/jsonb_array_length\(p_tiers\) not between 1 and 20[\s\S]*price'\)::numeric <= 0[\s\S]*price'\)::numeric <> trunc/);
 });
+
+const latestFunction = (name: string) => sql.slice(sql.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+it("tiers_sound refuses zero prices in the database CHECK too", () => {
+  expect(latestFunction("tiers_sound")).toContain("(t->>'price')::numeric <= 0");
+  expect(sql).toContain("check (public.tiers_sound(tiers))");
+});
+
+it("add-on and promotion links are public only through a visible parent", () => {
+  expect(sql).toContain(`on item_addons for select using (exists (select 1 from menu_items mi where mi.id = product_id));`);
+  expect(sql).toContain(`on promotion_items for select using (exists (select 1 from promotions p where p.id = promotion_id));`);
+  expect(sql).not.toMatch(/on (item_addons|promotion_items) for select using \(true\)/);
+});

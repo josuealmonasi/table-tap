@@ -71,3 +71,31 @@ it("restricts every new helper to the server and registers it for teardown", () 
     expect(drop).toContain(`drop function if exists public.${name}(${args})`);
   }
 });
+
+const latestFunction = (name: string) => schema.slice(schema.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+// The deployed withdrawal signature delegates to the first definition.
+const firstFn = (name: string) => schema.slice(schema.indexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+it.each(["create_cash_withdrawal_once", "close_cash_shift_once"])("%s refuses a changed saved request", name => {
+  const body = name === "create_cash_withdrawal_once" ? firstFn(name) : latestFunction(name);
+  expect(body).toContain("errcode = 'PT409'");
+  expect(body).toContain("is distinct from");
+});
+
+const retrySchema = schema.split("-- S20:")[1].split("-- ── Split by people, model 2")[0];
+const retryFunction = (name: string) => retrySchema.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`))?.[0] ?? "";
+
+it("withdrawals return a previous movement before checking whether its shift is still open", () => {
+  const sql = retryFunction("create_cash_withdrawal_once");
+  expect(sql.indexOf("lock_restaurant_money")).toBeLessThan(sql.indexOf("select * into m"));
+  expect(sql.indexOf("if found then return")).toBeLessThan(sql.indexOf("closed_at is null for update"));
+  expect(sql).toContain("on conflict (shift_id, request_ref)");
+});
+
+it("a saved close is returned before calling the original locked closer on the named shift", () => {
+  const sql = retryFunction("close_cash_shift_once");
+  expect(sql.indexOf("lock_restaurant_money")).toBeLessThan(sql.indexOf("close_ref = p_ref"));
+  expect(sql).toContain("if s.id = p_shift then return s.close_result");
+  expect(sql).toContain("public.close_cash_shift(p_restaurant, p_shift, p_counted, p_actor)");
+  expect(sql).toContain("close_result = v_result");
+});

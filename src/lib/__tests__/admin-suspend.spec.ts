@@ -5,6 +5,7 @@ vi.mock("@/lib/activity-log", () => ({ logEvent: async (e: { detail?: string | n
 vi.mock("@/lib/public-menu-cache", () => ({ invalidatePublicMenu: () => {} }));
 
 import { setSuspension } from "@/lib/admin-suspend";
+import { readFileSync } from "node:fs";
 
 let row: Record<string, unknown>;
 // Runs once after the read: another admin acting between this request's read and write.
@@ -95,4 +96,10 @@ it("has the reload message in both languages", async () => {
     const text = (messagesFor(locale) as unknown as { apiErr: Record<string, string> }).apiErr.suspensionChangedMeanwhile;
     expect(text).toMatch(locale === "es" ? /Vuelve a cargar/ : /Reload/);
   }
+});
+
+it("the till trusts a pre-suspension date only with the server's own queue row", () => {
+  const helper = readFileSync("src/lib/restaurant-suspension.ts", "utf8");
+  expect(helper).toContain("if (queuedBefore && new Date(collectedAt).getTime() < new Date(String(suspendedAt)).getTime()) return null;");
+  expect(readFileSync("src/app/api/pos/order/route.ts", "utf8")).toContain("queuedBeforeSuspension(db, actor.restaurantId, posRef, restaurant.suspended_at)");
 });

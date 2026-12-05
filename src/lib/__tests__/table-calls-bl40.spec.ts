@@ -139,3 +139,11 @@ describe("finding 6: bill and payment calls belong to the live sitting", () => {
     expect(read("src/lib/table-bill.ts")).toContain("export const OPEN_BILL_HOURS = 8;");
   });
 });
+
+it("only the current sitting calls for its bill", () => {
+  // Live membership: never the historical read, which outlived the sitting
+  // (Codex review bl40, finding 6).
+  const route = read("src/app/api/service-requests/route.ts");
+  expect(route).toContain("member = await tableMember(req, restaurantId, tableId); }");
+  expect(route).toContain('if (kind !== "waiter" && !member) return await apiError("apiErr.tableJoin", 403);');
+});

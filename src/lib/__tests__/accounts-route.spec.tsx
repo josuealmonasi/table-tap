@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
+import { readFileSync } from "node:fs";
 const rpc = vi.fn();
 const update = vi.fn(() => ({ eq: () => ({ eq: async () => ({ error: null }) }) }));
 const logEvent = vi.fn();
@@ -118,4 +119,13 @@ it("authorizes the account before starting statement and timezone together", asy
     missingReads: { timezone: 0, statement: 0 }, beforeAuthorization: { timezone: 0, statement: 0 }, beforeTimezone: { timezone: 1, statement: 1 },
     accountScope: [["r1", "a1"], ["r1", "a1"]], timezoneScope: [["id", "r1"]], status: 200, body: { account, statement: { zone: "Asia/Tokyo", owed: 70 } },
   });
+});
+
+const read = (file: string) => readFileSync(file, "utf8");
+
+it("the account list carries no codes; one account's link is opened on purpose and logged", () => {
+  const route = read("src/app/api/accounts/route.ts");
+  expect(route).toContain("delete listed.code;");
+  expect(route).toContain("await logAccountLinkViewed(actor.restaurantId, actor.email, account.id, account.name);");
+  expect(read("src/components/dashboard/accounts/AccountDialog.tsx")).toContain("setCode(d.account?.code ?? null)");
 });
