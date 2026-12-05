@@ -107,7 +107,7 @@ async function extensionTarget(db: Db, restaurantId: string) {
 }
 
 async function extendPlan(
-  db: Db, input: { restaurantId: string; plan?: string }, until: string, adminEmail: string, client: Stripe, extendUntil?: string,
+  db: Db, input: { restaurantId: string; plan?: string }, until: string, adminEmail: string, client: Stripe,
 ): Promise<TierAnswer> {
   const { restaurantId } = input;
   return await withRestaurantBilling(db, restaurantId, async operation => {

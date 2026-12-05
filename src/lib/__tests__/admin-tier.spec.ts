@@ -76,13 +76,13 @@ function fakeDb() {
 }
 
 const updates: { id: string; params: Record<string, unknown> }[] = [];
-const cancel = vi.fn(async (id: string, _params: object) => {
+const cancel = vi.fn(async (id: string) => {
   calls.push("cancel");
   live = live.filter(sub => sub.id !== id);
   return { id, status: "canceled" };
 });
-const listInvoices = vi.fn(async (_params: object) => ({ data: [{ id: "in_open" }], has_more: false }));
-const voidInvoice = vi.fn(async (_id: string) => { calls.push("void"); });
+const listInvoices = vi.fn(async () => ({ data: [{ id: "in_open" }], has_more: false }));
+const voidInvoice = vi.fn(async () => { calls.push("void"); });
 const refund = vi.fn();
 const calls: string[] = [];
 const fakeStripe = {
