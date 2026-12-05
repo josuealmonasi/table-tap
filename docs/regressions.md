@@ -9988,3 +9988,14 @@ The adder's staff row is held `FOR SHARE` so a demotion cannot slip in before
 the insert. These were checked on dev in a rolled-back transaction
 (owner confirmed, manager pending, waiter forbidden, new stop token). The
 same checks fail on the old SQL.
+
+## Receipt attribution offered Assign for part of a receipt (sweep-live 10)
+
+A manager assigning an MX$100 old receipt could type one MX$60 row and press
+Assign; `attribute_payment()` takes the whole remaining receipt or nothing, so
+it answered "changed". The form also listed orders with no room left. The
+route now sends the receipt's remaining amount and tip and each order's room
+(total less every earlier allocation, as SQL counts it); the form adds up in
+cents, names the gap and any order over its room, hides full orders, and keeps
+Assign off until the rows make the whole receipt. Check in
+`payment-attribution-rows.spec.tsx`.

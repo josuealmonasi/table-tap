@@ -3,8 +3,8 @@ import { actingManager } from "@/lib/api-guard";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { everyRow } from "@/lib/paged";
-import { attributionEntriesOk, attributionEvidenceOk, type AttributionEntry } from "@/lib/payment-attribution-rules";
+import { everyRow, everyRowIn } from "@/lib/paged";
+import { attributionEntriesOk, attributionEvidenceOk, toCents, type AttributionEntry } from "@/lib/payment-attribution-rules";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const actor = await actingManager();
@@ -18,7 +18,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       .order("id").range(a, b), "the receipts needing attribution");
     return NextResponse.json({ receipts });
   }
-  const { data: p, error } = await db.from("payments").select("order_id, session_id, account_id, currency, allocation_origin")
+  const { data: p, error } = await db.from("payments").select("amount, tip, order_id, session_id, account_id, currency, allocation_origin")
     .eq("restaurant_id", actor.restaurantId).eq("id", id).eq("allocation_quality", "unresolved").maybeSingle();
   if (error) return await apiError("apiErr.verifyOrders", 503);
   if (!p) return await apiError("apiErr.orderNotFound", 404);
@@ -33,7 +33,25 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     else q = q.eq("id", "00000000-0000-0000-0000-000000000000");
     return q.order("created_at").order("id").range(a, b);
   }, "the receipt's eligible orders");
-  return NextResponse.json({ orders });
+  // What SQL checks, sent with the form so Assign is only offered for a
+  // request it accepts: the whole remaining receipt, and no order past what
+  // it can still take (sweep-live 10).
+  const [placed, taken] = await Promise.all([
+    everyRow<{ amount: number; tip: number }>((a, b) => db.from("payment_allocations").select("amount, tip")
+      .eq("payment_id", id).order("id").range(a, b), "the receipt's allocations"),
+    everyRowIn<{ order_id: string; amount: number }>(orders.map(o => o.id), (slice, a, b) => db.from("payment_allocations")
+      .select("order_id, amount").in("order_id", slice).order("id").range(a, b), "the orders' allocations"),
+  ]);
+  const remaining = {
+    amount: (toCents(Number(p.amount)) - placed.reduce((s, r) => s + toCents(Number(r.amount)), 0)) / 100,
+    tip: (toCents(Number(p.tip)) - placed.reduce((s, r) => s + toCents(Number(r.tip)), 0)) / 100,
+  };
+  const used = new Map<string, number>();
+  for (const r of taken) used.set(r.order_id, (used.get(r.order_id) ?? 0) + toCents(Number(r.amount)));
+  return NextResponse.json({
+    remaining,
+    orders: orders.map(o => ({ ...o, capacity: (toCents(Number(o.total)) - (used.get(o.id) ?? 0)) / 100 })),
+  });
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {

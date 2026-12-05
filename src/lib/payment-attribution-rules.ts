@@ -25,3 +25,24 @@ export function attributionEntriesOk(entries: AttributionEntry[]): boolean {
   return entries.length > 0 && entries.length <= MAX_ATTRIBUTION_ENTRIES
     && entries.every(e => typeof e.orderId === "string" && attributionEntryProblem(e) === null);
 }
+
+/** Money in whole cents, so 0.1 + 0.2 never fails to equal 0.3. */
+export const toCents = (n: number): number => Math.round(n * 100);
+
+/** What the receipt still has to place: SQL refuses anything but all of it. */
+export interface AttributionRemaining { amount: number; tip: number }
+
+/**
+ * How far the typed rows are from the whole remaining receipt, in cents
+ * (positive: still to assign; negative: too much). `attribute_payment()`
+ * refuses unless both are zero (sweep-live 10).
+ */
+export function attributionGap(entries: AttributionEntry[], remaining: AttributionRemaining): { amount: number; tip: number } {
+  const sum = (pick: (e: AttributionEntry) => number) => entries.reduce((s, e) => s + toCents(pick(e)), 0);
+  return { amount: toCents(remaining.amount) - sum(e => e.amount), tip: toCents(remaining.tip) - sum(e => e.tip) };
+}
+
+/** A row above what its order can still take: SQL counts every earlier allocation, returned ones too. */
+export function overCapacity(amount: number, capacity: number): boolean {
+  return toCents(amount) > toCents(capacity);
+}
