@@ -21,7 +21,7 @@ export default async function SupportPage() {
   const user = await currentUser();
   const [{ items, limit }, records, plan] = await Promise.all([
     readSupportQueue(restaurant.id, restaurant.currency),
-    readSupportRecords(restaurant.id, user?.email ?? ""),
+    readSupportRecords(restaurant.id, user?.email ?? "", user?.id ?? null),
     getPlan(restaurant.id),
   ]);
   // The visit card only while it runs: a paused or untiered program has no
