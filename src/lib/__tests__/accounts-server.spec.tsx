@@ -156,7 +156,7 @@ it("fails closed when a credit races the earlier unpaid-order read", async () =>
 });
 
 it("groups mixed-currency balances and last charges with linear account-id reads", async () => {
-  tables.customer_accounts = Array.from({ length: 20 }, (_, i) => ({ ...account, id: `a${i}` }));
+  tables.customer_accounts = Array.from({ length: 20 }, (_, i) => ({ ...account, credit_currency: "MXN", id: `a${i}` }));
   let accountIdReads = 0;
   tables.orders = [
     { ...charge("usd"), currency: "USD", total: 0.105, charged_at: "2026-10-03T12:00:00Z" },

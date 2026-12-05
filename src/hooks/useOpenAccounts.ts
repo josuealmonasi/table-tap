@@ -21,6 +21,8 @@ export interface AccountListItem {
   lastChargeAt: string | null;
   checkout_until: string | null;
   payingOnline?: boolean;
+  /** The ceiling's currency as the database decides it; null = refused until a manager sets the limit. */
+  limitCurrency?: string | null;
 }
 
 /**
