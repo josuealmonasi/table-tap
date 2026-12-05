@@ -4,8 +4,10 @@ const state = vi.hoisted(() => ({ actor: { restaurantId: "restaurant" } as { res
   stamp: "now" as string | null, paid: true, held: true, fail: false, filters: [] as unknown[][] }));
 vi.mock("@/lib/api-guard", () => ({ actingFrontOfHouse: async () => state.actor }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (_key: string, status: number) => new Response("{}", { status }) }));
-vi.mock("@/lib/bill-data", () => ({ fetchTableBill: async () => [{ id: "order", session_id: "session", currency: "MXN", total: 100, collected: 50, status: "received", items: [] }] }));
-vi.mock("@/lib/table-outstanding", () => ({ tableOutstanding: async () => ({ owed: 50, orders: [{ session_id: "session" }], sittings: [] }) }));
+vi.mock("@/lib/bill-data", () => ({ fetchStaffTableBill: async () => ({
+  orders: [{ id: "order", currency: "MXN", total: 100, collected: 50, status: "received", items: [] }],
+  outstanding: { owed: 50, orders: [{ session_id: "session" }], sittings: [] },
+}) }));
 vi.mock("@/lib/part-payment", () => ({ summary: (v: unknown) => v }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (table: string) => {
   const q: Record<string, unknown> = {};

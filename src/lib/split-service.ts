@@ -9,6 +9,7 @@ import { fetchTableBill } from "@/lib/bill-data";
 import { tableBill } from "@/lib/table-bill";
 import type { TableMember } from "@/lib/table-membership";
 import { round2 } from "@/lib/money";
+import type { Order } from "@/lib/types";
 
 /**
  * The server's side of dividing a bill.
@@ -123,6 +124,7 @@ export async function currentSplit(
    */
   ownOrderIds: string[] = [],
   member?: TableMember,
+  billOrders?: Promise<Order[]>,
 ): Promise<SplitState | null> {
   if (!member || member.id !== diner || member.sessionId !== sessionId) return null;
   const db = createAdminClient();
@@ -144,10 +146,11 @@ export async function currentSplit(
   const frozen = split.status === "locked" ? await dinerCheckoutOrders(split.order_ids ?? []) : [];
   if (split.status === "locked" && frozen.length !== split.order_ids?.length) throw new Error("Could not read frozen food");
   const tipPrincipal = splitTipPrincipal(split, frozen);
+  const readBill = () => billOrders ?? fetchTableBill(restaurantId, tableId, "diner", sessionId, member);
 
   if (split.model_version === 2) {
     const slots = await splitSlots(restaurantId, split.id);
-    const orders = await fetchTableBill(restaurantId, tableId, "diner", sessionId, member);
+    const orders = await readBill();
     return { id: split.id, shares: split.shares, status: split.status, amount: Number(split.amount),
       proposedBy: split.proposed_by, joined: slots.filter(s => s.paid).length, mine: null,
       outstanding: tableBill(orders, []).total, ownSince: 0, modelVersion: 2, revision: split.revision,
@@ -161,7 +164,7 @@ export async function currentSplit(
     .eq("split_id", split.id);
 
   const mine = (claims ?? []).find(c => c.diner === diner);
-  const orders = await fetchTableBill(restaurantId, tableId, "diner", sessionId, member);
+  const orders = await readBill();
   const bill = tableBill(orders, []);
 
   return {

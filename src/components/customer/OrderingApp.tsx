@@ -122,6 +122,7 @@ export default function OrderingApp({
     staffBill,
     party,
     dividing,
+    splitPoll,
   } = useTableBill(restaurant.id, table?.id ?? null, billOpen, membership.state);
 
   const cart = useCart(restaurant.id);
@@ -327,6 +328,7 @@ export default function OrderingApp({
             staffBill={staffBill}
             party={party}
             dividing={dividing}
+            splitPoll={splitPoll}
           />
         )}
         <OwingElsewhereModal owing={owingElsewhere} currency={restaurant.currency} restaurantId={restaurant.id} />

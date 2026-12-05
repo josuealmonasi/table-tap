@@ -1,8 +1,10 @@
 import { paymentCoverageDetails } from "@/lib/payment-coverage";
+import { everyRow } from "@/lib/paged";
 import { ownPaidOrderIds } from "@/lib/receipt-payment-owners";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { TableMember } from "@/lib/table-membership";
 import { billWindowStart, paidOrders, unpaidOrders } from "@/lib/table-bill";
+import { outstandingFromOrders, type Outstanding } from "@/lib/table-outstanding";
 import type { Order } from "@/lib/types";
 
 /**
@@ -25,6 +27,37 @@ import type { Order } from "@/lib/types";
 const FIELDS =
   "id, table_label, status, items, subtotal, discount, service_fee, tip, total, currency, tax_pct, paid, written_off, coupon_code, customer_name, created_at, diner";
 
+function billOrders<Fields extends string>(restaurantId: string, tableId: string, fields: Fields) {
+  return createAdminClient().from("orders").select(fields)
+    .eq("restaurant_id", restaurantId).eq("table_id", tableId)
+    .eq("written_off", false).neq("status", "pending_payment")
+    .order("created_at", { ascending: true });
+}
+
+function withCoverage(orders: Order[], coverage: Awaited<ReturnType<typeof paymentCoverageDetails>>): Order[] {
+  return orders.map(o => ({ ...o, collected: coverage.get(o.id)?.amount ?? 0, collected_tip: coverage.get(o.id)?.tip ?? 0 }));
+}
+
+/** The staff screen and its settlement totals share the same unpaid orders. */
+export async function fetchStaffTableBill(restaurantId: string, tableId: string): Promise<{ orders: Order[]; outstanding: Outstanding }> {
+  const [rows, settled] = await Promise.all([
+    everyRow((from, to) => billOrders(restaurantId, tableId, `${FIELDS}, session_id`)
+      .eq("paid", false).is("account_id", null).order("id").range(from, to), "the open table orders"),
+    billOrders(restaurantId, tableId, FIELDS).eq("paid", true).gte("created_at", billWindowStart().toISOString()),
+  ]);
+  if (settled.error) throw new Error(`Could not load the table's bill: ${settled.error.message}`);
+  const unpaid = unpaidOrders(rows);
+  const coverage = await paymentCoverageDetails(restaurantId, unpaid);
+  const outstanding = outstandingFromOrders(unpaid, coverage);
+  // The sitting is needed for settlement and splits, and is outside the bill's response fields.
+  const display = unpaid.map(row => {
+    const order: Omit<typeof row, "session_id"> & { session_id?: string | null } = { ...row };
+    delete order.session_id;
+    return order;
+  });
+  return { orders: [...withCoverage(display as Order[], coverage), ...paidOrders((settled.data ?? []) as Order[])], outstanding };
+}
+
 export async function fetchTableBill(
   restaurantId: string,
   tableId: string,
@@ -44,18 +77,7 @@ export async function fetchTableBill(
   sessionId?: string | null,
   member?: TableMember | null,
 ): Promise<Order[]> {
-  const base = () =>
-    createAdminClient()
-      .from("orders")
-      .select(FIELDS)
-      // Both, always: the table id alone would let one restaurant's id be paired
-      // with another's table.
-      .eq("restaurant_id", restaurantId)
-      .eq("table_id", tableId)
-      // Written off: recorded as never paid, but no longer owed by anyone.
-      .eq("written_off", false)
-      .neq("status", "pending_payment")
-      .order("created_at", { ascending: true });
+  const base = () => billOrders(restaurantId, tableId, FIELDS);
 
   // An account's orders are owed by the account, not the table.
   let owed = base().eq("paid", false).is("account_id", null);
@@ -101,7 +123,7 @@ export async function fetchTableBill(
     paid = paid.filter(o => o.diner === member.id || paidByMember.has(o.id));
   }
   return [
-    ...outstanding.map(o => ({ ...o, collected: coverage.get(o.id)?.amount ?? 0, collected_tip: coverage.get(o.id)?.tip ?? 0 })),
+    ...withCoverage(outstanding, coverage),
     ...paid,
   ];
 }

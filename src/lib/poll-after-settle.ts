@@ -6,9 +6,9 @@ interface PollOptions {
   cancelOnStop?: boolean;
 }
 
-interface SettlingPoll {
-  refresh: () => Promise<void>;
-  refreshAfterCurrent: () => Promise<void>;
+interface SettlingPoll<Result> {
+  refresh: () => Promise<Result | undefined>;
+  refreshAfterCurrent: () => Promise<Result | undefined>;
   stop: () => void;
 }
 
@@ -22,9 +22,9 @@ export function readTimeoutMs(interval: number | null): number {
 /** Runs one read with an abort signal, and settles once the read does or its
  * time is up, whichever is first. A read that ignores the signal cannot
  * freeze the poll; one that passes it to `fetch` also frees the connection. */
-function boundedRead(read: (signal: AbortSignal) => Promise<unknown>, timeoutMs: number, controller: AbortController): Promise<unknown> {
+export function boundedRead<Result>(read: (signal: AbortSignal) => Promise<Result>, timeoutMs: number, controller = new AbortController()): Promise<Result> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise((_, reject) => {
+  const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort(new DOMException("The read timed out.", "TimeoutError"));
       reject(new Error("The read timed out."));
@@ -35,38 +35,39 @@ function boundedRead(read: (signal: AbortSignal) => Promise<unknown>, timeoutMs:
 
 /** A slow read must finish before the next wait starts, including after a
  * refusal. A read that never answers fails after `readTimeoutMs(interval)`. */
-export function pollAfterSettle(
-  read: (signal: AbortSignal) => Promise<unknown>, interval: number | null, options: PollOptions = {},
+export function pollAfterSettle<Result>(
+  read: (signal: AbortSignal, scheduled: boolean) => Promise<Result>, interval: number | null, options: PollOptions = {},
   nextInterval?: () => number | null,
-): SettlingPoll {
+): SettlingPoll<Result> {
   let stopped = false;
-  let running: Promise<void> | undefined;
-  let queued: Promise<void> | undefined;
+  let running: Promise<Result | undefined> | undefined;
+  let queued: Promise<Result | undefined> | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const refresh = (): Promise<void> => {
-    if (stopped) return Promise.resolve();
+  const refresh = () => run(false);
+  function run(scheduled: boolean): Promise<Result | undefined> {
+    if (stopped) return Promise.resolve(undefined);
     if (running) return running;
     clearTimeout(timer);
     if (options.pauseWhenHidden && document.visibilityState === "hidden") {
       schedule();
-      return Promise.resolve();
+      return Promise.resolve(undefined);
     }
     const attempt = controller = new AbortController();
-    running = Promise.resolve().then(() => stopped ? undefined : boundedRead(read, readTimeoutMs(interval), attempt)).then(() => {}, () => {
-      // A failed read still gets another try; callers keep their last good answer.
-    }).finally(() => {
-      running = undefined;
-      controller = undefined;
-      schedule();
-    });
+    running = Promise.resolve().then(() => stopped ? undefined : boundedRead(signal => read(signal, scheduled), readTimeoutMs(interval), attempt))
+      .then(result => stopped || attempt.signal.aborted ? undefined : result, () => undefined)
+      .finally(() => {
+        running = undefined;
+        controller = undefined;
+        schedule();
+      });
     return running;
-  };
+  }
   function schedule(): void {
     clearTimeout(timer);
     const delay = nextInterval ? nextInterval() : interval;
     if (!stopped && delay !== null && (!options.pauseWhenHidden || document.visibilityState !== "hidden")) {
-      timer = setTimeout(() => void refresh(), delay);
+      timer = setTimeout(() => void run(true), delay);
     }
   }
   const visible = () => { if (document.visibilityState !== "hidden") void refresh(); };
@@ -82,7 +83,7 @@ export function pollAfterSettle(
   else void refresh();
   return {
     refresh,
-    refreshAfterCurrent(): Promise<void> {
+    refreshAfterCurrent(): Promise<Result | undefined> {
       if (!running) return refresh();
       // Multiple changes during one read need only one fresh snapshot.
       return queued ??= running.then(() => {
