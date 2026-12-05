@@ -97,10 +97,10 @@ it("names the requests still in flight when readiness times out, with the same r
   // Nothing tracked in flight says so; an untracked visit adds nothing.
   page.emit("requestfinished", poll);
   page.content = false;
-  const quiet = expect(ready(page, { url: page.url(), pending, timeout: 500 })).rejects.toThrow(/ready in 500ms \(nothing in flight\)$/);
+  const quiet = expect(ready(page, { url: page.url(), pending, timeout: 500 })).rejects.toThrow(/ready in 500ms \(nothing in flight\) \[no page root\]$/);
   await vi.advanceTimersByTimeAsync(600);
   await quiet;
-  const bare = expect(ready(page, { url: page.url(), timeout: 500 })).rejects.toThrow(/did not become ready in 500ms$/);
+  const bare = expect(ready(page, { url: page.url(), timeout: 500 })).rejects.toThrow(/did not become ready in 500ms \[no page root\]$/);
   await vi.advanceTimersByTimeAsync(600);
   await bare;
 });
@@ -184,6 +184,26 @@ it("still fails a page that never stops changing", async () => {
   await vi.advanceTimersByTimeAsync(1100);
   expect(await never).toBe(false);
   expect(sampled.mock.calls.length).toBeGreaterThan(5);
+});
+
+// The staff page failed CI twice with "did not become ready (nothing in
+// flight)": the error must say which check held it.
+it("names what kept a page from being ready when it times out", async () => {
+  const busy = new FakePage();
+  busy.skeleton = true;
+  const held = expect(ready(busy, { url: busy.url(), timeout: 1000 })).rejects.toThrow("[busy: p]");
+  await vi.advanceTimersByTimeAsync(1100);
+  await held;
+  const empty = new FakePage();
+  empty.text = "Cargando…";
+  const loading = expect(ready(empty, { url: empty.url(), timeout: 1000 })).rejects.toThrow("[no content yet]");
+  await vi.advanceTimersByTimeAsync(1100);
+  await loading;
+  const moving = new FakePage();
+  vi.spyOn(moving, "evaluate").mockImplementation(async () => ({ ready: true, signature: String(Math.random()), why: [] }));
+  const changing = expect(ready(moving, { timeout: 1000 })).rejects.toThrow("[page still changing]");
+  await vi.advanceTimersByTimeAsync(1100);
+  await changing;
 });
 
 it("forgets the last page's requests once the new page commits", async () => {

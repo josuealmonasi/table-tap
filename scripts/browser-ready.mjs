@@ -76,8 +76,10 @@ const snapshot = selector => `(() => {
     const s = getComputedStyle(e), r = e.getBoundingClientRect();
     return s.display !== 'none' && s.visibility !== 'hidden' && r.height > 0;
   };
-  const busy = [...document.querySelectorAll('[aria-busy="true"], .tt-skeleton')].some(visible)
-    || [...root.querySelectorAll('p, [role=status]')].some(e => visible(e) && /^(loading|cargando)[.…\\s]*$/i.test(e.innerText.trim()));
+  const label = e => e.tagName.toLowerCase() + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
+  const busyNodes = [...document.querySelectorAll('[aria-busy="true"], .tt-skeleton')].filter(visible)
+    .concat([...root.querySelectorAll('p, [role=status]')].filter(e => visible(e) && /^(loading|cargando)[.…\\s]*$/i.test(e.innerText.trim())));
+  const busy = busyNodes.length > 0;
   const text = root.innerText.trim();
   // Rows, forms, static content and explicit empty/error text are all rendered
   // outcomes. Skeletons and in-flight data must be gone before any count.
@@ -87,8 +89,15 @@ const snapshot = selector => `(() => {
     const r = e.getBoundingClientRect();
     return [e.tagName, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
   });
-  return { ready: content && !busy && images && document.fonts.status === 'loaded',
-    signature: JSON.stringify([text, geometry]) };
+  const fonts = document.fonts.status === 'loaded';
+  const why = [
+    content ? null : 'no content yet',
+    busy ? 'busy: ' + busyNodes.slice(0, 3).map(label).join(', ') : null,
+    images ? null : 'images still loading',
+    fonts ? null : 'fonts still loading',
+  ].filter(Boolean);
+  return { ready: content && !busy && images && fonts,
+    signature: JSON.stringify([text, geometry]), why };
 })()`;
 
 /**
@@ -114,6 +123,8 @@ const snapshot = selector => `(() => {
 export async function ready(tab, { url, pending = new Set(), timeout = 30000, expect } = {}) {
   let previous;
   let stableSince = Date.now();
+  // The last reason a sample was not ready, so a timeout says what held it.
+  let why = "";
   try {
     await observe(tab, async () => {
       if (url) {
@@ -126,19 +137,25 @@ export async function ready(tab, { url, pending = new Set(), timeout = 30000, ex
       // Navigation finishes before sampling. A destroyed page fails this visit
       // rather than standing in for a settled sample.
       const state = await tab.evaluate(snapshot(url ? contentFor(url) : undefined));
-      if (!state?.ready || pending.size || (expect && !(await tab.evaluate(text => document.body.innerText.includes(text), expect)))) {
+      const missing = !pending.size && state?.ready && expect
+        && !(await tab.evaluate(text => document.body.innerText.includes(text), expect));
+      if (!state?.ready || pending.size || missing) {
+        why = !state ? "no page root" : !state.ready ? (state.why?.join("; ") || "not ready")
+          : pending.size ? "requests in flight" : `"${expect}" not shown`;
         previous = undefined;
         stableSince = Date.now();
         return false;
       }
-      if (state.signature !== previous) stableSince = Date.now();
+      if (state.signature !== previous) { stableSince = Date.now(); why = "page still changing"; }
       previous = state.signature;
       return Date.now() - stableSince >= 300;
     }, { timeout });
   } catch (error) {
     // "did not become ready" said nothing about why. Pedidos failed for days
     // because a 5 s poll kept one request in flight; name what still is.
-    throw withPending(error, pending);
+    const named = withPending(error, pending);
+    if (why && named instanceof Error && /did not become ready/.test(named.message)) named.message += ` [${why}]`;
+    throw named;
   }
 }
 
