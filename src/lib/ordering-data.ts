@@ -14,7 +14,6 @@ import { can } from "@/lib/plan";
 import { getPlan } from "@/lib/plan-server";
 import { dinerMenuRestaurant, offeredProgram, readMenuRestaurant } from "@/lib/menu-shell";
 import { loyaltyOn } from "@/lib/loyalty/server";
-import { offeredProgram } from "@/lib/menu-shell";
 import { everyRowIn } from "@/lib/paged";
 import { unwrap } from "@/lib/unwrap";
 import type { LoyaltyOfferInfo } from "@/lib/loyalty/offer";
