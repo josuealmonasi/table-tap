@@ -9924,3 +9924,35 @@ not become ready (nothing in flight)", which looked like a flake for two runs.
 `StaffRole` is now `Role` from `membership.ts`, so every label and icon map is
 checked by tsc against the one list. Browser gates now end a readiness timeout
 with its reason (`[no page root]` here) instead of guessing.
+
+## Account picker compared the sale to a ceiling in another currency (bl104 #3)
+
+The picker measured a USD sale against a ceiling approved in MXN and offered
+the account; the database refused it with `limit_currency`. The picker now
+checks the sale currency against the ceiling's own currency the same way the
+SQL does (`credit_currency`, then the debt's currency, then the restaurant's).
+It shows the ceiling in that currency and says why the account is not offered.
+Check in `account-picker-currency.spec.tsx`.
+
+## Equipo offered Owner past the owner cap (bl104 #10)
+
+The role menus offered Owner at three owners and the `staff_owner_cap` trigger
+refused it. The screen now reads `MAX_STAFF_OWNERS` from the same module as the
+route's cap check. It counts the founding owner, removes Owner from new invites
+and other rows at the cap, and says why. An existing owner's row keeps its role.
+Check in `staff-owner-cap.spec.tsx`.
+
+## Payment attribution could be sent with no row or a tip above its row (bl104 #12)
+
+Assign was enabled with every amount empty, and a tip larger than its row's
+amount was sent. A tip typed on a row with no amount was dropped silently.
+Each case got a bare "invalid request". The route and the screen now share
+`payment-attribution-rules.ts`. Assign waits for at least one positive row, and
+each bad row names its problem. Check in `payment-attribution-rows.spec.tsx`.
+
+## Recovery forms showed fixed values as greyed-out inputs (bl104 #13)
+
+A recovered or held sale with a known collector or currency showed them as
+disabled fields, which read as "locked until something else is done". They are
+now plain text (`FixedField`). Fields stay editable when the value is unknown.
+Check in `offline-recovery-ui.spec.tsx`.

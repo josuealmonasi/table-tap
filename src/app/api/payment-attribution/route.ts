@@ -4,6 +4,7 @@ import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { everyRow } from "@/lib/paged";
+import { attributionEntriesOk, attributionEvidenceOk, type AttributionEntry } from "@/lib/payment-attribution-rules";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const actor = await actingManager();
@@ -39,11 +40,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const actor = await actingManager();
   if (!actor) return await apiError("apiErr.forbidden", 403);
   const body = await jsonBody<{ paymentId?: string; currency?: string; evidence?: string; breakdownUnknown?: boolean; entries?: { orderId: string; amount: number; tip: number }[] }>(req);
-  if (!body?.paymentId || typeof body.evidence !== "string" || body.evidence.trim().length < 8
+  if (!body?.paymentId || typeof body.evidence !== "string" || !attributionEvidenceOk(body.evidence)
     || (body.currency !== undefined && (typeof body.currency !== "string" || !/^[A-Z]{3}$/.test(body.currency)))
-    || (body.breakdownUnknown !== undefined && typeof body.breakdownUnknown !== "boolean") || !Array.isArray(body.entries) || !body.entries.length || body.entries.length > 100
-    || body.entries.some(e => !e || typeof e.orderId !== "string" || !Number.isFinite(e.amount) || e.amount <= 0
-      || !Number.isFinite(e.tip) || e.tip < 0 || e.tip > e.amount)) return await apiError("apiErr.invalidRequest", 400);
+    || (body.breakdownUnknown !== undefined && typeof body.breakdownUnknown !== "boolean") || !Array.isArray(body.entries)
+    || body.entries.some(e => !e || typeof e !== "object") || !attributionEntriesOk(body.entries as AttributionEntry[])) return await apiError("apiErr.invalidRequest", 400);
   const { data, error } = await createAdminClient().rpc("attribute_payment", {
     p_restaurant: actor.restaurantId, p_payment: body.paymentId, p_actor: actor.email, p_entries: body.entries, p_currency: body.currency ?? null,
     p_evidence: body.evidence.trim().slice(0, 500), p_breakdown_unknown: body.breakdownUnknown ?? false,

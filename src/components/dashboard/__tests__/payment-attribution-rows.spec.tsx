@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { messagesFor, translate } from "@/lib/i18n";
+import { attributionEntryProblem } from "@/lib/payment-attribution-rules";
+
+const state = vi.hoisted(() => ({ locale: "en" as "en" | "es" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("@/lib/i18n/context", () => ({
+  useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor(state.locale), key, vars),
+  useLocale: () => ({ locale: state.locale }),
+}));
+vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Modal", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div role="dialog">{children}</div> : null }));
+import PaymentAttribution from "../PaymentAttribution";
+
+let host: HTMLDivElement, root: Root;
+const t = (key: string) => translate(messagesFor(state.locale), key);
+const assign = () => [...host.querySelectorAll("[role=dialog] button")].find(b => b.textContent === t("attribution.assign")) as HTMLButtonElement;
+const type = async (input: HTMLInputElement, value: string) => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => { setter.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
+};
+async function openReceipt(): Promise<HTMLInputElement[]> {
+  await act(async () => root.render(<PaymentAttribution timeZone="UTC" receipts={[
+    { id: "receipt-1", amount: 100, tip: 10, currency: "MXN", created_at: "2026-01-01T12:00:00Z" },
+  ]} />));
+  await act(async () => (host.querySelector("button") as HTMLButtonElement).click());
+  return [...host.querySelectorAll<HTMLInputElement>("[role=dialog] input")];
+}
+beforeEach(() => {
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); state.locale = "en";
+  host = document.createElement("div"); root = createRoot(host);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    orders: [{ id: "order-1", total: 100, currency: "MXN", status: "delivered", table_label: "Mesa 1" }],
+  }) }));
+});
+afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
+
+it.each(["en", "es"] as const)("keeps Assign off until one order has an amount, and names a tip above its row (%s)", async locale => {
+  state.locale = locale;
+  const [evidence, , amount, tip] = await openReceipt();
+  await type(evidence, "RECIBO-12345");
+  expect(assign().disabled).toBe(true);
+  expect(host.textContent).toContain(t("attribution.needOne"));
+
+  await type(amount, "50"); await type(tip, "60");
+  expect(assign().disabled).toBe(true);
+  expect(host.textContent).toContain(t("attribution.problem.tipOverAmount"));
+
+  await type(tip, "5");
+  expect(assign().disabled).toBe(false);
+  expect(host.querySelector(".tt-field-error")).toBeNull();
+});
+
+it("does not drop a tip typed on a row with no amount", async () => {
+  const [evidence, , , tip] = await openReceipt();
+  await type(evidence, "RECIBO-12345"); await type(tip, "5");
+  expect(assign().disabled).toBe(true);
+  expect(host.textContent).toContain(t("attribution.problem.amount"));
+});
+
+it("agrees with the route's row rule", () => {
+  expect(attributionEntryProblem({ amount: 0, tip: 0 })).toBe("amount");
+  expect(attributionEntryProblem({ amount: 10, tip: -1 })).toBe("tip");
+  expect(attributionEntryProblem({ amount: 10, tip: 10.01 })).toBe("tipOverAmount");
+  expect(attributionEntryProblem({ amount: 10, tip: 10 })).toBeNull();
+});

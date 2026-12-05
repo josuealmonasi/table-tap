@@ -7,6 +7,7 @@ import { useToast } from "@/components/ui/Toast";
 import { dateLocale, formatMoney } from "@/lib/format";
 import { SEP } from "@/lib/separator";
 import { orderCode } from "@/lib/order-code";
+import { attributionEntriesOk, attributionEntryProblem, attributionEvidenceOk, type AttributionEntry } from "@/lib/payment-attribution-rules";
 
 interface Receipt { id: string; amount: number; tip: number; currency: string | null; created_at: string }
 interface Dish { id: string; total: number; currency: string; status: string; table_label: string | null }
@@ -24,6 +25,15 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
   const [breakdownUnknown, setBreakdownUnknown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [amounts, setAmounts] = useState<Record<string, { amount: string; tip: string }>>({});
+  // A row counts once either box has something in it; an empty row is not sent.
+  const rows = orders.filter(o => o.currency === currency).flatMap(o => {
+    const typed = amounts[o.id];
+    if (!typed || (typed.amount.trim() === "" && typed.tip.trim() === "")) return [];
+    return [{ orderId: o.id, amount: Number(typed.amount || 0), tip: Number(typed.tip || 0) }];
+  });
+  const problemOf = (id: string) => { const row = rows.find(r => r.orderId === id); return row ? attributionEntryProblem(row) : null; };
+  const entries: AttributionEntry[] = rows;
+  const entriesOk = attributionEntriesOk(entries);
   if (!receipts.length) return null;
   async function open(p: Receipt) {
     setBusy(true);
@@ -39,7 +49,6 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
     if (!receipt) return;
     setBusy(true);
     try {
-      const entries = orders.filter(o => o.currency === currency).map(o => ({ orderId: o.id, amount: Number(amounts[o.id]?.amount ?? 0), tip: Number(amounts[o.id]?.tip ?? 0) })).filter(e => e.amount > 0);
       const res = await fetch("/api/payment-attribution", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paymentId: receipt.id, entries, currency, evidence, breakdownUnknown }) });
       const data = await res.json();
       if (!res.ok) { toast(data.error, "error"); return; }
@@ -76,9 +85,11 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
         <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.tip")}
           <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.tip ?? ""}
             onChange={e => setAmounts(s => ({ ...s, [o.id]: { amount: s[o.id]?.amount ?? "", tip: e.target.value } }))} /></label>
+        {problemOf(o.id) && <p className="tt-field-error" role="alert">{t(`attribution.problem.${problemOf(o.id)}`)}</p>}
       </div>)}
+      {orders.length > 0 && currency && entries.length === 0 && <p className="tt-muted">{t("attribution.needOne")}</p>}
       {!orders.length && <p>{t("returns.reviewHelp")}</p>}
-      <button className="tt-btn tt-btn-primary" disabled={busy || !orders.length || !currency || evidence.trim().length < 8} onClick={() => void save()}>{t("attribution.assign")}</button>
+      <button className="tt-btn tt-btn-primary" disabled={busy || !orders.length || !currency || !attributionEvidenceOk(evidence) || !entriesOk} onClick={() => void save()}>{t("attribution.assign")}</button>
     </Modal>
   </section>;
 }

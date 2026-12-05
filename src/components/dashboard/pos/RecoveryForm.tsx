@@ -9,6 +9,7 @@ import type { OfflineComparison } from "@/lib/offline-comparison";
 import type { HeldSale } from "@/lib/offline-sales";
 import type { HeldShiftChoice } from "@/lib/held-shift";
 import HeldShiftPicker from "./HeldShiftPicker";
+import FixedField from "./FixedField";
 
 export interface RecoveryDetails { reason: string; collector?: string; at: string; currency: string; cashShiftId?: string }
 export interface RecoveryFormProps { comparison?: OfflineComparison | null; comparing?: boolean; shifts?: HeldShiftChoice | null; sale: HeldSale; currentCurrency: string; busy: boolean; onClose: () => void; onSubmit: (details: RecoveryDetails) => void }
@@ -43,15 +44,15 @@ export default function RecoveryForm({ sale, currentCurrency, busy, onClose, onS
       <SaleBreakdown items={comparison.lines} charge={comparison.charge} currency={comparison.currency} />
       <p>{t("recovery.priceDifference", { amount: formatMoney(comparison.difference, comparison.currency) })}</p>
     </> : <p role="status">{t("recovery.cannotCompare")}</p>}
-    <label className="tt-field"><span>{t("recovery.collector")}</span>
-      <input className="tt-input" type="email" value={collector} maxLength={254} disabled={Boolean(sale.collectorContext)} onChange={e => setCollector(e.target.value)} />
-    </label>
+    {sale.collectorContext ? <FixedField label={t("recovery.collector")} value={collector} /> : <label className="tt-field"><span>{t("recovery.collector")}</span>
+      <input className="tt-input" type="email" value={collector} maxLength={254} onChange={e => setCollector(e.target.value)} />
+    </label>}
     <p className="tt-muted">{t(sale.collectorContext ? "recovery.signedCollector" : "recovery.legacyCollector")}</p>
-    <label className="tt-field"><span>{t("recovery.currency")}</span>
-      <select className="tt-input" disabled={Boolean(sale.currency)} value={currency} onChange={e => setCurrency(e.target.value)}>
+    {sale.currency ? <FixedField label={t("recovery.currency")} value={currency} /> : <label className="tt-field"><span>{t("recovery.currency")}</span>
+      <select className="tt-input" value={currency} onChange={e => setCurrency(e.target.value)}>
         {['MXN', 'USD'].map(c => <option key={c} value={c}>{c}</option>)}
       </select>
-    </label>
+    </label>}
     {!matchesCurrency && <p className="tt-field-error">{t("recovery.restoreCurrency", { currency })}</p>}
     <label className="tt-field"><span>{t("recovery.at")}</span>
       <input className="tt-input" type="datetime-local" step="0.001" value={at} onChange={e => setAt(e.target.value)} />

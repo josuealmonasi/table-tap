@@ -18,7 +18,11 @@ it("shows the proven collector, original currency, method and review reason with
   expect(html).not.toContain("MX$80.00");
   expect(html).toContain("Restaurant terminal");
   expect(html).toContain("This sale was collected in another currency");
-  expect(html).toMatch(/type="email"[^>]*disabled=""[^>]*value="original@example.com"/);
+  // Fixed values are text, not greyed-out inputs that look unlockable.
+  expect(html).toMatch(/data-fixed-field[^>]*>[^]*?<strong>original@example.com<\/strong>/);
+  expect(html).toMatch(/data-fixed-field[^>]*>[^]*?<strong>USD<\/strong>/);
+  expect(html).not.toContain('type="email"');
+  expect(html).not.toMatch(/<select[^>]*disabled/);
   expect(html).toContain(":56.789");
   expect(html).not.toContain("Restore USD in Settings");
 });
@@ -44,4 +48,16 @@ it("explicitly says when today's menu cannot be compared", () => {
     items: [], charge: { subtotal: 80, serviceFee: 0, tip: 0, discount: 0, total: 80 } };
   const html = renderToStaticMarkup(<RecoveryForm sale={sale} currentCurrency="MXN" busy={false} onClose={() => {}} onSubmit={() => {}} comparison={null} />);
   expect(html).toContain("Can&#x27;t compare");
+});
+it("shows a held sale's known collector and currency as text, and lets an unknown one be typed", async () => {
+  const { default: HeldResolutionForm } = await import("@/components/dashboard/pos/HeldResolutionForm.react-component");
+  const base = { posRef: "held", restaurantId: "r", at: "2026-10-20T12:00:00Z", method: "cash" as const,
+    items: [], charge: { subtotal: 80, serviceFee: 0, tip: 0, discount: 0, total: 80 } };
+  const known = renderToStaticMarkup(<HeldResolutionForm sale={{ ...base, collector: "cajero@example.com", currency: "USD" }} currentCurrency="MXN" busy={false} onClose={() => {}} onSubmit={async () => {}} />);
+  expect(known).toMatch(/data-fixed-field[^>]*>[^]*?<strong>cajero@example.com<\/strong>/);
+  expect(known).toMatch(/data-fixed-field[^>]*>[^]*?<strong>USD<\/strong>/);
+  expect(known).not.toContain('value="cajero@example.com"');
+  const unknown = renderToStaticMarkup(<HeldResolutionForm sale={base} currentCurrency="MXN" busy={false} onClose={() => {}} onSubmit={async () => {}} />);
+  expect(unknown).not.toContain("data-fixed-field");
+  expect(unknown).toMatch(/<select[^>]*>[^]*?MXN/);
 });

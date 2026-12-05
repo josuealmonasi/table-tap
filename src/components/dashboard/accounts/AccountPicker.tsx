@@ -62,7 +62,12 @@ export default function AccountPicker({ active, amount, currency, onPick, busy =
           const debt = a.balances?.find(b => b.currency === currency)?.amount ?? (a.currency === currency || !a.balances ? a.owed : 0);
           const room = headroom(debt, Number(a.credit_limit));
           const otherCurrency = a.balances?.some(b => b.amount > 0 && b.currency !== currency) ?? false;
-          const fits = !otherCurrency && amount <= room + 0.005;
+          // The database compares this sale against the ceiling in the currency
+          // the ceiling was approved in, and refuses any other (limit_currency).
+          const limitCurrency = a.credit_currency ?? a.currency ?? currency;
+          const wrongCurrency = limitCurrency !== currency;
+          const fits = !otherCurrency && !wrongCurrency && amount <= room + 0.005;
+          const limitLabel = formatMoney(Number(a.credit_limit), limitCurrency);
           const paying = Boolean(a.payingOnline);
           return (
             <li key={a.id}>
@@ -76,10 +81,18 @@ export default function AccountPicker({ active, amount, currency, onPick, busy =
                 <span className="tt-muted tt-account-pick-owed">
                   {t("accounts.owesOf", {
                     owed: owedLabel(a.balances ?? [{ currency: a.currency ?? currency, amount: a.owed }], a.currency ?? currency),
-                    limit: formatMoney(Number(a.credit_limit), currency),
+                    limit: limitLabel,
                   })}
                 </span>
-                {!fits && <span className="tt-field-error">{t(otherCurrency ? "apiErr.accountCurrency" : "accounts.wouldPassLimit")}</span>}
+                {!fits && (
+                  <span className="tt-field-error">
+                    {otherCurrency
+                      ? t("apiErr.accountCurrency")
+                      : wrongCurrency
+                        ? t("apiErr.accountLimitCurrency", { limit: limitLabel, currency })
+                        : t("accounts.wouldPassLimit")}
+                  </span>
+                )}
                 {fits && paying && <span className="tt-muted">{t("accounts.payingNow")}</span>}
               </button>
             </li>
