@@ -5,8 +5,7 @@ import type { CollectedSlotReceipt } from "@/hooks/useStaffSlotReceipts";
 import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast";
 import { formatMoney } from "@/lib/format";
-import { printableReceipt } from "@/lib/print-document";
-import { printWhenReady } from "@/lib/print-window";
+import { fetchTicketPdf, showPdf } from "@/lib/ticket-print";
 
 interface Props { receipts: CollectedSlotReceipt[] }
 
@@ -22,14 +21,9 @@ export default function SlotReceiptPrints({ receipts }: Props): JSX.Element | nu
     if (!popup) { toast(t("pos.printBlocked"), "error"); return; }
     setBusy(true);
     try {
-      const response = await fetch("/api/orders/print", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ paymentId, to: "receipt" }),
-      });
-      const data = await response.json();
-      if (!response.ok || typeof data.html !== "string") throw new Error(data.error ?? t("done.networkError"));
-      popup.document.write(printableReceipt(data.html, t("slots.printPart")));
-      popup.document.close(); popup.focus(); printWhenReady(popup);
+      // The part's own 80 mm ticket, in the viewer: never popup.print() from
+      // this page, whose event loop the dialog would freeze (2026-12-04).
+      showPdf(popup, (await fetchTicketPdf({ paymentId })).blob);
     } catch (error) {
       popup.close();
       toast(error instanceof Error ? error.message : t("done.networkError"), "error");

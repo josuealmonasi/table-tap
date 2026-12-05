@@ -2,7 +2,7 @@ import { checkoutPageRpc } from "@/lib/checkout-page-rpc";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
-import { actingManager } from "@/lib/api-guard";
+import { actingDecider, withinDecisionLimit } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
@@ -24,8 +24,9 @@ export const runtime = "nodejs";
  * bill.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const actor = await actingManager();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const decider = await actingDecider();
+  if (!decider) return await apiError("apiErr.forbidden", 403);
+  const { actor } = decider;
 
   const body = await jsonBody<{
     requestId?: string;
@@ -49,6 +50,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     .eq("status", "pending")
     .maybeSingle();
   if (!request) return await apiError("apiErr.requestGone", 409);
+  // Above the owner's limit the request is a manager's, either way it goes.
+  if (!withinDecisionLimit(decider, Math.max(Number(request.amount), approve ? Number(reviewedAmount) : 0))) {
+    return await apiError("apiErr.supportOverLimit", 403);
+  }
 
   const decide = async (status: "rejected") =>
     await db

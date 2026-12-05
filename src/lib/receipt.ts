@@ -4,7 +4,7 @@ import type { ReturnComponents } from "@/lib/return-components";
 import { receiptReturnRows, type ReceiptReturn } from "@/lib/receipt-returns";
 import { receiptCents } from "@/lib/receipt-amount";
 import { formatMoney } from "@/lib/format";
-import { saleVatParts, type VatPart } from "@/lib/ticket-vat";
+import { includedVat, saleVatParts, type VatPart } from "@/lib/ticket-vat";
 import { lineUnitPrice, type OrderLineItem } from "@/lib/types";
 import { orderCode, paymentCode } from "@/lib/order-code";
 
@@ -193,15 +193,23 @@ export function buildReceipt(
     timeZone: string;
     /** The language the diner was reading the app in when they asked. */
     locale: string;
+    /** The ticket's legal header (razón social, address, RFC…), as `ticketHeaderLines` gives it. */
+    header?: string[];
   },
   t: (key: string, vars?: Record<string, string | number>) => string,
   payment?: SlotReceiptPayment,
 ): Receipt {
-  const { code, when, cur, lines, rows, totalLabel, paid } = receiptModel(orders, place, t, payment);
+  const { code, when, cur, lines, rows, totalLabel, paid, vatParts } = receiptModel(orders, place, t, payment);
+  // "IVA 16% incluido", as the 80 mm ticket prints it under the total.
+  const vatLines = (vatParts ?? []).flatMap(part => {
+    const vat = includedVat(part.base, part.rate);
+    return vat === null ? [] : [[t("saleTicket.vatIncluded", { rate: part.rate }), formatMoney(vat, cur)] as const];
+  });
   const order = { table_label: payment ? payment.table_label ?? null : orders[0]?.table_label ?? null };
   const loyaltyLines = loyaltyReceiptLines(payment ? [payment, ...orders] : orders, t);
   const text = mailText([
     place.name,
+    ...(place.header ?? []),
     t("receipt.heading", { code }),
     ...(order.table_label ? [t("receipt.table", { label: order.table_label })] : []),
     when,
@@ -210,6 +218,7 @@ export function buildReceipt(
     "",
     ...rows.map(([label, amount]) => `${label}  ${amount}`),
     `${totalLabel}  ${formatMoney(paid, cur)}`,
+    ...vatLines.map(([label, amount]) => `${label}  ${amount}`),
     "",
     ...loyaltyLines,
     t("receipt.footer"),
@@ -217,34 +226,38 @@ export function buildReceipt(
     t("receipt.notFiscal"),
   ]);
 
+  // The email looks like the paper (owner, 2026-12-04): a narrow white slip
+  // in a typewriter face, centred header, dashed rules — the 80 mm ticket's
+  // shape, with that ticket attached as a PDF. Mail clients drop <style>, so
+  // every rule is inline.
+  const MUTED = "color:#70707a";
+  const rule = `<div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>`;
+  const cell = "padding:2px 0;vertical-align:top";
   const html = `
-<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111113">
-  <h1 style="font-size:20px;margin:0">${esc(place.name)}</h1>
-  <p style="margin:4px 0 0;color:#70707a;font-size:13px">
-    ${esc(t("receipt.heading", { code }))}${order.table_label ? ` · ${esc(t("receipt.table", { label: order.table_label }))}` : ""}<br>${esc(when)}
-  </p>
-  <table style="width:100%;border-collapse:collapse;margin-top:20px;font-size:14px">
-    ${lines
-      .map(
-        l => `<tr><td style="padding:6px 0">${esc(l.label)}</td>
-        <td style="padding:6px 0;text-align:right">${esc(formatMoney(l.amount, cur))}</td></tr>`,
-      )
-      .join("")}
-    ${rows
-      .map(
-        ([label, amount]) =>
-          `<tr><td style="padding:4px 0;color:#70707a;border-top:1px solid #e6e6e9">${esc(label)}</td>
-        <td style="padding:4px 0;text-align:right;color:#70707a;border-top:1px solid #e6e6e9">${esc(amount)}</td></tr>`,
-      )
-      .join("")}
-    <tr>
-      <td style="padding:10px 0 0;font-weight:700;border-top:2px solid #111113">${esc(totalLabel)}</td>
-      <td style="padding:10px 0 0;text-align:right;font-weight:700;border-top:2px solid #111113">${esc(formatMoney(paid, cur))}</td>
-    </tr>
+<div style="background:#f4f4f5;padding:24px 8px;margin:0">
+<div style="font-family:'Courier New',Courier,ui-monospace,monospace;max-width:320px;margin:0 auto;background:#ffffff;color:#111113;padding:20px 16px;border:1px solid #e6e6e9;font-size:13px;line-height:1.45">
+  <h1 style="font-size:17px;margin:0;text-align:center;font-family:inherit;font-weight:700">${esc(place.name)}</h1>
+  ${(place.header ?? []).map(line => `<p style="margin:2px 0 0;text-align:center;font-size:12px;overflow-wrap:anywhere">${esc(line)}</p>`).join("")}
+  ${rule}
+  <p style="margin:0;text-align:center">${esc(t("receipt.heading", { code }))}</p>
+  ${order.table_label ? `<p style="margin:0;text-align:center">${esc(t("receipt.table", { label: order.table_label }))}</p>` : ""}
+  <p style="margin:0;text-align:center;${MUTED}">${esc(when)}</p>
+  ${rule}
+  <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
+    ${lines.map(l => `<tr><td style="${cell}">${esc(l.label)}</td><td style="${cell};text-align:right;white-space:nowrap;padding-left:8px">${esc(formatMoney(l.amount, cur))}</td></tr>`).join("")}
   </table>
-  ${loyaltyLines.map(line => `<p style="overflow-wrap:anywhere;font-size:13px">${esc(line)}</p>`).join("")}
-  <p style="margin-top:24px;color:#70707a;font-size:12px">${esc(t("receipt.footer"))}</p>
-  <p style="margin-top:8px;color:#70707a;font-size:12px">${esc(t("receipt.notFiscal"))}</p>
+  ${rule}
+  <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
+    ${rows.map(([label, amount]) => `<tr><td style="${cell};${MUTED}">${esc(label)}</td><td style="${cell};text-align:right;white-space:nowrap;${MUTED}">${esc(amount)}</td></tr>`).join("")}
+    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">${esc(totalLabel)}</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">${esc(formatMoney(paid, cur))}</td></tr>
+    ${vatLines.map(([label, amount]) => `<tr><td style="${cell};font-size:12px;${MUTED}">${esc(label)}</td><td style="${cell};text-align:right;font-size:12px;white-space:nowrap;${MUTED}">${esc(amount)}</td></tr>`).join("")}
+  </table>
+  ${loyaltyLines.length ? `${rule}${loyaltyLines.map(line => `<p style="margin:0;text-align:center;overflow-wrap:anywhere">${esc(line)}</p>`).join("")}` : ""}
+  ${rule}
+  <p data-receipt-footer style="margin:0;text-align:center;font-size:12px;${MUTED}">${esc(t("receipt.footer"))}</p>
+  <p style="margin:8px 0 0;text-align:center;font-size:11px;${MUTED}">${esc(t("receipt.notFiscal"))}</p>
+  <!--receipt-end-->
+</div>
 </div>`.trim();
 
   return { subject: t("receipt.subject", { restaurant: place.name, code }), text, html };

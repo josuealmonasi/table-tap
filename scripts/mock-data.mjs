@@ -36,6 +36,7 @@ import { finalizeMockCashShift } from "./mock-cash-shift.mjs";
 import { bulkInsert, randInt, sample } from "./menu-catalog.mjs";
 import { loginSecret } from "./login-secrets.mjs";
 import { resetDemoUser } from "./mock-logins.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 // Replayable when SEED is set (CI sets one); random otherwise.
 installSeed();
@@ -58,6 +59,8 @@ export const DEMO_TEAM = [
   { email: "demo-waiter@tabletap.shop", role: "waiter", name: "Walter Waiter" },
   { email: "demo-cashier@tabletap.shop", role: "cashier", name: "Carmen Cashier" },
   { email: "demo-kitchen@tabletap.shop", role: "kitchen", name: "Carlos Kitchen" },
+  // Support decides discounts and refunds up to the owner's limit (backlog 112–114).
+  { email: DEMO_SUPPORT_EMAIL, role: "support", name: "Sofía Soporte" },
 ];
 const DEMO_EMAILS = [DEMO_OWNER.email, ...DEMO_TEAM.map(t => t.email)];
 

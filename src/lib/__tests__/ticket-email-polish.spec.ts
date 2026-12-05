@@ -12,7 +12,11 @@ describe.each<Locale>(["en", "es"])("ticket email HTML in %s", locale => {
     const html = ticketMail(receipt, { receiptFooter: t("receipt.footer"), footer: t("cardEmail.footer", { restaurant: "Demo" }), stopLabel: t("cardEmail.stopLink"), stop: "https://example.com/tickets/stop?t=token" }).html;
     expect(html).not.toContain(t("receipt.footer"));
     expect(html).not.toMatch(/<p[^>]*>\s*<\/p>/);
-    expect(html).toMatch(/<a[^>]*>[^<]+<\/a><\/p>\s*<\/div>$/);
+    // Inside the slip, not after it: the slip closes, then the page around it.
+    expect(html).toMatch(/<a[^>]*>[^<]+<\/a><\/p>\s*<\/div>\s*<\/div>$/);
+    // The thermal look: dashed rules and a typewriter face, like the 80 mm ticket.
+    expect(html).toContain("dashed");
+    expect(html).toContain("Courier New");
     expect(html).not.toMatch(/#16211c|#6e7a74|#e3e2dc/i);
     expect(html).toContain("#111113");
     expect(html).toContain("#70707a");

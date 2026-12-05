@@ -69,6 +69,17 @@ export async function ticketPlace(db: Db, restaurantId: string, t: T): Promise<T
   };
 }
 
+/** The issuer lines under the name, in the order the 80 mm PDF prints them. */
+export function ticketHeaderLines(place: Pick<TicketPlace, "legalName" | "addressLines" | "phone" | "rfc" | "regime">): string[] {
+  return [
+    ...(place.legalName ? [place.legalName] : []),
+    ...(place.addressLines ?? []),
+    ...(place.phone ? [place.phone] : []),
+    ...(place.rfc ? [`RFC ${place.rfc}`] : []),
+    ...(place.regime ? [place.regime] : []),
+  ];
+}
+
 /** The ticket's fixed words in the reader's language. */
 export function ticketText(t: T): TicketText {
   return {
