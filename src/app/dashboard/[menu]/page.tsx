@@ -76,6 +76,7 @@ export default async function MenuEditorPage({
         iconGroups={(iconGroups as StoredIconGroup[]) ?? []}
         dietaryTags={(dietary as StoredDietaryTag[]) ?? []}
         inventoryAllowed={inventoryAllowed}
+        costsAllowed={plan ? can(plan.limits, "costs") : false}
       />
     </ConfirmProvider>
   );
