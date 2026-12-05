@@ -1087,6 +1087,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     usage: {
       tables: "Tables",
       staff: "Staff logins",
+      support: "Support logins",
       menus: "Menus",
       items: "Dishes",
       of: "{used} of {max}",
@@ -1107,6 +1108,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
       staffNone: "Owner login only",
       tablesUnlimited: "Unlimited tables",
       staff: "{n} staff logins",
+      support: "Support logins: {n}",
       staffUnlimited: "Unlimited staff logins",
       inventory: "Stock counts and low-stock alerts",
       promotions: "Promotions and combos",
@@ -1124,6 +1126,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
       menus: "Your {plan} plan includes {max} menus. Upgrade to add more.",
       items: "Your {plan} plan includes {max} dishes. Upgrade to add more.",
       staff: "Your {plan} plan includes {max} staff logins. Upgrade to add more.",
+      support: "Your {plan} plan includes {max} Support logins, all in use. Remove one or upgrade to add another.",
     },
     none: {
       tables: "Your {plan} plan doesn't include tables. Upgrade to add them.",
@@ -2476,7 +2479,14 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     dealsTabTitle: "Deals & combos tab",
     dealsTabHint: "Groups combos, discounts and promotions into their own tab on the menu so diners find them. It only appears when there is something to show.",
     cashier: "Cashier",
+    support: "Support",
     roleCashier: "Cashier — takes payment at the till and hands orders over",
+    roleSupport: "Support — decides refunds and discounts up to your limit",
+    supportSeats: "Support: {used} of {max}",
+    supportLimitTitle: "Support limit",
+    supportLimitHint: "The most Support may refund or discount on one request. Above it, a manager decides. Unless you change it, it is {amount}.",
+    supportLimitLabel: "Per request ({currency})",
+    supportLimitSave: "Save limit",
     bills: "Open bills",
     billsDesc: "Find a bill and apply a promotion",
     billsSearch: "Search by table or order code…",
@@ -2581,7 +2591,7 @@ badgesHint: "Shows how many things are waiting in each section. Applies to the w
     // Staff
     teamLogins: "Team logins",
     teamHint:
-      "Kitchen: the board only · Waiter & cashier: + open bills and collecting · Manager: + menus, tables, settings, refunds · Owner: everything (max 3)",
+      "Kitchen: the board only · Waiter & cashier: + open bills and collecting · Support: refunds and discounts up to your limit · Manager: + menus, tables, settings, refunds · Owner: everything (max 3)",
     noStaff:
       "No staff yet. Invite your kitchen team below — they'll get an email to set their own password.",
     name: "Name",

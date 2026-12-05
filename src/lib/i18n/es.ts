@@ -1084,6 +1084,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     usage: {
       tables: "Mesas",
       staff: "Accesos del equipo",
+      support: "Accesos de Soporte",
       menus: "Menús",
       items: "Platillos",
       of: "{used} de {max}",
@@ -1106,6 +1107,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
       staffNone: "Solo el acceso del dueño",
       tablesUnlimited: "Mesas ilimitadas",
       staff: "{n} accesos del equipo",
+      support: "Accesos de Soporte: {n}",
       staffUnlimited: "Accesos ilimitados",
       inventory: "Existencias y avisos de inventario",
       promotions: "Promociones y combos",
@@ -1123,6 +1125,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
       menus: "Tu plan {plan} incluye {max} menús. Mejora tu plan para agregar más.",
       items: "Tu plan {plan} incluye {max} platillos. Mejora tu plan para agregar más.",
       staff: "Tu plan {plan} incluye {max} accesos para tu equipo. Mejora tu plan para agregar más.",
+      support: "Tu plan {plan} incluye {max} accesos de Soporte y ya están en uso. Quita uno o mejora tu plan para agregar otro.",
     },
     none: {
       tables: "Tu plan {plan} no incluye mesas. Mejora tu plan para agregarlas.",
@@ -2475,7 +2478,14 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     dealsTabTitle: "Pestaña de combos y ofertas",
     dealsTabHint: "Agrupa combos, rebajas y promociones en su propia pestaña del menú, para que el cliente las encuentre. Aparece sola cuando hay algo que mostrar.",
     cashier: "Cajero",
+    support: "Soporte",
     roleCashier: "Cajero — cobra en la caja y entrega pedidos",
+    roleSupport: "Soporte — decide reembolsos y descuentos hasta tu límite",
+    supportSeats: "Soporte: {used} de {max}",
+    supportLimitTitle: "Límite de Soporte",
+    supportLimitHint: "Lo más que Soporte puede reembolsar o descontar en una sola solicitud. Arriba de eso lo decide un gerente. Si no lo cambias, es {amount}.",
+    supportLimitLabel: "Por solicitud ({currency})",
+    supportLimitSave: "Guardar límite",
     bills: "Cuentas abiertas",
     billsDesc: "Busca una cuenta y aplica una promoción",
     billsSearch: "Busca por mesa o código de pedido…",
@@ -2577,7 +2587,7 @@ badgesHint: "Muestra cuántas cosas esperan acción en cada sección. Aplica a t
     connectError: "No se pudo iniciar la configuración de Stripe.",
     teamLogins: "Accesos del equipo",
     teamHint:
-      "Cocina: solo el tablero · Mesero y cajero: + cuentas abiertas y cobrar · Gerente: + menús, mesas, ajustes, reembolsos · Dueño: todo (máx. 3)",
+      "Cocina: solo el tablero · Mesero y cajero: + cuentas abiertas y cobrar · Soporte: reembolsos y descuentos hasta tu límite · Gerente: + menús, mesas, ajustes, reembolsos · Dueño: todo (máx. 3)",
     noStaff:
       "Aún no hay personal. Invita a tu equipo de cocina abajo — recibirán un correo para crear su contraseña.",
     name: "Nombre",

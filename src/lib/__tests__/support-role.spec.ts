@@ -3,6 +3,8 @@ import * as membership from "@/lib/membership";
 import { readFileSync } from "node:fs";
 import { navItemsFor } from "@/lib/nav";
 import { badgesFor } from "@/lib/badges";
+import { assignableRoles } from "@/lib/plan";
+import { messagesFor, translate } from "@/lib/i18n";
 
 const { ROLES, SUPPORTS } = membership;
 const predicates = Object.entries(membership)
@@ -44,11 +46,24 @@ describe("the Support role", () => {
     expect(schema).toMatch(/support_limit numeric not null default 1000/);
   });
 
-  it("cannot be invited until the Support screens ship", () => {
-    // Row 116 adds it to these lists, together with its seat check.
-    for (const route of ["src/app/api/staff/route.ts", "src/app/api/admin/users/route.ts"]) {
-      const list = readFileSync(route, "utf8").match(/const ROLES[^;]*;/)![0];
-      expect(list, route).not.toContain("support");
+  it("is invited by the owner, from its own pool of seats, and never by the platform console", () => {
+    const staff = readFileSync("src/app/api/staff/route.ts", "utf8");
+    expect(staff.match(/const ROLES[^;]*;/)![0]).toContain("support");
+    // Invite and re-role both check Support's seats, apart from the team's.
+    expect(staff.match(/supportSeatBlocks\(/g)).toHaveLength(2);
+    // The console creates owners and managers for a restaurant; Support is the owner's hire.
+    expect(readFileSync("src/app/api/admin/users/route.ts", "utf8").match(/const ROLES[^;]*;/)![0]).not.toContain("support");
+    expect(assignableRoles(null)).toContain("support");
+  });
+  it("has a name on the team screen in both languages", () => {
+    // The row's select reads dash.<role>, the invite form dash.role<Role>: a
+    // missing key printed "dash.support" beside a member (caught in the browser).
+    for (const locale of ["es", "en"] as const) {
+      for (const role of assignableRoles(null)) {
+        for (const key of [`dash.${role}`, `dash.role${role[0].toUpperCase()}${role.slice(1)}`]) {
+          expect(translate(messagesFor(locale), key), `${locale} ${key}`).not.toBe(key);
+        }
+      }
     }
   });
   it("sees only its own queue and no badge", () => {

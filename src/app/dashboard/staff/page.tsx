@@ -10,14 +10,15 @@ export const dynamic = "force-dynamic";
 export default async function StaffPage() {
   const membership = await requireOwner();
   // Only the roles this tier has a screen for, the same list the route checks.
-  const roles = assignableRoles((await getPlan(membership.restaurant.id))?.limits);
+  const limits = (await getPlan(membership.restaurant.id))?.limits;
+  const roles = assignableRoles(limits);
 
   return (
     <ConfirmProvider>
       {/* The activity log moved to Cuentas abiertas: it records money that
           moved — cash collected, debts written off, promotions applied — and
           only lived here because it began as "who touched which login". */}
-      <StaffPanel restaurantId={membership.restaurant.id} roles={roles} />
+      <StaffPanel restaurantId={membership.restaurant.id} roles={roles} supportSeats={limits?.max_support ?? 0} />
     </ConfirmProvider>
   );
 }

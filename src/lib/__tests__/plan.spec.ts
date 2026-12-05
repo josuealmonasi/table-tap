@@ -294,8 +294,8 @@ describe("Caja: the register on its own", () => {
   });
 
   it("hands out only the roles it has a screen for", () => {
-    expect(assignableRoles(caja)).toEqual(["cashier", "manager", "owner"]);
-    expect(assignableRoles(servicioTier)).toEqual(["kitchen", "waiter", "cashier", "manager", "owner"]);
-    expect(assignableRoles(null)).toHaveLength(5);
+    expect(assignableRoles(caja)).toEqual(["cashier", "support", "manager", "owner"]);
+    expect(assignableRoles(servicioTier)).toEqual(["kitchen", "waiter", "cashier", "support", "manager", "owner"]);
+    expect(assignableRoles(null)).toHaveLength(6);
   });
 });

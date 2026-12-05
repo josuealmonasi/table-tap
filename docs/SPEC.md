@@ -120,6 +120,17 @@ payments, returns and disputes, and its own entries in the activity log —
 never the rest of the log, which carries hires and role changes. These are read
 on the server with the admin client, scoped to the restaurant (and to Support's
 own email for the log), so no RLS policy is widened for the role.
+The owner adds a Support login on the staff screen like any other role (backlog
+116). Support has seats of its own — `plan_limits.max_support`: Carta, Caja and
+Servicio 1, Casa 2, Grupo 3 — counted apart from the team's `max_staff`, so a
+full team never blocks Support and Support never takes a waiter's seat. The
+invite and a role change into or out of Support check that pool in the route
+(`supportSeatBlocks`), and the insert/update trigger refuses it again. The staff
+screen shows "Soporte: N de M", the plan screen counts it as its own row and
+every plan card lists it. The limit per request is Settings → "Límite de
+Soporte" (`restaurants.support_limit`, default MX$1,000, 0 to 1,000,000),
+owner only: a manager decides above it, so a manager setting it would set their
+own workload. The platform console does not create Support logins.
 
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the

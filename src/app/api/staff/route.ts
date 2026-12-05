@@ -4,7 +4,7 @@ import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { actingOwner } from "@/lib/api-guard";
-import { frozenBlocks, seatBlocks } from "@/lib/plan-guard";
+import { frozenBlocks, seatBlocks, supportSeatBlocks } from "@/lib/plan-guard";
 import { inviteStaff } from "@/lib/staff-invite";
 import { logUserChange } from "@/lib/user-log";
 import { getPlan, allPlans } from "@/lib/plan-server";
@@ -16,7 +16,7 @@ import { isStaffOwnerCap, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
 
 export const runtime = "nodejs";
 
-const ROLES: readonly string[] = ["owner", "manager", "waiter", "cashier", "kitchen"];
+const ROLES: readonly string[] = ["owner", "manager", "waiter", "cashier", "kitchen", "support"];
 
 // POST /api/staff — an owner invites a team member (owner / manager / waiter /
 // kitchen). We email them an invite link to set their own password, so the
@@ -46,15 +46,13 @@ export async function POST(req: NextRequest) {
     return await apiError("apiErr.pickRole", 400);
   }
 
-  // Every invited login is a seat, whatever its role. One pool rather than a
-  // quota per role: an owner who needs a fourth waiter should not be told they
-  // have two kitchen seats free.
-  const { count: seatsUsed } = await createAdminClient()
-    .from("staff")
-    .select("id", { count: "exact", head: true })
-    .eq("restaurant_id", actor.restaurantId)
-    // Support logins have their own seats (plan_limits.max_support).
-    .neq("role", "support");
+  // Every invited login is a seat, whatever its role. One pool for the team
+  // rather than a quota per role: an owner who needs a fourth waiter should
+  // not be told they have two kitchen seats free. Support is the one
+  // exception, with seats of its own.
+  // Support logins have their own seats (plan_limits.max_support), so each
+  // pool is counted on its own.
+  const seatsUsed = await seatsTaken(actor.restaurantId, role === "support");
   const frozen = await frozenBlocks(actor.restaurantId);
   if (frozen) return frozen;
 
@@ -65,7 +63,9 @@ export async function POST(req: NextRequest) {
   const roleRefused = await roleBlocks(actor.restaurantId, role);
   if (roleRefused) return roleRefused;
 
-  const noSeat = await seatBlocks(actor.restaurantId, seatsUsed ?? 0);
+  const noSeat = role === "support"
+    ? await supportSeatBlocks(actor.restaurantId, seatsUsed)
+    : await seatBlocks(actor.restaurantId, seatsUsed);
   if (noSeat) return noSeat;
 
   const refused = await inviteStaff(actor, email, role, siteOrigin(req), requestLocale(req));
@@ -103,6 +103,15 @@ export async function PATCH(req: NextRequest) {
   if (frozen) return frozen;
   const roleRefused = await roleBlocks(actor.restaurantId, role);
   if (roleRefused) return roleRefused;
+  // Moving into or out of Support moves the login to the other pool of
+  // seats; the trigger refuses a full pool, and this says why first.
+  if ((role === "support") !== (member.role === "support")) {
+    const used = await seatsTaken(actor.restaurantId, role === "support");
+    const noSeat = role === "support"
+      ? await supportSeatBlocks(actor.restaurantId, used)
+      : await seatBlocks(actor.restaurantId, used);
+    if (noSeat) return noSeat;
+  }
 
   const { data: change, error } = await admin.rpc("change_staff_role_v1", {
     p_restaurant: actor.restaurantId, p_actor: actor.userId, p_member: member.id, p_role: role,
@@ -197,6 +206,14 @@ export async function DELETE(req: NextRequest) {
  * Caja — refused with the tier that has one, the same list the team screen
  * offers (`assignableRoles`).
  */
+/** The logins already in one pool of seats: Support's, or the team's. */
+async function seatsTaken(restaurantId: string, support: boolean): Promise<number> {
+  const q = createAdminClient().from("staff").select("id", { count: "exact", head: true })
+    .eq("restaurant_id", restaurantId);
+  const { count } = await (support ? q.eq("role", "support") : q.neq("role", "support"));
+  return count ?? 0;
+}
+
 async function roleBlocks(restaurantId: string, role: string): Promise<NextResponse | null> {
   const plan = await getPlan(restaurantId);
   if (assignableRoles(plan?.limits).includes(role as TeamRole)) return null;

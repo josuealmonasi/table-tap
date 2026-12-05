@@ -14,6 +14,7 @@ import {
   RoleOwnerIcon,
   RoleWaiterIcon,
   RoleCashierIcon,
+  RoleSupportIcon,
 } from "@/components/ui/icons";
 import { StaffTableSkeleton } from "@/components/ui/DashSkeletons";
 import { useRowMemory } from "@/hooks/useRowMemory";
@@ -25,15 +26,18 @@ interface StaffPanelProps {
   children?: React.ReactNode;
   /** The roles this tier can hand out (`assignableRoles`). */
   roles?: StaffRole[];
+  /** Support seats on this tier (`max_support`); counted apart from the team's. */
+  supportSeats?: number;
 }
 
 /** Every role, in the order the screen lists them. */
-const ALL_ROLES: StaffRole[] = ["kitchen", "waiter", "cashier", "manager", "owner"];
+const ALL_ROLES: StaffRole[] = ["kitchen", "waiter", "cashier", "support", "manager", "owner"];
 /** The invite form's longer label for each role. */
 const ROLE_LABEL: Record<StaffRole, string> = {
   kitchen: "dash.roleKitchen",
   waiter: "dash.roleWaiter",
   cashier: "dash.roleCashier",
+  support: "dash.roleSupport",
   manager: "dash.roleManager",
   owner: "dash.roleOwner",
 };
@@ -44,10 +48,11 @@ const ROLE_ICON = {
   waiter: RoleWaiterIcon,
   cashier: RoleCashierIcon,
   kitchen: RoleKitchenIcon,
+  support: RoleSupportIcon,
 } satisfies Record<StaffRole, typeof RoleOwnerIcon>;
 
 /** Owner-only team management: create, re-role and remove logins. */
-export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROLES] }: StaffPanelProps) {
+export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROLES], supportSeats = 0 }: StaffPanelProps) {
   const t = useT();
   const toast = useToast();
   const { members, loading, error, refresh, busy, addMember, updateRole, removeMember } =
@@ -92,6 +97,13 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                 {t("dash.teamHint")}
               </span>
             </div>
+            {/* Support has seats of its own; saying how many are taken answers
+                "can I add another" before the invite is refused. */}
+            {!loading && !error && supportSeats > 0 && (
+              <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 8px" }} data-support-seats>
+                {t("dash.supportSeats", { used: members.filter(m => m.role === "support").length, max: supportSeats })}
+              </p>
+            )}
 
             {error && (
               <div role="alert">

@@ -47,6 +47,8 @@ const OWNER_FIELDS = new Set([
   "print_ticket_at_till",
   "ticket_warn_minutes",
   "ticket_late_minutes",
+  // What Support may decide alone: the owner's call, never a manager's.
+  "support_limit",
 ]);
 // A manager runs the floor, so they decide whether the floor is being told
 // about work waiting — the same reasoning that gives them the kill switch.
@@ -147,6 +149,13 @@ export async function POST(req: NextRequest) {
   }
   if ("tax_pct" in update) {
     update.tax_pct = Math.min(100, Math.max(0, Number(update.tax_pct) || 0));
+  }
+  // The column allows 0 to 1,000,000; a value outside comes back clamped, and
+  // a non-number is refused rather than saved as 0 (which would stop Support).
+  if ("support_limit" in update) {
+    const limit = Number(update.support_limit);
+    if (update.support_limit === null || update.support_limit === "" || !Number.isFinite(limit)) return await apiError("apiErr.invalidRequest", 400);
+    update.support_limit = Math.round(Math.min(1_000_000, Math.max(0, limit)) * 100) / 100;
   }
   // Same range the column's constraint allows, so a fat-fingered number comes
   // back as a clamped setting rather than a 500 from Postgres.

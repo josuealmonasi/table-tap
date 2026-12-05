@@ -18,6 +18,7 @@
  */
 import { AddressBook } from "@phosphor-icons/react/dist/ssr/AddressBook";
 import { QrCode } from "@phosphor-icons/react/dist/ssr/QrCode";
+import { Headset } from "@phosphor-icons/react/dist/ssr/Headset";
 import { Pause } from "@phosphor-icons/react/dist/ssr/Pause";
 import { Play } from "@phosphor-icons/react/dist/ssr/Play";
 import { ArrowLeft } from "@phosphor-icons/react/dist/ssr/ArrowLeft";
@@ -137,6 +138,8 @@ export const RoleCashierIcon = CashRegister;
 /** The menus screen — the list of what the kitchen serves. */
 export const MenuIcon = ForkKnife;
 export const RoleKitchenIcon = ChefHat;
+/** Support: answers the diner's complaint. */
+export const RoleSupportIcon = Headset;
 export const StatusReceivedIcon = ClipboardText;
 export const StatusPreparingIcon = CookingPot;
 export const StatusReadyIcon = ForkKnife;
