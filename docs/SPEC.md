@@ -1625,7 +1625,10 @@ with other-currency takings and never added to the drawer's expected count.
 Returned cash in the drawer currency is received the same way, in the shift
 that collected it, and requires a recorded withdrawal in the open shift (where
 the cash left the drawer) whose purpose is not tips and that backs no other
-resolution; once linked
+resolution. With none chosen, saving records that withdrawal and the receipt
+together (`resolve_held_return_v1`) and checks the drawer once, after both: a
+withdrawal recorded first could not see the held cash and was refused by an
+empty drawer (sweep-bills 2). Once linked
 it cannot be removed, and the drawer shows why instead of "Quitar". Foreign
 returned cash takes no withdrawal or new receipt. While any cash sale from any
 till waits for review, the till disables "Cerrar caja" and says a manager must

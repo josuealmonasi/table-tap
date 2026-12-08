@@ -81,11 +81,16 @@ it("foreign returned cash submits without a payout or payout instructions", asyn
   expect(JSON.parse(sent![1].body)).toMatchObject({ disposition: "returned_cash", currency: "MXN", amount: 12.5 });
   expect(JSON.parse(sent![1].body)).not.toHaveProperty("payoutId");
 });
-it("drawer-currency returns with no matching payout explain what to record and cannot submit", async () => {
+it("sweep-bills 2: a drawer-currency return with no withdrawal yet records the payout with the receipt", async () => {
   state.withdrawals = false;
   await mount(); await click("heldResolve.action"); await radio("returned_cash"); await input("textarea", "Cash already returned");
   expect(host.textContent).toContain("heldResolve.recordPayout");
-  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(submit.disabled).toBe(false);
+  await act(async () => submit.click());
+  const post = state.fetch.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(post, "the form posts the resolution").toBeDefined();
+  expect(JSON.parse(String(post![1].body))).not.toHaveProperty("payoutId");
 });
 it("foreign returned cash still requires an open shift", async () => {
   state.shiftCurrency = "USD"; state.shiftId = "";

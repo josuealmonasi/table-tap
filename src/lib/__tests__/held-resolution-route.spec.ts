@@ -98,3 +98,20 @@ it("reports withdrawal read failures", async () => {
   state.open.mockRejectedValue(new Error("offline"));
   expect((await GET()).status).toBe(503);
 });
+
+// sweep-bills 2: a return with no withdrawal chosen records the payout with
+// the receipt in one transaction; one with a withdrawal keeps the old path.
+it("a return with no payout goes to resolve_held_return_v1, one with a payout to resolve_held_sale", async () => {
+  const returned = { ...body, disposition: "returned_cash", amount: 100, reason: "Customer took the cash back" };
+  expect((await post(returned)).status).toBe(200);
+  expect(state.rpc.mock.calls[0][0]).toBe("resolve_held_return_v1");
+  expect(state.rpc.mock.calls[0][1]).not.toHaveProperty("p_payout");
+  expect((await post({ ...returned, payoutId: id })).status).toBe(200);
+  expect(state.rpc.mock.calls[1][0]).toBe("resolve_held_sale");
+  expect(state.rpc.mock.calls[1][1]).toMatchObject({ p_payout: id });
+});
+it("a return the drawer cannot cover is explained, not a generic failure", async () => {
+  state.rpc.mockResolvedValue({ data: null, error: { code: "PT422", message: "withdrawal exceeds the drawer" } });
+  const res = await post({ ...body, disposition: "returned_cash", amount: 100, reason: "Customer took the cash back" });
+  expect({ status: res.status, data: await res.json() }).toEqual({ status: 409, data: { error: "apiErr.cashWithdrawalOverDrawer" } });
+});

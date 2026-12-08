@@ -64,14 +64,14 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
   const ready = reason.trim().length >= 8 && collector.trim() && at && Number.isFinite(Date.parse(at))
     && Number.isFinite(value) && value >= 0 && value <= 1_000_000 && (noCash || value > 0)
     && (disposition !== "duplicate" || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(link))
-    && (disposition !== "returned_cash" || (shiftState === "open" && Boolean(shiftCurrency) && (!needsPayout || matching.some(w => w.id === payoutId))));
+    && (disposition !== "returned_cash" || (shiftState === "open" && Boolean(shiftCurrency) && (!needsPayout || !payoutId || matching.some(w => w.id === payoutId))));
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!ready || busy) return;
     await onSubmit({ disposition, reason: reason.trim(), collector: collector.trim(), amount: value,
       currency: currency as "MXN" | "USD", collectedAt: new Date(at).toISOString(),
       ...(disposition === "duplicate" ? { [linkKind]: link } : {}),
-      ...(needsPayout ? { payoutId } : {}),
+      ...(needsPayout && payoutId ? { payoutId } : {}),
     });
   }
   return <Modal open onClose={onClose} title={t("heldResolve.action")} maxWidth={540}>
@@ -99,12 +99,12 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
         {disposition === "returned_cash" && <>
           {shiftState !== "open" && <p role="status">{t(shiftState === "closed" ? "apiErr.heldResolveOpenShift" : shiftState === "error" ? "done.networkError" : "common.loading")}</p>}
           {needsPayout && <label className="tt-field"><span>{t("heldResolve.payout")}</span>
-            <select className="tt-input" required value={payoutId} onChange={e => setPayoutId(e.target.value)}>
-              <option value="">{t("heldResolve.choosePayout")}</option>
+            <select className="tt-input" value={payoutId} onChange={e => setPayoutId(e.target.value)}>
+              <option value="">{t("heldResolve.recordPayoutNow")}</option>
               {matching.map(w => <option key={w.id} value={w.id}>{formatMoney(w.amount, w.currency)} · {w.note || takenAt(w.created_at)}</option>)}
             </select>
           </label>}
-          {needsPayout && shiftState === "open" && !matching.length && <p>{t("heldResolve.recordPayout")}</p>}
+          {needsPayout && shiftState === "open" && !payoutId && <p>{t("heldResolve.recordPayout")}</p>}
           {needsPayout && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setReloads(n => n + 1)}>{t("heldResolve.reloadPayouts")}</button>}
         </>}
         {disposition === "duplicate" && <>
