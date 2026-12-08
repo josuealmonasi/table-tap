@@ -98,9 +98,9 @@ it("takes the money lock, finds the reference, then stamps the opening", () => {
 
 it("the dialog keeps one reference for an opening until it gets a definite answer", () => {
   const dialog = readFileSync("src/components/dashboard/cash/CashMovementDialog.tsx", "utf8");
-  expect(dialog).toContain("openRef.current = crypto.randomUUID();\n      openCurrency.current = reviewedShift.currency;");
-  expect(dialog).toContain('JSON.stringify({ action: "open", amount, currency: openCurrency.current, ref: openRef.current })');
-  expect(dialog).toContain("(res.ok || [400, 403, 409].includes(res.status))) openRef.current = null");
+  expect(dialog).toContain("openRef.current = crypto.randomUUID();\n      openDraft.current = { amount, currency: reviewedShift.currency };");
+  expect(dialog).toContain('JSON.stringify({ action: "open", amount: openDraft.current?.amount, currency: openDraft.current?.currency, ref: openRef.current })');
+  expect(dialog).toContain("(res.ok || [400, 403, 409].includes(res.status))) { openRef.current = null; openDraft.current = null; }");
 });
 
 it("reviewbills 4: a tab that sends no currency is told to reload, and opens nothing", async () => {

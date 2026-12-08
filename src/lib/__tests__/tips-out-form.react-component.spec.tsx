@@ -74,3 +74,45 @@ it("reviewbills 4: an opening counted in pesos is never sent as dollars after th
   state.ui.change(state.ui.all("input")[0], "25"); await state.ui.submit();
   expect(body()).toMatchObject({ action: "open", amount: "25", currency: "USD" });
 });
+it("reviewbills2: a lost opening reopens with its own count and currency, and resends exactly them", async () => {
+  let kind: "opening" | null = "opening"; let currency = "MXN";
+  state.fetch.mockRejectedValueOnce(new Error("lost reply"));
+  state.ui.render(() => <CashMovementDialog kind={kind} currency={currency} shiftId="shift" onClose={vi.fn()} onSaved={vi.fn()} />);
+  state.ui.change(state.ui.all("input")[0], "500"); await state.ui.submit();
+  kind = null; state.ui.render(); currency = "USD"; kind = "opening"; state.ui.render();
+  expect(state.ui.all("input")[0].props.value).toBe("500");
+  expect(state.ui.all("input")[0].disabled).toBe(true);
+  expect(state.ui.text()).toContain("MXN");
+  await state.ui.submit();
+  expect(body(1)).toEqual(body(0));
+  expect(body(1)).toMatchObject({ amount: "500", currency: "MXN" });
+});
+it("reviewbills2: the server's currency holds until the page's refresh agrees", async () => {
+  state.fetch.mockResolvedValueOnce(Response.json({ error: "changed", currency: "USD" }, { status: 409 }));
+  state.ui.render(() => dialog("opening"));
+  state.ui.change(state.ui.all("input")[0], "500"); await state.ui.submit();
+  expect(state.ui.text()).toContain("USD");
+  state.ui.change(state.ui.all("input")[0], "25"); await state.ui.submit();
+  expect(body(1)).toMatchObject({ amount: "25", currency: "USD" });
+});
+it("reviewbills2: a lost opening reopens with its own count and currency, and resends exactly them", async () => {
+  let kind: "opening" | null = "opening"; let currency = "MXN";
+  state.fetch.mockRejectedValueOnce(new Error("lost reply"));
+  state.ui.render(() => <CashMovementDialog kind={kind} currency={currency} shiftId="shift" onClose={vi.fn()} onSaved={vi.fn()} />);
+  state.ui.change(state.ui.all("input")[0], "500"); await state.ui.submit();
+  kind = null; state.ui.render(); currency = "USD"; kind = "opening"; state.ui.render();
+  expect(state.ui.all("input")[0].props.value).toBe("500");
+  expect(state.ui.all("input")[0].disabled).toBe(true);
+  expect(state.ui.text()).toContain("MXN");
+  await state.ui.submit();
+  expect(body(1)).toEqual(body(0));
+  expect(body(1)).toMatchObject({ amount: "500", currency: "MXN" });
+});
+it("reviewbills2: the server's currency holds until the page's refresh agrees", async () => {
+  state.fetch.mockResolvedValueOnce(Response.json({ error: "changed", currency: "USD" }, { status: 409 }));
+  state.ui.render(() => dialog("opening"));
+  state.ui.change(state.ui.all("input")[0], "500"); await state.ui.submit();
+  expect(state.ui.text()).toContain("USD");
+  state.ui.change(state.ui.all("input")[0], "25"); await state.ui.submit();
+  expect(body(1)).toMatchObject({ amount: "25", currency: "USD" });
+});

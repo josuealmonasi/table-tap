@@ -50,7 +50,13 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
   const openRef = useRef<string | null>(null);
   // The currency that reference's count was typed in: a retry resends it, and
   // a switch since then asks for a new count (reviewbills 4).
-  const openCurrency = useRef<string | null>(null);
+  // The count and currency that reference carries, frozen together until the
+  // server answers: a reopened dialog resends exactly them, never a new count
+  // in another currency under the old reference (reviewbills2).
+  const openDraft = useRef<{ amount: string; currency: string } | null>(null);
+  // The currency the server said the menu now uses, kept until the page's own
+  // refresh agrees, so a stale page does not flip the count back (reviewbills2).
+  const [confirmedCurrency, setConfirmedCurrency] = useState<string | null>(null);
   const toast = useToast();
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
@@ -65,7 +71,8 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
 
   const frozen = attempt.frozen<{ amount: string; note: string; purpose: "tips" | "other" }>();
   const pending = attempt.pending();
-  const shownCurrency = pending ? reviewedCurrency.current : kind === "opening" ? reviewedShift.currency : currency;
+  const shownCurrency = pending ? reviewedCurrency.current
+    : kind === "opening" ? openDraft.current?.currency ?? reviewedShift.currency : currency;
   // Each time it opens it starts afresh, unless the withdrawal still needs an answer.
   if (kind !== shownFor) {
     setShownFor(kind);
@@ -74,21 +81,24 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
     setPurpose(frozen?.purpose ?? "other");
     setError(null);
     setReviewedShift({ shiftId, currency });
+    setConfirmedCurrency(null);
+    if (kind === "opening" && openDraft.current) setAmount(openDraft.current.amount);
   }
   const shiftChanged = kind === "withdrawal" && !pending
     && (reviewedShift.shiftId !== shiftId || reviewedShift.currency !== currency);
 
   // An opening counted in one currency is never sent as another: a switch
   // while it was typed clears the count, unless a send is still unanswered.
-  const openingCurrencyChanged = kind === "opening" && !openRef.current && reviewedShift.currency !== currency;
+  const menuCurrency = confirmedCurrency ?? currency;
+  const openingCurrencyChanged = kind === "opening" && !openDraft.current && reviewedShift.currency !== menuCurrency;
 
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!kind || inFlight.current) return;
     if (openingCurrencyChanged) {
-      setReviewedShift({ shiftId, currency });
+      setReviewedShift({ shiftId, currency: menuCurrency });
       setAmount("");
-      setError(t("apiErr.shiftCurrencyChanged", { currency }));
+      setError(t("apiErr.shiftCurrencyChanged", { currency: menuCurrency }));
       return;
     }
     if (shiftChanged) {
@@ -103,24 +113,25 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
     setError(null);
     if (shownKind === "opening" && !openRef.current) {
       openRef.current = crypto.randomUUID();
-      openCurrency.current = reviewedShift.currency;
+      openDraft.current = { amount, currency: reviewedShift.currency };
     }
     try {
       const res = await fetch(shownKind === "opening" ? "/api/cash-shift" : "/api/cash-drawer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: shownKind === "opening" ? JSON.stringify({ action: "open", amount, currency: openCurrency.current, ref: openRef.current })
+        body: shownKind === "opening" ? JSON.stringify({ action: "open", amount: openDraft.current?.amount, currency: openDraft.current?.currency, ref: openRef.current })
           : attempt.body({ kind: "withdrawal", shiftId, amount, note, purpose }),
       });
       const data = await res.json();
       if (shownKind === "withdrawal" && ((res.ok && data.id) || (!res.ok && attempt.settles(res.status)))) attempt.clear();
       // Kept through a lost reply or a busy server, so the next send can find
       // the shift; a definite answer (opened, refused) lets the next one be new.
-      if (shownKind === "opening" && (res.ok || [400, 403, 409].includes(res.status))) openRef.current = null;
+      if (shownKind === "opening" && (res.ok || [400, 403, 409].includes(res.status))) { openRef.current = null; openDraft.current = null; }
       if (!res.ok) {
         // The menu's currency changed: the count was in the old one.
         if (shownKind === "opening" && typeof data.currency === "string") {
           setReviewedShift({ shiftId, currency: data.currency });
+          setConfirmedCurrency(data.currency);
           setAmount("");
         }
         setError(data.error ?? t("apiErr.generic"));
@@ -154,7 +165,7 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
           <input
             className="tt-input"
             inputMode="decimal"
-            disabled={busy || pending}
+            disabled={busy || pending || (kind === "opening" && openDraft.current !== null)}
             value={frozen?.amount ?? amount}
             onChange={e => setAmount(e.target.value)}
             placeholder="0.00"
