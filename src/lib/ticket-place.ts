@@ -83,7 +83,8 @@ export function ticketHeaderLines(place: Pick<TicketPlace, "legalName" | "addres
 /** The ticket's fixed words in the reader's language. */
 export function ticketText(t: T): TicketText {
   return {
-    folio: t("saleTicket.folio"), table: label => t("saleTicket.table", { label }),
+    heading: t("saleTicket.heading"), folio: t("saleTicket.folio"),
+    sessionId: t("saleTicket.sessionId"), orderedAt: t("saleTicket.orderedAt"), printedAt: t("saleTicket.printedAt"),
     header: { qty: t("saleTicket.qty"), item: t("saleTicket.item"), price: t("saleTicket.price"), amount: t("saleTicket.amount") },
     articles: n => t("saleTicket.articles", { n }),
     payMethod: m => t(m === "cash" ? "saleTicket.paidCash" : m === "card" || m === "terminal" ? "saleTicket.paidCard" : "saleTicket.paidOther"),

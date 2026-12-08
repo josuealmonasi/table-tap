@@ -42,8 +42,9 @@ export async function renderTicketMail(
   const where = { name: place?.name ?? "TableTap", timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE, locale: "es-MX" };
   const source = await readOrderReceipt(db, orderIds, true, orderIds);
   const issuer = await ticketPlace(db, restaurantId, t);
-  const receipt = buildReceipt(source.orders, { ...where, header: ticketHeaderLines(issuer) }, t, source.payment);
-  const model = receiptModel(source.orders, where, t, source.payment);
+  const printedAt = new Date();
+  const receipt = buildReceipt(source.orders, { ...where, header: ticketHeaderLines(issuer) }, t, source.payment, printedAt);
+  const model = receiptModel(source.orders, where, t, source.payment, printedAt);
   const site = siteOrigin();
   const pdf = await ticketPdf(model, issuer, ticketText(t), ticketLoyalty(source, t),
     new URL(`/dashboard/bills?order=${orderIds[0]}`, site).toString());

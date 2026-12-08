@@ -1159,6 +1159,12 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     },
   },
   saleTicket: {
+    heading: "Sales ticket",
+    dineIn: "Dine in · Table {label}",
+    counterSale: "Counter sale",
+    sessionId: "Session ID",
+    orderedAt: "Ordered at",
+    printedAt: "Printed at",
     folio: "Folio",
     table: "Table {label}",
     qty: "QTY",

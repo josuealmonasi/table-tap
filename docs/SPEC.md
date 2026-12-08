@@ -1833,6 +1833,8 @@ Sending the amount to the terminal itself waits for a provider choice.
 
 ## Tickets on paper
 
+The customer sales ticket shows the sale type, a short sitting ID when present, the order and print times in the restaurant's time zone, and the total with its currency code.
+
 Two printers, two different documents, two different ways of reaching them.
 
 The counter receipt prints from the browser. It is the same document that goes

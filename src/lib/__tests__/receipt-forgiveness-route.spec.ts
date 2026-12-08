@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { hashMemberToken, MEMBER_COOKIE } from "@/lib/table-member-cookie";
 
@@ -54,6 +54,8 @@ beforeEach(() => {
   };
 });
 
+afterEach(() => vi.useRealTimers());
+
 describe("forgiveness on the diner's receipt", () => {
   it.each(["print", "email"])("shows the original bill, original service and tip, forgiveness and paid amount in %s", async delivery => {
     const response = await request({ orderId, ...(delivery === "print" ? { delivery } : { email: "diner@example.com" }) });
@@ -61,12 +63,13 @@ describe("forgiveness on the diner's receipt", () => {
     const result = await response.json();
     const html = delivery === "print" ? result.html : state.mail.mock.calls[0][0].html;
     expect(html).toContain("Forgiven by the restaurant");
-    expect(html).toContain("MX$120.00"); expect(html).toContain("−MX$40.00"); expect(html).toContain("MX$80.00");
+    expect(html).toContain("MX$120.00"); expect(html).toContain("−MX$40.00"); expect(html).toContain("$80.00 MXN");
     expect(html).toContain("MX$10.00");
     expect(result.version).toEqual({ adjustmentIds: ["adjustment"] });
   });
 
   it("reprints the issued original version after the restaurant forgives the rest", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-28T18:00:00Z") });
     // Issued while paid: an unpaid order is never emailed as a receipt (journey A, finding 3).
     const original = { ...state.tables.orders[0], paid: true, total: 120, service_fee: 10, tip: 10 };
     state.tables.orders = [original]; state.tables.order_adjustments = [];
@@ -74,8 +77,11 @@ describe("forgiveness on the diner's receipt", () => {
     const originalHtml = state.mail.mock.calls[0][0].html;
     expect(issued.version).toEqual({ adjustmentIds: [] });
     state.tables.orders = [{ ...original, paid: true, total: 80, service_fee: 5, tip: 5 }]; state.tables.order_adjustments = [adjustment];
+    vi.setSystemTime(new Date("2026-10-28T19:00:00Z"));
     const reprint = await (await request({ orderId, delivery: "print", version: issued.version })).json();
-    expect(reprint.html).toContain(originalHtml);
+    expect(originalHtml).toContain("12:00 PM");
+    // Only the print time moves: the order time and everything else are as issued.
+    expect(reprint.html).toContain(originalHtml.replace(/(Printed at[\s\S]*?)12:00 PM/, "$101:00 PM"));
     expect(reprint.html).not.toContain("Forgiven by the restaurant");
     expect(reprint.version).toEqual(issued.version);
   });
@@ -173,5 +179,5 @@ it("keeps an unscaled original 1.005 and its one-cent forgiveness consistent wit
     previous_service_fee: 0, resulting_service_fee: 0, previous_tip: 0, resulting_tip: 0 }];
   const response = await request({ orderId, delivery: "print" });
   expect(response.status).toBe(200); const { html } = await response.json();
-  expect(html).toContain("MX$1.01"); expect(html).toContain("−MX$0.01"); expect(html).toContain("MX$1.00");
+  expect(html).toContain("MX$1.01"); expect(html).toContain("−MX$0.01"); expect(html).toContain("$1.00 MXN");
 });

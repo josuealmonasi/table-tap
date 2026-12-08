@@ -7,7 +7,6 @@ interface LoyaltyOrder extends ReceiptOrder {
   restaurant_id: string;
   paid: boolean;
   loyalty_card_id?: string | null;
-  session_id?: string | null;
 }
 
 /**

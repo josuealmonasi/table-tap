@@ -39,6 +39,11 @@ export function orderCode(id: string): string {
   return "ORD-" + hexOf(id).slice(0, ORDER_CODE_LENGTH).toUpperCase();
 }
 
+/** The short code for a table sitting, e.g. "SES-3F9A0C". */
+export function sessionCode(id: string): string {
+  return "SES-" + hexOf(id).slice(0, ORDER_CODE_LENGTH).toUpperCase();
+}
+
 /** The code on a split share's or part payment's receipt, e.g. "PAY-1A2B3C4D". */
 export function paymentCode(paymentId: string): string {
   return "PAY-" + hexOf(paymentId).slice(0, PAYMENT_CODE_LENGTH).toUpperCase();

@@ -26,8 +26,9 @@ export async function ticketPdfFile(
   db: Db, restaurantId: string, source: ReceiptSource, where: TicketWhere, t: T, site: string,
   /** Already read for the email's header: read once, not twice. */
   place?: TicketPlace,
+  printedAt?: Date,
 ): Promise<{ filename: string; content: Buffer }> {
-  const model = receiptModel(source.orders, where, t, source.payment);
+  const model = receiptModel(source.orders, where, t, source.payment, printedAt);
   const firstOrder = source.payment ? null : source.orders[0]?.id;
   // Its QR opens this sale for the staff (owner's choice, 2026-11-11).
   const qrUrl = new URL(firstOrder ? `/dashboard/bills?order=${firstOrder}` : "/dashboard/bills", site).toString();

@@ -3,10 +3,10 @@ import { loyaltyReceiptLines, type ReceiptLoyalty } from "@/lib/loyalty/receipt"
 import type { ReturnComponents } from "@/lib/return-components";
 import { receiptReturnRows, type ReceiptReturn } from "@/lib/receipt-returns";
 import { receiptCents } from "@/lib/receipt-amount";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatTicketTotal } from "@/lib/format";
 import { includedVat, saleVatParts, type VatPart } from "@/lib/ticket-vat";
 import { lineUnitPrice, type OrderLineItem } from "@/lib/types";
-import { orderCode, paymentCode } from "@/lib/order-code";
+import { orderCode, paymentCode, sessionCode } from "@/lib/order-code";
 
 export interface ReceiptOrder extends ReceiptLoyalty {
   id: string;
@@ -19,6 +19,7 @@ export interface ReceiptOrder extends ReceiptLoyalty {
   tax_pct?: number | string | null;
   currency: string;
   table_label?: string | null;
+  session_id?: string | null;
   created_at: string;
   pay_method?: string | null;
   forgiveness?: ReceiptForgiveness;
@@ -83,8 +84,10 @@ export interface ReceiptLine { label: string; qty: number | null; name: string; 
 /** What a receipt says, before it is written as text, HTML or a ticket. */
 export interface ReceiptModel {
   code: string;
-  when: string;
-  tableLabel: string | null;
+  sessionCode: string | null;
+  orderedAt: string;
+  printedAt: string;
+  saleType: string;
   cur: string;
   lines: ReceiptLine[];
   rows: [string, string][];
@@ -106,6 +109,7 @@ export function receiptModel(
   },
   t: (key: string, vars?: Record<string, string | number>) => string,
   payment?: SlotReceiptPayment,
+  printedAt = new Date(),
 ): ReceiptModel {
   // Settling a table pays for several orders at once, so a receipt covers
   // whatever was paid for — one ticket or the whole table. The code names the
@@ -172,7 +176,7 @@ export function receiptModel(
   // server, a receipt for an eight o'clock dinner in Mexico City comes out of
   // a UTC host saying two in the morning the next day — and the one thing a
   // receipt has to get right is when it happened.
-  const when = new Date(order.created_at).toLocaleString(place.locale, {
+  const date = (value: Date): string => value.toLocaleString(place.locale, {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -181,7 +185,11 @@ export function receiptModel(
     timeZone: place.timeZone,
   });
 
-  return { code, when, tableLabel: order.table_label ?? null, cur, lines, rows, totalLabel, paid,
+  const sessionId = payment ? null : orders[0].session_id;
+  const saleType = order.table_label ? t("saleTicket.dineIn", { label: order.table_label }) : t("saleTicket.counterSale");
+  return { code, sessionCode: sessionId ? sessionCode(sessionId) : null, saleType,
+    orderedAt: date(new Date(order.created_at)), printedAt: date(printedAt),
+    cur, lines, rows, totalLabel, paid,
     payMethod: payment ? null : orders[0]?.pay_method ?? null, vatParts: saleVatParts(orders, payment) };
 }
 
@@ -198,26 +206,32 @@ export function buildReceipt(
   },
   t: (key: string, vars?: Record<string, string | number>) => string,
   payment?: SlotReceiptPayment,
+  printedAt?: Date,
 ): Receipt {
-  const { code, when, cur, lines, rows, totalLabel, paid, vatParts } = receiptModel(orders, place, t, payment);
+  const model = receiptModel(orders, place, t, payment, printedAt);
+  const { code, saleType, cur, lines, rows, totalLabel, paid, vatParts } = model;
+  const heading = t("saleTicket.heading");
+  const details: [string, string][] = [[t("saleTicket.folio"), code]];
+  if (model.sessionCode) details.push([t("saleTicket.sessionId"), model.sessionCode]);
+  details.push([t("saleTicket.orderedAt"), model.orderedAt], [t("saleTicket.printedAt"), model.printedAt]);
+  const total = formatTicketTotal(paid, cur);
   // "IVA 16% incluido", as the 80 mm ticket prints it under the total.
   const vatLines = (vatParts ?? []).flatMap(part => {
     const vat = includedVat(part.base, part.rate);
     return vat === null ? [] : [[t("saleTicket.vatIncluded", { rate: part.rate }), formatMoney(vat, cur)] as const];
   });
-  const order = { table_label: payment ? payment.table_label ?? null : orders[0]?.table_label ?? null };
   const loyaltyLines = loyaltyReceiptLines(payment ? [payment, ...orders] : orders, t);
   const text = mailText([
     place.name,
     ...(place.header ?? []),
-    t("receipt.heading", { code }),
-    ...(order.table_label ? [t("receipt.table", { label: order.table_label })] : []),
-    when,
+    heading,
+    saleType,
+    ...details.map(([label, value]) => `${label}  ${value}`),
     "",
     ...lines.map(l => `${l.label}  ${formatMoney(l.amount, cur)}`),
     "",
     ...rows.map(([label, amount]) => `${label}  ${amount}`),
-    `${totalLabel}  ${formatMoney(paid, cur)}`,
+    `${totalLabel}  ${total}`,
     ...vatLines.map(([label, amount]) => `${label}  ${amount}`),
     "",
     ...loyaltyLines,
@@ -239,9 +253,11 @@ export function buildReceipt(
   <h1 style="font-size:17px;margin:0;text-align:center;font-family:inherit;font-weight:700">${esc(place.name)}</h1>
   ${(place.header ?? []).map(line => `<p style="margin:2px 0 0;text-align:center;font-size:12px;overflow-wrap:anywhere">${esc(line)}</p>`).join("")}
   ${rule}
-  <p style="margin:0;text-align:center">${esc(t("receipt.heading", { code }))}</p>
-  ${order.table_label ? `<p style="margin:0;text-align:center">${esc(t("receipt.table", { label: order.table_label }))}</p>` : ""}
-  <p style="margin:0;text-align:center;${MUTED}">${esc(when)}</p>
+  <p style="margin:0;text-align:center;font-weight:700">${esc(heading)}</p>
+  <p style="margin:0;text-align:center;overflow-wrap:anywhere">${esc(saleType)}</p>
+  <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:12px">
+    ${details.map(([label, value]) => `<tr><td style="${cell}">${esc(label)}</td><td style="${cell};text-align:right;padding-left:8px">${esc(value)}</td></tr>`).join("")}
+  </table>
   ${rule}
   <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
     ${lines.map(l => `<tr><td style="${cell}">${esc(l.label)}</td><td style="${cell};text-align:right;white-space:nowrap;padding-left:8px">${esc(formatMoney(l.amount, cur))}</td></tr>`).join("")}
@@ -249,7 +265,7 @@ export function buildReceipt(
   ${rule}
   <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
     ${rows.map(([label, amount]) => `<tr><td style="${cell};${MUTED}">${esc(label)}</td><td style="${cell};text-align:right;white-space:nowrap;${MUTED}">${esc(amount)}</td></tr>`).join("")}
-    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">${esc(totalLabel)}</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">${esc(formatMoney(paid, cur))}</td></tr>
+    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">${esc(totalLabel)}</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">${esc(total)}</td></tr>
     ${vatLines.map(([label, amount]) => `<tr><td style="${cell};font-size:12px;${MUTED}">${esc(label)}</td><td style="${cell};text-align:right;font-size:12px;white-space:nowrap;${MUTED}">${esc(amount)}</td></tr>`).join("")}
   </table>
   ${loyaltyLines.length ? `${rule}${loyaltyLines.map(line => `<p style="margin:0;text-align:center;overflow-wrap:anywhere">${esc(line)}</p>`).join("")}` : ""}

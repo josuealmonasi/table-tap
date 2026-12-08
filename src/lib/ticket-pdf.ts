@@ -11,7 +11,7 @@
 // ============================================================================
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatTicketTotal } from "@/lib/format";
 import type { ReceiptModel } from "@/lib/receipt";
 import { printable as printText, ticketFace } from "@/lib/ticket-fonts";
 import { includedVat } from "@/lib/ticket-vat";
@@ -53,7 +53,10 @@ export interface TicketLoyalty {
 
 export interface TicketText {
   folio: string;
-  table: (label: string) => string;
+  heading: string;
+  sessionId: string;
+  orderedAt: string;
+  printedAt: string;
   header: { qty: string; item: string; price: string; amount: string };
   articles: (n: number) => string;
   payMethod: (method: string) => string;
@@ -120,12 +123,21 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
       doc.y = y + lead(size);
     }
   };
-  /** One row: text on the left, text on the right, on the same baseline. */
+  /** Align labels and values, wrapping within their columns when they meet. */
   const row = (leftText: string, rightText: string, size = FONT, bold = false, rightBold = bold) => {
     const y = doc.y;
-    setFont(bold, size).text(printable(leftText), MARGIN, y, { width: WIDTH, lineBreak: false });
-    setFont(rightBold, size).text(printable(rightText), MARGIN, y, { width: WIDTH, align: "right", lineBreak: false });
-    doc.y = y + lead(size);
+    const right = printable(rightText);
+    const rightWidth = Math.min(setFont(rightBold, size).widthOfString(right), WIDTH * 0.65);
+    const leftWidth = rightWidth ? WIDTH - rightWidth - GUTTER : WIDTH;
+    const rightLines = wrapToWidth(right, rightWidth, s => doc.widthOfString(s));
+    setFont(bold, size);
+    const leftLines = wrapToWidth(printable(leftText), leftWidth, s => doc.widthOfString(s));
+    leftLines.forEach((line, i) =>
+      doc.text(line, MARGIN, y + i * lead(size), { width: leftWidth, lineBreak: false }));
+    setFont(rightBold, size);
+    rightLines.forEach((line, i) =>
+      doc.text(line, MARGIN + WIDTH - rightWidth, y + i * lead(size), { width: rightWidth, align: "right", lineBreak: false }));
+    doc.y = y + Math.max(leftLines.length, rightLines.length, 1) * lead(size);
   };
   const at = (s: string, x: number, width: number, align: "left" | "right", y: number) =>
     doc.text(printable(s), x, y, { width, align, lineBreak: false });
@@ -151,8 +163,13 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
   if (place.regime) center(place.regime);
   gap(4);
   rule();
+  center(text.heading, FONT, true);
+  center(model.saleType);
+  gap(3);
   row(text.folio, model.code, FONT, false, true);
-  row(model.tableLabel ? text.table(model.tableLabel) : "", model.when, SMALL);
+  if (model.sessionCode) row(text.sessionId, model.sessionCode, SMALL);
+  row(text.orderedAt, model.orderedAt, SMALL);
+  row(text.printedAt, model.printedAt, SMALL);
   rule();
 
   // The lines table: quantity, item, unit price, amount.
@@ -184,7 +201,7 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
   if (articles) row(text.articles(articles), "", SMALL);
   for (const [label, amount] of model.rows) row(label, amount);
   gap(2);
-  row(model.totalLabel.toUpperCase(), money(model.paid), 12, true);
+  row(model.totalLabel.toUpperCase(), formatTicketTotal(model.paid, model.cur), 12, true);
   // The IVA inside that total, as a Mexican till's ticket prints it.
   for (const part of model.vatParts ?? []) {
     const vat = includedVat(part.base, part.rate);
