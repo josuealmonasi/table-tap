@@ -53,10 +53,11 @@ export async function POST(req: NextRequest) {
     if (!ref) return await apiError("apiErr.invalidRequest", 400);
     // The currency the cashier counted in. A switch while they counted is
     // refused under the money lock, not stamped onto their cash (sweep-bills 4).
-    const currency = typeof body.currency === "string" ? body.currency : "";
+    const currency = typeof body.currency === "string" ? body.currency : null;
     const { data, error } = await db.rpc("open_cash_shift_v3", {
       p_restaurant: actor.restaurantId, p_actor: actor.email, p_amount: amount, p_ref: ref, p_currency: currency,
     });
+    if (!error && data?.outcome === "reload") return await apiError("apiErr.shiftReload", 409);
     if (!error && data?.outcome === "currency_changed") {
       return await apiError("apiErr.shiftCurrencyChanged", 409, { currency: data.currency }, { currency: data.currency });
     }

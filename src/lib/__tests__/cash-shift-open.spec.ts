@@ -98,7 +98,22 @@ it("takes the money lock, finds the reference, then stamps the opening", () => {
 
 it("the dialog keeps one reference for an opening until it gets a definite answer", () => {
   const dialog = readFileSync("src/components/dashboard/cash/CashMovementDialog.tsx", "utf8");
-  expect(dialog).toContain('openRef.current ??= crypto.randomUUID()');
-  expect(dialog).toContain('JSON.stringify({ action: "open", amount, currency, ref: openRef.current })');
+  expect(dialog).toContain("openRef.current = crypto.randomUUID();\n      openCurrency.current = reviewedShift.currency;");
+  expect(dialog).toContain('JSON.stringify({ action: "open", amount, currency: openCurrency.current, ref: openRef.current })');
   expect(dialog).toContain("(res.ok || [400, 403, 409].includes(res.status))) openRef.current = null");
+});
+
+it("reviewbills 4: a tab that sends no currency is told to reload, and opens nothing", async () => {
+  state.answer = { outcome: "reload" } as never;
+  const res = await open({ action: "open", amount: 500, ref: REF });
+  expect(res.status).toBe(409);
+  expect((await res.json()).error).toBe("apiErr.shiftReload");
+  expect(state.calls[0]!.args.p_currency).toBeNull();
+});
+
+it("reviewbills 4: v3 holds the restaurant row through the insert and checks a replay's currency", () => {
+  const sql = readFileSync("supabase/schema.sql", "utf8");
+  const v3 = sql.split("create or replace function public.open_cash_shift_v3(")[1]!.split("$$;")[0]!;
+  expect(v3).toContain("select currency into v_currency from restaurants where id = p_restaurant for share;");
+  expect(v3).toMatch(/p_currency is distinct from v_saved then\s+raise exception 'reference belongs to another opening' using errcode = 'PT409'/);
 });

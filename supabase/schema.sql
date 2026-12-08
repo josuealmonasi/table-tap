@@ -21002,13 +21002,23 @@ grant execute on function public.collect_table_reviewed_v2(uuid, uuid, numeric, 
 -- the deployed route.
 create or replace function public.open_cash_shift_v3(p_restaurant uuid, p_actor text, p_amount numeric, p_ref uuid, p_currency text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare v_currency text;
+declare v_currency text; v_saved text;
 begin
   perform public.lock_restaurant_money(p_restaurant);
-  if p_ref is not null and exists (select 1 from cash_shifts where restaurant_id = p_restaurant and open_ref = p_ref) then
+  -- A replay answers its saved shift, but only for the currency it counted:
+  -- the same reference sent as dollars is another request (reviewbills 4).
+  select currency into v_saved from cash_shifts where restaurant_id = p_restaurant and open_ref = p_ref;
+  if found then
+    if p_currency is not null and p_currency is distinct from v_saved then
+      raise exception 'reference belongs to another opening' using errcode = 'PT409';
+    end if;
     return public.open_cash_shift_v2(p_restaurant, p_actor, p_amount, p_ref);
   end if;
-  select currency into v_currency from restaurants where id = p_restaurant;
+  -- A tab from before the currency was sent: reload, and count again.
+  if p_currency is null then return jsonb_build_object('outcome', 'reload'); end if;
+  -- Held until commit: settings cannot switch the currency between this read
+  -- and the insert trigger that stamps it (reviewbills 4).
+  select currency into v_currency from restaurants where id = p_restaurant for share;
   if v_currency is distinct from p_currency then
     return jsonb_build_object('outcome', 'currency_changed', 'currency', v_currency);
   end if;

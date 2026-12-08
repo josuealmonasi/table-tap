@@ -61,3 +61,16 @@ it("keeps drawer opening separate from withdrawal purposes", async () => {
   expect(state.fetch.mock.calls[0][0]).toBe("/api/cash-shift");
   expect(body()).toEqual({ action: "open", amount: "100", currency: expect.any(String), ref: expect.stringMatching(/^[0-9a-f-]{36}$/) });
 });
+it("reviewbills 4: an opening counted in pesos is never sent as dollars after the menu switches", async () => {
+  let currency = "MXN";
+  state.ui.render(() => <CashMovementDialog kind="opening" currency={currency} shiftId="shift" onClose={vi.fn()} onSaved={vi.fn()} />);
+  state.ui.change(state.ui.all("input")[0], "500");
+  currency = "USD"; state.ui.render();
+  expect(state.ui.text()).toContain("MXN");
+  await state.ui.submit();
+  expect(state.fetch).not.toHaveBeenCalled();
+  expect(state.ui.all("input")[0].props.value).toBe("");
+  expect(state.ui.text()).toContain("USD");
+  state.ui.change(state.ui.all("input")[0], "25"); await state.ui.submit();
+  expect(body()).toMatchObject({ action: "open", amount: "25", currency: "USD" });
+});

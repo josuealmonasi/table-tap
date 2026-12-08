@@ -2108,6 +2108,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     shiftPendingWithdrawals: "{n} cash withdrawal(s) are awaiting approval. Approve or reject them under Cash drawer before closing the shift.",
     shiftPendingWithdrawalsCashier: "A manager must approve or reject {n} cash withdrawal(s) before the drawer can close. Ask them to review them.",
     shiftAlreadyOpen: "A shift is already open: close it before opening another.",
+    shiftReload: "This page is out of date, so the shift was not opened. Reload it and count the opening cash again.",
     shiftCurrencyChanged: "The menu now uses {currency}, so the shift was not opened. Count the opening cash in {currency} and save again.",
     shiftChanged: "This shift has changed. Refresh the page and count the open drawer again.",
     shiftHeldCash: "{n} cash sale(s) taken offline are waiting for a manager's review. Review them in Held sales before closing the drawer.",
