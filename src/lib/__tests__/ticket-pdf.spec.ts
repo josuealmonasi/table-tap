@@ -1,13 +1,16 @@
 import { writeFileSync } from "node:fs";
 import PDFDocument from "pdfkit";
 import { afterEach, expect, it, vi } from "vitest";
-import { planColumns, ticketPdf, wrapToWidth, type TicketText } from "@/lib/ticket-pdf";
+import { planColumns, ticketPdf, wrapToWidth } from "@/lib/ticket-pdf";
 import { printable } from "@/lib/ticket-fonts";
 import { TICKET_FONTS } from "@/lib/ticket-font-ids";
-import type { ReceiptModel } from "@/lib/receipt";
+import { receiptModel, type ReceiptModel, type ReceiptOrder } from "@/lib/receipt";
+import { messagesFor, translate } from "@/lib/i18n";
+import { ticketText } from "@/lib/ticket-place";
 
 const model: ReceiptModel = {
-  code: "ORD-5C9D", when: "11 nov 2026, 15:25", tableLabel: "4", cur: "MXN", payMethod: "cash",
+  code: "ORD-5C9D", sessionCode: "SES-AB12CD", saleType: "Comer aquí · Mesa 4",
+  orderedAt: "11 nov 2026, 15:25", printedAt: "11 nov 2026, 16:25", cur: "MXN", payMethod: "cash",
   lines: [
     { label: "2× Tonkotsu Ramen", qty: 2, name: "Tonkotsu Ramen", unit: 195, amount: 390 },
     { label: "1× Chocolate Lava Cake con helado de vainilla", qty: 1, name: "Chocolate Lava Cake con helado de vainilla", unit: 105, amount: 105 },
@@ -15,14 +18,7 @@ const model: ReceiptModel = {
   ],
   rows: [["Propina", "MX$63.00"]], totalLabel: "Total", paid: 693, vatParts: [{ rate: 16, base: 630 }],
 };
-const text: TicketText = {
-  folio: "Folio", table: l => `Mesa ${l}`, header: { qty: "CANT", item: "DESCRIPCIÓN", price: "PRECIO", amount: "IMPORTE" },
-  articles: n => `No. de artículos: ${n}`, payMethod: m => `Pagado en ${m === "cash" ? "efectivo" : "tarjeta"}`,
-  vatIncluded: rate => `IVA ${rate}% incluido`,
-  loyaltyTitle: "TARJETA DE VISITAS", loyaltyLine: l => `Tarjeta ···· ${l.last4}: ${l.progress} de ${l.goal}`,
-  qrHint: "Muestra este código en caja para encontrar tu ticket", thanks: "Gracias por su visita",
-  notFiscal: "Este ticket no es una factura.",
-};
+const text = ticketText((key, vars) => translate(messagesFor("es"), key, vars));
 
 const place = {
   name: "Demo Bistro", legalName: "Demo Bistro S.A. de C.V.", rfc: "DBI010101AB1",
@@ -73,13 +69,30 @@ async function drawn(m: ReceiptModel): Promise<string[]> {
 }
 afterEach(() => { vi.restoreAllMocks(); });
 
+it("prints the sales heading and metadata below the issuer and keeps the article count", async () => {
+  const strings = await drawn(model);
+  const heading = strings.indexOf("Ticket de venta");
+  expect(strings[heading - 1]).toBe(place.regime);
+  expect(strings.slice(heading, heading + 10)).toEqual([
+    "Ticket de venta", model.saleType, "Folio", model.code, "ID de sesión", model.sessionCode,
+    "Hora de entrada", model.orderedAt, "Fecha de impresión", model.printedAt,
+  ]);
+  expect(strings).toContain("No. de artículos: 6");
+});
+
+it("prints the counter sale line and omits the session row when absent", async () => {
+  const strings = await drawn({ ...model, saleType: "Venta mostrador", sessionCode: null });
+  expect(strings).toContain("Venta mostrador");
+  expect(strings).not.toContain("ID de sesión");
+});
+
 it("prints the IVA inside the total right under it, without the tip (owner, 2026-11-12)", async () => {
   const strings = await drawn(model);
   // MX$630.00 of food in a MX$693.00 total: 630 − 630 / 1.16 = 86.90. The MX$63.00 tip carries none.
   const at = strings.indexOf("IVA 16% incluido");
   expect(at).toBeGreaterThan(0);
   expect(strings[at - 2]).toBe("TOTAL");
-  expect(strings[at - 1]).toBe("MX$693.00");
+  expect(strings[at - 1]).toBe("$693.00 MXN");
   expect(strings[at + 1]).toBe("MX$86.90");
 });
 
@@ -96,11 +109,37 @@ it.each([
 ] as const)("prints no IVA line when %s", async (_why, vatParts) => {
   const strings = await drawn({ ...model, vatParts: vatParts ? [...vatParts] : null });
   expect(strings.some(s => s.startsWith("IVA"))).toBe(false);
-  expect(strings).toContain("MX$693.00");
+  expect(strings).toContain("$693.00 MXN");
 });
 
 it("prints one included amount per saved rate on a mixed-rate table", async () => {
   const strings = await drawn({ ...model, vatParts: [{ rate: 16, base: 116 }, { rate: 8, base: 108 }] });
   expect(strings[strings.indexOf("IVA 16% incluido") + 1]).toBe("MX$16.00");
   expect(strings[strings.indexOf("IVA 8% incluido") + 1]).toBe("MX$8.00");
+});
+
+it.each([
+  { locale: "en" as const, heading: "Sales ticket", dineIn: "Dine in · Table 4", counter: "Counter sale",
+    session: "Session ID", ordered: "Ordered at", printed: "Printed at" },
+  { locale: "es" as const, heading: "Ticket de venta", dineIn: "Comer aquí · Mesa 4", counter: "Venta mostrador",
+    session: "ID de sesión", ordered: "Hora de entrada", printed: "Fecha de impresión" },
+])("localizes the sale type and both timestamps in $locale", ({ locale, heading, dineIn, counter, session, ordered, printed }) => {
+  const t = (key: string, vars?: Record<string, string | number>) => translate(messagesFor(locale), key, vars);
+  const where = { name: place.name, locale: locale === "en" ? "en-US" : "es-MX", timeZone: "America/Mexico_City" };
+  const order: ReceiptOrder = { id: "1960abcd-1234-4567-89ab-cdef01234567", table_label: "4",
+    session_id: "ab12cd34-1234-4567-89ab-cdef01234567", created_at: "2026-11-10T23:15:00Z",
+    currency: "MXN", subtotal: 257, total: 257, items: [] };
+  const now = new Date("2026-11-11T01:30:00Z");
+  const date = (value: Date): string => value.toLocaleString(where.locale, {
+    day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: where.timeZone,
+  });
+  const laterOrder = { ...order, id: "second", created_at: now.toISOString() };
+  expect(receiptModel([order, laterOrder], where, t, undefined, now)).toMatchObject({
+    sessionCode: "SES-AB12CD", saleType: dineIn, orderedAt: date(new Date(order.created_at)), printedAt: date(now),
+  });
+  expect(receiptModel([{ ...order, table_label: null, session_id: null }], where, t, undefined, now))
+    .toMatchObject({ saleType: counter, sessionCode: null });
+  const payment = { id: "payment", amount: 100, tip: 0, currency: "MXN", created_at: laterOrder.created_at, slots: [0] };
+  expect(receiptModel([order], where, t, payment, now)).toMatchObject({ sessionCode: null, orderedAt: date(now) });
+  expect(ticketText(t)).toMatchObject({ heading, sessionId: session, orderedAt: ordered, printedAt: printed });
 });

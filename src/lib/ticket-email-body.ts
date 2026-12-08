@@ -5,6 +5,7 @@
 // sent, where a body rebuilt with newer loyalty progress or a new PDF date is
 // a changed payload it refuses (background review, finding 12).
 // ============================================================================
+import { ticketTaker } from "@/lib/order-taker";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import type { Mail } from "@/lib/mail";
 import { buildReceipt, receiptModel } from "@/lib/receipt";
@@ -42,11 +43,13 @@ export async function renderTicketMail(
   const where = { name: place?.name ?? "TableTap", timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE, locale: "es-MX" };
   const source = await readOrderReceipt(db, orderIds, true, orderIds);
   const issuer = await ticketPlace(db, restaurantId, t);
-  const receipt = buildReceipt(source.orders, { ...where, header: ticketHeaderLines(issuer) }, t, source.payment);
-  const model = receiptModel(source.orders, where, t, source.payment);
+  const printedAt = new Date();
+  const receipt = buildReceipt(source.orders, { ...where, header: ticketHeaderLines(issuer) }, t, source.payment, printedAt);
+  const model = receiptModel(source.orders, where, t, source.payment, printedAt);
   const site = siteOrigin();
+  const taker = source.payment ? null : await ticketTaker(db, restaurantId, source.orders).catch(() => null);
   const pdf = await ticketPdf(model, issuer, ticketText(t), ticketLoyalty(source, t),
-    new URL(`/dashboard/bills?order=${orderIds[0]}`, site).toString());
+    new URL(`/dashboard/bills?order=${orderIds[0]}`, site).toString(), undefined, taker);
   const stop = new URL(`/tickets/stop?t=${stopSecret}`, site).toString();
   const footer = t("cardEmail.footer", { restaurant: where.name });
   // The receipt's own footer promises the address is not kept; this one is

@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { actingStaff } from "@/lib/api-guard";
+import { recordOrderTaker } from "@/lib/order-taker";
 import { TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { guardOrder } from "@/lib/order-guard";
 import { getPlan } from "@/lib/plan-server";
@@ -236,6 +237,8 @@ export async function POST(req: NextRequest) {
   if (parseReserveResult({ ok: true, low: ticket.low }).low.some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
   if (ticket.repeat) return NextResponse.json({ ...ticket, code: orderCode(ticket.orderId) });
   const order = { id: ticket.orderId as string };
+  // The cashier's name goes on the ticket (owner, 2026-12-08).
+  await recordOrderTaker(db, actor.restaurantId, order.id, actor.email);
   if (restaurant.low_stock_alerts_enabled) {
     await raiseStockNotifications(actor.restaurantId, parseReserveResult({ ok: true, low: ticket.low }).low);
   }

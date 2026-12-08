@@ -11,10 +11,11 @@
 // ============================================================================
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatTicketTotal } from "@/lib/format";
 import type { ReceiptModel } from "@/lib/receipt";
 import { printable as printText, ticketFace } from "@/lib/ticket-fonts";
 import { includedVat } from "@/lib/ticket-vat";
+import type { TicketTaker } from "@/lib/order-taker";
 
 /** 80 mm in points. */
 export const TICKET_WIDTH = 226.77;
@@ -53,7 +54,12 @@ export interface TicketLoyalty {
 
 export interface TicketText {
   folio: string;
-  table: (label: string) => string;
+  heading: string;
+  sessionId: string;
+  orderedAt: string;
+  printedAt: string;
+  /** "Mesero" for a table's round, "Cajero" for a counter sale. */
+  taker: (kind: TicketTaker["kind"]) => string;
   header: { qty: string; item: string; price: string; amount: string };
   articles: (n: number) => string;
   payMethod: (method: string) => string;
@@ -105,7 +111,7 @@ export function planColumns(model: ReceiptModel, header: TicketText["header"], m
 }
 
 async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketPlace, text: TicketText,
-  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown): Promise<void> {
+  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown, taker: TicketTaker | null): Promise<void> {
   const face = ticketFace(font ?? place.font);
   const fonts = face;
   const printable = (s: string) => printText(s, face.latin1Only);
@@ -120,12 +126,21 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
       doc.y = y + lead(size);
     }
   };
-  /** One row: text on the left, text on the right, on the same baseline. */
+  /** Align labels and values, wrapping within their columns when they meet. */
   const row = (leftText: string, rightText: string, size = FONT, bold = false, rightBold = bold) => {
     const y = doc.y;
-    setFont(bold, size).text(printable(leftText), MARGIN, y, { width: WIDTH, lineBreak: false });
-    setFont(rightBold, size).text(printable(rightText), MARGIN, y, { width: WIDTH, align: "right", lineBreak: false });
-    doc.y = y + lead(size);
+    const right = printable(rightText);
+    const rightWidth = Math.min(setFont(rightBold, size).widthOfString(right), WIDTH * 0.65);
+    const leftWidth = rightWidth ? WIDTH - rightWidth - GUTTER : WIDTH;
+    const rightLines = wrapToWidth(right, rightWidth, s => doc.widthOfString(s));
+    setFont(bold, size);
+    const leftLines = wrapToWidth(printable(leftText), leftWidth, s => doc.widthOfString(s));
+    leftLines.forEach((line, i) =>
+      doc.text(line, MARGIN, y + i * lead(size), { width: leftWidth, lineBreak: false }));
+    setFont(rightBold, size);
+    rightLines.forEach((line, i) =>
+      doc.text(line, MARGIN + WIDTH - rightWidth, y + i * lead(size), { width: rightWidth, align: "right", lineBreak: false }));
+    doc.y = y + Math.max(leftLines.length, rightLines.length, 1) * lead(size);
   };
   const at = (s: string, x: number, width: number, align: "left" | "right", y: number) =>
     doc.text(printable(s), x, y, { width, align, lineBreak: false });
@@ -151,8 +166,15 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
   if (place.regime) center(place.regime);
   gap(4);
   rule();
+  center(text.heading, FONT, true);
+  center(model.saleType);
+  gap(3);
   row(text.folio, model.code, FONT, false, true);
-  row(model.tableLabel ? text.table(model.tableLabel) : "", model.when, SMALL);
+  if (model.sessionCode) row(text.sessionId, model.sessionCode, SMALL);
+  row(text.orderedAt, model.orderedAt, SMALL);
+  row(text.printedAt, model.printedAt, SMALL);
+  // Who served it, by name, never by login (owner, 2026-12-08).
+  if (taker) row(text.taker(taker.kind), taker.name, SMALL);
   rule();
 
   // The lines table: quantity, item, unit price, amount.
@@ -184,7 +206,7 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
   if (articles) row(text.articles(articles), "", SMALL);
   for (const [label, amount] of model.rows) row(label, amount);
   gap(2);
-  row(model.totalLabel.toUpperCase(), money(model.paid), 12, true);
+  row(model.totalLabel.toUpperCase(), formatTicketTotal(model.paid, model.cur), 12, true);
   // The IVA inside that total, as a Mexican till's ticket prints it.
   for (const part of model.vatParts ?? []) {
     const vat = includedVat(part.base, part.rate);
@@ -230,16 +252,16 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
  * paper is, then on a page exactly that long, as a thermal roll would cut it.
  */
 export async function ticketPdf(model: ReceiptModel, place: TicketPlace, text: TicketText,
-  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown = undefined): Promise<Buffer> {
+  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown = undefined, taker: TicketTaker | null = null): Promise<Buffer> {
   const measure = new PDFDocument({ size: [TICKET_WIDTH, 5000], margin: 0 });
-  await draw(measure, model, place, text, loyalty, qrUrl, font);
+  await draw(measure, model, place, text, loyalty, qrUrl, font, taker);
   const height = Math.ceil(measure.y);
   measure.end();
   const doc = new PDFDocument({ size: [TICKET_WIDTH, height], margin: 0, info: { Title: `${place.name} ${model.code}` } });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>(resolve => doc.on("end", () => resolve(Buffer.concat(chunks))));
-  await draw(doc, model, place, text, loyalty, qrUrl, font);
+  await draw(doc, model, place, text, loyalty, qrUrl, font, taker);
   doc.end();
   return done;
 }

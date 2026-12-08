@@ -137,7 +137,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // The slip's legal header, as the 80 mm ticket prints it. Best effort: a
   // failed read leaves the name alone, never the diner without a receipt.
   const place = await ticketPlace(db, source.restaurantId, t).catch(() => null);
-  const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [] }, t, source.payment);
+  const printedAt = new Date();
+  const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [] }, t, source.payment, printedAt);
   // Slot receipts already have their immutable payment id. Order copies keep
   // the included adjustment ids: an empty list still names the original bill.
   // The print/save path uses the same renderer as POS and email, without
@@ -146,7 +147,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // The 80 mm ticket rides along, as on the card's automatic email: the
   // thermal-looking copy with the legal data and the visit card. A PDF that
   // cannot be drawn never holds back the receipt itself.
-  const attachment = await ticketPdfFile(db, source.restaurantId, source, where, t, ticketSite(req.nextUrl.origin), place ?? undefined).catch(() => null);
+  const attachment = await ticketPdfFile(db, source.restaurantId, source, where, t, ticketSite(req.nextUrl.origin), place ?? undefined, printedAt).catch(() => null);
   const result = await sendMail({
     to: address,
     subject: receipt.subject,

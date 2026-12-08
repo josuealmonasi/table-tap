@@ -1159,6 +1159,14 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
   },
   // The printed ticket (80 mm PDF).
   saleTicket: {
+    heading: "Ticket de venta",
+    dineIn: "Comer aquí · Mesa {label}",
+    counterSale: "Venta mostrador",
+    sessionId: "ID de sesión",
+    orderedAt: "Hora de entrada",
+    printedAt: "Fecha de impresión",
+    waiter: "Mesero",
+    cashier: "Cajero",
     folio: "Folio",
     table: "Mesa {label}",
     qty: "CANT",

@@ -33,7 +33,7 @@ it.each([["en", "Forgiven by the restaurant"], ["es", "Perdonado por el restaura
   state.locale = locale;
   const response = await request({ orderId: "order" }); expect(response.status).toBe(200);
   const { html, version } = await response.json(); expect(html).toContain(label); expect(html).toContain("MX$120.00");
-  expect(html).toContain("−MX$40.00"); expect(html).toContain("MX$80.00"); expect(version).toEqual({ adjustmentIds: ["loss"] });
+  expect(html).toContain("−MX$40.00"); expect(html).toContain("$80.00 MXN"); expect(version).toEqual({ adjustmentIds: ["loss"] });
 });
 it.each([["en", "Parts 1, 3"], ["es", "Partes 1, 3"]] as const)("reprints a payment while the rest of the table is unpaid (%s)", async (locale, label) => {
   state.locale = locale; state.tables.orders[0].paid = false;
@@ -44,7 +44,7 @@ it.each([["en", "Parts 1, 3"], ["es", "Partes 1, 3"]] as const)("reprints a paym
 it("keeps the issued original version on a later staff reprint", async () => {
   const response = await request({ orderId: "order", version: { adjustmentIds: [] } }); expect(response.status).toBe(200);
   const { html, version } = await response.json(); expect(html).not.toContain("Forgiven by the restaurant");
-  expect(html).toContain("MX$120.00"); expect(version).toEqual({ adjustmentIds: [] });
+  expect(html).toContain("$120.00 MXN"); expect(version).toEqual({ adjustmentIds: [] });
 });
 it.each(["kitchen", "none"])("refuses %s before reading financial rows", async role => {
   state.role = role; expect((await request({ paymentId: "payment" })).status).toBe(403); expect(state.reads).toEqual([]);

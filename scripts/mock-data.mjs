@@ -1159,6 +1159,15 @@ async function seedDemo(pg, production) {
     [rid],
   );
 
+  // Who took each order, for the ticket's Mesero / Cajero line: the demo
+  // waiter took the tables' rounds, the demo cashier rang the counter.
+  await pg.query(
+    `insert into order_takers (order_id, restaurant_id, taker_email)
+     select id, restaurant_id, case when table_label is null then 'demo-cashier@tabletap.shop' else 'demo-waiter@tabletap.shop' end
+       from orders where restaurant_id = $1 on conflict (order_id) do nothing`,
+    [rid],
+  );
+
   // Nothing seeded may have happened later than now. Orders from the future
   // filled the board and today's numbers for a morning before anybody saw
   // them; a seed that does it again stops here instead.

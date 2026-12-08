@@ -1,3 +1,4 @@
+drop table if exists order_takers cascade;
 drop table if exists stock_email_deliveries cascade;
 drop table if exists stock_email_sends cascade;
 drop table if exists stock_email_recipients cascade;
