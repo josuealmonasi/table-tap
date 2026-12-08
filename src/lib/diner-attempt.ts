@@ -22,6 +22,7 @@ export class DinerAttemptRejected extends Error {}
 export class DinerScopeBusy extends DinerAttemptRejected {}
 export class DinerCouponChanged extends DinerAttemptRejected {}
 export class DinerSplitLocked extends DinerAttemptRejected {}
+export class DinerQuoteChanged extends Error {}
 class DinerAttemptExpired extends Error {}
 /** Stripe refused the saved request outright and the attempt was closed; `cause` is Stripe's answer. */
 class DinerAttemptRefused extends DinerAttemptExpired {}
@@ -30,6 +31,16 @@ interface AttemptRecord {
   amount_cents: number; order_ids: string[]; stripe_session_id: string | null;
   idempotency_key: string; stripe_params: Stripe.Checkout.SessionCreateParams;
   created_at?: string;
+}
+export type MatchDinerQuote = (attempt: Readonly<AttemptRecord>) => boolean | Promise<boolean>;
+
+export function matchesDinerScope(
+  attempt: Readonly<AttemptRecord>, orderIds: string[], currency: string, amountCents: number, stripeAccount: string,
+): boolean {
+  const frozen = new Set(attempt.order_ids);
+  return frozen.size === orderIds.length && orderIds.every(id => frozen.has(id))
+    && attempt.currency === currency && attempt.amount_cents === amountCents
+    && attempt.stripe_account_id === stripeAccount;
 }
 /** Stripe keeps an idempotency key at least 24 hours; the same margin as `whole-bill-pages`. */
 const KEY_WINDOW_MS = 23 * 3600 * 1000;
@@ -91,14 +102,26 @@ async function deliver(stripe: Stripe, attempt: AttemptRecord, justOpened = fals
 }
 
 /** Reopen the same payment page, even when the first response was lost. */
-export async function resumeDinerAttempt(stripe: Stripe, restaurantId: string, scopeKey: string, attemptId?: string): Promise<Stripe.Checkout.Session | null> {
+export async function resumeDinerAttempt(
+  stripe: Stripe, restaurantId: string, scopeKey: string, check?: string | MatchDinerQuote,
+): Promise<Stripe.Checkout.Session | null> {
   let query = createAdminClient().from("diner_checkouts").select("*")
     .eq("restaurant_id", restaurantId).eq("scope_key", scopeKey).eq("status", "open");
-  if (attemptId) query = query.eq("id", attemptId);
+  if (typeof check === "string") query = query.eq("id", check);
   const { data, error } = await query.maybeSingle();
   if (error) throw new Error(`Could not read checkout attempt: ${error.message}`);
   if (!data) return null;
-  try { return await deliver(stripe, data as AttemptRecord); }
+  const attempt = data as AttemptRecord;
+  if (typeof check === "function" && !await check(attempt)) {
+    // An unbound request could create a page if replayed. Only look for
+    // verified expiry when we already have a Stripe session to inspect.
+    if (attempt.stripe_session_id) {
+      const { resolveCheckoutPages } = await import("@/lib/whole-bill-pages");
+      if (await resolveCheckoutPages(restaurantId, { checkoutIds: [attempt.id] }) === "closed") return null;
+    }
+    throw new DinerQuoteChanged();
+  }
+  try { return await deliver(stripe, attempt); }
   catch (error) {
     if (error instanceof DinerAttemptExpired) return null;
     throw error;
@@ -106,7 +129,9 @@ export async function resumeDinerAttempt(stripe: Stripe, restaurantId: string, s
 }
 
 /** One transaction owns the financial scope, coupon and frozen net entitlements, regardless of fees. */
-export async function openDinerAttempt(stripe: Stripe, params: Stripe.Checkout.SessionCreateParams, quote: AttemptQuote): Promise<Stripe.Checkout.Session> {
+export async function openDinerAttempt(
+  stripe: Stripe, params: Stripe.Checkout.SessionCreateParams, quote: AttemptQuote, matchesPrior?: MatchDinerQuote,
+): Promise<Stripe.Checkout.Session> {
   const id = randomUUID();
   const record = {
     id, restaurant_id: quote.restaurantId, stripe_account_id: quote.stripeAccount,
@@ -144,7 +169,11 @@ export async function openDinerAttempt(stripe: Stripe, params: Stripe.Checkout.S
     throw new Error(`Could not open checkout attempt: ${error.message}`);
   }
   const attempt = data as AttemptRecord;
-  if (attempt.id !== id) await releaseFee(String(params.metadata?.fee_id ?? ""));
+  if (attempt.id !== id) {
+    await releaseFee(String(params.metadata?.fee_id ?? ""));
+    // A concurrent request can acquire the same scope after our resume read.
+    if (matchesPrior && !await matchesPrior(attempt)) throw new DinerQuoteChanged();
+  }
   try {
     return await deliver(stripe, attempt, attempt.id === id);
   } catch (error) {

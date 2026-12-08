@@ -12,6 +12,7 @@ export async function readTableStatuses(db: SupabaseClient, restaurantId: string
     .eq("paid", false)
     .is("account_id", null)
     .eq("written_off", false)
+    .neq("status", "pending_payment")
     .not("table_id", "is", null)
     .order("id").range(from, to), "what the tables owe");
   // What was already collected comes off, as on Bills: a MX$40 part payment of

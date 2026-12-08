@@ -8,6 +8,40 @@ table owed MX$105 and the diner's screen said it owed nothing.
 So this is not a style guide. It is the list of things that have actually bitten
 us, and what now catches each one.
 
+## Checkout retries preserve the reviewed quote (sweep-bills 3)
+
+Account retries compare the live statement and requested tip with the frozen
+checkout. Bill retries compare the selected orders, currency, total, tip and
+discount. A changed quote is refused while the previous page is unresolved.
+`diner-currency.spec.ts` covers changed balances, tips and order scopes.
+`diner-attempt.spec.ts` covers expiry and concurrent attempts.
+
+## Unfinished card carts do not count as table debt (sweep-bills 7)
+
+Tables & QR excludes pending card carts before reading payment coverage, as
+the staff bill does. `read-table-statuses.spec.ts` checks the balance and the
+orders sent to the coverage reader.
+
+## Coupon quotes round exact half cents up (sweep-bills 8)
+
+A 50% discount on 2.01 yields 1.01 in the preview, application and approval.
+`pricing.spec.ts` covers this tie and checks that fractional rates and
+subtotals keep their precision until the discount is rounded.
+
+## Attribution checks each order's principal and tip capacity (sweep-bills 9)
+
+The manager's form reads the same component limits the writer checks under
+lock. `attribution.spec.tsx` checks the response and
+`payment-attribution-rows.spec.tsx` checks that Assign stays disabled when
+either component exceeds its limit.
+
+## A partially paid bill cannot move to a customer account (sweep-bills 10)
+
+The account transfer control is disabled when a selected unpaid order retains
+payment coverage. The dialog explains why and leaves collection available.
+`payment-check-screens.spec.tsx` covers the control, the explanation in both
+languages and the account picker for a bill without coverage.
+
 ## Suspended restaurants cannot start a diner checkout
 
 The suspension marker and checkout admission must agree. A new checkout now
