@@ -187,7 +187,7 @@ describe("price parity: the fixtures exercise what they claim", () => {
     }
     expect(read("src/lib/apply-bill-discount.ts")).toMatch(/checkoutPageRpc\("apply_bill_discount_v3"/);
     // Support's approval goes through the capped wrapper, which hands the same writer the same request.
-    expect(read("src/app/api/bill/discount/approve/route.ts")).toMatch(/checkoutPageRpc\(support \? "approve_discount_request_support_v1" : "approve_discount_request_v4"/);
+    expect(read("src/app/api/bill/discount/approve/route.ts")).toMatch(/checkoutPageRpc\("approve_discount_request_support_v1"/);
     expect(sqlBody("approve_discount_request_support_v1")).toContain("return public.approve_discount_request_v4(p_request, p_restaurant, p_actor, p_amount);");
   });
 

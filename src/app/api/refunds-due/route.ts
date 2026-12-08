@@ -37,8 +37,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!withinDecisionLimit(decider, Number(due.amount))) return await apiError("apiErr.supportOverLimit", 403);
   }
 
-  const answer = await refundDue(db, actor.restaurantId, body.id, actor.email, undefined,
-    decider.limit !== null ? actor.userId : undefined);
+  // Every decider's id goes down: the database reads the role as it is now, so
+  // a manager demoted to Support mid-request is capped too (review845 finding 3).
+  const answer = await refundDue(db, actor.restaurantId, body.id, actor.email, undefined, actor.userId);
   if (!answer.ok) return await apiError(answer.error, answer.status);
   return NextResponse.json({ ok: true, amount: answer.amount, alreadyInStripe: answer.alreadyInStripe, feePending: answer.feePending ?? false });
 }

@@ -20829,12 +20829,16 @@ begin
   select order_ids into v_ids from discount_requests
    where id = p_request and restaurant_id = p_restaurant and status = 'pending' for update;
   if not found then return 'gone'; end if;
-  select count(distinct currency), min(currency) into v_currencies, v_currency from orders
-   where restaurant_id = p_restaurant and id = any(v_ids);
-  select coalesce(sum(coalesce(o.discount, 0)), 0) into v_before from orders o
-   where o.restaurant_id = p_restaurant and o.status <> 'cancelled'
-     and (o.id = any(v_ids) or o.session_id in
-       (select x.session_id from orders x where x.restaurant_id = p_restaurant and x.id = any(v_ids) and x.session_id is not null));
+  -- One scope for both the currency and the sum (review845 finding 5): the
+  -- requested orders, and the rest of their sitting except orders moved to a
+  -- customer account, which are billed there and not on this table's bill.
+  with scope as (
+    select o.currency, coalesce(o.discount, 0) as discount, o.id = any(v_ids) as requested from orders o
+     where o.restaurant_id = p_restaurant and o.status <> 'cancelled'
+       and (o.id = any(v_ids) or (o.account_id is null and o.session_id in
+         (select x.session_id from orders x where x.restaurant_id = p_restaurant and x.id = any(v_ids) and x.session_id is not null))))
+  select count(distinct currency), min(currency), coalesce(sum(discount), 0)
+    into v_currencies, v_currency, v_before from scope;
   if v_currencies <> 1 or not public.support_may_decide_v1(p_restaurant, p_actor_user, coalesce(p_amount, 0) + v_before, v_currency) then
     return 'over_limit';
   end if;
@@ -20881,3 +20885,23 @@ end;
 $$;
 revoke all on function public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid) from public, anon, authenticated;
 grant execute on function public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid) to service_role;
+
+-- Retiring an attempt and opening a replacement after a refund made by hand
+-- is a new decision: the actor's current role and limit are checked again,
+-- against the whole due, under the money lock (review845 finding 2).
+create or replace function public.reconcile_refund_due_send_support_v1(
+  p_restaurant uuid, p_due uuid, p_attempt uuid, p_actor text, p_new jsonb, p_refundable_cents int, p_refund_ids text[], p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare d refunds_due%rowtype;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant;
+  if not found then return jsonb_build_object('outcome', 'missing'); end if;
+  if not public.support_may_decide_v1(p_restaurant, p_actor_user, d.amount, d.currency) then
+    return jsonb_build_object('outcome', 'over_limit');
+  end if;
+  return public.reconcile_refund_due_send_v1(p_restaurant, p_due, p_attempt, p_actor, p_new, p_refundable_cents, p_refund_ids);
+end;
+$$;
+revoke all on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) from public, anon, authenticated;
+grant execute on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) to service_role;

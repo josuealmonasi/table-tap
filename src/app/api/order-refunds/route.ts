@@ -46,7 +46,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       let completed: boolean;
       try {
         completed = await executeOrderRefund(actor.restaurantId, operation.id, actor.email, undefined,
-          { allowReview: !support, supportUser: support ? actor.userId : undefined });
+          // Every decider's id: the database rereads the role (review845 finding 3).
+          { allowReview: !support, supportUser: actor.userId });
       } catch (error) {
         if (error instanceof SupportLimitRefusal) return await apiError("apiErr.supportOverLimit", 403);
         throw error;
