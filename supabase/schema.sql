@@ -20941,7 +20941,6 @@ end;
 $$;
 revoke all on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) to service_role;
-=======
 -- Who took each order, for the ticket's "Mesero" or "Cajero" line (owner,
 -- 2026-12-08): the waiter who rang a table's round, the cashier who rang a
 -- counter sale. Its own insert-only table, so writing it never touches an
