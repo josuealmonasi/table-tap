@@ -94,8 +94,9 @@ async function collect(req: NextRequest): Promise<NextResponse> {
 
 
   // The orders the screen showed: without them a stale screen could collect the next party's bill (sweep-bills 1).
+  // A request with no list may only replay the receipt its first send saved:
+  // the database answers anything new as changed (Codex reviewbills).
   const orderIds = reviewedOrderIds(body.orderIds);
-  if (!orderIds) return await apiError("apiErr.refreshToCollect", 409);
   const before = await tableOutstanding(actor.restaurantId, body.tableId, body.currency);
 
   // Both are capped, and by different things. The amount is capped at what is

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 
 const rpc = vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>(async () => ({ data: { outcome: "changed", owed: 300, currency: "MXN" }, error: null }));
@@ -24,4 +25,18 @@ it("sends the reviewed orders and reports an order added since as changed (sweep
   expect(rpc.mock.calls[0][0]).toBe("collect_table_reviewed_v2");
   expect(rpc.mock.calls[0][1]).toMatchObject({ p_order_ids: [A] });
   expect(r).toMatchObject({ changed: true, owed: 300 });
+});
+
+it("a request from before the list was sent reaches the database with no list, to replay its saved receipt (reviewbills)", async () => {
+  rpc.mockClear();
+  await recordReviewed({ restaurantId: "r", email: "w@example.com" } as never,
+    { tableId: "t", expected: 200, currency: "MXN", orderIds: null }, 200, 0, "cash", "ref");
+  expect(rpc.mock.calls[0][1]).toMatchObject({ p_order_ids: null });
+});
+
+it("the database answers a list-less request as changed unless its receipt was saved", () => {
+  const sql = readFileSync("supabase/schema.sql", "utf8");
+  const v2 = sql.split("create or replace function public.collect_table_reviewed_v2(").at(-1)!.split("$$;")[0]!;
+  expect(v2).toContain("if p_order_ids is null or not (v_ids <@ p_order_ids) then");
+  expect(v2.indexOf("from payments")).toBeLessThan(v2.indexOf("p_order_ids is null"));
 });

@@ -79,6 +79,12 @@ async function patch(path, body, cookie) {
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
+/** The ids of the orders a table's bill still owes in one currency, as the screen lists them. */
+function owedIds(bill, currency) {
+  return (bill?.orders ?? []).filter(o => !o.paid && !o.written_off && !o.account_id
+    && !["cancelled", "pending_payment"].includes(o.status) && o.currency === currency).map(o => o.id);
+}
+
 let phoneMembers = null;
 async function post(path, body, cookie) {
   // These older cases test money guards with an admitted diner. Admission
@@ -88,7 +94,11 @@ async function post(path, body, cookie) {
   }
   if (path === "/api/table-payment/part") {
     const review = await get(`/api/table-bill?tableId=${body.tableId}`, cookie);
-    body = { expected: review.body.outstanding?.owed || body.amount, currency: "MXN", ...body };
+    body = { expected: review.body.outstanding?.owed || body.amount, currency: "MXN", orderIds: owedIds(review.body, body.currency ?? "MXN"), ...body };
+  } else if (path === "/api/table-payment" && body.tableId && body.expected !== undefined && body.orderIds === undefined) {
+    // The orders the dialog showed, as it sends them (sweep-bills 1).
+    const review = await get(`/api/table-bill?tableId=${body.tableId}`, cookie);
+    body = { ...body, orderIds: owedIds(review.body, body.currency ?? "MXN") };
   }
   const res = await fetch(`${base}${path}`, {
     method: "POST",

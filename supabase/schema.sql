@@ -20814,14 +20814,16 @@ create or replace function public.collect_table_reviewed_v2(
 ) returns jsonb language plpgsql security definer set search_path = public as $$
 declare v_ids uuid[];
 begin
-  if p_order_ids is null or nullif(btrim(p_ref), '') is null then raise exception 'invalid reviewed collection'; end if;
+  if nullif(btrim(p_ref), '') is null then raise exception 'invalid reviewed collection'; end if;
   perform public.lock_restaurant_money(p_restaurant);
   if not exists(select 1 from payments where restaurant_id = p_restaurant
       and (client_ref = p_ref or left(client_ref, length(p_ref) + 1) = p_ref || '#')) then
     select coalesce(array_agg(id), '{}') into v_ids from orders
      where restaurant_id = p_restaurant and table_id = p_table and currency = p_currency
        and not paid and not written_off and account_id is null and status not in ('cancelled', 'pending_payment');
-    if not (v_ids <@ p_order_ids) then
+    -- No list (a tab from before this was sent) may only find the receipt its
+    -- first send saved; a new one waits for a screen that lists its orders.
+    if p_order_ids is null or not (v_ids <@ p_order_ids) then
       return jsonb_build_object('outcome', 'changed', 'currency', p_currency,
         'owed', (select coalesce(sum(total - public.retained_order_coverage(p_restaurant, id)), 0) from orders where id = any(v_ids)));
     end if;

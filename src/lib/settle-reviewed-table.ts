@@ -23,9 +23,9 @@ export async function settleReviewedTable(actor: Actor, tableId: string, body: {
     const settled = await closeBill(actor, tableId, method, body.currency, body.skipTicketEmail === true);
     return settled ? NextResponse.json({ ok: true, settled, amount: 0, tip: 0, currency: body.currency }) : await apiError("apiErr.billChanged", 409);
   }
-  // A screen from before the reviewed orders were sent: refresh, then collect.
+  // A screen from before the reviewed orders were sent may only replay its
+  // saved receipt; anything new comes back as changed, to refresh and collect.
   const orderIds = reviewedOrderIds(body.orderIds);
-  if (!orderIds) return await apiError("apiErr.refreshToCollect", 409);
   const result = await recordReviewed(actor, { tableId, expected: Number(body.expected), currency: body.currency, skipTicketEmail: body.skipTicketEmail === true, orderIds }, Number(body.expected), 0, method, body.ref);
   if (result.split) return await apiError("apiErr.splitCollectSlots", 409, undefined, { code: "split" });
   if (result.changed) return await apiError("apiErr.collectionBalanceChanged", 409, { owed: formatMoney(result.owed, body.currency) }, { owed: result.owed, currency: body.currency });

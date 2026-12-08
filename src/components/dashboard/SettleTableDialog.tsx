@@ -188,7 +188,7 @@ export default function SettleTableDialog({
       const res = await fetch("/api/table-payment", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skipTicketEmail, ...(tableId ? { tableId, settlement, expected: bill?.total, currency, ref, orderIds: (selectedOrders ?? []).map(o => o.id) } : { orderId, settlement, expected: bill?.total, currency }) }),
+        body: JSON.stringify({ skipTicketEmail, ...(tableId ? { tableId, settlement, expected: bill?.total, currency, ref, orderIds: unpaidOrders(selectedOrders ?? []).map(o => o.id) } : { orderId, settlement, expected: bill?.total, currency }) }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

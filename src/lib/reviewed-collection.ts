@@ -5,7 +5,8 @@ import { round2 } from "@/lib/money";
 export interface ReviewedCollection {
   tableId: string; expected: number; currency: string; skipTicketEmail?: boolean;
   /** Every order the screen showed: a bill grown by orders nobody reviewed is refused (sweep-bills 1). */
-  orderIds: string[];
+  /** null: a request from before the list was sent; it may only replay a saved receipt. */
+  orderIds: string[] | null;
 }
 
 /**

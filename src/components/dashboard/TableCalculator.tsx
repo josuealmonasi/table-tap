@@ -20,6 +20,7 @@ import { formatMoney } from "@/lib/format";
 import { tipFor } from "@/lib/pricing";
 import { applyPayment, suggestEqual } from "@/lib/table-balance";
 import { newRef } from "@/lib/collection-ref";
+import { unpaidOrders } from "@/lib/table-bill";
 import CollectionAmount, { type Mode } from "./CollectionAmount";
 import type { Order } from "@/lib/types";
 import type { Outstanding } from "@/lib/table-outstanding";
@@ -162,7 +163,7 @@ export default function TableCalculator({
   async function collect(method: "cash" | "card"): Promise<void> {
     if (tipTooLarge || busy) return;
     setBusy(true);
-    const request = unanswered ?? JSON.stringify({ tableId, expected: owed, currency, amount, tip, method, ref, skipTicketEmail, orderIds: orders.map(o => o.id) });
+    const request = unanswered ?? JSON.stringify({ tableId, expected: owed, currency, amount, tip, method, ref, skipTicketEmail, orderIds: unpaidOrders(orders).filter(o => o.currency === currency).map(o => o.id) });
     try {
       const res = await fetch("/api/table-payment/part", {
         method: "POST",
