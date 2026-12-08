@@ -197,6 +197,7 @@ drop table if exists cash_shifts         cascade;
 drop function if exists public.freeze_cash_currency();
 drop function if exists public.cash_shift_totals(uuid, uuid, timestamptz);
 drop function if exists public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]);
+drop function if exists public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz);
 drop function if exists public.resolve_held_sale(uuid, uuid, text, text, text, text, numeric, text, timestamptz, uuid, uuid, uuid);
 drop table if exists held_sale_resolutions cascade;
 drop table if exists held_cash_receipts cascade;

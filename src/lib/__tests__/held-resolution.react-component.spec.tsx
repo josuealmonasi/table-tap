@@ -134,3 +134,24 @@ it("offers only payouts the server accepts, named by a readable time when they h
   expect(options[2].textContent).toContain(when);
   expect(options[2].textContent).not.toContain("2026-11-10T");
 });
+
+it("reviewbills3: a reload that lists a new matching payout clears a kept \"record now\" choice", async () => {
+  const base = state.fetch.getMockImplementation()!;
+  const w = { amount: 12.5, currency: "MXN", purpose: "other", linked: false, note: "Somebody else's" };
+  let listed = [{ ...w, id: link }];
+  state.fetch.mockImplementation(async (url: string, init?: RequestInit) => url.endsWith("/resolve") && !init?.method
+    ? Response.json({ restaurantId, shiftId: "open", shiftCurrency: "MXN", withdrawals: listed })
+    : base(url, init));
+  await mount(); await click("heldResolve.action"); await radio("returned_cash"); await input("textarea", "Cash already returned");
+  await input('[role="dialog"] select', "new");
+  const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(submit().disabled).toBe(false);
+  listed = [...listed, { ...w, id: "66666666-6666-4666-8666-666666666666", note: "The real payout" }];
+  await click("heldResolve.reloadPayouts");
+  expect([...host.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')].at(-1)!.value).toBe("");
+  expect(submit().disabled, "the manager must choose again").toBe(true);
+  await input('[role="dialog"] select', "new");
+  await act(async () => submit().click());
+  const post = state.fetch.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(JSON.parse(String(post![1].body)).seenPayoutIds).toHaveLength(2);
+});
