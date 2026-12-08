@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   orderFee: 0.75,
   shareNo: 1,
   prior: null as { url: string; metadata: { settle_tip: string }; amount_total: number } | null,
+  priorIds: ["o1"],
   reserve: vi.fn(async () => ({ id: null, cents: 0 })),
   record: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   create: vi.fn(async () => ({ id: "cs_test", url: "https://stripe.test" })),
@@ -27,23 +28,38 @@ vi.mock("@/lib/platform-fee", () => ({ NO_FEE: { id: null, cents: 0 }, reserveFe
 vi.mock("@/lib/payment-coverage", () => ({ PaymentAttributionRequired: class extends Error {}, paymentCoverage: async () => new Map(), paymentCoverageDetails: async () => new Map() }));
 vi.mock("@/lib/bill-data", () => ({ fetchTableBill: async () => state.orders }));
 vi.mock("@/lib/table-bill", async original => ({ ...await original<typeof import("@/lib/table-bill")>(), billWindowStart: () => new Date("2026-10-20T04:00:00Z"), MAX_BILL_ORDERS: 200, tableBill: () => ({ total: 100 }) }));
-vi.mock("@/lib/diner-attempt", () => ({
+vi.mock("@/lib/diner-attempt", async original => {
+  const { DinerQuoteChanged, matchesDinerScope } = await original<typeof import("@/lib/diner-attempt")>();
+  return {
+  DinerQuoteChanged, matchesDinerScope,
   DinerSplitLocked: class extends Error {},
   DinerAttemptRejected: class extends Error {},
   DinerCouponChanged: class extends Error {},
   DinerScopeBusy: class extends Error {},
-  resumeDinerAttempt: async () => state.prior,
+  resumeDinerAttempt: async (_stripe: unknown, _restaurant: string, scope: string, check?: import("@/lib/diner-attempt").MatchDinerQuote) => {
+    if (state.prior && check && !await check({
+      id: "attempt", restaurant_id: "r1", currency: "MXN", stripe_account_id: "acct_1",
+      order_ids: state.priorIds, amount_cents: state.prior.amount_total, stripe_session_id: null, idempotency_key: "saved",
+      stripe_params: { metadata: { settle_coupon: "", settle_discount: "0", ...state.prior.metadata,
+        ...(scope.startsWith("account:") ? { account_checkout: "ac1" } : {}) } },
+    })) throw new DinerQuoteChanged();
+    return state.prior;
+  },
   openDinerAttempt: async (_stripe: unknown, params: unknown, quote: unknown) => {
     const session = await (state.create as (...args: unknown[]) => Promise<unknown>)(params, {});
     await state.record(session, quote, () => {});
     const p = params as { metadata: { settle_tip?: string }; line_items: { price_data: { unit_amount: number } }[] };
     return { ...session as object, metadata: p.metadata, amount_total: p.line_items[0].price_data.unit_amount };
   },
-}));
+  };
+});
 vi.mock("@/lib/diner-checkout", () => ({ recordDinerCheckout: state.record }));
 vi.mock("@/lib/accounts", () => ({ normalizeCode: () => "account-code" }));
 vi.mock("@/lib/accounts-server", () => ({ accountByCode: async () => ({ id: "a1", restaurant_id: "r1", name: "Diner" }) }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async (_name: string, args: { p_tip?: number }) => ({ data: { outcome: "open", checkout: "ac1", amount: state.accountAmount, tip: args.p_tip ?? 0 }, error: null }), from: (table: string) => {
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async (name: string, args: { p_tip?: number }) => ({
+  data: name === "account_statement_v1" ? { orders: state.orders } : { outcome: "open", checkout: "ac1", amount: state.accountAmount, tip: args.p_tip ?? 0 },
+  error: null,
+}), from: (table: string) => {
   const b: Record<string, unknown> = {};
   let offset = 0;
   let updating = false;
@@ -57,7 +73,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
   for (const m of ["select", "eq", "lte", "is", "neq"]) b[m] = () => b;
   const data = () => table === "restaurants" ? { id: "r1", currency: "USD", stripe_account_id: "acct_1", stripe_charges_enabled: true }
     : table === "bill_splits" ? { id: "s1", order_ids: state.orders.filter(o => o.created_at <= "2026-10-20T11:00:00Z").map(o => o.id), restaurant_id: "r1", session_id: "t1", status: "locked", locked_at: "2026-10-20T11:00:00Z", shares: 2, amount: 100, food_principal: state.principal }
-    : table === "account_checkouts" ? { order_ids: state.orders.map(o => o.id) }
+    : table === "account_checkouts" ? { order_ids: state.orders.map(o => o.id), amount: state.accountAmount, tip: state.savedTip }
     : table === "bill_split_claims" ? { share_no: state.shareNo, amount: 50, paid_at: null }
     : table === "table_sessions" ? { id: "t1" } : offset > 0 ? [] : state.orders.filter(o => (!ids || ids.includes(o.id)) && (!cutoff || o.created_at >= cutoff));
   b.single = b.maybeSingle = async () => ({ data: data(), error: table === "account_checkouts" && updating && state.tipSaveFails ? { message: "save failed" } : null });
@@ -68,8 +84,9 @@ const bill = await import("@/app/api/bill/pay/route");
 const split = await import("@/app/api/split/pay/route");
 const account = await import("@/app/api/account/pay/route");
 beforeEach(() => { state.savedTip = 0; state.tipSaveFails = false; state.accountAmount = 100; state.prior = null; state.orderFee = 0.75; state.shareNo = 1; state.principal = 100; state.reserve.mockClear(); state.create.mockClear(); state.record.mockReset().mockResolvedValue(undefined); state.orders = [{ id: "o1", tip: 0, total: 100, service_fee: 0, collected: 0, collected_tip: 0, currency: "MXN", diner: "d1", paid: false, created_at: "2026-10-20T10:00:00Z", items: [] }]; });
-const request = () => new NextRequest("http://localhost/pay", { method: "POST", body: JSON.stringify({
+const request = (overrides: Record<string, unknown> = {}) => new NextRequest("http://localhost/pay", { method: "POST", body: JSON.stringify({
   c: "account-code", expected: 100, restaurantId: "r1", tableId: "t1", orderIds: state.orders.map(o => o.id), splitId: "s1", sessionId: "t1", diner: "d1", ownOrderIds: ["o1", "o2"],
+  ...overrides,
 }) });
 it.each([["bill", bill.POST], ["split", split.POST], ["account", account.POST]] as const)("%s charges original MXN after settings switch to USD", async (_name, post) => {
   expect((await post(request())).status).toBe(200);
@@ -126,13 +143,27 @@ it("E11 a valid older sitting's displayed debt remains payable", async () => {
   expect(state.create).toHaveBeenCalled();
 });
 
-it.each([["bill", bill.POST], ["split", split.POST], ["account", account.POST]] as const)("E8 %s reuses its open payment page before reserving another fee", async (_name, post) => {
-  state.prior = { url: "https://stripe.test/existing", metadata: { settle_tip: "0" }, amount_total: 5000 };
+it.each([["bill", bill.POST], ["split", split.POST], ["account", account.POST]] as const)("E8 %s reuses its open payment page before reserving another fee", async (name, post) => {
+  state.prior = { url: "https://stripe.test/existing", metadata: { settle_tip: "0" }, amount_total: name === "split" ? 5000 : 10000 };
   const response = await post(request());
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ url: state.prior.url });
   expect(state.create).not.toHaveBeenCalled();
   expect(state.reserve).not.toHaveBeenCalled();
+});
+it.each([
+  ["bill tip", bill.POST, { tipAmount: 15 }, 100, "o1"],
+  ["account tip", account.POST, { tipPct: 15 }, 100, "o1"],
+  ["account balance", account.POST, { expected: 150 }, 150, "o1"],
+  ["account order scope", account.POST, {}, 100, "replacement"],
+] as const)("refuses to reopen a different %s quote", async (_name, post, body, total, id) => {
+  state.prior = { url: "https://stripe.test/existing", metadata: { settle_tip: "0" }, amount_total: 10000 };
+  state.orders = [{ ...state.orders[0], id, total }];
+  const response = await post(request(body));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "apiErr.checkoutQuoteChanged" });
+  expect(state.reserve).not.toHaveBeenCalled();
+  expect(state.create).not.toHaveBeenCalled();
 });
 it("E9 account checkout also excludes existing tips from its fee base", async () => {
   state.orders = [{ ...state.orders[0], total: 8, tip: 4 }];

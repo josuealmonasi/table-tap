@@ -8,6 +8,40 @@ table owed MX$105 and the diner's screen said it owed nothing.
 So this is not a style guide. It is the list of things that have actually bitten
 us, and what now catches each one.
 
+## Checkout retries preserve the reviewed quote (sweep-bills 3)
+
+Account retries compare the live statement and requested tip with the frozen
+checkout. Bill retries compare the selected orders, currency, total, tip and
+discount. A changed quote is refused while the previous page is unresolved.
+`diner-currency.spec.ts` covers changed balances, tips and order scopes.
+`diner-attempt.spec.ts` covers expiry and concurrent attempts.
+
+## Unfinished card carts do not count as table debt (sweep-bills 7)
+
+Tables & QR excludes pending card carts before reading payment coverage, as
+the staff bill does. `read-table-statuses.spec.ts` checks the balance and the
+orders sent to the coverage reader.
+
+## Coupon quotes round exact half cents up (sweep-bills 8)
+
+A 50% discount on 2.01 yields 1.01 in the preview, application and approval.
+`pricing.spec.ts` covers this tie and checks that fractional rates and
+subtotals keep their precision until the discount is rounded.
+
+## Attribution checks each order's principal and tip capacity (sweep-bills 9)
+
+The manager's form reads the same component limits the writer checks under
+lock. `attribution.spec.tsx` checks the response and
+`payment-attribution-rows.spec.tsx` checks that Assign stays disabled when
+either component exceeds its limit.
+
+## A partially paid bill cannot move to a customer account (sweep-bills 10)
+
+The account transfer control is disabled when a selected unpaid order retains
+payment coverage. The dialog explains why and leaves collection available.
+`payment-check-screens.spec.tsx` covers the control, the explanation in both
+languages and the account picker for a bill without coverage.
+
 ## Suspended restaurants cannot start a diner checkout
 
 The suspension marker and checkout admission must agree. A new checkout now
@@ -10075,3 +10109,6 @@ The till's HTML receipt now uses the saved order timestamp when it is available,
 like the PDF and reprints. The time this copy was built appears in a separate row.
 ## A peso split blocked collecting a dollar order (sweep-bills 6)
 The reviewed collection refused a whole-bill collection whenever any locked split at the sitting had a part paid or held, and cancelled every split at the sitting when it wrote. After a currency change, a sitting with a part-paid peso split could not collect a separate dollar order: the dialog offered it, the database said to collect by parts, and the parts covered only the pesos. Now `collect_table_reviewed_v1` checks and cancels only splits whose frozen orders overlap the ones being collected (a legacy split with no frozen orders is still cancelled). Caught by `split-scope-collection.spec.ts` and the dev probe that collects a dollar order beside a part-paid peso split (1 FAIL without the change). The review of that fix found the close step after a collection ended every live split once the sitting had a close time, and an expired sitting already has one: collecting the dollar order ended the part-paid peso split. `endSplitsFor` now ends only splits whose own frozen orders are all settled (a legacy split with none ends with the sitting). Caught by `end-splits-scope.spec.ts`.
+
+## A collection closed orders the waiter never saw (sweep-bills 1)
+A reviewed table collection checked only the total. If a new round landed between the waiter opening the bill and pressing collect, and another order was paid meanwhile so the total still matched, the collection closed the new round as paid with money that was never asked for. Now the settle dialog and the calculator send the ids of the orders on screen, and `collect_table_reviewed_v2` refuses with `changed` when the table owes any order outside that list, under the restaurant's money lock. A request from a tab opened before the list was sent may only replay the receipt its first send saved; anything new comes back as changed, so a lost reply from just before the deploy still finds its receipt. The dialogs send only the orders still owed in the bill's currency, and every gate script that collects a table bill sends the list the way the dialog does. Caught by `reviewed-order-ids.spec.ts` and the dev probe that adds an order after review.

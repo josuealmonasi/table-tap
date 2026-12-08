@@ -1,4 +1,5 @@
 import { round2 } from "@/lib/money";
+import { couponDecimal, couponUnitsAt } from "@/lib/coupon-decimal";
 
 /** The stored figures of an order that say what its dishes came to. */
 export interface DishesSource {
@@ -25,11 +26,19 @@ export function dishesOf(order: DishesSource): number {
 }
 
 /**
- * The coupon base of several orders: each one's dishes, added up and rounded
- * once at the end, as the SQL's `sum(greatest(...))` does.
+ * Add the dishes at their stored precision, as SQL's `sum(greatest(...))`
+ * does. The final discount is rounded after multiplication.
  */
 export function couponBase(orders: DishesSource[]): number {
-  return round2(orders.reduce((sum, o) => sum + rawDishes(o), 0));
+  const amounts = orders.map(o => [o.total, o.tip ?? 0, o.service_fee ?? 0]);
+  if (amounts.some(values => values.some(value => !Number.isFinite(Number(value))))) return NaN;
+  const decimals = amounts.map(values => values.map(value => couponDecimal(value)));
+  const scale = decimals.reduce((max, row) => row.reduce((s, value) => Math.max(s, value.scale), max), 0);
+  const total = decimals.reduce((sum, [gross, tip, fee]) => {
+    const dishes = couponUnitsAt(gross, scale) - couponUnitsAt(tip, scale) - couponUnitsAt(fee, scale);
+    return dishes > BigInt(0) ? sum + dishes : sum;
+  }, BigInt(0));
+  return Number(`${total}e-${scale}`);
 }
 
 function rawDishes(order: DishesSource): number {

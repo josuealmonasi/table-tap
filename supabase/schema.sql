@@ -20804,3 +20804,36 @@ alter table public.order_takers enable row level security;
 revoke all on order_takers from anon, authenticated, public;
 grant select, insert on public.order_takers to service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- A table is collected only for the orders its screen showed (sweep-bills 1).
+-- The amount alone was not enough: a waiter holding a MX$100 bill that a
+-- colleague had already collected could clear the NEXT party's MX$100 at the
+-- same table. Every order now owed must be one the collector reviewed; a
+-- replayed reference answers as before, even after the bill closed.
+create or replace function public.collect_table_reviewed_v2(
+  p_restaurant uuid, p_table uuid, p_expected numeric, p_currency text,
+  p_amount numeric, p_tip numeric, p_method text, p_actor text, p_ref text, p_skip_ticket_email boolean,
+  p_order_ids uuid[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_ids uuid[];
+begin
+  if nullif(btrim(p_ref), '') is null then raise exception 'invalid reviewed collection'; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  if not exists(select 1 from payments where restaurant_id = p_restaurant
+      and (client_ref = p_ref or left(client_ref, length(p_ref) + 1) = p_ref || '#')) then
+    select coalesce(array_agg(id), '{}') into v_ids from orders
+     where restaurant_id = p_restaurant and table_id = p_table and currency = p_currency
+       and not paid and not written_off and account_id is null and status not in ('cancelled', 'pending_payment');
+    -- No list (a tab from before this was sent) may only find the receipt its
+    -- first send saved; a new one waits for a screen that lists its orders.
+    if p_order_ids is null or not (v_ids <@ p_order_ids) then
+      return jsonb_build_object('outcome', 'changed', 'currency', p_currency,
+        'owed', (select coalesce(sum(total - public.retained_order_coverage(p_restaurant, id)), 0) from orders where id = any(v_ids)));
+    end if;
+  end if;
+  return public.collect_table_reviewed_v1(p_restaurant, p_table, p_expected, p_currency, p_amount, p_tip,
+    p_method, p_actor, p_ref, p_skip_ticket_email);
+end;
+$$;
+revoke all on function public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]) from public, anon, authenticated;
+grant execute on function public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]) to service_role;

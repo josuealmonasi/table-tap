@@ -3,7 +3,7 @@ import { drainTicketEmails } from "@/lib/ticket-email";
 import { ordersTipBase, tipFromPercent } from "@/lib/tip-base";
 import { ownBillAccess } from "@/lib/legacy-bill-access";
 import { dinerCurrency } from "@/lib/diner-currency";
-import { DinerCouponChanged, DinerScopeBusy, DinerSplitLocked, openDinerAttempt, resumeDinerAttempt } from "@/lib/diner-attempt";
+import { DinerCouponChanged, DinerQuoteChanged, DinerScopeBusy, DinerSplitLocked, matchesDinerScope, openDinerAttempt, resumeDinerAttempt, type MatchDinerQuote } from "@/lib/diner-attempt";
 import { remainingPrincipal, billEntitlements } from "@/lib/bill-principal";
 import { fetchTableBill } from "@/lib/bill-data";
 import { NextResponse, type NextRequest } from "next/server";
@@ -130,10 +130,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // Only the phone opening the payment can resume it. The database also
   // excludes competing open attempts whose orders overlap this bill.
   const scopeKey = `bill:${[...wanted].sort().join(",")}` + (member.id ? `:${member.id}` : "");
-  try {
-    const prior = await resumeDinerAttempt(stripe, restaurantId, scopeKey);
-    if (prior) return NextResponse.json({ url: prior.url });
-  } catch { return await apiError("apiErr.checkoutFailed", 502); }
 
   const currency = dinerCurrency(orders);
   if (!currency) return await apiError("apiErr.mixedCurrencies", 409);
@@ -166,7 +162,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (found === undefined) return await apiError("apiErr.couponLookupFailed", 503);
     coupon = found;
     if (!coupon || coupon.staff_only) return await apiError("apiErr.couponNotFound", 400);
-    if (couponProblem(coupon, dishes)) return await apiError("apiErr.couponNotValid", 400);
 
     // The attempt transaction reserves the last use together with its scope,
     // before a payable page exists; a losing request never owns another use.
@@ -187,6 +182,23 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const amount = round2(payable + tip);
   const cents = Math.round(amount * 100);
+  const selectedIds = orders.map(o => o.id);
+  const matchesPrior: MatchDinerQuote = attempt => {
+    const metadata = attempt.stripe_params.metadata;
+    return matchesDinerScope(attempt, selectedIds, currency, cents, restaurant.stripe_account_id)
+      && Number(metadata?.settle_tip) === tip
+      && Number(metadata?.settle_discount) === discount
+      && metadata?.settle_coupon === (coupon?.code ?? "");
+  };
+  try {
+    const prior = await resumeDinerAttempt(stripe, restaurantId, scopeKey, matchesPrior);
+    if (prior) return NextResponse.json({ url: prior.url });
+  } catch (err) {
+    if (err instanceof DinerQuoteChanged) return await apiError("apiErr.checkoutQuoteChanged", 409);
+    return await apiError("apiErr.checkoutFailed", 502);
+  }
+  // An exact retry can use the coupon already reserved by its own page.
+  if (coupon && couponProblem(coupon, dishes)) return await apiError("apiErr.couponNotValid", 400);
   // Our cut of this settlement, from the restaurant's tier. Settling a table
   // is one card payment for one bill, so it carries the same single fee an
   // order does rather than one per order on the bill — and it is capped
@@ -270,12 +282,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       },
       {
         restaurantId, stripeAccount: restaurant.stripe_account_id, currency, amountCents: cents,
-        orderIds: orders.map(o => o.id), payableIds: orders.map(o => o.id), scopeKey,
+        orderIds: selectedIds, payableIds: selectedIds, scopeKey,
         payerMemberId: member.id || undefined,
         wholeBillSessionId: member.sessionId,
         ...billEntitlements(orders, discount), coupon: coupon ? couponQuote(coupon, dishes) : undefined,
         foodPrincipal: round2(principal - discount),
-      },
+      }, matchesPrior,
     );
 
     // Reserved, not yet real: only this attempt's verified payment confirms
@@ -283,6 +295,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     return NextResponse.json({ url: session.url });
   } catch (err) {
+    if (err instanceof DinerQuoteChanged) return await apiError("apiErr.checkoutQuoteChanged", 409);
     // Another phone at the table already has a page open on these orders.
     if (err instanceof DinerScopeBusy) return await apiError("apiErr.billBeingPaid", 409);
     if (err instanceof DinerSplitLocked) return await apiError("apiErr.splitInProgress", 409);

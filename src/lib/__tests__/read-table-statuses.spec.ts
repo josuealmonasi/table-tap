@@ -11,10 +11,14 @@ import type { Order } from "@/lib/types";
 const rows = [
   { id: "o1", table_id: "t1", total: 100, currency: "MXN", paid: false, written_off: false, status: "ready" },
   { id: "o2", table_id: "t2", total: 50, currency: null, paid: false, written_off: false, status: "ready" },
+  { id: "cart", table_id: "t3", total: 100, currency: "MXN", paid: false, written_off: false, status: "pending_payment" },
 ];
 const db = {
   from: () => {
-    const q = { select: () => q, eq: () => q, is: () => q, not: () => q, order: () => q, range: async (from: number) => ({ data: from === 0 ? rows : [], error: null }) };
+    let included = rows;
+    const q = { select: () => q, eq: () => q, is: () => q, not: () => q, order: () => q,
+      neq: (key: "status", value: string) => { included = included.filter(row => row[key] !== value); return q; },
+      range: async (from: number) => ({ data: from === 0 ? included : [], error: null }) };
     return q;
   },
 };
@@ -26,6 +30,12 @@ it("takes what each order already collected off the table's balance", async () =
   expect(statuses.t1.owed).toBe(60);
   expect(statuses.t1.balances).toEqual([{ currency: "MXN", amount: 60 }]);
   expect(statuses.t2.owed, "an order with no currency too").toBe(30);
+});
+
+it("excludes unfinished card carts before reading table payment coverage", async () => {
+  coverage.mockClear().mockResolvedValue(new Map());
+  expect(await readTableStatuses(db as never, "r1")).not.toHaveProperty("t3");
+  expect(coverage.mock.calls[0][1].map((o: { id: string }) => o.id)).toEqual(["o1", "o2"]);
 });
 
 it("an order with no currency subtracts what it collected", () => {

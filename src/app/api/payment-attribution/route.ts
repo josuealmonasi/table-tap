@@ -48,9 +48,25 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   };
   const used = new Map<string, number>();
   for (const r of taken) used.set(r.order_id, (used.get(r.order_id) ?? 0) + toCents(Number(r.amount)));
+  const candidates = orders.map(o => ({ ...o, capacity: (toCents(Number(o.total)) - (used.get(o.id) ?? 0)) / 100 }));
+  const assignable = candidates.filter(o => o.capacity > 0);
+  const components = new Map<string, { principal: number; tip: number; breakdown_unknown: boolean }>();
+  // Reuse the writer's calculation, including historical returns and unknown
+  // breakdowns. Bound concurrent reads for receipts spanning many orders.
+  for (let start = 0; start < assignable.length; start += 10) {
+    const batch = assignable.slice(start, start + 10);
+    const capacities = await Promise.all(batch.map(o => db.rpc("order_component_capacity", {
+      p_restaurant: actor.restaurantId, p_order: o.id,
+    })));
+    for (const [index, result] of capacities.entries()) {
+      if (result.error || !result.data) return await apiError("apiErr.verifyOrders", 503);
+      components.set(batch[index].id, result.data);
+    }
+  }
   return NextResponse.json({
     remaining,
-    orders: orders.map(o => ({ ...o, capacity: (toCents(Number(o.total)) - (used.get(o.id) ?? 0)) / 100 })),
+    canMarkBreakdownUnknown: p.allocation_origin === "legacy",
+    orders: candidates.map(o => ({ ...o, componentCapacity: components.get(o.id) ?? null })),
   });
 }
 

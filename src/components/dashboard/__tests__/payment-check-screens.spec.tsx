@@ -41,6 +41,18 @@ beforeEach(() => {
   }));
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
+it.each([["en", 40], ["es", 40], ["en", 0]] as const)(
+  "offers account transfer only without retained payment coverage (%s, %s)", async (locale, collected) => {
+    s.locale = locale;
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ orders: [{ ...order, collected }], splits: [] }));
+    await act(async () => root.render(<SettleTableDialog {...collection} canChargeAccount />));
+    expect(find(t("accounts.chargeOpen"))?.disabled).toBe(collected > 0);
+    await press(t("accounts.chargeOpen"));
+    expect(Boolean(find("Pick account"))).toBe(collected === 0);
+    expect(host.textContent?.includes(t("accounts.chargePartlyPaid"))).toBe(collected > 0);
+    expect(find(t("settle.cash"))?.disabled).toBe(false);
+  },
+);
 const cases = [
   { name: "table settlement", render: () => <SettleTableDialog {...collection} />, action: "settle.cash", endpoint: "/api/table-payment", scope: { kind: "table", tableId: "table", currency: "MXN" } },
   { name: "counter settlement", render: () => <SettleTableDialog {...collection} tableId={null} orderId="order" />, action: "settle.cash", endpoint: "/api/table-payment", scope: { kind: "orders", orderIds: ["order"] } },
