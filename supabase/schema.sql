@@ -13612,10 +13612,12 @@ begin
     and currency = p_currency and not paid and not written_off and account_id is null
     and status not in ('cancelled','pending_payment');
   -- A divided bill with a slot paid or held is collected by its slots: the
-  -- cancel below would free a paid slot (split contract, decision 5).
+  -- cancel below would free a paid slot (split contract, decision 5). Only a
+  -- split over these orders: a peso split no longer blocks collecting a
+  -- dollar order at the same sitting (sweep-bills 6).
   if exists(select 1 from bill_splits b join bill_split_slots s on s.split_id = b.id
     where b.restaurant_id = p_restaurant and b.model_version = 2 and b.status = 'locked'
-      and b.session_id in (select session_id from orders where id = any(v_ids))
+      and b.order_ids && v_ids
       and (s.payment_id is not null or s.reserved_checkout_id is not null)) then
     return jsonb_build_object('outcome','split');
   end if;
@@ -13653,7 +13655,8 @@ begin
         v_tip + round(v_take * least(v_row.owed,v_row.old_tip) / v_row.owed,2),p_method,p_actor,
         p_ref || '#' || v_row.session_id::text, clock_timestamp());
     update bill_splits set status = 'cancelled' where restaurant_id = p_restaurant
-      and session_id = v_row.session_id and status in ('proposed','locked');
+      and session_id = v_row.session_id and status in ('proposed','locked')
+      and (order_ids && v_ids or cardinality(order_ids) = 0);
     v_first := false;
     v_left := v_left - v_take;
   end loop;

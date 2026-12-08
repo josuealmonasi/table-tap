@@ -10073,3 +10073,5 @@ through the live-refresh coordinator. Check in `read-table-statuses.spec.ts`.
 
 The till's HTML receipt now uses the saved order timestamp when it is available,
 like the PDF and reprints. The time this copy was built appears in a separate row.
+## A peso split blocked collecting a dollar order (sweep-bills 6)
+The reviewed collection refused a whole-bill collection whenever any locked split at the sitting had a part paid or held, and cancelled every split at the sitting when it wrote. After a currency change, a sitting with a part-paid peso split could not collect a separate dollar order: the dialog offered it, the database said to collect by parts, and the parts covered only the pesos. Now `collect_table_reviewed_v1` checks and cancels only splits whose frozen orders overlap the ones being collected (a legacy split with no frozen orders is still cancelled). Caught by `split-scope-collection.spec.ts` and the dev probe that collects a dollar order beside a part-paid peso split (1 FAIL without the change).
