@@ -120,6 +120,7 @@ async function collect(req: NextRequest): Promise<NextResponse> {
   const { wrote, refused, covered, landed } = result;
   if (result.split) return await apiError("apiErr.splitCollectSlots", 409, undefined, { code: "split" });
   if (result.paying) return await apiError("apiErr.accountBillPaying", 409);
+  if (result.changed && orderIds === null) return await apiError("apiErr.refreshToCollect", 409);
   if (result.changed) return await apiError("apiErr.collectionBalanceChanged", 409,
     { owed: formatMoney(result.owed ?? before.owed, body.currency) }, { owed: result.owed, currency: body.currency, code: "balance_changed" });
   // A failed batch recorded nothing. Do not close the bill or hide this error

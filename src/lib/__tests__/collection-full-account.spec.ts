@@ -36,11 +36,12 @@ it("S21 account collection writes only the reviewed USD debt and confirms the re
 });
 
 it("S21 still closes a fully collected table after a failed close without recording it again", async () => {
-  const result = await table.POST(request({ tableId: "t", settlement: "cash", expected: 0, currency: "USD", ref: "close", orderIds: [] }));
+  const orderIds = ["00000000-0000-4000-8000-000000000001"];
+  const result = await table.POST(request({ tableId: "t", settlement: "cash", expected: 0, currency: "USD", ref: "close", orderIds }));
   expect(result.status).toBe(200);
   expect(mocks.record).not.toHaveBeenCalled();
   // The close is the collection here, so it carries the ticket choice (audit of #648).
-  expect(mocks.close).toHaveBeenCalledWith(expect.anything(),"t","cash","USD",false);
+  expect(mocks.close).toHaveBeenCalledWith(expect.anything(), "t", "cash", "USD", false, orderIds);
 });
 
 it("L1: a table collected without the balance its screen showed records nothing and asks for a refresh", async () => {
