@@ -101,11 +101,23 @@ export async function splitInProgressForOrders(
  * frozen at the lock, and it has no idea the table has settled.
  */
 export async function endSplitsFor(sessionId: string): Promise<void> {
-  await createAdminClient()
-    .from("bill_splits")
-    .update({ status: "done" })
-    .eq("session_id", sessionId)
-    .in("status", ["proposed", "locked"]);
+  const db = createAdminClient();
+  const { data: splits, error } = await db.from("bill_splits").select("id, order_ids")
+    .eq("session_id", sessionId).in("status", ["proposed", "locked"]);
+  if (error || !splits?.length) return;
+  // Only a split whose own orders are all settled is over. An expired sitting
+  // already has a close time, so collecting a dollar order there used to end
+  // a part-paid peso split beside it, leaving its other parts uncollectable
+  // (reviewbills 6). A legacy split froze no orders: it ends with the sitting.
+  const frozen = splits.flatMap(s => s.order_ids ?? []);
+  const { data: owing, error: readError } = frozen.length
+    ? await db.from("orders").select("id").in("id", frozen).eq("paid", false).eq("written_off", false).is("account_id", null)
+      .not("status", "in", "(cancelled,pending_payment)")
+    : { data: [], error: null };
+  if (readError) return;
+  const stillOwed = new Set((owing ?? []).map(o => o.id));
+  const over = splits.filter(s => !(s.order_ids ?? []).some((id: string) => stillOwed.has(id))).map(s => s.id);
+  if (over.length) await db.from("bill_splits").update({ status: "done" }).in("id", over).in("status", ["proposed", "locked"]);
 }
 
 /** The live proposal or lock for a sitting, if there is one. */

@@ -40,7 +40,7 @@ export async function attackSplitSlots({ admin, post, who, home, neighbour, ok, 
     // Both whole-table entry points must tell staff to collect parts instead.
     for (const path of ["/api/table-payment", "/api/table-payment/part"]) {
       const result = await post(path, { tableId: f.scope.tableId, settlement: "cash", method: "cash",
-        expected: 110, amount: 55, tip: 0, currency: "MXN", ref: crypto.randomUUID() }, who.waiter);
+        expected: 110, amount: 55, tip: 0, currency: "MXN", ref: crypto.randomUUID(), orderIds: [f.orderId] }, who.waiter);
       assert.equal(result.status, 409); assert.equal(result.body.code, "split");
       assert.equal((await f.receipts()).length, 0);
     }

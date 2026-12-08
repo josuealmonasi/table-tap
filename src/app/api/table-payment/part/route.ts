@@ -11,6 +11,7 @@ import { logDetail } from "@/lib/log-detail";
 import { tableOutstanding } from "@/lib/table-outstanding";
 import { applyPayment } from "@/lib/table-balance";
 import { recordReviewed } from "@/lib/reviewed-collection";
+import { reviewedOrderIds } from "@/lib/reviewed-order-ids";
 import { closeBill, summary } from "@/lib/part-payment";
 import { isDinerCurrency } from "@/lib/diner-currency";
 import { formatMoney } from "@/lib/format";
@@ -59,6 +60,7 @@ async function collect(req: NextRequest): Promise<NextResponse> {
 
   const body = await jsonBody<{
     tableId?: string;
+    orderIds?: unknown;
     amount?: number;
     tip?: number;
     method?: "cash" | "card";
@@ -91,6 +93,10 @@ async function collect(req: NextRequest): Promise<NextResponse> {
   afterResponse(() => drainTicketEmails());
 
 
+  // The orders the screen showed: without them a stale screen could collect the next party's bill (sweep-bills 1).
+  // A request with no list may only replay the receipt its first send saved:
+  // the database answers anything new as changed (Codex reviewbills).
+  const orderIds = reviewedOrderIds(body.orderIds);
   const before = await tableOutstanding(actor.restaurantId, body.tableId, body.currency);
 
   // Both are capped, and by different things. The amount is capped at what is
@@ -110,7 +116,7 @@ async function collect(req: NextRequest): Promise<NextResponse> {
   if (taken.amount <= 0) return await apiError("apiErr.invalidRequest", 400);
 
   // Legacy sitting attachment also belongs to the reviewed transaction.
-  const result = await recordReviewed(actor, { tableId: body.tableId, expected: Number(body.expected), currency: body.currency, skipTicketEmail: body.skipTicketEmail === true }, taken.amount, taken.tip, method!, ref);
+  const result = await recordReviewed(actor, { tableId: body.tableId, expected: Number(body.expected), currency: body.currency, skipTicketEmail: body.skipTicketEmail === true, orderIds }, taken.amount, taken.tip, method!, ref);
   const { wrote, refused, covered, landed } = result;
   if (result.split) return await apiError("apiErr.splitCollectSlots", 409, undefined, { code: "split" });
   if (result.paying) return await apiError("apiErr.accountBillPaying", 409);

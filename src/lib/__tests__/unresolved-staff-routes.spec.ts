@@ -32,8 +32,8 @@ const { POST: full } = await import("@/app/api/table-payment/route");
 const { POST: part } = await import("@/app/api/table-payment/part/route");
 const { POST: transfer } = await import("@/app/api/accounts/charge/route");
 const cases = [
-  ["whole table", full, { tableId: "t", settlement: "cash", expected: 100, currency: "MXN", ref: "original" }],
-  ["part of a table", part, { tableId: "t", amount: 100, method: "card", expected: 100, currency: "MXN", ref: "original" }],
+  ["whole table", full, { tableId: "t", settlement: "cash", expected: 100, currency: "MXN", ref: "original", orderIds: [] }],
+  ["part of a table", part, { tableId: "t", amount: 100, method: "card", expected: 100, currency: "MXN", ref: "original", orderIds: [] }],
   ["counter order", full, { orderId: "o1", settlement: "cash", expected: 100, currency: "MXN" }],
   ["account transfer", transfer, { accountId: "a", orderIds: ["o1"], expected: 100 }],
 ] as const;

@@ -304,8 +304,15 @@ if (!signIn.error && theirs) {
     if (error) throw new Error(`payments read: ${error.message}`);
     return data;
   };
-  const collect = table => call("POST", "/api/table-payment",
-    { tableId: table, settlement: "cash", expected: 200, currency: "MXN", ref: crypto.randomUUID() });
+  // With the table's own order ids, as the dialog sends them (sweep-bills 1):
+  // the attempt on another restaurant's table is then refused for the table,
+  // not for a missing list.
+  const collect = async table => {
+    const { data, error } = await admin.from("orders").select("id").eq("table_id", table).eq("paid", false);
+    if (error) throw new Error(`fixture orders: ${error.message}`);
+    return call("POST", "/api/table-payment",
+      { tableId: table, settlement: "cash", expected: 200, currency: "MXN", ref: crypto.randomUUID(), orderIds: data.map(o => o.id) });
+  };
   const since = new Date().toISOString();
   try {
     const ours = await collectable(mine.id, `rls-collect-own-${Date.now()}`);
