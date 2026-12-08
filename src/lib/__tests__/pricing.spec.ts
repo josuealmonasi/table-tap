@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  applyCoupon,
   itemSalePrice,
   MAX_LINE_QTY,
   priceCart,
@@ -8,6 +9,9 @@ import {
   type PriceInput,
 } from "@/lib/pricing";
 import type { OrderLineItem } from "@/lib/types";
+import { couponBase } from "@/lib/coupon-base";
+import { discountApprovalQuote } from "@/lib/discount-approval";
+import type { CouponRow } from "@/lib/coupon-service";
 
 function line(over: Partial<OrderLineItem> = {}): OrderLineItem {
   return {
@@ -24,6 +28,22 @@ function line(over: Partial<OrderLineItem> = {}): OrderLineItem {
 function price(over: Partial<PriceInput> = {}) {
   return priceCart({ items: [], servicePct: 0, serviceEnabled: false, ...over });
 }
+
+it("rounds exact half-cent coupons the same in preview, application and approval", () => {
+  const coupon = { code: "HALF", kind: "percent", value: 50 } as const;
+  const saved: CouponRow = { ...coupon, id: "coupon", active: true, staff_only: true, min_subtotal: 0,
+    max_uses: null, uses_count: 0, starts_at: null, ends_at: null };
+  const orders = [{ total: "2.31", tip: "0.20", service_fee: "0.10" }];
+  expect(price({ items: [line({ price: 2.01 })], coupon }).couponDiscount).toBe(1.01);
+  expect(applyCoupon(coupon, couponBase(orders))).toBe(1.01);
+  expect(discountApprovalQuote(saved, orders, 1, 1.01)).toEqual({ code: "HALF", amount: 1.01 });
+});
+
+it("preserves fractional percentages and rounds only the final discount before the cap", () => {
+  expect(applyCoupon({ code: "FIXED", kind: "fixed", value: 1.005 }, 2)).toBe(1.01);
+  expect(applyCoupon({ code: "PCT", kind: "percent", value: 33.5 }, 3)).toBe(1.01);
+  expect(applyCoupon({ code: "HALF", kind: "percent", value: 50 }, couponBase([{ total: 2.005 }]))).toBe(1);
+});
 
 describe("itemSalePrice", () => {
   it("takes the percentage off", () => {

@@ -96,14 +96,14 @@ export default function SettleTableDialog({
   const [asking, setAsking] = useState(false);
   // The calculator, for a table paying a bit at a time.
   const [inParts, setInParts] = useState(false);
-  // "Ponlo en mi cuenta": the bill onto a customer's account.
+  // Transfer the bill to a customer's account.
   const [toAccount, setToAccount] = useState(false);
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const [ref] = useState(newRef);
 
   const { receipts, rememberReceipt } = useStaffSlotReceipts(`${open}:${restaurantId}:${tableId}:${orderId}`);
 
-  useEffect(() => { setCardCode(null); setSkipTicketEmail(false); setOrders(null); setSplits([]); setUnread(false); setWritingOff(null); }, [open, restaurantId, tableId, orderId]);
+  useEffect(() => { setCardCode(null); setSkipTicketEmail(false); setOrders(null); setSplits([]); setUnread(false); setWritingOff(null); setToAccount(false); }, [open, restaurantId, tableId, orderId]);
 
   useEffect(() => {
     if (!open || inParts) return;
@@ -134,6 +134,11 @@ export default function SettleTableDialog({
   const currency = selectedCurrency && currencies.includes(selectedCurrency) ? selectedCurrency : currencies[0] ?? menuCurrency;
   const selectedOrders = orders?.filter(o => o.currency === currency) ?? null;
   const bill = selectedOrders ? tableBill(selectedOrders, []) : null;
+  const chargeOrders = unpaidOrders(selectedOrders ?? []);
+  const hasRetainedCoverage = chargeOrders.some(o => Number(o.collected ?? 0) > 0);
+  useEffect(() => {
+    if (hasRetainedCoverage) setToAccount(false);
+  }, [hasRetainedCoverage]);
 
   async function refreshBill(): Promise<void> {
     try {
@@ -301,12 +306,13 @@ export default function SettleTableDialog({
               <button
                 className="tt-btn tt-btn-ghost tt-btn-lg"
                 style={{ width: "100%", marginTop: 8 }}
-                disabled={busy}
+                disabled={busy || hasRetainedCoverage}
                 onClick={() => setToAccount(true)}
               >
                 {t("accounts.chargeOpen")}
               </button>
             )}
+            {canChargeAccount && hasRetainedCoverage && <p className="tt-muted">{t("accounts.chargePartlyPaid")}</p>}
             {tableId && canCollectInParts && (
               <button
                 className="tt-btn tt-btn-ghost tt-btn-lg"
@@ -358,11 +364,11 @@ export default function SettleTableDialog({
           onDiscount={canDiscount ? onDiscount : undefined}
         />
       )}
-      {bill && orders && (
+      {bill && orders && canChargeAccount && !hasRetainedCoverage && (
         <ChargeToAccountDialog
-          open={toAccount}
+          open={open && toAccount && !unread}
           onClose={() => setToAccount(false)}
-          orderIds={unpaidOrders(selectedOrders ?? []).map(o => o.id)}
+          orderIds={chargeOrders.map(o => o.id)}
           amount={bill.total}
           currency={currency}
           label={tableLabel}

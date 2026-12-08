@@ -4,7 +4,8 @@ import { ordersTipBase, tipFromPercent } from "@/lib/tip-base";
 import { checkoutPageRpc } from "@/lib/checkout-page-rpc";
 import { dinerCheckoutOrders } from "@/lib/diner-checkout-orders";
 import { dinerCurrency, isDinerCurrency } from "@/lib/diner-currency";
-import { DinerAttemptRejected, openDinerAttempt, resumeDinerAttempt } from "@/lib/diner-attempt";
+import { DinerAttemptRejected, DinerQuoteChanged, openDinerAttempt, resumeDinerAttempt } from "@/lib/diner-attempt";
+import { matchAccountCheckoutQuote } from "@/lib/account-checkout-quote";
 import { billEntitlements, remainingPrincipal } from "@/lib/bill-principal";
 import { NextResponse, type NextRequest } from "next/server";
 import Stripe from "stripe";
@@ -62,19 +63,25 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
   const scopeKey = body?.currency ? `account:${account.id}:${body.currency}` : `account:${account.id}`;
+  const exactTip = body?.tipAmount == null ? null : Math.min(Math.max(0, round2(Number(body.tipAmount))), expected);
+  const matchesPrior = matchAccountCheckoutQuote(db, {
+    restaurantId: restaurant.id, accountId: account.id, stripeAccount: restaurant.stripe_account_id,
+    currency: body?.currency, expected, exactTip, tipPct: Number(body?.tipPct),
+  });
   try {
-    const prior = await resumeDinerAttempt(stripe, restaurant.id, scopeKey);
+    const prior = await resumeDinerAttempt(stripe, restaurant.id, scopeKey, matchesPrior);
     if (prior) return NextResponse.json({ url: prior.url });
-  } catch { return await apiError("apiErr.checkoutFailed", 502); }
+  } catch (err) {
+    if (err instanceof DinerQuoteChanged) return await apiError("apiErr.checkoutQuoteChanged", 409);
+    return await apiError("apiErr.checkoutFailed", 502);
+  }
 
-  const exact = Number(body?.tipAmount);
-  const exactTip = Math.min(Math.max(0, round2(Number.isFinite(exact) ? exact : 0)), expected);
   const refused = async (key: string, status: number) => await apiError(key, status);
   const { data: opened, error: openError } = await checkoutPageRpc(body?.currency ? "account_checkout_currency_v1" : "account_checkout_open_v2", {
     p_restaurant: restaurant.id,
     p_account: account.id,
     p_expected: expected,
-    p_tip: body?.tipAmount != null ? exactTip : 0,
+    p_tip: exactTip ?? 0,
     p_fee: 0,
     ...(body?.currency ? { p_currency: body.currency } : {}),
   });
@@ -153,11 +160,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         restaurantId: restaurant.id, stripeAccount: restaurant.stripe_account_id, currency, amountCents: cents,
         orderIds: checkout.order_ids, payableIds: checkout.order_ids, scopeKey,
         entitlements: billEntitlements(orders, 0).entitlements, foodPrincipal,
-      },
+      }, attempt => attempt.stripe_params.metadata?.account_checkout === r.checkout,
     );
     await db.from("account_checkouts").update({ stripe_session_id: session.id }).eq("id", r.checkout);
     return NextResponse.json({ url: session.url });
   } catch (err) {
+    if (err instanceof DinerQuoteChanged) {
+      await releaseAccountCheckout(r.checkout);
+      return await apiError("apiErr.checkoutQuoteChanged", 409);
+    }
     // A rejected quote never reached Stripe: the till may collect again. If
     // releasing fails the saved hold stays for verified recovery. An unknown
     // response can still be a payable session, so its attempt, fee and hold
