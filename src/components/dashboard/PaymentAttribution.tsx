@@ -10,7 +10,10 @@ import { orderCode } from "@/lib/order-code";
 import { attributionEntriesOk, attributionEntryProblem, attributionEvidenceOk, attributionGap, overCapacity, type AttributionEntry, type AttributionRemaining } from "@/lib/payment-attribution-rules";
 
 interface Receipt { id: string; amount: number; tip: number; currency: string | null; created_at: string }
-interface Dish { id: string; total: number; capacity: number; currency: string; status: string; table_label: string | null }
+interface Dish {
+  id: string; total: number; capacity: number; currency: string; status: string; table_label: string | null;
+  componentCapacity: { principal: number; tip: number; breakdown_unknown: boolean } | null;
+}
 interface Props { receipts: Receipt[]; timeZone: string }
 
 export default function PaymentAttribution({ receipts, timeZone }: Props) {
@@ -24,10 +27,13 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
   const [currency, setCurrency] = useState("");
   const [evidence, setEvidence] = useState("");
   const [breakdownUnknown, setBreakdownUnknown] = useState(false);
+  const [canMarkBreakdownUnknown, setCanMarkBreakdownUnknown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [amounts, setAmounts] = useState<Record<string, { amount: string; tip: string }>>({});
+  // Require both the gross and component limits before offering an order.
+  const assignable = orders.filter(o => o.capacity > 0 && o.componentCapacity);
   // A row counts once either box has something in it; an empty row is not sent.
-  const rows = orders.filter(o => o.currency === currency).flatMap(o => {
+  const rows = assignable.filter(o => o.currency === currency).flatMap(o => {
     const typed = amounts[o.id];
     if (!typed || (typed.amount.trim() === "" && typed.tip.trim() === "")) return [];
     return [{ orderId: o.id, amount: Number(typed.amount || 0), tip: Number(typed.tip || 0) }];
@@ -35,15 +41,20 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
   const problemOf = (o: Dish) => {
     const row = rows.find(r => r.orderId === o.id);
     if (!row) return null;
-    return attributionEntryProblem(row) ?? (overCapacity(row.amount, o.capacity) ? "overCapacity" : null);
+    const invalid = attributionEntryProblem(row);
+    if (invalid) return invalid;
+    if (overCapacity(row.amount, o.capacity)) return "overCapacity";
+    const components = o.componentCapacity;
+    if (!components || breakdownUnknown || components.breakdown_unknown) return null;
+    if (overCapacity(row.tip, components.tip)) return "overTipCapacity";
+    if (overCapacity(row.amount - row.tip, components.principal)) return "overPrincipalCapacity";
+    return null;
   };
   const entries: AttributionEntry[] = rows;
   // SQL takes the whole remaining receipt or nothing (sweep-live 10).
   const gap = attributionGap(entries, remaining);
   const entriesOk = attributionEntriesOk(entries) && gap.amount === 0 && gap.tip === 0
-    && orders.every(o => problemOf(o) === null);
-  // An order with nothing left to take cannot be offered.
-  const assignable = orders.filter(o => o.capacity > 0);
+    && assignable.every(o => problemOf(o) === null);
   if (!receipts.length) return null;
   async function open(p: Receipt) {
     setBusy(true);
@@ -51,6 +62,7 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
       const res = await fetch(`/api/payment-attribution?id=${p.id}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
+      setCanMarkBreakdownUnknown(data.canMarkBreakdownUnknown);
       setOrders(data.orders); setRemaining(data.remaining); setAmounts({}); setReceipt(p); setCurrency(p.currency ?? ""); setEvidence(""); setBreakdownUnknown(false);
     } catch { toast(t("done.networkError"), "error"); }
     finally { setBusy(false); }
@@ -85,18 +97,23 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
       <label className="tt-field">{t("attribution.evidence")}
         <input className="tt-input" value={evidence} maxLength={500} onChange={e => setEvidence(e.target.value)} />
       </label>
-      <label><input type="checkbox" checked={breakdownUnknown} onChange={e => setBreakdownUnknown(e.target.checked)} /> {t("attribution.unknownTip")}</label>
-      {assignable.filter(o => !currency || o.currency === currency).map(o => <div key={o.id} className="tt-section">
-        <strong style={{ display: "block" }}>{o.table_label ?? orderCode(o.id)}&nbsp;·&nbsp;{formatMoney(Number(o.total), o.currency)}</strong>
-        {o.status === "cancelled" && <p className="tt-muted">{t("attribution.cancelled")}</p>}
-        <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.inclusive")}
-          <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.amount ?? ""}
-            onChange={e => setAmounts(s => ({ ...s, [o.id]: { tip: s[o.id]?.tip ?? "", amount: e.target.value } }))} /></label>
-        <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.tip")}
-          <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.tip ?? ""}
-            onChange={e => setAmounts(s => ({ ...s, [o.id]: { amount: s[o.id]?.amount ?? "", tip: e.target.value } }))} /></label>
-        {problemOf(o) && <p className="tt-field-error" role="alert">{t(`attribution.problem.${problemOf(o)}`, { amount: formatMoney(o.capacity, o.currency) })}</p>}
-      </div>)}
+      {canMarkBreakdownUnknown && <label><input type="checkbox" checked={breakdownUnknown} onChange={e => setBreakdownUnknown(e.target.checked)} /> {t("attribution.unknownTip")}</label>}
+      {assignable.filter(o => !currency || o.currency === currency).map(o => {
+        const problem = problemOf(o);
+        const limit = problem === "overTipCapacity" ? o.componentCapacity?.tip
+          : problem === "overPrincipalCapacity" ? o.componentCapacity?.principal : o.capacity;
+        return <div key={o.id} className="tt-section">
+          <strong style={{ display: "block" }}>{o.table_label ?? orderCode(o.id)}&nbsp;·&nbsp;{formatMoney(Number(o.total), o.currency)}</strong>
+          {o.status === "cancelled" && <p className="tt-muted">{t("attribution.cancelled")}</p>}
+          <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.inclusive")}
+            <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.amount ?? ""}
+              onChange={e => setAmounts(s => ({ ...s, [o.id]: { tip: s[o.id]?.tip ?? "", amount: e.target.value } }))} /></label>
+          <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.tip")}
+            <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.tip ?? ""}
+              onChange={e => setAmounts(s => ({ ...s, [o.id]: { amount: s[o.id]?.amount ?? "", tip: e.target.value } }))} /></label>
+          {problem && <p className="tt-field-error" role="alert">{t(`attribution.problem.${problem}`, { amount: formatMoney(limit ?? 0, o.currency) })}</p>}
+        </div>;
+      })}
       {assignable.length > 0 && currency && entries.length === 0 && <p className="tt-muted">{t("attribution.needOne")}</p>}
       {currency && entries.length > 0 && (gap.amount !== 0 || gap.tip !== 0) && <p className="tt-field-error" role="alert">
         {t("attribution.mustTotal", {
