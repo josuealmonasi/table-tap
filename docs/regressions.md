@@ -10102,3 +10102,8 @@ a payment changes no order row, so no realtime event moved it either.
 `readTableStatuses` now subtracts `order_coverage` as Bills does (the
 no-currency branch too), and the page reads again every 30 s while visible,
 through the live-refresh coordinator. Check in `read-table-statuses.spec.ts`.
+
+## The till receipt showed the time it was built as the order time
+
+The till's HTML receipt now uses the saved order timestamp when it is available,
+like the PDF and reprints. The time this copy was built appears in a separate row.

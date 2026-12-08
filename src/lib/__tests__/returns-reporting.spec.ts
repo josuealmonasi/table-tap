@@ -53,9 +53,10 @@ describe("a return keeps the sale and has its own completion day", () => {
     };
     const receipt = buildReceipt([order], { name: "Restaurant", timeZone: "America/Mexico_City", locale: "en-US" }, key => key);
     for (const [key, amount] of [["original", 80], ["returned", 40], ["returnPending", 10], ["retained", 30]] as const) {
-      expect(receipt.text).toContain(`receipt.${key}  MX$${amount.toFixed(2)}`);
+      const value = key === "retained" ? `$${amount.toFixed(2)} MXN` : `MX$${amount.toFixed(2)}`;
+      expect(receipt.text).toContain(`receipt.${key}  ${value}`);
       expect(receipt.html).toContain(`receipt.${key}`);
-      expect(receipt.html).toContain(`MX$${amount.toFixed(2)}`);
+      expect(receipt.html).toContain(value);
     }
   });
 });

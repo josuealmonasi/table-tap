@@ -2,14 +2,16 @@
 
 exports[`plain-text emails in en > separates POS and diner receipt paragraphs and keeps each item and total on one line 1`] = `
 "Demo Bistro
-Receipt ORD-1960AB
-Table 6
-November 10, 2026, 12:13 PM
+Sales ticket
+Dine in · Table 6
+Folio  ORD-1960AB
+Ordered at  November 10, 2026, 12:13 PM
+Printed at  November 10, 2026, 01:13 PM
 
 1× Apple Pie  MX$200.00
 1× Tea  MX$50.00
 
-Total  MX$250.00
+Total  $250.00 MXN
 
 Thanks for coming. This receipt was sent because you asked for it — we do not keep your email.
 
@@ -18,14 +20,16 @@ This receipt is not a tax invoice (CFDI). If you need one, ask the restaurant."
 
 exports[`plain-text emails in en > separates card ticket paragraphs and puts the unsubscribe link on its own line 1`] = `
 "Demo Bistro
-Receipt ORD-1960AB
-Table 6
-November 10, 2026, 12:13 PM
+Sales ticket
+Dine in · Table 6
+Folio  ORD-1960AB
+Ordered at  November 10, 2026, 12:13 PM
+Printed at  November 10, 2026, 01:13 PM
 
 1× Apple Pie  MX$200.00
 1× Tea  MX$50.00
 
-Total  MX$250.00
+Total  $250.00 MXN
 
 This receipt is not a tax invoice (CFDI). If you need one, ask the restaurant.
 
@@ -54,14 +58,16 @@ https://tabletap.test/cuenta/code"
 
 exports[`plain-text emails in es > separates POS and diner receipt paragraphs and keeps each item and total on one line 1`] = `
 "Demo Bistro
-Recibo ORD-1960AB
-Mesa 6
-10 de noviembre de 2026, 12:13 p.m.
+Ticket de venta
+Comer aquí · Mesa 6
+Folio  ORD-1960AB
+Hora de entrada  10 de noviembre de 2026, 12:13 p.m.
+Fecha de impresión  10 de noviembre de 2026, 01:13 p.m.
 
 1× Apple Pie  MX$200.00
 1× Tea  MX$50.00
 
-Total  MX$250.00
+Total  $250.00 MXN
 
 Gracias por tu visita. Este recibo se envió porque lo pediste — no guardamos tu correo.
 
@@ -70,14 +76,16 @@ Este recibo no es un comprobante fiscal (CFDI). Si necesitas factura, pídesela 
 
 exports[`plain-text emails in es > separates card ticket paragraphs and puts the unsubscribe link on its own line 1`] = `
 "Demo Bistro
-Recibo ORD-1960AB
-Mesa 6
-10 de noviembre de 2026, 12:13 p.m.
+Ticket de venta
+Comer aquí · Mesa 6
+Folio  ORD-1960AB
+Hora de entrada  10 de noviembre de 2026, 12:13 p.m.
+Fecha de impresión  10 de noviembre de 2026, 01:13 p.m.
 
 1× Apple Pie  MX$200.00
 1× Tea  MX$50.00
 
-Total  MX$250.00
+Total  $250.00 MXN
 
 Este recibo no es un comprobante fiscal (CFDI). Si necesitas factura, pídesela al restaurante.
 

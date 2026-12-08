@@ -21,6 +21,14 @@ export function formatMoney(amount: number, currency: string): string {
   return new Intl.NumberFormat(MONEY_LOCALE, { style: "currency", currency }).format(amount);
 }
 
+/** The total on a sales ticket includes the currency code after the amount. */
+export function formatTicketTotal(amount: number, currency: string): string {
+  const value = new Intl.NumberFormat(MONEY_LOCALE, {
+    style: "currency", currency, currencyDisplay: "narrowSymbol",
+  }).format(amount);
+  return `${value} ${currency}`;
+}
+
 /**
  * The locale a date or a time is written in: the reader's language, from the
  * same cookie the server and the browser both read — never the machine's.

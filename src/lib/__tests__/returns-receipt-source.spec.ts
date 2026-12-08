@@ -6,7 +6,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 let fixture: ReturnType<typeof returnFixture>;
 beforeEach(() => {
   vi.stubEnv("SUPABASE_SECRET_KEY", "test-receipt-signing-key"); fixture = returnFixture();
-  Object.assign(fixture.tables.orders[0], { tax_pct: 16, total: 30, subtotal: 70, created_at: "2026-10-27T18:00:00Z", items: [] });
+  Object.assign(fixture.tables.orders[0], { session_id: "ab12cd34-1234-4567-89ab-cdef01234567", tax_pct: 16, total: 30, subtotal: 70, created_at: "2026-10-27T18:00:00Z", items: [] });
   fixture.tables.order_adjustments = [{ id: "return", kind: "return", order_id: ORDER, restaurant_id: "r1", currency: "MXN",
     previous_total: 80, resulting_total: 30, previous_tip: 10, resulting_tip: 10, previous_service_fee: 0, resulting_service_fee: 0 }];
   fixture.tables.refund_operations = [{ id: "card", restaurant_id: "r1", adjustment_id: "return", source: "stripe", amount: 40, currency: "MXN", status: "succeeded", completed_at: "2026-10-28T12:00:00Z" },
@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 const db = () => fixture as unknown as ReturnType<typeof createAdminClient>;
 const read = (version?: Parameters<typeof readOrderReceipt>[4]) => readOrderReceipt(db(), [ORDER], false, undefined, version);
-const rendered = (orders: Awaited<ReturnType<typeof read>>["orders"]) => buildReceipt(orders, { name: "Bistro", locale: "en-US", timeZone: "UTC" }, key => key).html;
+const rendered = (orders: Awaited<ReturnType<typeof read>>["orders"]) => buildReceipt(orders, { name: "Bistro", locale: "en-US", timeZone: "UTC" }, key => key, undefined, new Date("2026-10-29T12:00:00Z")).html;
 it("reads original, completed, pending and retained into the shared print/email renderer", async () => {
   const source = await read();
   expect(source.orders[0]).toMatchObject({ total: 30, return_components: { total: 50, tip: 0, service_fee: 0 }, returns: [{ amount: 40 }, { amount: 10 }] });
@@ -23,6 +23,7 @@ it("reads original, completed, pending and retained into the shared print/email 
 });
 it("reprints a saved version after another return and a provider failure", async () => {
   const issued = await read(); const html = rendered(issued.orders);
+  expect(html).toContain("SES-AB12CD");
   fixture.tables.orders[0].total = 20;
   fixture.tables.order_adjustments.push({ ...fixture.tables.order_adjustments[0], id: "return-two", previous_total: 30, resulting_total: 20 });
   fixture.tables.refund_operations[0].status = "failed";
@@ -65,7 +66,7 @@ it("keeps a slot receipt on its own payment while showing that payment's returne
   const receipt = buildReceipt([], { name: "Bistro", locale: "en-US", timeZone: "UTC" }, key => key, source.payment);
   expect(receipt.text).toContain("receipt.original  MX$80.00");
   expect(receipt.text).toContain("receipt.returnPending  MX$10.00");
-  expect(receipt.text).toContain("receipt.retained  MX$70.00");
+  expect(receipt.text).toContain("receipt.retained  $70.00 MXN");
 });
 it.each([
   ["carried no tips", { amount: 80, food_principal: 80 }, true, 60],
