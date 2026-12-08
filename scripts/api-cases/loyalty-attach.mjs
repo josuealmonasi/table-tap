@@ -61,7 +61,7 @@ export function loyaltyAttachCases() {
         const { error } = await f.admin.from("orders").update({ table_id: fixture.tableId, session_id: fixture.sessionId })
           .eq("restaurant_id", f.restaurant.id).in("id", fixture.ids);
         if (error) return error.message;
-        const paid = await fixture.send("/api/table-payment", { tableId: fixture.tableId, settlement: "cash", expected: 20, currency: "MXN", ref: randomUUID() });
+        const paid = await fixture.send("/api/table-payment", { tableId: fixture.tableId, settlement: "cash", expected: 20, currency: "MXN", ref: randomUUID(), orderIds: fixture.ids });
         if (paid.status !== 200) return `table payment failed: ${JSON.stringify(paid)}`;
         const visits = await fixture.visits();
         return visits.length === 1 && visits[0].actor_email === "payment" || "the sitting's card did not receive exactly one visit";

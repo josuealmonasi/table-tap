@@ -26,7 +26,7 @@ beforeEach(() => {
 it("tells the waiter to retry a failed batch before reading, closing or logging success", async () => {
   record.mockResolvedValue({ wrote: false, refused: false, covered: false, landed: 0 });
   const response = await POST(new NextRequest("http://localhost/api/table-payment/part", {
-    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "tap" }),
+    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "tap", orderIds: [] }),
   }));
   expect(response.status).toBe(500);
   expect(await response.json()).toEqual({ error: "apiErr.collectionFailed" });
@@ -39,7 +39,7 @@ it("returns a saved MX$200 receipt when a lost response is retried against lower
   outstanding.mockResolvedValue({ orders: [], sittings: [{ id: "s2", owed: 100 }], ordered: 100, owed: 100, collected: 0, tips: 0 });
   record.mockResolvedValue({ wrote: false, refused: true, covered: false, landed: 200, tip: 0 });
   const response = await POST(new NextRequest("http://localhost/api/table-payment/part", {
-    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "tap" }),
+    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "tap", orderIds: [] }),
   }));
   expect(response.status).toBe(200);
   expect(record.mock.calls[0][2]).toBe(200);
@@ -49,7 +49,7 @@ it("returns a saved MX$200 receipt when a lost response is retried against lower
 it("S21 refuses MX$10 with a MX$50 tip before any receipt is written", async () => {
   record.mockResolvedValue({ wrote: true, landed: 20 });
   const response = await POST(new NextRequest("http://localhost/api/table-payment/part", {
-    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 10, tip: 50, method: "cash", ref: "tip" }),
+    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 10, tip: 50, method: "cash", ref: "tip", orderIds: [] }),
   }));
   expect(response.status).toBe(400);
   expect(record).not.toHaveBeenCalled();
@@ -59,12 +59,12 @@ it("S21 refuses a reviewed MX$100 balance now owing MX$50 before recording", asy
   outstanding.mockResolvedValue({ orders: [], sittings: [], ordered: 100, owed: 50, collected: 50, tips: 0, currency: "MXN" });
   record.mockResolvedValue({ wrote: false, changed: true, landed: 0, owed: 50 });
   const response = await POST(new NextRequest("http://localhost/api/table-payment/part", {
-    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 100, currency: "MXN", amount: 100, tip: 0, method: "cash", ref: "stale" }),
+    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 100, currency: "MXN", amount: 100, tip: 0, method: "cash", ref: "stale", orderIds: [] }),
   }));
   expect(response.status).toBe(409);
   expect(logEvent).not.toHaveBeenCalled();
   expect(closeBill).not.toHaveBeenCalled();
-  expect(record.mock.calls[0][1]).toEqual({ tableId: "t1", expected: 100, currency: "MXN", skipTicketEmail: false });
+  expect(record.mock.calls[0][1]).toEqual({ tableId: "t1", expected: 100, currency: "MXN", skipTicketEmail: false, orderIds: [] });
 });
 
 // A tab or cached till from before the reviewed balance shipped sends neither

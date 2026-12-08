@@ -38,7 +38,7 @@ const discount = () => applyToOrders([{ id: "o1" }] as never, "coupon", 10, "r1"
 const writeOff = () => applyWriteOff({ orders: [{ id: "o1" }], restaurantId: "r1", actorEmail: "cashier", reason: "walkout", note: "" });
 const remainder = () => applyWriteOffRest({ orders: [{ id: "o1" }], restaurantId: "r1", actorEmail: "cashier", reason: "walkout", note: "", expectedCents: 10000, currency: "MXN" });
 const collect = () => recordReviewed({ restaurantId: "r1", email: "cashier" } as never,
-  { tableId: "t1", expected: 100, currency: "MXN" }, 100, 0, "cash", "same-ref");
+  { tableId: "t1", expected: 100, currency: "MXN", orderIds: [] }, 100, 0, "cash", "same-ref");
 const charge = () => chargeAccount("r1", "account", ["o1"], 100, "cashier");
 beforeEach(() => {
   s.calls = []; s.filters = []; s.closed = false; s.readError = false;

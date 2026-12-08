@@ -42,7 +42,7 @@ it("a MX$0 close that sends the ticket says so too, rather than inheriting an ol
 
 it("a close after a written collection keeps the five-argument call: that collection already marked its choice", async () => {
   s.record.mockResolvedValue({ wrote: true, landed: 100, tip: 0 });
-  await settleReviewedTable(actor, "t", { expected: 100, currency: "MXN", ref: "c-1", skipTicketEmail: true }, "cash");
+  await settleReviewedTable(actor, "t", { expected: 100, currency: "MXN", ref: "c-1", skipTicketEmail: true, orderIds: [] }, "cash");
   expect(s.rpc.mock.calls[0][1]).not.toHaveProperty("p_skip_ticket_email");
 });
 

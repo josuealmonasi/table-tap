@@ -53,6 +53,7 @@ async function collect(req: NextRequest): Promise<NextResponse> {
 
   const body = await jsonBody<{
     tableId?: string;
+    orderIds?: unknown;
     orderId?: string;
     settlement?: Settlement;
     expected?: number;
