@@ -65,7 +65,7 @@ for (const [kind, route] of [["write-off", writeOff], ["discount", discount]] as
     it("applies a matching request in one guarded transaction", async () => {
       state.amount = state.total = 1000;
       expect((await route(request(1000))).status).toBe(200);
-      expect(rpc).toHaveBeenCalledWith(kind === "discount" ? "approve_discount_request_v4" : "approve_write_off_request_v2", expect.objectContaining({
+      expect(rpc).toHaveBeenCalledWith(kind === "discount" ? "approve_discount_request_support_v1" : "approve_write_off_request_v2", expect.objectContaining({
         p_request: "ask", p_restaurant: "r1", p_actor: "manager", p_amount: 1000,
       }));
       expect(mutate).not.toHaveBeenCalled();

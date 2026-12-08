@@ -10103,6 +10103,28 @@ a payment changes no order row, so no realtime event moved it either.
 no-currency branch too), and the page reads again every 30 s while visible,
 through the live-refresh coordinator. Check in `read-table-statuses.spec.ts`.
 
+## Support's limit was checked per request, in no currency, before the write (sweep-support 1–4)
+
+The routes compared one request's number with the limit: an older US$900
+refund passed an MX$1,000 limit, an MX$1,600 return paid on two cards passed
+as two MX$800 operations, two orders of one table each took MX$600 off, and a
+limit the owner lowered while a decision loaded did not bind it. Support's
+writes now go through database wrappers that count the whole bill or the
+whole return, in the restaurant's currency only, under the money lock with the
+limit read `FOR SHARE`. Proved on dev in a rolled-back transaction (16 checks;
+13 fail without the SQL); route mapping in `support-decisions.spec.ts`, the
+wrapper's delegation in `price-parity.spec.ts`, the grants in `rls-check.mjs`.
+
+## Support's limit, every path through it (review845 findings 1, 2, 3, 5)
+Codex's review of #845 found the database cap had side doors. Fee recovery, run when the queue opens, could fall into the customer-refund path if a due reopened between the list and the read, with no actor and no cap. A refund made by hand found right before the POST retired the attempt and opened a replacement without checking the limit again, so lowering it mid-send did nothing. And only Support went through the capped functions: a manager demoted to Support mid-request still reached the unrestricted writers on the role read at entry. The discount sum also mixed scopes: it checked currency on the requested orders but summed the whole sitting, including orders moved to a customer account.
+Now fee recovery passes `feeOnly` and stops when the due is no longer refunded; the send guard calls `reconcile_refund_due_send_support_v1`, which rechecks the whole due against the actor's role and limit now (`over_limit` → 403); every decider's user id goes to the capped functions, which read the role as it is; and one scope (requested orders plus the sitting's non-account orders) gives both the currency and the sum. Caught by `support-cap-review845.spec.ts` and the rolled-back dev probe (19 ok, 16 FAIL on an empty delta).
+Still open (medium, follow-up): a platform-admin role change can deadlock with a decision (finding 4); rejection goes around the locked check (finding 6); the cap binds at start, not at dispatch (finding 7).
+
+## Support's limit, the side paths (review845b findings 1, 2, 4, 6)
+The second review found the cap still had side doors: cancelling an order refunded through the unrestricted writer, so a manager demoted mid-cancel kept unlimited refunds; the order-fee worker called the general refund executor, which could prepare a customer refund for a return reopened by a webhook; the replacement check refused even recording a refund made by hand, leaving the due stuck; and the new discount wrapper refused owners on a sitting in two currencies, because it checked currency before role. Now the cancel route passes the actor's id, the fee worker passes `feeOnly`, the reconcile wrapper undoes only a replacement the actor may no longer decide, and only Support needs one currency. Caught by `support-cap-review845.spec.ts`. Still open (follow-up): cash-return confirmation and refund review read the role at entry (review845b 3); recovery paths can create unsent legacy attempts (review845b 5); and review845 findings 4, 6, 7.
+
+## Support's limit, the cancel role and the half-paid discount (review845c findings 1, 3)
+The third review found the cancel route read the actor's role once, at entry, then refunded through the unrestricted writer, so a manager demoted while the cancel ran still refunded without a limit; and the discount wrapper counted a `pending_payment` order into the sitting's currencies and total, which the discount writer itself never discounts. Now cancel goes through `prepare_order_refund_manager_v1`, which re-reads the owner and the staff role under the restaurant's money lock and returns `forbidden` for anyone else, and the discount scope skips `pending_payment` like the writer does. Caught by the `orders.spec.ts` invariant on the cancel writer and the dev probe that calls the wrapper as owner, manager-turned-Support and Support. Still open (follow-up): a refused replacement rolls back coverage it already recorded (review845c 2). The cancel check reads the staff role without a row lock: the restaurant row it holds already waits out an owner's role change, and a staff lock taken after it deadlocked with a platform admin's promotion, which locks staff first (review845d).
 ## The till receipt showed the time it was built as the order time
 
 The till's HTML receipt now uses the saved order timestamp when it is available,

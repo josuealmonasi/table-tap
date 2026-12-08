@@ -103,13 +103,15 @@ export async function actingOwner(): Promise<OwnerActor | null> {
  * (owner design 2026-12-04). Support's decisions are capped by the owner's
  * `support_limit`; check each amount with `withinDecisionLimit`.
  */
-export async function actingDecider(): Promise<{ actor: Actor; limit: number | null } | null> {
+export async function actingDecider(): Promise<{ actor: OwnerActor; limit: number | null } | null> {
   const found = await member();
   if (!found) return null;
-  if (MANAGES(found.actor.role)) return { actor: found.actor, limit: null };
+  // The user id lets the database check Support's role and limit itself (sweep-support 1-4).
+  const actor = { ...found.actor, userId: found.userId };
+  if (MANAGES(found.actor.role)) return { actor, limit: null };
   if (found.actor.role !== "support") return null;
   const raw = Number((found.restaurant as { support_limit?: unknown }).support_limit);
   // An unreadable limit is no limit to trust: Support decides nothing.
-  return { actor: found.actor, limit: Number.isFinite(raw) && raw >= 0 ? raw : 0 };
+  return { actor, limit: Number.isFinite(raw) && raw >= 0 ? raw : 0 };
 }
 

@@ -104,12 +104,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return await apiError("apiErr.approvalChanged", 409);
   }
   // Rechecked under the order and request locks: pricing may have changed since this read.
-  const { data: outcome, error } = await checkoutPageRpc("approve_discount_request_v4", {
+  // Every decision goes through the database's own check, which reads the
+  // actor's role as it is now: Support's is the whole bill, in the restaurant's
+  // currency, against the limit as it is now (sweep-support 1, 3, 4); a
+  // manager demoted mid-request is capped too (review845 finding 3).
+  const { data: outcome, error } = await checkoutPageRpc("approve_discount_request_support_v1", {
     p_request: request.id, p_restaurant: actor.restaurantId,
-    p_actor: actor.email, p_amount: reviewedAmount,
+    p_actor: actor.email, p_amount: reviewedAmount, p_actor_user: actor.userId,
   }, { orderIds: request.order_ids });
   if (error) return await apiError("apiErr.generic", 500);
   // Paid in part since it was asked for (paths audit #2).
+  if (outcome === "over_limit") return await apiError("apiErr.supportOverLimit", 403);
   if (outcome === "paying") return await apiError("apiErr.accountBillPaying", 409);
   if (outcome === "part_paid") return await apiError("apiErr.discountPartPaidLater", 409);
   if (outcome === "split") return await apiError("apiErr.billSplitLive", 409);

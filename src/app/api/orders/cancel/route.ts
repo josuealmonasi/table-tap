@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { actingManager } from "@/lib/api-guard";
+import { actingManager, actingManagerWithRestaurant } from "@/lib/api-guard";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { legacyStockDemand } from "@/lib/legacy-stock";
 import { readCancel } from "@/lib/cancel-read";
@@ -26,8 +26,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 /** The database commits cancellation and reserved refund capacity together.
  * Provider calls happen afterwards and can be safely resumed from Cuentas. */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const actor = await actingManager();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const found = await actingManagerWithRestaurant();
+  if (!found) return await apiError("apiErr.forbidden", 403);
+  const actor = { ...found.actor, userId: found.userId };
   const body = await jsonBody<{ id?: string }>(req);
   if (!body?.id) return await apiError("apiErr.invalidRequest", 400);
   const db = createAdminClient();
@@ -40,13 +41,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!adjustmentId) {
     const read = await readCancel(db, actor.restaurantId, body.id);
     if ("error" in read) return await apiError(read.error, read.status);
-    const { data, error } = await checkoutPageRpc("prepare_order_refund_v2", {
+    // The role is read again as the cancellation commits (review845c 1).
+    const { data, error } = await checkoutPageRpc("prepare_order_refund_manager_v1", {
       p_restaurant: actor.restaurantId, p_order: body.id, p_actor: actor.email,
       p_legacy_demand: await legacyStockDemand(actor.restaurantId, read.order),
       p_expected_paid: read.order.paid, p_expected_account: read.order.account_id ?? null,
-      p_expected_hold: read.hold, p_expected_checkout: read.holdId,
+      p_expected_hold: read.hold, p_expected_checkout: read.holdId, p_actor_user: actor.userId,
     });
     if (error) return await apiError("apiErr.orderCancel", 503);
+    if (data?.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
     if (data?.outcome === "paying") return await apiError(read.order.account_id ? "apiErr.accountPayingOnline" : "apiErr.accountBillPaying", 409);
     if (data?.outcome === "review") return await apiError("apiErr.attributionRequired", 409);
     if (data?.outcome !== "cancelled") return await apiError("apiErr.cancelChanged", 409);
@@ -56,7 +59,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const operations = await orderRefunds(actor.restaurantId, adjustmentId);
   for (const op of operations) {
     if (op.source === "stripe" && op.status !== "succeeded") {
-      await executeOrderRefund(actor.restaurantId, op.id, actor.email)
+      // The refund itself rechecks the role as it is now (review845b finding 1).
+      await executeOrderRefund(actor.restaurantId, op.id, actor.email, undefined, { supportUser: actor.userId })
         .catch(error => console.error("refund remains outstanding", op.id, error));
     }
   }

@@ -43,7 +43,7 @@ it("N2: waiter requests and manager approvals agree on the principal-only amount
   expect((await direct(req({ orderId: "order", code: "FREE" }))).status).toBe(200);
   expect(f.calls[0]).toMatchObject({ name: "request", args: { amount: 100 } });
   expect((await approve(req({ requestId: "request", approve: true, reviewedAmount: 100 }))).status).toBe(200);
-  expect(f.calls[1]).toMatchObject({ name: "approve_discount_request_v4", args: { p_amount: 100 } });
+  expect(f.calls[1]).toMatchObject({ name: "approve_discount_request_support_v1", args: { p_amount: 100 } });
 });
 it("N2: an old request that discounted tips is refused as a changed quote", async () => {
   f.requestAmount = 120;

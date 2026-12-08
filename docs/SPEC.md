@@ -114,7 +114,14 @@ card payment owed back (`refundsDue`), an order refund still to finish
 card refund (cash goes back from a drawer Support does not work; a refund under
 review is a manager's). Those rows stay in the line, disabled, saying who
 decides, so the queue never looks shorter than it is. The buttons call the same
-routes the owner's screens do, which enforce the limit again.
+routes the owner's screens do, which enforce the limit again, and the database
+decides last: Support's writes go through `approve_discount_request_support_v1`,
+`start_refund_attempt_support_v1` and `start_refund_due_attempt_support_v1`,
+which check `support_may_decide_v1` under the money lock with the restaurant
+row held `FOR SHARE` (a limit the owner lowers binds an approval in flight).
+The amount counted is the whole bill (every discount already on the same
+sitting) or the whole return (every card of it), and only in the restaurant's
+currency; anything else answers `over_limit` and waits for a manager.
 Below the queue Support reads, and cannot change, the ten newest orders,
 payments, returns and disputes, and its own entries in the activity log —
 never the rest of the log, which carries hires and role changes. These are read

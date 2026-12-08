@@ -67,7 +67,16 @@ export async function refundDue(
   id: string,
   actor: string,
   client: Stripe = stripe,
+  /** The decider's user id: every attempt goes through the database's role and limit check (sweep-support 1, 4). */
+  supportUser?: string,
+  /** Fee recovery only: never refunds a customer, and stops if the due has reopened (review845 finding 1). */
+  feeOnly = false,
 ): Promise<RefundAnswer> {
+  const startAttempt = (refundableCents: number, refundIds: string[]) => supportUser
+    ? db.rpc("start_refund_due_attempt_support_v1", {
+      p_restaurant: restaurantId, p_due: id, p_refundable_cents: refundableCents, p_refund_ids: refundIds, p_actor_user: supportUser })
+    : db.rpc("start_refund_due_attempt_v3", {
+      p_restaurant: restaurantId, p_due: id, p_refundable_cents: refundableCents, p_refund_ids: refundIds });
   const { data: due } = await db
     .from("refunds_due")
     .select("id, stripe_payment_intent, stripe_account_id, amount, currency, table_label, refunded_at, fee_reconciled_at")
@@ -76,6 +85,8 @@ export async function refundDue(
     .maybeSingle();
   if (!due) return { ok: false, error: "apiErr.refundNotFound", status: 404 };
   if (due.refunded_at && due.fee_reconciled_at) return { ok: false, error: "apiErr.alreadyRefunded", status: 409 };
+  // Fee recovery never refunds a customer: a due reopened since the list was read waits for a person.
+  if (!due.refunded_at && feeOnly) return { ok: false, error: "apiErr.refundPending", status: 409 };
 
   let currency = due.currency as string | null;
   if (due.refunded_at) {
@@ -134,10 +145,9 @@ export async function refundDue(
   // An attempt in flight is resumed as it is; a new one is capped at what the
   // charge still has refundable, and never edited afterwards. It freezes the
   // refunds the charge has now, so one made later stops its send.
-  const prepared = await db.rpc("start_refund_due_attempt_v3", {
-    p_restaurant: restaurantId, p_due: id, p_refundable_cents: charge.refundableCents, p_refund_ids: charge.ids,
-  });
+  const prepared = await startAttempt(charge.refundableCents, charge.ids);
   if (prepared.error) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
+  if (prepared.data?.outcome === "over_limit") return { ok: false, error: "apiErr.supportOverLimit", status: 403 };
   if (!prepared.data) return { ok: false, error: "apiErr.refundNeedsStripe", status: 409 };
   if (prepared.data.outcome === "none") return { ok: false, error: "apiErr.refundPending", status: 409 };
   let attempt = prepared.data as DueAttempt;
@@ -158,11 +168,12 @@ export async function refundDue(
     let refund: Stripe.Refund | null = attempt.stripe_refund_id ? await client.refunds.retrieve(attempt.stripe_refund_id, { stripeAccount }) : null;
     if (!refund) {
       // Read the charge again right before sending (bl43 finding 1).
-      const guard = await guardRefundSend(db, client, { restaurantId, dueId: id, actor, intent, attempt });
+      const guard = await guardRefundSend(db, client, { restaurantId, dueId: id, actor, actorUser: supportUser, intent, attempt });
       if (guard.kind === "own") refund = guard.refund;
       else if (guard.kind === "completed") return coveredByHand(guard.marked);
       else if (guard.kind === "retry" && pass < MAX_SEND_PASSES) { attempt = guard.attempt; continue; }
       else if (guard.kind === "failed") return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
+      else if (guard.kind === "over_limit") return { ok: false, error: "apiErr.supportOverLimit", status: 403 };
       else if (guard.kind !== "send") return { ok: false, error: "apiErr.refundPending", status: 409 };
     }
     refund ??= await client.refunds.create(
@@ -190,10 +201,9 @@ export async function refundDue(
       const fresh = await chargeRefundState(client, intent, stripeAccount).catch(() => null);
       if (!fresh) return { ok: false, error: "apiErr.refundDueFailed", status: 502 };
       // The replacement freezes the charge as read now; the guard rereads it before its POST.
-      const { data: next, error: nextError } = await db.rpc("start_refund_due_attempt_v3", {
-        p_restaurant: restaurantId, p_due: id, p_refundable_cents: fresh.refundableCents, p_refund_ids: fresh.ids,
-      });
+      const { data: next, error: nextError } = await startAttempt(fresh.refundableCents, fresh.ids);
       if (nextError) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
+      if (next?.outcome === "over_limit") return { ok: false, error: "apiErr.supportOverLimit", status: 403 };
       if (!next || next.outcome === "none") return { ok: false, error: "apiErr.refundPending", status: 409 };
       attempt = next as DueAttempt;
       continue;

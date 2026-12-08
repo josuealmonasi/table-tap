@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { executeOrderRefund, orderRefunds } from "@/lib/refunds/operations";
 import { attributeReturn } from "@/lib/refunds/attribution";
 import { prepareReturn, type ReturnRequest } from "@/lib/refunds/prepare";
-import { supportRefundBlocker } from "@/lib/support-queue";
+import { SupportLimitRefusal, supportRefundBlocker } from "@/lib/support-queue";
 
 export async function GET(): Promise<NextResponse> {
   // Support reads the queue it decides from.
@@ -43,7 +43,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!withinDecisionLimit(decider, Number(operation.amount))) return await apiError("apiErr.supportOverLimit", 403);
     if (operation.source === "review") return await apiError("apiErr.refundReviewRequired", 409);
     if (operation.source === "stripe") {
-      const completed = await executeOrderRefund(actor.restaurantId, operation.id, actor.email, undefined, { allowReview: !support });
+      let completed: boolean;
+      try {
+        completed = await executeOrderRefund(actor.restaurantId, operation.id, actor.email, undefined,
+          // Every decider's id: the database rereads the role (review845 finding 3).
+          { allowReview: !support, supportUser: actor.userId });
+      } catch (error) {
+        if (error instanceof SupportLimitRefusal) return await apiError("apiErr.supportOverLimit", 403);
+        throw error;
+      }
       return NextResponse.json({ ok: true, completed });
     }
     if (body.confirmReturned !== true || !["original", "me"].includes(body.drawer ?? "")) {

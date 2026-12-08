@@ -12,7 +12,8 @@ const snapshot = {
   order: { id: "o1", paid: false, account_id: "a1", stripe_refund_id: null },
   summary: { paid: false, refund: 0, cash: 0, terminal: 0, withTable: 0 }, hold: null as string | null, holdId: "checkout-a",
 };
-vi.mock("@/lib/api-guard", () => ({ actingManager: async () => ({ restaurantId: "r1", email: "ana" }) }));
+vi.mock("@/lib/api-guard", () => ({ actingManager: async () => ({ restaurantId: "r1", email: "ana" }),
+  actingManagerWithRestaurant: async () => ({ actor: { restaurantId: "r1", email: "ana" }, userId: "u-ana" }) }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
 vi.mock("@/lib/refunds/operations", () => ({ orderRefunds: refunds, executeOrderRefund: execute }));
 vi.mock("@/lib/stripe", () => ({ stripe: {} }));
@@ -28,7 +29,7 @@ describe("cancellation and collection agree on the plan's state", () => {
   it("passes the unpaid snapshot so collection winning the lock refuses cancellation", async () => {
     rpc.mockResolvedValue({ data: { outcome: "changed" }, error: null });
     expect((await cancel()).status).toBe(409);
-    expect(rpc).toHaveBeenCalledWith("prepare_order_refund_v2", expect.objectContaining({
+    expect(rpc).toHaveBeenCalledWith("prepare_order_refund_manager_v1", expect.objectContaining({
       p_expected_paid: false, p_expected_account: "a1", p_expected_hold: null, p_expected_checkout: "checkout-a",
     }));
     expect(execute).not.toHaveBeenCalled();
