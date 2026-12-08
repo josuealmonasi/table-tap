@@ -639,6 +639,7 @@ drop function if exists public.close_session_if_clear_v3(uuid, text);
 drop function if exists public.abandon_pay_now_order_v1(uuid, uuid, text);
 drop function if exists public.create_pay_now_order_v1(uuid, jsonb, uuid, jsonb, jsonb, jsonb, boolean, int, text);
 drop function if exists public.create_online_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text);
+drop function if exists public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid);
 drop function if exists public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid);
 drop function if exists public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid);
 drop function if exists public.start_refund_attempt_support_v1(uuid, uuid, uuid);

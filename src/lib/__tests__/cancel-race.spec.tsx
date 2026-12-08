@@ -29,7 +29,7 @@ describe("cancellation and collection agree on the plan's state", () => {
   it("passes the unpaid snapshot so collection winning the lock refuses cancellation", async () => {
     rpc.mockResolvedValue({ data: { outcome: "changed" }, error: null });
     expect((await cancel()).status).toBe(409);
-    expect(rpc).toHaveBeenCalledWith("prepare_order_refund_v2", expect.objectContaining({
+    expect(rpc).toHaveBeenCalledWith("prepare_order_refund_manager_v1", expect.objectContaining({
       p_expected_paid: false, p_expected_account: "a1", p_expected_hold: null, p_expected_checkout: "checkout-a",
     }));
     expect(execute).not.toHaveBeenCalled();

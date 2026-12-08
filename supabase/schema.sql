@@ -20834,7 +20834,7 @@ begin
   -- customer account, which are billed there and not on this table's bill.
   with scope as (
     select o.currency, coalesce(o.discount, 0) as discount, o.id = any(v_ids) as requested from orders o
-     where o.restaurant_id = p_restaurant and o.status <> 'cancelled'
+     where o.restaurant_id = p_restaurant and o.status not in ('cancelled', 'pending_payment')
        and (o.id = any(v_ids) or (o.account_id is null and o.session_id in
          (select x.session_id from orders x where x.restaurant_id = p_restaurant and x.id = any(v_ids) and x.session_id is not null))))
   select count(distinct currency), min(currency), coalesce(sum(discount), 0)
@@ -20916,3 +20916,26 @@ end;
 $$;
 revoke all on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) from public, anon, authenticated;
 grant execute on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) to service_role;
+
+-- Cancelling an order is a manager's decision, checked against the role as it
+-- is when the cancellation commits, not when the request arrived (review845c 1).
+create or replace function public.prepare_order_refund_manager_v1(
+  p_restaurant uuid, p_order uuid, p_actor text, p_legacy_demand jsonb,
+  p_expected_paid boolean, p_expected_account uuid, p_expected_hold timestamptz, p_expected_checkout uuid,
+  p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_owner uuid; v_role text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select owner_id into v_owner from restaurants where id = p_restaurant for share;
+  if not found or p_actor_user is null then return jsonb_build_object('outcome', 'forbidden'); end if;
+  if v_owner is distinct from p_actor_user then
+    select role into v_role from staff where restaurant_id = p_restaurant and user_id = p_actor_user for share;
+    if v_role is null or v_role not in ('owner', 'manager') then return jsonb_build_object('outcome', 'forbidden'); end if;
+  end if;
+  return public.prepare_order_refund_v2(p_restaurant, p_order, p_actor, p_legacy_demand,
+    p_expected_paid, p_expected_account, p_expected_hold, p_expected_checkout);
+end;
+$$;
+revoke all on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) to service_role;
