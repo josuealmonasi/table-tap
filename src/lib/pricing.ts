@@ -2,6 +2,7 @@ import { tipFromPercent } from "@/lib/tip-base";
 import type { OrderLineItem } from "@/lib/types";
 import { nextPromoStep, promoCost, type QuantityPromo } from "@/lib/promo-math";
 import { round2 } from "@/lib/money";
+import { couponDecimal, roundCouponCents } from "@/lib/coupon-decimal";
 
 // The single source of truth for what a cart costs. Pure — no IO, no DB — so
 // the customer's preview and the server's actual charge run the exact same
@@ -24,9 +25,13 @@ export interface CartPromo extends QuantityPromo {
  */
 export function applyCoupon(coupon: AppliedCoupon, base: number): number {
   if (base < (coupon.minSubtotal ?? 0)) return 0;
-  const raw =
-    coupon.kind === "percent" ? round2(base * (coupon.value / 100)) : coupon.value;
-  return Math.max(0, Math.min(round2(raw), base));
+  if (!Number.isFinite(base) || !Number.isFinite(coupon.value)) return NaN;
+  const value = couponDecimal(coupon.value);
+  const goods = couponDecimal(base);
+  const raw = coupon.kind === "percent"
+    ? { units: goods.units * value.units, scale: goods.scale + value.scale + 2 }
+    : value;
+  return Math.max(0, Math.min(roundCouponCents(raw) / 100, base));
 }
 
 /**

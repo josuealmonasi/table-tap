@@ -5,6 +5,8 @@ import type { CouponQuote } from "@/lib/coupon-service";
 const state = vi.hoisted(() => ({ attempts: [] as Record<string, unknown>[], calls: [] as { fn: string; args: Record<string, unknown> }[], failOpen: "", splitLocked: false, verified: true }));
 const record = vi.hoisted(() => vi.fn(async () => {}));
 const release = vi.hoisted(() => vi.fn(async () => {}));
+const resolvePages = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/whole-bill-pages", () => ({ resolveCheckoutPages: resolvePages }));
 vi.mock("@/lib/diner-checkout", () => ({ recordDinerCheckout: record, stripeLiveMode: () => false,
   requireVerifiedCheckout: () => { if (!state.verified) throw new Error("provenance"); } }));
 vi.mock("@/lib/platform-fee", () => ({ releaseFee: release, stripeRefusedOutright: (e: { statusCode?: number }) => e.statusCode === 400 }));
@@ -30,7 +32,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     return q;
   },
 }) }));
-const { DinerCouponChanged, DinerSplitLocked, openDinerAttempt, resumeDinerAttempt, finishDinerCheckout } = await import("@/lib/diner-attempt");
+const { DinerCouponChanged, DinerQuoteChanged, DinerSplitLocked, openDinerAttempt, resumeDinerAttempt, finishDinerCheckout } = await import("@/lib/diner-attempt");
 const params = { mode: "payment", metadata: { restaurant_id: "r", fee_id: "fee1" }, expires_at: 12345 } as Stripe.Checkout.SessionCreateParams;
 const coupon: CouponQuote = { id: "coupon1", code: "TEN", kind: "percent", value: 10, staff_only: false, min_subtotal: 100, eligible_subtotal: 100 };
 const quote = { restaurantId: "r", stripeAccount: "acct", currency: "MXN", amountCents: 9000,
@@ -42,6 +44,7 @@ const stripe = { checkout: { sessions: { create, retrieve, expire: vi.fn() } } }
 beforeEach(() => {
   state.attempts = []; state.calls = []; state.failOpen = ""; state.splitLocked = false; state.verified = true;
   create.mockReset().mockResolvedValue(session); retrieve.mockReset().mockResolvedValue(session); record.mockClear(); release.mockClear();
+  resolvePages.mockReset();
 });
 it("E4 freezes net entitlements and the coupon in the attempt before asking Stripe", async () => {
   await openDinerAttempt(stripe, params, quote);
@@ -133,6 +136,29 @@ it("E8 a retry never refreshes an uncertain attempt's frozen expiry", async () =
   await expect(resumeDinerAttempt(stripe, "r", quote.scopeKey)).rejects.toThrow("lost");
   expect(create).toHaveBeenCalledWith({ expires_at: 1 }, expect.anything());
   expect(state.calls).toEqual([]);
+});
+it("refuses a different frozen quote before replaying an unbound attempt", async () => {
+  state.attempts = [{ id: "attempt", stripe_session_id: null }];
+  await expect(resumeDinerAttempt(stripe, "r", quote.scopeKey, () => false)).rejects.toBeInstanceOf(DinerQuoteChanged);
+  expect(create).not.toHaveBeenCalled();
+  expect(state.calls).toEqual([]);
+});
+
+it("refuses a differently quoted page returned by the concurrent opener", async () => {
+  state.attempts = [{ id: "attempt", scope_key: quote.scopeKey, amount_cents: 8000 }];
+  await expect(openDinerAttempt(stripe, params, quote, a => a.amount_cents === quote.amountCents))
+    .rejects.toBeInstanceOf(DinerQuoteChanged);
+  expect(create).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledExactlyOnceWith("fee1");
+});
+
+it("allows a different quote only after the bound page is verified closed", async () => {
+  state.attempts = [{ id: "attempt", stripe_session_id: "cs1" }];
+  resolvePages.mockResolvedValueOnce("paid").mockResolvedValueOnce("closed");
+  await expect(resumeDinerAttempt(stripe, "r", quote.scopeKey, () => false)).rejects.toBeInstanceOf(DinerQuoteChanged);
+  await expect(resumeDinerAttempt(stripe, "r", quote.scopeKey, () => false)).resolves.toBeNull();
+  expect(resolvePages).toHaveBeenCalledWith("r", { checkoutIds: ["attempt"] });
+  expect(create).not.toHaveBeenCalled();
 });
 it("E8 an outright initial Stripe refusal closes only its own attempt", async () => {
   create.mockRejectedValueOnce({ statusCode: 400 });

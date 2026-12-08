@@ -18,6 +18,7 @@ import { raiseStockNotifications } from "@/lib/stock-service";
 import { openSession } from "@/lib/table-session";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
+import { recordOrderTaker } from "@/lib/order-taker";
 import { can } from "@/lib/plan";
 import { uuidOf } from "@/lib/costs/guard";
 import { readOrderIntent, writeOrderIntent } from "@/lib/order-intent";
@@ -185,6 +186,8 @@ export async function POST(req: NextRequest) {
   if (saved.low?.some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
   if (!saved.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(actor.restaurantId, saved.low ?? []);
   const code = orderCode(saved.orderId);
+  // The waiter's name goes on the ticket (owner, 2026-12-08).
+  if (!saved.repeat) await recordOrderTaker(db, actor.restaurantId, saved.orderId, actor.email);
   if (!saved.repeat) await logEvent({ restaurantId: actor.restaurantId, actor: actor.email, entity: "order", action: "created",
     detail: logDetail({ code, table: String(saved.table), amount: saved.total.toFixed(2) }) });
   return NextResponse.json(intent ? { ...saved, code } : { orderId: saved.orderId, code, total: saved.total, table: saved.table });

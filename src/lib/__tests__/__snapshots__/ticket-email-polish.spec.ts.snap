@@ -6,9 +6,11 @@ exports[`ticket email HTML in en > keeps the card footer inside the receipt with
   <h1 style="font-size:17px;margin:0;text-align:center;font-family:inherit;font-weight:700">Demo</h1>
   
   <div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>
-  <p style="margin:0;text-align:center">Receipt ORD-1960AB</p>
-  
-  <p style="margin:0;text-align:center;color:#70707a">November 10, 2026, 06:13 PM</p>
+  <p style="margin:0;text-align:center;font-weight:700">Sales ticket</p>
+  <p style="margin:0;text-align:center;overflow-wrap:anywhere">Counter sale</p>
+  <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:12px">
+    <tr><td style="padding:2px 0;vertical-align:top">Folio</td><td style="padding:2px 0;vertical-align:top;text-align:right;padding-left:8px">ORD-1960AB</td></tr><tr><td style="padding:2px 0;vertical-align:top">Ordered at</td><td style="padding:2px 0;vertical-align:top;text-align:right;padding-left:8px">November 10, 2026, 06:13 PM</td></tr><tr><td style="padding:2px 0;vertical-align:top">Printed at</td><td style="padding:2px 0;vertical-align:top;text-align:right;padding-left:8px">November 10, 2026, 07:13 PM</td></tr>
+  </table>
   <div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>
   <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
     <tr><td style="padding:2px 0;vertical-align:top">1× Tea</td><td style="padding:2px 0;vertical-align:top;text-align:right;white-space:nowrap;padding-left:8px">MX$10.00</td></tr>
@@ -16,7 +18,7 @@ exports[`ticket email HTML in en > keeps the card footer inside the receipt with
   <div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>
   <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
     <tr><td style="padding:2px 0;vertical-align:top;color:#70707a">Tip</td><td style="padding:2px 0;vertical-align:top;text-align:right;white-space:nowrap;color:#70707a">MX$2.00</td></tr>
-    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">Total</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">MX$12.00</td></tr>
+    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">Total</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">$12.00 MXN</td></tr>
     
   </table>
   
@@ -34,9 +36,11 @@ exports[`ticket email HTML in es > keeps the card footer inside the receipt with
   <h1 style="font-size:17px;margin:0;text-align:center;font-family:inherit;font-weight:700">Demo</h1>
   
   <div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>
-  <p style="margin:0;text-align:center">Recibo ORD-1960AB</p>
-  
-  <p style="margin:0;text-align:center;color:#70707a">10 de noviembre de 2026, 18:13</p>
+  <p style="margin:0;text-align:center;font-weight:700">Ticket de venta</p>
+  <p style="margin:0;text-align:center;overflow-wrap:anywhere">Venta mostrador</p>
+  <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:12px">
+    <tr><td style="padding:2px 0;vertical-align:top">Folio</td><td style="padding:2px 0;vertical-align:top;text-align:right;padding-left:8px">ORD-1960AB</td></tr><tr><td style="padding:2px 0;vertical-align:top">Hora de entrada</td><td style="padding:2px 0;vertical-align:top;text-align:right;padding-left:8px">10 de noviembre de 2026, 18:13</td></tr><tr><td style="padding:2px 0;vertical-align:top">Fecha de impresión</td><td style="padding:2px 0;vertical-align:top;text-align:right;padding-left:8px">10 de noviembre de 2026, 19:13</td></tr>
+  </table>
   <div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>
   <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
     <tr><td style="padding:2px 0;vertical-align:top">1× Tea</td><td style="padding:2px 0;vertical-align:top;text-align:right;white-space:nowrap;padding-left:8px">MX$10.00</td></tr>
@@ -44,7 +48,7 @@ exports[`ticket email HTML in es > keeps the card footer inside the receipt with
   <div style="border-top:1px dashed #111113;margin:10px 0;height:0;line-height:0;font-size:0">&nbsp;</div>
   <table role="presentation" style="width:100%;border-collapse:collapse;font-family:inherit;font-size:13px">
     <tr><td style="padding:2px 0;vertical-align:top;color:#70707a">Propina</td><td style="padding:2px 0;vertical-align:top;text-align:right;white-space:nowrap;color:#70707a">MX$2.00</td></tr>
-    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">Total</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">MX$12.00</td></tr>
+    <tr><td style="padding:6px 0 0;font-weight:700;font-size:15px">Total</td><td style="padding:6px 0 0;text-align:right;font-weight:700;font-size:15px;white-space:nowrap">$12.00 MXN</td></tr>
     
   </table>
   

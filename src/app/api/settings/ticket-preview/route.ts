@@ -3,15 +3,14 @@ import { apiError } from "@/lib/api-error";
 import { actingOwner } from "@/lib/api-guard";
 import { isRoomLimited } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { formatMoney } from "@/lib/format";
+import { dateLocale } from "@/lib/format";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { DEFAULT_LOCALE, messagesFor, translate } from "@/lib/i18n";
 import { getLocale } from "@/lib/i18n/server";
 import { isTicketFont } from "@/lib/ticket-font-ids";
 import { ticketPdf } from "@/lib/ticket-pdf";
 import { ticketPlace, ticketText } from "@/lib/ticket-place";
-import type { ReceiptModel } from "@/lib/receipt";
-import { orderCode } from "@/lib/order-code";
+import { receiptModel } from "@/lib/receipt";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,25 +37,21 @@ export async function GET(req: NextRequest) {
       .eq("id", actor.restaurantId).single();
     if (error || !r) return await apiError("apiErr.generic", 503);
     const cur = (r.currency as string) || "MXN";
-    const lines = [
-      { qty: 2, name: t("ticketFont.sampleDish1"), unit: 145 },
-      { qty: 1, name: t("ticketFont.sampleDish2"), unit: 98 },
-      { qty: 3, name: t("ticketFont.sampleDish3"), unit: 42 },
-    ].map(l => ({ ...l, label: `${l.qty}× ${l.name}`, amount: l.qty * l.unit }));
-    const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
+    const items = [
+      { qty: 2, name: t("ticketFont.sampleDish1"), price: 145 },
+      { qty: 1, name: t("ticketFont.sampleDish2"), price: 98 },
+      { qty: 3, name: t("ticketFont.sampleDish3"), price: 42 },
+    ].map(item => ({ ...item, itemId: item.name, emoji: "", mods: {} }));
+    const subtotal = items.reduce((sum, item) => sum + item.qty * item.price, 0);
     const tip = Math.round(subtotal * 0.1);
-    const model: ReceiptModel = {
-      // A sample, at the length a real ticket prints.
-      code: orderCode("00000000-0000-0000-0000-000000000000"),
-      when: new Date().toLocaleString(locale === "en" ? "en-US" : "es-MX", {
-        dateStyle: "medium", timeStyle: "short", timeZone: (r.timezone as string | null) ?? DEFAULT_TIME_ZONE,
-      }),
-      tableLabel: "4", cur, lines, rows: [[t("totals.tip"), formatMoney(tip, cur)]],
-      // The sample's IVA line, at the owner's saved rate: the sale without the tip.
-      totalLabel: t("totals.total"), paid: subtotal + tip, payMethod: "cash",
-      vatParts: r.tax_pct == null ? null : [{ rate: Number(r.tax_pct), base: subtotal }],
-    };
     const place = await ticketPlace(db, actor.restaurantId, t);
+    const printedAt = new Date();
+    const model = receiptModel([{
+      id: "00000000-0000-0000-0000-000000000000", session_id: "00000000-0000-0000-0000-000000000000",
+      created_at: new Date(printedAt.getTime() - 30 * 60_000).toISOString(),
+      table_label: "4", items, subtotal, tip, total: subtotal + tip,
+      currency: cur, pay_method: "cash", tax_pct: r.tax_pct,
+    }], { name: place.name, locale: dateLocale(locale), timeZone: r.timezone ?? DEFAULT_TIME_ZONE }, t, undefined, printedAt);
     const loyalty = { last4: "0000", progress: 5, goal: 8, message: t("ticketFont.sampleLoyalty") };
     const site = process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : req.nextUrl.origin;
     const pdf = await ticketPdf(model, place, ticketText(t), loyalty, new URL("/dashboard/bills", site).toString(), font);

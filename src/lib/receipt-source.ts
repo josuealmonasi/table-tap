@@ -13,7 +13,7 @@ import type { ReceiptOrderOwner } from "@/lib/receipt-access";
 type Database = ReturnType<typeof createAdminClient>;
 /** One receipt's orders: a long sitting, not a whole day. Above it the receipt is refused, never cut short. */
 export const MAX_RECEIPT_ORDERS = 100;
-interface StoredOrder extends ReceiptOrder, ReceiptOrderOwner { restaurant_id: string; paid: boolean; status?: string }
+interface StoredOrder extends Omit<ReceiptOrder, "session_id">, ReceiptOrderOwner { restaurant_id: string; paid: boolean; status?: string }
 interface Adjustment extends ReceiptForgiveness { restaurant_id: string; order_id: string; currency: string }
 export interface ReceiptSource {
   orders: ReceiptOrder[];

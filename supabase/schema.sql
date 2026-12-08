@@ -20786,8 +20786,7 @@ $$;
 revoke all on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) from public, anon, authenticated, service_role;
 grant execute on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) to authenticated;
 
--- ============================================================================
--- Support's limit, decided by the database (sweep-support 1-4).
+-- =====================================================================-- Support's limit, decided by the database (sweep-support 1-4).
 --
 -- The routes compared one request's number with the limit, in no currency,
 -- read before the write: an older US$900 refund passed an MX$1,000 limit, one
@@ -20942,3 +20941,19 @@ end;
 $$;
 revoke all on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) to service_role;
+=======
+-- Who took each order, for the ticket's "Mesero" or "Cajero" line (owner,
+-- 2026-12-08): the waiter who rang a table's round, the cashier who rang a
+-- counter sale. Its own insert-only table, so writing it never touches an
+-- order row or its guards. Server-only; the name printed is the login's
+-- profile name, never the address stored here.
+create table if not exists order_takers (
+  order_id uuid primary key references orders(id) on delete cascade,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  taker_email text not null check (char_length(taker_email) between 1 and 320),
+  created_at timestamptz not null default now()
+);
+alter table public.order_takers enable row level security;
+revoke all on order_takers from anon, authenticated, public;
+grant select, insert on public.order_takers to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;

@@ -34,12 +34,30 @@ beforeEach(() => {
   host = document.createElement("div"); root = createRoot(host);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
     remaining: { amount: 100, tip: 10 },
+    canMarkBreakdownUnknown: true,
     orders: [
-      { id: "order-1", total: 100, capacity: 100, currency: "MXN", status: "delivered", table_label: "Mesa 1" },
-      { id: "order-2", total: 80, capacity: 30, currency: "MXN", status: "delivered", table_label: "Mesa 2" },
+      { id: "order-1", total: 100, capacity: 100, currency: "MXN", status: "delivered", table_label: "Mesa 1",
+        componentCapacity: { principal: 90, tip: 10, breakdown_unknown: false } },
+      { id: "order-2", total: 80, capacity: 30, currency: "MXN", status: "delivered", table_label: "Mesa 2",
+        componentCapacity: { principal: 27, tip: 3, breakdown_unknown: false } },
       { id: "order-3", total: 50, capacity: 0, currency: "MXN", status: "delivered", table_label: "Mesa 3" },
     ],
   }) }));
+});
+
+it.each([["tip", 100, 0], ["principal", 89, 20]])("blocks Assign when the receipt fits gross capacity but exceeds %s capacity", async (component, principal, tipCapacity) => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    remaining: { amount: 100, tip: 10 }, canMarkBreakdownUnknown: true,
+    orders: [{ id: "order-1", total: 100, capacity: 100, currency: "MXN", status: "delivered",
+      componentCapacity: { principal, tip: tipCapacity, breakdown_unknown: false } }],
+  }));
+  const [evidence, unknown, amount, tip] = await openReceipt();
+  await type(evidence, "RECIBO-12345"); await type(amount, "100"); await type(tip, "10");
+  expect(assign().disabled).toBe(true);
+  const message = component === "tip" ? "overTipCapacity" : "overPrincipalCapacity";
+  expect(host.querySelector("[role=alert]")?.textContent).toContain(t(`attribution.problem.${message}`).split("{")[0]);
+  await act(async () => unknown.click());
+  expect(assign().disabled).toBe(false);
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
 

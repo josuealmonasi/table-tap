@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { buildReceipt, type ReceiptOrder } from "@/lib/receipt";
 import { printableReceipt } from "@/lib/print-document";
@@ -25,7 +25,9 @@ import { POST } from "@/app/api/receipt/route";
 const order = (id: string, extra: object = {}) => ({ id, restaurant_id: "r", table_id: "table", items: [{ itemId: "dish", name: "<Dish>", price: 100, qty: 1, mods: {} }], subtotal: 80, discount: 20, service_fee: 5, tip: 10, total: 95, currency: "USD", paid: true, created_at: "2026-10-27T12:00:00Z", ...extra });
 const request = (body: object) => POST(new NextRequest("http://localhost/api/receipt", { method: "POST", body: JSON.stringify(body) }));
 beforeEach(() => { state.rows = [order(orderId(1)), order(orderId(2))]; state.readError = null; state.writes.mockClear(); state.mail.mockReset().mockResolvedValue({ sent: true }); state.limited.mockReset().mockResolvedValue(false); });
+afterEach(() => vi.useRealTimers());
 it("prints the exact shared receipt HTML, including a table's discounts, tips and original currency, without mail or writes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-27T18:00:00Z") });
   const res = await request({ orderIds: [orderId(1), orderId(2)], delivery: "print" }); expect(res.status).toBe(200);
   const t = (key: string, vars?: Record<string, string | number>) => translate(messagesFor("en"), key, vars);
   const receipt = buildReceipt(state.rows as unknown as ReceiptOrder[], { name: "Bistro", timeZone: "America/Mexico_City", locale: "en-US" }, t);
