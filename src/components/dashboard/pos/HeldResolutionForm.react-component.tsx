@@ -61,17 +61,21 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
   // refused by the server, so it is never offered (full review M2, screens #3).
   const matching = withdrawals.filter(w => w.currency === currency && w.amount === value && w.purpose !== "tips" && !w.linked);
   const needsPayout = disposition === "returned_cash" && currency === shiftCurrency;
+  // With a matching withdrawal listed, the manager says which: that one, or a
+  // new one. A default of "new" recorded the same cash out twice (reviewbills2).
+  const payoutChoice = payoutId || (matching.length ? "" : "new");
   const ready = reason.trim().length >= 8 && collector.trim() && at && Number.isFinite(Date.parse(at))
     && Number.isFinite(value) && value >= 0 && value <= 1_000_000 && (noCash || value > 0)
     && (disposition !== "duplicate" || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(link))
-    && (disposition !== "returned_cash" || (shiftState === "open" && Boolean(shiftCurrency) && (!needsPayout || !payoutId || matching.some(w => w.id === payoutId))));
+    && (disposition !== "returned_cash" || (shiftState === "open" && Boolean(shiftCurrency) && (!needsPayout || payoutChoice === "new" || matching.some(w => w.id === payoutChoice))));
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!ready || busy) return;
     await onSubmit({ disposition, reason: reason.trim(), collector: collector.trim(), amount: value,
       currency: currency as "MXN" | "USD", collectedAt: new Date(at).toISOString(),
       ...(disposition === "duplicate" ? { [linkKind]: link } : {}),
-      ...(needsPayout && payoutId ? { payoutId } : {}),
+      ...(needsPayout && payoutChoice !== "new" ? { payoutId: payoutChoice } : {}),
+      ...(needsPayout && payoutChoice === "new" ? { seenPayoutIds: matching.map(w => w.id) } : {}),
     });
   }
   return <Modal open onClose={onClose} title={t("heldResolve.action")} maxWidth={540}>
@@ -99,12 +103,13 @@ export default function HeldResolutionForm({ sale, currentCurrency, busy, onClos
         {disposition === "returned_cash" && <>
           {shiftState !== "open" && <p role="status">{t(shiftState === "closed" ? "apiErr.heldResolveOpenShift" : shiftState === "error" ? "done.networkError" : "common.loading")}</p>}
           {needsPayout && <label className="tt-field"><span>{t("heldResolve.payout")}</span>
-            <select className="tt-input" value={payoutId} onChange={e => setPayoutId(e.target.value)}>
-              <option value="">{t("heldResolve.recordPayoutNow")}</option>
+            <select className="tt-input" required value={payoutChoice} onChange={e => setPayoutId(e.target.value)}>
+              {matching.length > 0 && <option value="">{t("heldResolve.choosePayout")}</option>}
+              <option value="new">{t("heldResolve.recordPayoutNow")}</option>
               {matching.map(w => <option key={w.id} value={w.id}>{formatMoney(w.amount, w.currency)} · {w.note || takenAt(w.created_at)}</option>)}
             </select>
           </label>}
-          {needsPayout && shiftState === "open" && !payoutId && <p>{t("heldResolve.recordPayout")}</p>}
+          {needsPayout && shiftState === "open" && payoutChoice === "new" && <p>{t("heldResolve.recordPayout")}</p>}
           {needsPayout && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setReloads(n => n + 1)}>{t("heldResolve.reloadPayouts")}</button>}
         </>}
         {disposition === "duplicate" && <>

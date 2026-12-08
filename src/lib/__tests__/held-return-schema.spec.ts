@@ -11,7 +11,10 @@ it("locks, answers a replay, records the payout, resolves, then checks the drawe
   expect(at("lock_restaurant_money")).toBeGreaterThan(-1);
   expect(at("from held_sale_resolutions")).toBeGreaterThan(at("lock_restaurant_money"));
   expect(at("insert into cash_movements")).toBeGreaterThan(at("from held_sale_resolutions"));
-  expect(at("'approved'")).toBeGreaterThan(at("insert into cash_movements"));
+  expect(at("'withdrawal', 'approved'")).toBeGreaterThan(at("insert into cash_movements"));
+  // A matching withdrawal the form never listed stops it first (reviewbills2).
+  expect(at("raise exception 'payout choice needed'")).toBeGreaterThan(at("from held_sale_resolutions"));
+  expect(at("raise exception 'payout choice needed'")).toBeLessThan(at("insert into cash_movements"));
   const resolve = fn.lastIndexOf("public.resolve_held_sale(");
   expect(resolve).toBeGreaterThan(at("insert into cash_movements"));
   expect(at("check_cash_withdrawal_room(p_restaurant, s.id, 0, true)")).toBeGreaterThan(resolve);

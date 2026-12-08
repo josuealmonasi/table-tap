@@ -6,6 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { openShift, shiftWithdrawals } from "@/lib/cash-shift-server";
 import { withdrawalCounts } from "@/lib/cash-drawer";
 import { RESOLUTION_ERRORS, validResolution } from "@/lib/held-resolution";
+import { logEvent } from "@/lib/activity-log";
+import { logDetail } from "@/lib/log-detail";
 
 export const runtime = "nodejs";
 
@@ -41,6 +43,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       p_restaurant: actor.restaurantId, p_ref: body.posRef, p_actor: actor.email,
       p_reason: body.reason.trim(), p_collector: body.collector.trim(),
       p_amount: amount, p_currency: body.currency, p_collected_at: body.collectedAt,
+      p_seen_payouts: body.seenPayoutIds ?? [],
     })
     : await db.rpc("resolve_held_sale", {
       p_restaurant: actor.restaurantId, p_ref: body.posRef, p_actor: actor.email,
@@ -57,6 +60,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return await apiError("apiErr.generic", 503);
   }
   if (!data) return await apiError("apiErr.generic", 503);
+  // The payout this return recorded is on the shift's trail like any other
+  // withdrawal; keyed by its id, a replay logs it once (reviewbills2).
+  if (body.disposition === "returned_cash" && !body.payoutId && data.payout_id) {
+    await logEvent({
+      operationKey: `withdrawal:${data.payout_id}`, restaurantId: actor.restaurantId, actor: actor.email,
+      entity: "cash", action: "created",
+      detail: logDetail({ withdrawal: amount.toFixed(2), note: body.reason.trim().slice(0, 140), currency: body.currency }),
+    });
+  }
   // The RPC returns its immutable record on both the first call and a retry.
   return NextResponse.json(data);
 }

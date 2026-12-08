@@ -127,8 +127,10 @@ it("offers only payouts the server accepts, named by a readable time when they h
     : base(url, init));
   await mount(); await click("heldResolve.action"); await radio("returned_cash");
   const options = [...[...host.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')].at(-1)!.querySelectorAll("option")];
-  expect(options.map(o => o.value)).toEqual(["", link]);
+  // With a match listed, nothing is chosen for the manager (reviewbills2).
+  expect(options.map(o => o.value)).toEqual(["", "new", link]);
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
   const when = new Date(at).toLocaleString("en-US", { dateStyle: "short", timeStyle: "short" });
-  expect(options[1].textContent).toContain(when);
-  expect(options[1].textContent).not.toContain("2026-11-10T");
+  expect(options[2].textContent).toContain(when);
+  expect(options[2].textContent).not.toContain("2026-11-10T");
 });
