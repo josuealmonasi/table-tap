@@ -1938,6 +1938,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     billChanged: "The bill changed while you were collecting it. Check it and collect again.",
     waiterSettles: "Your waiter is settling this table. Ask them for the bill.",
     nothingToDiscount: "That bill has nothing left to discount.",
+    discountTwoCurrencies: "This table has orders in two currencies. Discount each currency's bill on its own.",
     nothingToWriteOff: "That bill has nothing left to write off — it was collected or cancelled first.",
     billSplitLive: "This bill is being divided between several people. Cancel the split or collect the shares before changing it.",
     writeOffPartPaid: "{amount} of this bill was just paid. Open it again to write off only the rest.",

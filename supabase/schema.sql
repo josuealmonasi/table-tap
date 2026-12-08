@@ -19065,6 +19065,10 @@ begin
      and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
      and coupon_code is null and account_id is null;
   if v_count <> cardinality(v_request.order_ids) or v_total <= 0 then return 'changed'; end if;
+  -- One bill, one currency: a fixed coupon took 10 pesos off one order and
+  -- 10 dollars off another (sweep-bills 5).
+  if (select count(distinct currency) from orders where id = any(v_request.order_ids)
+    and restaurant_id = p_restaurant) > 1 then return 'changed'; end if;
   -- A card page still open on these orders was quoted the current total; the
   -- debt may not change under it (unresolved-checkout contract, verification 1).
   if public.whole_bill_card_open_v1(p_restaurant, v_request.order_ids) then return 'paying'; end if;
@@ -19148,6 +19152,8 @@ begin
   -- debt may not change under it (unresolved-checkout contract, verification 1).
   if public.whole_bill_card_open_v1(p_restaurant, p_orders) then return 'paying'; end if;
   if v_count = 0 or v_count <> cardinality(p_orders) or v_total <= 0 then return 'changed'; end if;
+  if (select count(distinct currency) from orders where id = any(p_orders)
+    and restaurant_id = p_restaurant) > 1 then return 'changed'; end if;
   if p_amount is null or p_amount <= 0 or p_amount > v_total then return 'changed'; end if;
   if exists (select 1 from unnest(p_orders) o(id)
     where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;

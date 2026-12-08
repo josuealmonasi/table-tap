@@ -5,6 +5,7 @@ import { everyRowIn } from "@/lib/paged";
 import { getPlan } from "@/lib/plan-server";
 import { discountableOrders } from "@/lib/staff-discount";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { mixesCurrencies } from "@/lib/discount-bill";
 
 interface DiscountRequest {
   id: string;
@@ -33,6 +34,8 @@ export async function readDiscountBlockers(restaurantId: string, requests: Disco
   return new Map(requests.map(request => {
     const eligible = [...new Set(request.order_ids)].flatMap(id => byOrder.get(id) ?? []);
     if (eligible.length === 0) return [request.id, "apiErr.nothingToDiscount"];
+    // A request saved before bills were held to one currency: Reject stays (reviewbills).
+    if (mixesCurrencies(eligible)) return [request.id, "apiErr.discountTwoCurrencies"];
     const coupon = byCode.get(normalizeCoupon(request.code)) ?? null;
     const quote = discountApprovalQuote(coupon, eligible, request.order_ids.length, Number(request.amount));
     if (!("problem" in quote)) return [request.id, null];
