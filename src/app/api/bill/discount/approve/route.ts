@@ -1,3 +1,4 @@
+import { mixesCurrencies } from "@/lib/discount-bill";
 import { checkoutPageRpc } from "@/lib/checkout-page-rpc";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
@@ -92,6 +93,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     await decide("rejected");
     return await apiError("apiErr.nothingToDiscount", 409);
   }
+  // Saved before bills were held to one currency: it can only be rejected.
+  if (mixesCurrencies(orders)) return await apiError("apiErr.discountTwoCurrencies", 409);
 
   // A failed lookup is not "no such code" (findCoupon throws): the code may be
   // perfectly good, so it is kept and the person is asked to try again.
