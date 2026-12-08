@@ -1834,6 +1834,7 @@ Sending the amount to the terminal itself waits for a provider choice.
 ## Tickets on paper
 
 The customer sales ticket shows the sale type, a short sitting ID when present, the order and print times in the restaurant's time zone, and the total with its currency code.
+It also names who served the sale: "Mesero" for a table's round (the waiter who rang it), "Cajero" for a counter sale (who rang it at the till), by the login's profile name and never its address; no profile name, no line. Who rang each order is kept in `order_takers` (server-only, insert-only, deleted with the restaurant).
 
 Two printers, two different documents, two different ways of reaching them.
 

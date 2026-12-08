@@ -15,6 +15,7 @@ import { formatMoney, formatTicketTotal } from "@/lib/format";
 import type { ReceiptModel } from "@/lib/receipt";
 import { printable as printText, ticketFace } from "@/lib/ticket-fonts";
 import { includedVat } from "@/lib/ticket-vat";
+import type { TicketTaker } from "@/lib/order-taker";
 
 /** 80 mm in points. */
 export const TICKET_WIDTH = 226.77;
@@ -57,6 +58,8 @@ export interface TicketText {
   sessionId: string;
   orderedAt: string;
   printedAt: string;
+  /** "Mesero" for a table's round, "Cajero" for a counter sale. */
+  taker: (kind: TicketTaker["kind"]) => string;
   header: { qty: string; item: string; price: string; amount: string };
   articles: (n: number) => string;
   payMethod: (method: string) => string;
@@ -108,7 +111,7 @@ export function planColumns(model: ReceiptModel, header: TicketText["header"], m
 }
 
 async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketPlace, text: TicketText,
-  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown): Promise<void> {
+  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown, taker: TicketTaker | null): Promise<void> {
   const face = ticketFace(font ?? place.font);
   const fonts = face;
   const printable = (s: string) => printText(s, face.latin1Only);
@@ -170,6 +173,8 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
   if (model.sessionCode) row(text.sessionId, model.sessionCode, SMALL);
   row(text.orderedAt, model.orderedAt, SMALL);
   row(text.printedAt, model.printedAt, SMALL);
+  // Who served it, by name, never by login (owner, 2026-12-08).
+  if (taker) row(text.taker(taker.kind), taker.name, SMALL);
   rule();
 
   // The lines table: quantity, item, unit price, amount.
@@ -247,16 +252,16 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
  * paper is, then on a page exactly that long, as a thermal roll would cut it.
  */
 export async function ticketPdf(model: ReceiptModel, place: TicketPlace, text: TicketText,
-  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown = undefined): Promise<Buffer> {
+  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown = undefined, taker: TicketTaker | null = null): Promise<Buffer> {
   const measure = new PDFDocument({ size: [TICKET_WIDTH, 5000], margin: 0 });
-  await draw(measure, model, place, text, loyalty, qrUrl, font);
+  await draw(measure, model, place, text, loyalty, qrUrl, font, taker);
   const height = Math.ceil(measure.y);
   measure.end();
   const doc = new PDFDocument({ size: [TICKET_WIDTH, height], margin: 0, info: { Title: `${place.name} ${model.code}` } });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>(resolve => doc.on("end", () => resolve(Buffer.concat(chunks))));
-  await draw(doc, model, place, text, loyalty, qrUrl, font);
+  await draw(doc, model, place, text, loyalty, qrUrl, font, taker);
   doc.end();
   return done;
 }

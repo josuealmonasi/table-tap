@@ -1165,6 +1165,8 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     sessionId: "ID de sesión",
     orderedAt: "Hora de entrada",
     printedAt: "Fecha de impresión",
+    waiter: "Mesero",
+    cashier: "Cajero",
     folio: "Folio",
     table: "Mesa {label}",
     qty: "CANT",

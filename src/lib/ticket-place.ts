@@ -85,6 +85,7 @@ export function ticketText(t: T): TicketText {
   return {
     heading: t("saleTicket.heading"), folio: t("saleTicket.folio"),
     sessionId: t("saleTicket.sessionId"), orderedAt: t("saleTicket.orderedAt"), printedAt: t("saleTicket.printedAt"),
+    taker: kind => t(kind === "waiter" ? "saleTicket.waiter" : "saleTicket.cashier"),
     header: { qty: t("saleTicket.qty"), item: t("saleTicket.item"), price: t("saleTicket.price"), amount: t("saleTicket.amount") },
     articles: n => t("saleTicket.articles", { n }),
     payMethod: m => t(m === "cash" ? "saleTicket.paidCash" : m === "card" || m === "terminal" ? "saleTicket.paidCard" : "saleTicket.paidOther"),

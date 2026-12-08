@@ -8,6 +8,7 @@ import { ticketPdf } from "@/lib/ticket-pdf";
 import { ticketPlace, ticketText } from "@/lib/ticket-place";
 import type { TicketPlace } from "@/lib/ticket-pdf";
 import { ticketLoyalty } from "@/lib/ticket-loyalty";
+import { ticketTaker } from "@/lib/order-taker";
 import type { ReceiptSource } from "@/lib/receipt-source";
 import type { createAdminClient } from "@/lib/supabase/admin";
 
@@ -33,7 +34,8 @@ export async function ticketPdfFile(
   // Its QR opens this sale for the staff (owner's choice, 2026-11-11).
   const qrUrl = new URL(firstOrder ? `/dashboard/bills?order=${firstOrder}` : "/dashboard/bills", site).toString();
   // The visit card presented before paying, as this payment left it.
-  const pdf = await ticketPdf(model, place ?? await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t), qrUrl);
+  const taker = source.payment ? null : await ticketTaker(db, restaurantId, source.orders).catch(() => null);
+  const pdf = await ticketPdf(model, place ?? await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t), qrUrl, undefined, taker);
   return { filename: `ticket-${model.code}.pdf`, content: Buffer.from(pdf) };
 }
 

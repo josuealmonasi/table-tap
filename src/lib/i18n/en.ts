@@ -1165,6 +1165,8 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     sessionId: "Session ID",
     orderedAt: "Ordered at",
     printedAt: "Printed at",
+    waiter: "Waiter",
+    cashier: "Cashier",
     folio: "Folio",
     table: "Table {label}",
     qty: "QTY",
