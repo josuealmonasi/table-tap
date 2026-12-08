@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-const rpc = vi.fn(async (..._args: unknown[]) => ({ data: { outcome: "changed", owed: 300, currency: "MXN" }, error: null }));
+const rpc = vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>(async () => ({ data: { outcome: "changed", owed: 300, currency: "MXN" }, error: null }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc }) }));
 
 import { reviewedOrderIds } from "@/lib/reviewed-order-ids";
