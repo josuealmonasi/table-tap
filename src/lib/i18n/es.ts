@@ -1935,6 +1935,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     billChanged: "La cuenta cambió mientras la cobrabas. Revísala y vuelve a cobrar.",
     waiterSettles: "Tu mesero está cobrando esta mesa. Pídele la cuenta.",
     nothingToDiscount: "Esa cuenta ya no tiene nada que descontar.",
+    discountTwoCurrencies: "Esta mesa tiene pedidos en dos monedas. Aplica el descuento a la cuenta de cada moneda por separado.",
     nothingToWriteOff: "Esa cuenta ya no tiene nada que cancelar — la cobraron o la cancelaron antes.",
     billSplitLive: "Esta cuenta se está dividiendo entre varias personas. Cancela la división o cobra las partes antes de cambiarla.",
     writeOffPartPaid: "Acaban de cobrar {amount} de esta cuenta. Ábrela de nuevo para cancelar solo lo que falta.",
