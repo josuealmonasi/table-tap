@@ -77,6 +77,7 @@ drop function if exists public.keep_cash_shift_binding_v1();
 drop table if exists account_movements cascade;
 -- Required-parameter review overloads; drop before their legacy callees.
 drop function if exists public.collect_split_slots_v1(uuid, uuid, int, int[], int, text, int, text, text, text, boolean);
+drop function if exists public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]);
 drop function if exists public.collect_table_reviewed_v1(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean);
 drop function if exists public.settle_orders_v2(uuid, uuid[], text, text, jsonb, numeric, text, boolean);
 drop function if exists public.settle_orders_v2(uuid, uuid[], text, text, jsonb, boolean);

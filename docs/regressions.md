@@ -10073,3 +10073,6 @@ through the live-refresh coordinator. Check in `read-table-statuses.spec.ts`.
 
 The till's HTML receipt now uses the saved order timestamp when it is available,
 like the PDF and reprints. The time this copy was built appears in a separate row.
+
+## A collection closed orders the waiter never saw (sweep-bills 1)
+A reviewed table collection checked only the total. If a new round landed between the waiter opening the bill and pressing collect, and another order was paid meanwhile so the total still matched, the collection closed the new round as paid with money that was never asked for. Now the settle dialog and the calculator send the ids of the orders on screen, and `collect_table_reviewed_v2` refuses with `changed` when the table owes any order outside that list, under the restaurant's money lock. Caught by `reviewed-order-ids.spec.ts` and the dev probe that adds an order after review.

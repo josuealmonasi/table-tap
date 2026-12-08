@@ -162,7 +162,7 @@ export default function TableCalculator({
   async function collect(method: "cash" | "card"): Promise<void> {
     if (tipTooLarge || busy) return;
     setBusy(true);
-    const request = unanswered ?? JSON.stringify({ tableId, expected: owed, currency, amount, tip, method, ref, skipTicketEmail });
+    const request = unanswered ?? JSON.stringify({ tableId, expected: owed, currency, amount, tip, method, ref, skipTicketEmail, orderIds: orders.map(o => o.id) });
     try {
       const res = await fetch("/api/table-payment/part", {
         method: "POST",

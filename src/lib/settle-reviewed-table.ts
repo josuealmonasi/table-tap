@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import type { Actor } from "@/lib/api-guard";
 import { recordReviewed } from "@/lib/reviewed-collection";
+import { reviewedOrderIds } from "@/lib/reviewed-order-ids";
 import { closeBill } from "@/lib/part-payment";
 import { formatMoney } from "@/lib/format";
 import { isDinerCurrency } from "@/lib/diner-currency";
@@ -9,7 +10,7 @@ import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 
 /** Full collection stays available on every plan, with the same reviewed balance. */
-export async function settleReviewedTable(actor: Actor, tableId: string, body: { expected?: number; currency?: string; ref?: string; skipTicketEmail?: boolean }, method: "cash" | "card") {
+export async function settleReviewedTable(actor: Actor, tableId: string, body: { expected?: number; currency?: string; ref?: string; skipTicketEmail?: boolean; orderIds?: unknown }, method: "cash" | "card") {
   if (!isDinerCurrency(body.currency) || !Number.isFinite(body.expected) || Number(body.expected) < 0 || !body.ref) {
     return await apiError("apiErr.invalidRequest", 400);
   }
@@ -22,7 +23,10 @@ export async function settleReviewedTable(actor: Actor, tableId: string, body: {
     const settled = await closeBill(actor, tableId, method, body.currency, body.skipTicketEmail === true);
     return settled ? NextResponse.json({ ok: true, settled, amount: 0, tip: 0, currency: body.currency }) : await apiError("apiErr.billChanged", 409);
   }
-  const result = await recordReviewed(actor, { tableId, expected: Number(body.expected), currency: body.currency, skipTicketEmail: body.skipTicketEmail === true }, Number(body.expected), 0, method, body.ref);
+  // A screen from before the reviewed orders were sent: refresh, then collect.
+  const orderIds = reviewedOrderIds(body.orderIds);
+  if (!orderIds) return await apiError("apiErr.refreshToCollect", 409);
+  const result = await recordReviewed(actor, { tableId, expected: Number(body.expected), currency: body.currency, skipTicketEmail: body.skipTicketEmail === true, orderIds }, Number(body.expected), 0, method, body.ref);
   if (result.split) return await apiError("apiErr.splitCollectSlots", 409, undefined, { code: "split" });
   if (result.changed) return await apiError("apiErr.collectionBalanceChanged", 409, { owed: formatMoney(result.owed, body.currency) }, { owed: result.owed, currency: body.currency });
   if (!result.wrote && !result.refused) return await apiError("apiErr.accountBillPaying", 409);
