@@ -20839,7 +20839,10 @@ begin
          (select x.session_id from orders x where x.restaurant_id = p_restaurant and x.id = any(v_ids) and x.session_id is not null))))
   select count(distinct currency), min(currency), coalesce(sum(discount), 0)
     into v_currencies, v_currency, v_before from scope;
-  if v_currencies <> 1 or not public.support_may_decide_v1(p_restaurant, p_actor_user, coalesce(p_amount, 0) + v_before, v_currency) then
+  -- A sitting in two currencies has no single sum: Support is refused, an
+  -- owner or manager is not (review845b finding 2).
+  if not public.support_may_decide_v1(p_restaurant, p_actor_user, coalesce(p_amount, 0) + v_before,
+    case when v_currencies = 1 then v_currency end) then
     return 'over_limit';
   end if;
   return public.approve_discount_request_v4(p_request, p_restaurant, p_actor, p_amount);
@@ -20892,15 +20895,23 @@ grant execute on function public.start_refund_due_attempt_support_v1(uuid, uuid,
 create or replace function public.reconcile_refund_due_send_support_v1(
   p_restaurant uuid, p_due uuid, p_attempt uuid, p_actor text, p_new jsonb, p_refundable_cents int, p_refund_ids text[], p_actor_user uuid
 ) returns jsonb language plpgsql security definer set search_path = public as $$
-declare d refunds_due%rowtype;
+declare d refunds_due%rowtype; v jsonb;
 begin
   perform public.lock_restaurant_money(p_restaurant);
   select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant;
   if not found then return jsonb_build_object('outcome', 'missing'); end if;
-  if not public.support_may_decide_v1(p_restaurant, p_actor_user, d.amount, d.currency) then
+  -- Recording a refund made by hand is not a decision; opening a replacement
+  -- is. The reconcile runs, and only a replacement the actor may no longer
+  -- decide is undone (review845b finding 6).
+  begin
+    v := public.reconcile_refund_due_send_v1(p_restaurant, p_due, p_attempt, p_actor, p_new, p_refundable_cents, p_refund_ids);
+    if v->>'outcome' = 'retry' and not public.support_may_decide_v1(p_restaurant, p_actor_user, d.amount, d.currency) then
+      raise exception 'over_limit' using errcode = 'P0845';
+    end if;
+    return v;
+  exception when sqlstate 'P0845' then
     return jsonb_build_object('outcome', 'over_limit');
-  end if;
-  return public.reconcile_refund_due_send_v1(p_restaurant, p_due, p_attempt, p_actor, p_new, p_refundable_cents, p_refund_ids);
+  end;
 end;
 $$;
 revoke all on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) from public, anon, authenticated;

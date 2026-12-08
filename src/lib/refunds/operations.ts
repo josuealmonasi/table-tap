@@ -72,7 +72,10 @@ export async function orderRefunds(restaurantId: string, adjustmentId?: string):
  * the durable attempt's exact request, account and idempotency key. */
 export async function executeOrderRefund(
   restaurantId: string, operationId: string, actor: string, client: Stripe = stripe,
-  { allowReview = true, retried = false, supportUser }: { allowReview?: boolean; retried?: boolean; supportUser?: string } = {},
+  { allowReview = true, retried = false, supportUser, feeOnly = false }:
+    { allowReview?: boolean; retried?: boolean; supportUser?: string;
+      /** Fee recovery: never prepares or sends a customer refund (review845b finding 4). */
+      feeOnly?: boolean } = {},
 ): Promise<boolean> {
   const db = createAdminClient();
   const operation = await returnCharge(restaurantId, operationId);
@@ -88,6 +91,8 @@ export async function executeOrderRefund(
       .catch(error => console.error("Order refund fee reconciliation remains pending", operationId, error));
     return true;
   }
+  // Reopened since the fee worker listed it: the customer refund waits for a person.
+  if (feeOnly) return false;
   let discovered: Awaited<ReturnType<typeof discoverReturn>>;
   try { discovered = await discoverReturn(client, restaurantId, operation, actor); }
   catch (error) { console.error("Order refund discovery remains pending", operationId, error); return false; }
@@ -180,5 +185,5 @@ export async function recoverOrderRefundFees(restaurantId: string, actor: string
     .eq("restaurant_id", restaurantId).eq("source", "stripe").eq("status", "succeeded")
     .is("fee_reconciled_at", null).order("id").range(a, b), "the returned fees awaiting verification");
   await recoverQueuedFees(db, stripe, restaurantId);
-  for (const operation of pending) await executeOrderRefund(restaurantId, operation.id, actor);
+  for (const operation of pending) await executeOrderRefund(restaurantId, operation.id, actor, stripe, { feeOnly: true, allowReview: false });
 }

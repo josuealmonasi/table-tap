@@ -44,3 +44,20 @@ describe("review845: Support's limit holds on every path", () => {
     expect(read("src/lib/refunds/due-list.ts")).toMatch(/refundDue\(db, restaurantId, row\.id, "fee recovery", client, undefined, true\)/);
   });
 });
+
+describe("review845b: the side paths", () => {
+  it("cancelling an order refunds through the capped writer, with the actor's id (finding 1)", () => {
+    expect(read("src/app/api/orders/cancel/route.ts")).toMatch(/executeOrderRefund\(actor\.restaurantId, op\.id, actor\.email, undefined, \{ supportUser: actor\.userId \}\)/);
+  });
+  it("the order-fee worker never prepares a customer refund (finding 4)", () => {
+    const ops = read("src/lib/refunds/operations.ts");
+    expect(ops).toMatch(/executeOrderRefund\(restaurantId, operation\.id, actor, stripe, \{ feeOnly: true, allowReview: false \}\)/);
+    expect(ops.indexOf("if (feeOnly) return false;")).toBeLessThan(ops.indexOf("discoverReturn(client"));
+  });
+  it("an owner approves on a two-currency sitting; only Support needs one currency (finding 2)", () => {
+    expect(read("supabase/schema.sql")).toContain("case when v_currencies = 1 then v_currency end) then");
+  });
+  it("a replacement the actor may no longer decide is undone; recording coverage is not (finding 6)", () => {
+    expect(read("supabase/schema.sql")).toMatch(/v->>'outcome' = 'retry' and not public\.support_may_decide_v1/);
+  });
+});
