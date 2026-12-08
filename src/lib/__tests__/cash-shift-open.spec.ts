@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/held-cash", () => ({ heldCashWaiting: async () => 0 }));
 vi.mock("@/lib/api-guard", () => ({ actingStaff: async () => ({ restaurantId: "r", email: "cashier", role: "cashier" }) }));
-vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
+vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number, _vars?: unknown, extra?: Record<string, unknown>) => Response.json({ ...extra, error }, { status }) }));
 vi.mock("@/lib/activity-log", () => ({ logEvent: async () => { state.logs++; } }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (name: string, args: Record<string, unknown>) => {
@@ -26,15 +26,15 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   from: () => { throw new Error("opening a shift must not insert directly"); },
 }) }));
 const route = await import("@/app/api/cash-shift/route");
-const open = (body: Record<string, unknown> = { action: "open", amount: 500, ref: REF }) =>
+const open = (body: Record<string, unknown> = { action: "open", amount: 500, currency: "MXN", ref: REF }) =>
   route.POST(new NextRequest("https://test/api/cash-shift", { method: "POST", body: JSON.stringify(body) }));
 const fresh: Answer = { id: "s1", replayed: false, closed: false };
 beforeEach(() => { state.calls.length = 0; state.answer = fresh; state.error = null; state.logs = 0; });
 
-it("opens through open_cash_shift_v2 with the dialog's reference, never a direct insert", async () => {
+it("opens through open_cash_shift_v3 with the dialog's reference and currency, never a direct insert", async () => {
   const res = await open();
   expect(await res.json()).toEqual({ ok: true, id: "s1", closed: false });
-  expect(state.calls).toEqual([{ name: "open_cash_shift_v2", args: { p_restaurant: "r", p_actor: "cashier", p_amount: 500, p_ref: REF } }]);
+  expect(state.calls).toEqual([{ name: "open_cash_shift_v3", args: { p_restaurant: "r", p_actor: "cashier", p_amount: 500, p_ref: REF, p_currency: "MXN" } }]);
   expect(state.logs).toBe(1);
 });
 
@@ -44,6 +44,24 @@ it("bl39 #5: a delayed retry returns the original shift, closed since, and logs 
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ ok: true, id: "s1", closed: true });
   expect(state.logs).toBe(0);
+});
+
+it("sweep-bills 4: a currency switch while the cash was counted opens nothing and says which currency", async () => {
+  state.answer = { outcome: "currency_changed", currency: "USD" } as never;
+  const res = await open();
+  expect(res.status).toBe(409);
+  expect(await res.json()).toMatchObject({ error: "apiErr.shiftCurrencyChanged", currency: "USD" });
+  expect(state.logs).toBe(0);
+});
+
+it("sweep-bills 4: v3 checks the currency under the lock, after a replay and before opening", () => {
+  const sql = readFileSync("supabase/schema.sql", "utf8");
+  const v3 = sql.split("create or replace function public.open_cash_shift_v3(")[1]!.split("$$;")[0]!;
+  expect(v3).toContain("p_currency text)\n");
+  const lock = v3.indexOf("lock_restaurant_money"), replay = v3.indexOf("open_ref = p_ref"), check = v3.indexOf("v_currency is distinct from p_currency");
+  expect(lock).toBeGreaterThan(-1);
+  expect(replay).toBeGreaterThan(lock);
+  expect(check).toBeGreaterThan(replay);
 });
 
 it("refuses an opening without a reference", async () => {
@@ -81,6 +99,6 @@ it("takes the money lock, finds the reference, then stamps the opening", () => {
 it("the dialog keeps one reference for an opening until it gets a definite answer", () => {
   const dialog = readFileSync("src/components/dashboard/cash/CashMovementDialog.tsx", "utf8");
   expect(dialog).toContain('openRef.current ??= crypto.randomUUID()');
-  expect(dialog).toContain('JSON.stringify({ action: "open", amount, ref: openRef.current })');
+  expect(dialog).toContain('JSON.stringify({ action: "open", amount, currency, ref: openRef.current })');
   expect(dialog).toContain("(res.ok || [400, 403, 409].includes(res.status))) openRef.current = null");
 });

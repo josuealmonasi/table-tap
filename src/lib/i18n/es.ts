@@ -2105,6 +2105,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     shiftPendingWithdrawals: "{n} retiro(s) de efectivo esperan aprobación. Apruébalos o recházalos en Caja antes de cerrar el turno.",
     shiftPendingWithdrawalsCashier: "Un gerente debe aprobar o rechazar {n} retiro(s) de efectivo antes de cerrar la caja. Avísale para que los revise.",
     shiftAlreadyOpen: "Ya hay un turno abierto: ciérralo antes de abrir otro.",
+    shiftCurrencyChanged: "El menú ahora usa {currency}, así que el turno no se abrió. Cuenta el efectivo inicial en {currency} y guarda de nuevo.",
     shiftChanged: "Este turno cambió. Actualiza la página y vuelve a contar la caja abierta.",
     shiftHeldCash: "{n} venta(s) en efectivo cobradas sin conexión esperan la revisión de un gerente. Revísalas en Ventas guardadas antes de cerrar la caja.",
     shiftHeldCashCashier: "Un gerente debe revisar {n} venta(s) en efectivo guardada(s) sin conexión antes de cerrar la caja. Avísale para que las revise.",

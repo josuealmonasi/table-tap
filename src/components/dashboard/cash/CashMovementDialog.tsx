@@ -93,7 +93,7 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
       const res = await fetch(shownKind === "opening" ? "/api/cash-shift" : "/api/cash-drawer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: shownKind === "opening" ? JSON.stringify({ action: "open", amount, ref: openRef.current })
+        body: shownKind === "opening" ? JSON.stringify({ action: "open", amount, currency, ref: openRef.current })
           : attempt.body({ kind: "withdrawal", shiftId, amount, note, purpose }),
       });
       const data = await res.json();

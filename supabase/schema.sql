@@ -20992,3 +20992,28 @@ end;
 $$;
 revoke all on function public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]) from public, anon, authenticated;
 grant execute on function public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]) to service_role;
+
+-- ============================================================================
+-- sweep-bills 4: a shift opens in the currency the cashier counted. The
+-- dialog sends the currency it showed; if the restaurant switched currency
+-- while the cash was being counted, the opening is refused under the money
+-- lock instead of stamping MX$500 as US$500. A replay of an opening that
+-- already committed still returns its shift. open_cash_shift_v2 stays for
+-- the deployed route.
+create or replace function public.open_cash_shift_v3(p_restaurant uuid, p_actor text, p_amount numeric, p_ref uuid, p_currency text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_currency text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if p_ref is not null and exists (select 1 from cash_shifts where restaurant_id = p_restaurant and open_ref = p_ref) then
+    return public.open_cash_shift_v2(p_restaurant, p_actor, p_amount, p_ref);
+  end if;
+  select currency into v_currency from restaurants where id = p_restaurant;
+  if v_currency is distinct from p_currency then
+    return jsonb_build_object('outcome', 'currency_changed', 'currency', v_currency);
+  end if;
+  return public.open_cash_shift_v2(p_restaurant, p_actor, p_amount, p_ref);
+end;
+$$;
+revoke all on function public.open_cash_shift_v3(uuid, text, numeric, uuid, text) from public, anon, authenticated;
+grant execute on function public.open_cash_shift_v3(uuid, text, numeric, uuid, text) to service_role;
