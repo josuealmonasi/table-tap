@@ -20930,7 +20930,10 @@ begin
   select owner_id into v_owner from restaurants where id = p_restaurant for share;
   if not found or p_actor_user is null then return jsonb_build_object('outcome', 'forbidden'); end if;
   if v_owner is distinct from p_actor_user then
-    select role into v_role from staff where restaurant_id = p_restaurant and user_id = p_actor_user for share;
+    -- No row lock on staff: the restaurant row held above already waits out an
+    -- owner's role change, and locking staff after restaurants is the reverse
+    -- of the order a platform admin's promotion takes them in (review845d).
+    select role into v_role from staff where restaurant_id = p_restaurant and user_id = p_actor_user;
     if v_role is null or v_role not in ('owner', 'manager') then return jsonb_build_object('outcome', 'forbidden'); end if;
   end if;
   return public.prepare_order_refund_v2(p_restaurant, p_order, p_actor, p_legacy_demand,
