@@ -9,7 +9,7 @@ import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { couponProblem, findCoupon, toAppliedCoupon } from "@/lib/coupon-service";
 import { applyCoupon } from "@/lib/pricing";
-import { readDiscountableBill } from "@/lib/discount-bill";
+import { mixesCurrencies, readDiscountableBill } from "@/lib/discount-bill";
 import { couponBase } from "@/lib/coupon-base";
 import { applyToOrders } from "@/lib/apply-bill-discount";
 import { repeatedStaffRequest } from "@/lib/staff-request-guard";
@@ -62,6 +62,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // A failed read is not an empty bill.
   if (!orders) return await apiError("apiErr.generic", 503);
   if (orders.length === 0) return await apiError("apiErr.nothingToDiscount", 409);
+  if (mixesCurrencies(orders)) return await apiError("apiErr.discountTwoCurrencies", 409);
 
   // Judged on the dishes, as the diner's own bill judges it (2026-11-26).
   const food = couponBase(orders);

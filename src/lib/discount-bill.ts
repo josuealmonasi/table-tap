@@ -24,7 +24,7 @@ export async function readDiscountableBill(
 ): Promise<Order[] | null> {
   let query = db
     .from("orders")
-    .select("id, total, tip, service_fee, paid, written_off, status, coupon_code, table_id, table_label")
+    .select("id, total, tip, service_fee, paid, written_off, status, coupon_code, table_id, table_label, currency")
     .is("account_id", null)
     .eq("restaurant_id", restaurantId);
   query = scope.orderId ? query.eq("id", scope.orderId) : query.eq("table_id", scope.tableId!);
@@ -32,4 +32,13 @@ export async function readDiscountableBill(
   const { data, error } = await query;
   if (error) return null;
   return discountableOrders((data ?? []) as Order[]);
+}
+
+/**
+ * True when a bill read without a currency holds orders in more than one. A
+ * fixed coupon then takes 10 pesos off one and 10 dollars off another, and the
+ * two together can meet a minimum neither bill meets alone (sweep-bills 5).
+ */
+export function mixesCurrencies(orders: Pick<Order, "currency">[]): boolean {
+  return new Set(orders.map(o => o.currency)).size > 1;
 }
