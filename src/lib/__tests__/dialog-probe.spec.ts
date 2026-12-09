@@ -30,9 +30,9 @@ it("comes back to its page when a click navigated away, before the next label", 
   expect(samePage("http://localhost/dashboard/main-menu", "http://localhost/dashboard")).toBe(false);
   expect(samePage("http://localhost/dashboard?tab=a", "http://localhost/dashboard")).toBe(false);
   const source = (await import("node:fs")).readFileSync("scripts/dialog-probe.mjs", "utf8");
-  const loop = source.slice(source.indexOf("for (const label of"));
-  expect(loop.indexOf("if (!samePage(tab.url(), url)) await navigate(")).toBeGreaterThan(-1);
-  expect(loop.indexOf("if (!samePage(tab.url(), url))")).toBeLessThan(loop.indexOf("clickByLabel(tab, label)"));
+  const loop = source.slice(source.indexOf("seen.add(label);"));
+  expect(loop.indexOf("if (!samePage(tab.url(), url) || !(await findable(label))) await navigate(")).toBeGreaterThan(-1);
+  expect(loop.indexOf("if (!samePage(tab.url(), url)")).toBeLessThan(loop.indexOf("await reach(label)"));
 });
 
 it("answers the discard question a dirty form asks, and leaves other dialogs alone", async () => {
