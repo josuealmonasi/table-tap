@@ -164,11 +164,11 @@ const NOT_BOOKS: Record<string, string> = {
   stock_email_deliveries: "accepted inventory mail addresses deleted with the restaurant",
   digest_recipients: "outside contact addresses for the daily digest; deleted with the restaurant (privacy notice)",
   cash_withdrawal_retired_refs: "retry references of removed withdrawals; the removal itself is in user_logs",
-  factura_requests: "CFDI requests; the restaurant keeps the issued facturas in its own SAT records",
-  factura_claims: "which orders a factura request covers, not money",
-  factura_request_private: "a customer's fiscal identity, purged 90 days after resolution anyway",
-  factura_files: "metadata of uploaded factura documents, not money",
-  factura_events: "a factura request's history, deleted with the request",
+  cfdi_requests: "CFDI requests; the restaurant keeps the issued facturas in its own SAT records",
+  cfdi_claims: "which orders a factura request covers, not money",
+  cfdi_request_private: "a customer's fiscal identity, purged 90 days after resolution anyway",
+  cfdi_files: "metadata of uploaded factura documents, not money",
+  cfdi_events: "a factura request's history, deleted with the request",
 };
 
 it("bg8: archives every cascading table that is not named as outside the books", () => {

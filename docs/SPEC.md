@@ -4181,18 +4181,18 @@ Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
 is server-only: RLS on, revoked from `anon` and `authenticated`, every child
 row tied to its restaurant by a tenant-qualified foreign key.
 
-- `factura_requests`: source (`ticket` from a ticket link, `manual` typed by
+- `cfdi_requests`: source (`ticket` from a ticket link, `manual` typed by
   the customer from the restaurant QR, `assisted` recorded by staff), status,
   a hand-typed purchase reference (folio, date, amount, currency — required
   for `manual`), rejection reason, folio fiscal (`cfdi_uuid`, unique per
   restaurant), locale.
-- `factura_claims`: which orders a request covers. `order_id` is unique, so an
+- `cfdi_claims`: which orders a request covers. `order_id` is unique, so an
   order belongs to at most one open or issued request.
-- `factura_request_private`: the customer's RFC, legal name, fiscal CP,
+- `cfdi_request_private`: the customer's RFC, legal name, fiscal CP,
   régimen, uso CFDI and optional email, in a row of its own so it can be purged.
-- `factura_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
+- `cfdi_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
   by storage key and SHA-256.
-- `factura_events`: who did what and when; no personal data.
+- `cfdi_events`: who did what and when; no personal data.
 
 Statuses: `new → in_progress → issued`, and `rejected` from either open
 state with a reason the customer reads. `issued` needs both files uploaded
@@ -4201,7 +4201,7 @@ customer can send a new request for the same purchase. Both resolved states
 are final. The stored values are English; the UI shows them as Nueva / En
 proceso / Emitida / Rechazada (the i18n keys come with PR 2 and 3).
 
-`factura_submit_v1` checks that every order exists, belongs to the restaurant
+`cfdi_submit_v1` checks that every order exists, belongs to the restaurant
 and is settled (paid, not written off, not cancelled, not a pending till sale),
 locks the orders, and answers `claimed` if any is already claimed, so two
 submits for one sale cannot both succeed. Online intake for a purchase closes
@@ -4212,9 +4212,9 @@ offline sale was taken or the order was created. A manual request closes by
 the month of its typed date. Staff (`assisted`) may record a request after the
 cutoff.
 
-`factura_transition_v1` locks the request and rechecks inside that lock that
+`cfdi_transition_v1` locks the request and rechecks inside that lock that
 the caller is the owner or a staff `owner`/`manager`, holding their staff row
-for share (`factura_may_manage_v1`; the planned contador role is one more name
+for share (`cfdi_may_manage_v1`; the planned contador role is one more name
 in its list). Resolving a request sets `purge_after` to 90 days later, and
-`factura_purge_v1` deletes the fiscal data whose time is up; the request and
+`cfdi_purge_v1` deletes the fiscal data whose time is up; the request and
 its history stay. The scheduled call to the purge comes with PR 3.

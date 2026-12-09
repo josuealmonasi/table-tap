@@ -73,7 +73,7 @@ const NOT_DEMO_DATA = new Set([
   "cash_withdrawal_retired_refs", // retry bookkeeping a manager's removal writes; nothing to show on a screen
   // Facturas PR 1 is schema only; no screen reads these yet. The dashboard PR
   // (PR 3) seeds them and removes these lines.
-  "factura_requests", "factura_claims", "factura_request_private", "factura_files", "factura_events",
+  "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events",
 ]);
 
 describe("the demo shows the whole app", () => {

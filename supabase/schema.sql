@@ -21101,7 +21101,7 @@ grant execute on function public.resolve_held_return_v1(uuid, uuid, text, text, 
 -- a new one. Every table is server-only; the routes check who is asking.
 -- Available on every plan, so nothing here reads the plan.
 -- ============================================================================
-create table if not exists factura_requests (
+create table if not exists cfdi_requests (
   id              uuid primary key default gen_random_uuid(),
   restaurant_id   uuid not null references restaurants(id) on delete cascade,
   source          text not null check (source in ('ticket', 'manual', 'assisted')),
@@ -21123,45 +21123,45 @@ create table if not exists factura_requests (
   updated_at      timestamptz not null default now(),
   unique (restaurant_id, id),
   -- A hand-typed request carries the whole reference, or staff cannot find it.
-  constraint factura_requests_manual_reference check (source <> 'manual'
+  constraint cfdi_requests_manual_reference check (source <> 'manual'
     or (folio is not null and purchase_date is not null and amount is not null and currency is not null)),
   -- The customer is told why: a rejection without a reason is a dead end.
-  constraint factura_requests_reason_iff_rejected check ((status = 'rejected') = (rejection_reason is not null)),
-  constraint factura_requests_issued_has_uuid check ((status = 'issued') = (cfdi_uuid is not null and issued_at is not null)),
-  constraint factura_requests_resolved_at check ((status in ('issued', 'rejected')) = (resolved_at is not null))
+  constraint cfdi_requests_reason_iff_rejected check ((status = 'rejected') = (rejection_reason is not null)),
+  constraint cfdi_requests_issued_has_uuid check ((status = 'issued') = (cfdi_uuid is not null and issued_at is not null)),
+  constraint cfdi_requests_resolved_at check ((status in ('issued', 'rejected')) = (resolved_at is not null))
 );
-create index if not exists factura_requests_inbox on factura_requests (restaurant_id, status, created_at desc);
+create index if not exists cfdi_requests_inbox on cfdi_requests (restaurant_id, status, created_at desc);
 -- One request per CFDI: the same folio fiscal typed on two requests is a typo
 -- that would mail one customer another's factura.
-create unique index if not exists factura_requests_cfdi_uuid on factura_requests (restaurant_id, cfdi_uuid)
+create unique index if not exists cfdi_requests_cfdi_uuid on cfdi_requests (restaurant_id, cfdi_uuid)
   where cfdi_uuid is not null;
-alter table public.factura_requests enable row level security;
-revoke all on factura_requests from anon, authenticated, public;
-grant select, insert, update, delete on public.factura_requests to service_role;
+alter table public.cfdi_requests enable row level security;
+revoke all on cfdi_requests from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_requests to service_role;
 
 -- Which sales a request covers. An order belongs to at most one open or issued
 -- request, so a ticket reprinted, scanned twice, or sent from two phones cannot
 -- be invoiced twice. A rejection deletes the claims and frees the orders for a
 -- new request. Both keys are tenant-qualified: a claim cannot join one
 -- restaurant's request to another's order.
-create table if not exists factura_claims (
+create table if not exists cfdi_claims (
   request_id    uuid not null,
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   order_id      uuid not null unique,
   created_at    timestamptz not null default now(),
   primary key (request_id, order_id),
-  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade,
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade,
   foreign key (restaurant_id, order_id) references orders(restaurant_id, id) on delete cascade
 );
-alter table public.factura_claims enable row level security;
-revoke all on factura_claims from anon, authenticated, public;
-grant select, insert, update, delete on public.factura_claims to service_role;
+alter table public.cfdi_claims enable row level security;
+revoke all on cfdi_claims from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_claims to service_role;
 
 -- The customer's fiscal identity, in its own row so it can be deleted on its
 -- own: 90 days after the request is resolved (`purge_after`), the request and
 -- its history stay and this row goes. The restaurant keeps its accounting copy
 -- in its own SAT records. Null `purge_after` while the request is open.
-create table if not exists factura_request_private (
+create table if not exists cfdi_request_private (
   request_id      uuid primary key,
   restaurant_id   uuid not null references restaurants(id) on delete cascade,
   rfc             text not null check (rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'),
@@ -21173,17 +21173,17 @@ create table if not exists factura_request_private (
   email           text check (email is null or (char_length(email) between 3 and 254 and email ~ '^[^@[:space:]]+@[^@[:space:]]+$')),
   email_verified_at timestamptz,
   purge_after     timestamptz,
-  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
 );
-create index if not exists factura_request_private_purge on factura_request_private (purge_after)
+create index if not exists cfdi_request_private_purge on cfdi_request_private (purge_after)
   where purge_after is not null;
-alter table public.factura_request_private enable row level security;
-revoke all on factura_request_private from anon, authenticated, public;
-grant select, insert, update, delete on public.factura_request_private to service_role;
+alter table public.cfdi_request_private enable row level security;
+revoke all on cfdi_request_private from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_request_private to service_role;
 
 -- The uploaded PDF and XML: one of each per request, in private storage under
 -- `object_key`. Size caps match what the upload route will accept.
-create table if not exists factura_files (
+create table if not exists cfdi_files (
   id            uuid primary key default gen_random_uuid(),
   request_id    uuid not null,
   restaurant_id uuid not null references restaurants(id) on delete cascade,
@@ -21193,28 +21193,28 @@ create table if not exists factura_files (
   sha256        text not null check (sha256 ~ '^[0-9a-f]{64}$'),
   created_at    timestamptz not null default now(),
   unique (request_id, kind),
-  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
 );
-alter table public.factura_files enable row level security;
-revoke all on factura_files from anon, authenticated, public;
-grant select, insert, update, delete on public.factura_files to service_role;
+alter table public.cfdi_files enable row level security;
+revoke all on cfdi_files from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_files to service_role;
 
 -- What happened to a request and who did it. No personal data: `actor` is a
 -- staff login's id or 'customer', never the customer's RFC, name or email,
 -- so this history outlives the 90-day purge without keeping what it removes.
-create table if not exists factura_events (
+create table if not exists cfdi_events (
   id            bigserial primary key,
   request_id    uuid not null,
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   actor         text not null check (char_length(actor) between 1 and 200),
   action        text not null check (action ~ '^[a-z_]{1,40}$'),
   at            timestamptz not null default now(),
-  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
 );
-create index if not exists factura_events_request on factura_events (request_id, at);
-alter table public.factura_events enable row level security;
-revoke all on factura_events from anon, authenticated, public;
-grant select, insert, update, delete on public.factura_events to service_role;
+create index if not exists cfdi_events_request on cfdi_events (request_id, at);
+alter table public.cfdi_events enable row level security;
+revoke all on cfdi_events from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_events to service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
 -- May this login manage the restaurant's factura requests? The owner, or a
@@ -21223,7 +21223,7 @@ revoke truncate, references, trigger on all tables in schema public from authent
 -- demotion or an ownership transfer in between waits for the write or makes it
 -- refuse, as add_stock_email_recipient_v2 does. A new role that may manage
 -- facturas (the planned contador) is one more name in the list.
-create or replace function public.factura_may_manage_v1(p_restaurant uuid, p_user uuid)
+create or replace function public.cfdi_may_manage_v1(p_restaurant uuid, p_user uuid)
 returns boolean language plpgsql volatile security definer set search_path = '' as $$
 begin
   if p_user is null then return false; end if;
@@ -21233,8 +21233,8 @@ begin
     and st.role in ('owner', 'manager') for share;
   return found;
 end; $$;
-revoke all on function public.factura_may_manage_v1(uuid, uuid) from public, anon, authenticated;
-grant execute on function public.factura_may_manage_v1(uuid, uuid) to service_role;
+revoke all on function public.cfdi_may_manage_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.cfdi_may_manage_v1(uuid, uuid) to service_role;
 
 -- Records a request. Answers {"status": "created", "id": ...} or one of
 -- 'invalid', 'not_found', 'not_settled', 'claimed', 'closed', and creates
@@ -21245,7 +21245,7 @@ grant execute on function public.factura_may_manage_v1(uuid, uuid) to service_ro
 -- not a till sale still pending. The orders are locked FOR NO KEY UPDATE in id
 -- order before the claim check, so of two submits for the same sale the
 -- second waits, then sees the first's claims and answers 'claimed'; the
--- unique order_id on factura_claims is the backstop for any path that skips
+-- unique order_id on cfdi_claims is the backstop for any path that skips
 -- the lock. The lock also keeps the orders settled until the claims commit.
 --
 -- The cutoff. Online intake for a purchase closes at local midnight on the
@@ -21266,7 +21266,7 @@ grant execute on function public.factura_may_manage_v1(uuid, uuid) to service_ro
 -- and currency are all required and are the only reference; a manual request
 -- closes by the month of the typed date. Orders and a typed reference are never
 -- mixed: a request names its purchase one way.
-create or replace function public.factura_submit_v1(
+create or replace function public.cfdi_submit_v1(
   p_restaurant uuid, p_source text, p_order_ids uuid[], p_folio text, p_purchase_date date,
   p_amount numeric, p_currency text, p_rfc text, p_legal_name text, p_fiscal_cp text,
   p_regimen text, p_uso text, p_email text, p_locale text, p_actor text
@@ -21322,7 +21322,7 @@ begin
         and not (o.paid and not o.written_off and o.status not in ('cancelled', 'pending_payment'))) then
       return jsonb_build_object('status', 'not_settled');
     end if;
-    if exists (select 1 from public.factura_claims c where c.order_id = any(v_orders)) then
+    if exists (select 1 from public.cfdi_claims c where c.order_id = any(v_orders)) then
       return jsonb_build_object('status', 'claimed');
     end if;
     select min(settled.at) into v_settled_at
@@ -21344,32 +21344,32 @@ begin
     return jsonb_build_object('status', 'closed');
   end if;
 
-  insert into public.factura_requests (restaurant_id, source, folio, purchase_date, amount, currency, locale)
+  insert into public.cfdi_requests (restaurant_id, source, folio, purchase_date, amount, currency, locale)
     values (p_restaurant, p_source, v_folio, p_purchase_date, p_amount, p_currency, p_locale)
     returning id into v_id;
-  insert into public.factura_claims (request_id, restaurant_id, order_id)
+  insert into public.cfdi_claims (request_id, restaurant_id, order_id)
     select v_id, p_restaurant, x from unnest(v_orders) as u(x);
-  insert into public.factura_request_private (request_id, restaurant_id, rfc, legal_name, fiscal_cp, regimen, uso_cfdi, email)
+  insert into public.cfdi_request_private (request_id, restaurant_id, rfc, legal_name, fiscal_cp, regimen, uso_cfdi, email)
     values (v_id, p_restaurant, v_rfc, v_name, p_fiscal_cp, p_regimen, p_uso, v_email);
-  insert into public.factura_events (request_id, restaurant_id, actor, action)
+  insert into public.cfdi_events (request_id, restaurant_id, actor, action)
     values (v_id, p_restaurant, v_actor, 'submitted');
   return jsonb_build_object('status', 'created', 'id', v_id);
 end; $$;
-revoke all on function public.factura_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) from public, anon, authenticated;
-grant execute on function public.factura_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) to service_role;
+revoke all on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) to service_role;
 
 -- Moves a request along: new -> in_progress, new | in_progress ->
 -- rejected (reason required), in_progress -> issued (folio fiscal required,
 -- and both the PDF and the XML already uploaded, so the customer is never told
 -- a factura is ready that cannot be sent). The request row is locked first and
--- the caller's authority is checked inside that lock (factura_may_manage_v1),
+-- the caller's authority is checked inside that lock (cfdi_may_manage_v1),
 -- so a demotion between the route's check and this write refuses it. A
 -- rejection deletes the claims: the orders may be requested again. Resolving
 -- starts the 90-day clock on the customer's fiscal data. Answers 'ok',
 -- 'not_found', 'forbidden', 'illegal' (not a move from this state), 'invalid'
 -- (missing or malformed reason or folio fiscal), 'files_missing' or
 -- 'uuid_taken'.
-create or replace function public.factura_transition_v1(
+create or replace function public.cfdi_transition_v1(
   p_request uuid, p_restaurant uuid, p_actor_user uuid, p_to text, p_reason text, p_cfdi_uuid text
 ) returns text language plpgsql security definer set search_path = '' as $$
 declare
@@ -21377,10 +21377,10 @@ declare
   v_reason text := btrim(coalesce(p_reason, ''));
   v_uuid text := upper(btrim(coalesce(p_cfdi_uuid, '')));
 begin
-  select status into v_status from public.factura_requests
+  select status into v_status from public.cfdi_requests
     where id = p_request and restaurant_id = p_restaurant for update;
   if not found then return 'not_found'; end if;
-  if not public.factura_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
+  if not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
   if not coalesce((v_status = 'new' and p_to in ('in_progress', 'rejected'))
       or (v_status = 'in_progress' and p_to in ('issued', 'rejected')), false) then
     return 'illegal';
@@ -21388,48 +21388,48 @@ begin
 
   if p_to = 'rejected' then
     if char_length(v_reason) not between 3 and 500 then return 'invalid'; end if;
-    delete from public.factura_claims where request_id = p_request and restaurant_id = p_restaurant;
-    update public.factura_requests set status = 'rejected', rejection_reason = v_reason,
+    delete from public.cfdi_claims where request_id = p_request and restaurant_id = p_restaurant;
+    update public.cfdi_requests set status = 'rejected', rejection_reason = v_reason,
         resolved_at = now(), updated_at = now()
       where id = p_request;
   elsif p_to = 'issued' then
     if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
-    if (select count(distinct f.kind) from public.factura_files f
+    if (select count(distinct f.kind) from public.cfdi_files f
         where f.request_id = p_request and f.restaurant_id = p_restaurant) < 2 then
       return 'files_missing';
     end if;
-    if exists (select 1 from public.factura_requests q
+    if exists (select 1 from public.cfdi_requests q
         where q.restaurant_id = p_restaurant and q.cfdi_uuid = v_uuid and q.id <> p_request) then
       return 'uuid_taken';
     end if;
-    update public.factura_requests set status = 'issued', cfdi_uuid = v_uuid, issued_at = now(),
+    update public.cfdi_requests set status = 'issued', cfdi_uuid = v_uuid, issued_at = now(),
         resolved_at = now(), updated_at = now()
       where id = p_request;
   else
-    update public.factura_requests set status = 'in_progress', updated_at = now() where id = p_request;
+    update public.cfdi_requests set status = 'in_progress', updated_at = now() where id = p_request;
   end if;
 
   if p_to in ('issued', 'rejected') then
-    update public.factura_request_private set purge_after = now() + interval '90 days'
+    update public.cfdi_request_private set purge_after = now() + interval '90 days'
       where request_id = p_request and restaurant_id = p_restaurant;
   end if;
-  insert into public.factura_events (request_id, restaurant_id, actor, action)
+  insert into public.cfdi_events (request_id, restaurant_id, actor, action)
     values (p_request, p_restaurant, p_actor_user::text, p_to);
   return 'ok';
 end; $$;
-revoke all on function public.factura_transition_v1(uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
-grant execute on function public.factura_transition_v1(uuid, uuid, uuid, text, text, text) to service_role;
+revoke all on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text) to service_role;
 
 -- Deletes the customer fiscal data whose 90 days are up; the request, its
 -- files' metadata and its history stay. Answers how many rows went.
-create or replace function public.factura_purge_v1() returns int
+create or replace function public.cfdi_purge_v1() returns int
 language plpgsql security definer set search_path = '' as $$
 declare
   v_count int;
 begin
-  delete from public.factura_request_private where purge_after < now();
+  delete from public.cfdi_request_private where purge_after < now();
   get diagnostics v_count = row_count;
   return v_count;
 end; $$;
-revoke all on function public.factura_purge_v1() from public, anon, authenticated;
-grant execute on function public.factura_purge_v1() to service_role;
+revoke all on function public.cfdi_purge_v1() from public, anon, authenticated;
+grant execute on function public.cfdi_purge_v1() to service_role;

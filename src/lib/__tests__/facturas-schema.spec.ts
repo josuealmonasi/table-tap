@@ -7,12 +7,12 @@ const section = sql.slice(sql.indexOf("-- Facturas, PR 1 of 3"));
 const fn = (name: string): string =>
   section.slice(section.indexOf(`create or replace function public.${name}(`)).split("$$;")[0];
 
-const TABLES = ["factura_requests", "factura_claims", "factura_request_private", "factura_files", "factura_events"];
+const TABLES = ["cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events"];
 const FUNCTIONS: Record<string, string> = {
-  factura_may_manage_v1: "uuid, uuid",
-  factura_submit_v1: "uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text",
-  factura_transition_v1: "uuid, uuid, uuid, text, text, text",
-  factura_purge_v1: "",
+  cfdi_may_manage_v1: "uuid, uuid",
+  cfdi_submit_v1: "uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text",
+  cfdi_transition_v1: "uuid, uuid, uuid, text, text, text",
+  cfdi_purge_v1: "",
 };
 
 describe("facturas data is server-only", () => {
@@ -30,7 +30,7 @@ describe("facturas data is server-only", () => {
   });
 
   it("makes every factura function a definer with a fixed search path, callable by the server only", () => {
-    const created = [...section.matchAll(/create or replace function public\.(factura_[a-z0-9_]+)\(/g)].map(m => m[1]);
+    const created = [...section.matchAll(/create or replace function public\.(cfdi_[a-z0-9_]+)\(/g)].map(m => m[1]);
     expect(created.sort()).toEqual(Object.keys(FUNCTIONS).sort());
     for (const [name, args] of Object.entries(FUNCTIONS)) {
       expect(fn(name)).toContain("security definer set search_path = ''");
@@ -49,12 +49,12 @@ describe("facturas data is server-only", () => {
 
 describe("facturas rules live in the database", () => {
   it("reserves each order once and ties every row to its restaurant", () => {
-    const claims = section.split("create table if not exists factura_claims (")[1].split("\n);")[0];
+    const claims = section.split("create table if not exists cfdi_claims (")[1].split("\n);")[0];
     expect(claims).toContain("order_id      uuid not null unique");
     expect(claims).toContain("references orders(restaurant_id, id) on delete cascade");
     for (const t of TABLES.slice(1)) {
       const body = section.split(`create table if not exists ${t} (`)[1].split("\n);")[0];
-      expect(body, t).toContain("references factura_requests(restaurant_id, id) on delete cascade");
+      expect(body, t).toContain("references cfdi_requests(restaurant_id, id) on delete cascade");
     }
   });
 
@@ -66,24 +66,24 @@ describe("facturas rules live in the database", () => {
   });
 
   it("submit locks the orders before it looks for claims, and closes by the settlement month", () => {
-    const body = fn("factura_submit_v1");
+    const body = fn("cfdi_submit_v1");
     expect(body.indexOf("for no key update")).toBeGreaterThan(0);
-    expect(body.indexOf("for no key update")).toBeLessThan(body.indexOf("from public.factura_claims c"));
+    expect(body.indexOf("for no key update")).toBeLessThan(body.indexOf("from public.cfdi_claims c"));
     expect(body).toContain("o.paid and not o.written_off and o.status not in ('cancelled', 'pending_payment')");
     expect(body).toContain("from public.payment_allocations a");
     expect(body).toMatch(/p_source <> 'assisted'\s+and now\(\) >= \(date_trunc\('month', v_settled_at at time zone v_zone\)/);
   });
 
   it("transition locks the request, then checks the role inside the lock", () => {
-    const body = fn("factura_transition_v1");
-    expect(body.indexOf("for update")).toBeLessThan(body.indexOf("factura_may_manage_v1"));
-    expect(fn("factura_may_manage_v1")).toContain("st.role in ('owner', 'manager') for share");
-    expect(body).toContain("delete from public.factura_claims");
+    const body = fn("cfdi_transition_v1");
+    expect(body.indexOf("for update")).toBeLessThan(body.indexOf("cfdi_may_manage_v1"));
+    expect(fn("cfdi_may_manage_v1")).toContain("st.role in ('owner', 'manager') for share");
+    expect(body).toContain("delete from public.cfdi_claims");
     expect(body).toContain("'files_missing'");
     expect(body).toContain("purge_after = now() + interval '90 days'");
   });
 
   it("purge removes only the private rows that are due", () => {
-    expect(fn("factura_purge_v1")).toContain("delete from public.factura_request_private where purge_after < now()");
+    expect(fn("cfdi_purge_v1")).toContain("delete from public.cfdi_request_private where purge_after < now()");
   });
 });

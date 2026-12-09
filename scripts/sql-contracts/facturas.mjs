@@ -5,7 +5,7 @@ import { actor, order, restaurant, row, value } from "./fixtures.mjs";
 const fiscal = ["XAXX010101000", "Contract Customer", "06600", "616", "S01", null, "es"];
 
 function submit(db, tenant, source, orders, reference = [null, null, null, null], who = "customer") {
-  return value(db, `select factura_submit_v1($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) as value`,
+  return value(db, `select cfdi_submit_v1($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) as value`,
     [tenant, source, orders, ...reference, ...fiscal, who]);
 }
 
@@ -32,11 +32,11 @@ async function login(db, tenant, role) {
 }
 
 function transition(db, request, tenant, user, to, reason = null, uuid = null) {
-  return value(db, "select factura_transition_v1($1, $2, $3, $4, $5, $6) as value", [request, tenant, user, to, reason, uuid]);
+  return value(db, "select cfdi_transition_v1($1, $2, $3, $4, $5, $6) as value", [request, tenant, user, to, reason, uuid]);
 }
 
 function attach(db, request, tenant, kind) {
-  return db.query(`insert into factura_files (request_id, restaurant_id, kind, object_key, bytes, sha256)
+  return db.query(`insert into cfdi_files (request_id, restaurant_id, kind, object_key, bytes, sha256)
     values ($1, $2, $3, $4, 1024, repeat('a', 64))`, [request, tenant, kind, `${tenant}/${request}/${randomUUID()}`]);
 }
 
@@ -56,13 +56,13 @@ export const cases = [
     const created = await submit(db, tenant, "ticket", [sale]);
     assert.equal(created.status, "created");
     assert.deepEqual(await row(db, `select r.status, p.rfc, c.order_id, e.action, e.actor
-      from factura_requests r join factura_request_private p on p.request_id = r.id
-      join factura_claims c on c.request_id = r.id join factura_events e on e.request_id = r.id where r.id = $1`,
+      from cfdi_requests r join cfdi_request_private p on p.request_id = r.id
+      join cfdi_claims c on c.request_id = r.id join cfdi_events e on e.request_id = r.id where r.id = $1`,
     [created.id]), { status: "new", rfc: "XAXX010101000", order_id: sale, action: "submitted", actor: "customer" });
     // The same sale again, from any source, reserves nothing.
     assert.deepEqual(await submit(db, tenant, "ticket", [sale]), { status: "claimed" });
     assert.deepEqual(await submit(db, tenant, "assisted", [sale], undefined, actor), { status: "claimed" });
-    assert.equal(await value(db, "select count(*)::int as value from factura_requests where restaurant_id = $1", [tenant]), 1);
+    assert.equal(await value(db, "select count(*)::int as value from cfdi_requests where restaurant_id = $1", [tenant]), 1);
 
     // A sale settled last month: closed online, still recordable by staff.
     const old = await lastMonthSale(db, tenant);
@@ -89,8 +89,8 @@ export const cases = [
     const sale = await settled(db, tenant);
     const { id } = await submit(db, tenant, "ticket", [sale]);
     const state = () => row(db, `select r.status, r.resolved_at is not null as resolved, p.purge_after is not null as purging,
-      (select count(*)::int from factura_claims c where c.request_id = r.id) as claims
-      from factura_requests r join factura_request_private p on p.request_id = r.id where r.id = $1`, [id]);
+      (select count(*)::int from cfdi_claims c where c.request_id = r.id) as claims
+      from cfdi_requests r join cfdi_request_private p on p.request_id = r.id where r.id = $1`, [id]);
 
     assert.equal(await transition(db, id, tenant, waiter, "in_progress"), "forbidden");
     assert.equal(await transition(db, id, randomUUID(), owner, "in_progress"), "not_found");
@@ -118,14 +118,14 @@ export const cases = [
     await attach(db, again.id, tenant, "xml");
     assert.equal(await transition(db, again.id, tenant, owner, "issued", null, "not-a-uuid"), "invalid");
     assert.equal(await transition(db, again.id, tenant, owner, "issued", null, uuid), "ok");
-    assert.deepEqual(await row(db, "select status, cfdi_uuid from factura_requests where id = $1", [again.id]),
+    assert.deepEqual(await row(db, "select status, cfdi_uuid from cfdi_requests where id = $1", [again.id]),
       { status: "issued", cfdi_uuid: uuid.toUpperCase() });
     assert.deepEqual(await submit(db, tenant, "ticket", [sale]), { status: "claimed" });
 
     // The purge takes only what is due.
-    await db.query("update factura_request_private set purge_after = now() - interval '1 second' where request_id = $1", [id]);
-    assert.equal(await value(db, "select factura_purge_v1() as value"), 1);
-    assert.equal(await value(db, "select count(*)::int as value from factura_request_private where request_id = any($1)",
+    await db.query("update cfdi_request_private set purge_after = now() - interval '1 second' where request_id = $1", [id]);
+    assert.equal(await value(db, "select cfdi_purge_v1() as value"), 1);
+    assert.equal(await value(db, "select count(*)::int as value from cfdi_request_private where request_id = any($1)",
       [[id, again.id]]), 1);
   }],
 ];
