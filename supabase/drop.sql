@@ -1,3 +1,4 @@
+drop table if exists cfdi_purge_queue cascade;
 drop table if exists cfdi_events cascade;
 drop table if exists cfdi_files cascade;
 drop table if exists cfdi_request_private cascade;
@@ -5,7 +6,12 @@ drop table if exists cfdi_claims cascade;
 drop table if exists cfdi_requests cascade;
 drop function if exists public.cfdi_purge_v1();
 drop function if exists public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text);
+drop function if exists public.cfdi_match_v1(uuid, uuid, uuid, uuid[]);
+drop function if exists public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text, uuid);
+-- The first draft's signature, in case a branch database still has it.
 drop function if exists public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text);
+drop function if exists public.cfdi_sale_month_v1(uuid, uuid[], text);
+drop function if exists public.cfdi_lock_orders_v1(uuid, uuid[], uuid);
 drop function if exists public.cfdi_may_manage_v1(uuid, uuid);
 drop table if exists order_takers cascade;
 drop table if exists stock_email_deliveries cascade;

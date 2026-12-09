@@ -21106,8 +21106,9 @@ create table if not exists cfdi_requests (
   restaurant_id   uuid not null references restaurants(id) on delete cascade,
   source          text not null check (source in ('ticket', 'manual', 'assisted')),
   status          text not null default 'new' check (status in ('new', 'in_progress', 'issued', 'rejected')),
-  -- What the customer typed to identify a purchase with no ticket link. Staff
-  -- match it by hand; the numbers prove nothing, so they reserve nothing.
+  -- What the customer typed to identify a purchase with no ticket link. The
+  -- numbers prove nothing and reserve nothing: staff match the request to its
+  -- orders (cfdi_match_v1) before it can be issued.
   folio           text check (folio is null or char_length(folio) between 1 and 64),
   purchase_date   date,
   amount          numeric check (amount is null or (amount > 0 and amount <= 10000000 and amount = round(amount, 2))),
@@ -21119,6 +21120,10 @@ create table if not exists cfdi_requests (
   issued_at       timestamptz,
   resolved_at     timestamptz,
   locale          text not null default 'es' check (locale in ('es', 'en')),
+  -- The ledger cannot date the sale on its own (no attributable payment, or
+  -- payments in more than one local month), or the sale changed after the
+  -- request: staff decide instead of the cutoff.
+  needs_review    boolean not null default false,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   unique (restaurant_id, id),
@@ -21181,18 +21186,23 @@ alter table public.cfdi_request_private enable row level security;
 revoke all on cfdi_request_private from anon, authenticated, public;
 grant select, insert, update, delete on public.cfdi_request_private to service_role;
 
--- The uploaded PDF and XML: one of each per request, in private storage under
--- `object_key`. Size caps match what the upload route will accept.
+-- The uploaded PDF and XML: one of each per request, in private storage. The
+-- key is derived, never chosen: '<restaurant>/<request>/<kind>', so a row can
+-- only ever point at its own tenant's object. Size caps match what the upload
+-- route will accept. `purged_at` is set when the purge queues the object for
+-- deletion; the row stays as the record that a document existed.
 create table if not exists cfdi_files (
   id            uuid primary key default gen_random_uuid(),
   request_id    uuid not null,
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   kind          text not null check (kind in ('pdf', 'xml')),
-  object_key    text not null unique check (char_length(object_key) between 1 and 512),
+  object_key    text not null unique,
   bytes         int not null check (bytes > 0 and bytes <= case kind when 'pdf' then 5242880 else 1048576 end),
   sha256        text not null check (sha256 ~ '^[0-9a-f]{64}$'),
   created_at    timestamptz not null default now(),
+  purged_at     timestamptz,
   unique (request_id, kind),
+  constraint cfdi_files_object_key check (object_key = restaurant_id::text || '/' || request_id::text || '/' || kind),
   foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
 );
 alter table public.cfdi_files enable row level security;
@@ -21213,9 +21223,34 @@ create table if not exists cfdi_events (
 );
 create index if not exists cfdi_events_request on cfdi_events (request_id, at);
 alter table public.cfdi_events enable row level security;
-revoke all on cfdi_events from anon, authenticated, public;
-grant select, insert, update, delete on public.cfdi_events to service_role;
+-- Append-only through the definer functions: the server key reads it and
+-- nothing else, and the id sequence is nobody's to advance.
+revoke all on cfdi_events from anon, authenticated, public, service_role;
+grant select on public.cfdi_events to service_role;
+revoke all on sequence cfdi_events_id_seq from anon, authenticated, public;
+
+-- Storage objects whose request was purged, for the server to delete from the
+-- private bucket and mark done. No foreign keys: a pending deletion must
+-- outlive its request (and its restaurant), or the document stays in storage
+-- with nothing pointing at it. The key holds ids only, no fiscal data.
+create table if not exists cfdi_purge_queue (
+  object_key    text primary key,
+  restaurant_id uuid not null,
+  request_id    uuid not null,
+  queued_at     timestamptz not null default now(),
+  attempts      int not null default 0 check (attempts between 0 and 100),
+  deleted_at    timestamptz
+);
+create index if not exists cfdi_purge_queue_pending on cfdi_purge_queue (queued_at) where deleted_at is null;
+alter table public.cfdi_purge_queue enable row level security;
+revoke all on cfdi_purge_queue from anon, authenticated, public;
+grant select, update on public.cfdi_purge_queue to service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Lock order, in every function below: the restaurant row (FOR SHARE), then
+-- the request, then the caller's staff row, then the orders in id order.
+-- admin_delete_restaurant takes the restaurant first too, so a deletion and a
+-- factura write queue on the same row instead of deadlocking.
 
 -- May this login manage the restaurant's factura requests? The owner, or a
 -- staff member whose role is in the list below. The staff row is held FOR
@@ -21236,47 +21271,107 @@ end; $$;
 revoke all on function public.cfdi_may_manage_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.cfdi_may_manage_v1(uuid, uuid) to service_role;
 
--- Records a request. Answers {"status": "created", "id": ...} or one of
--- 'invalid', 'not_found', 'not_settled', 'claimed', 'closed', and creates
--- nothing unless created.
+-- Locks a request's orders (FOR NO KEY UPDATE, id order) and says whether
+-- they can be invoiced: 'ok', 'not_found' (missing, or another restaurant's),
+-- 'not_settled' (unpaid, written off, cancelled, a till sale still pending, or
+-- returned to a zero total) or 'claimed' (by a request other than
+-- p_request). The lock keeps the answer true until the caller commits, and
+-- makes two callers for the same order take turns: the second sees the
+-- first's claims. The unique order_id on cfdi_claims is the backstop for a
+-- path that skips this. p_orders must be distinct.
+create or replace function public.cfdi_lock_orders_v1(p_restaurant uuid, p_orders uuid[], p_request uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform 1 from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders)
+    order by o.id for no key update;
+  if (select count(*) from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders))
+      <> cardinality(p_orders) then
+    return 'not_found';
+  end if;
+  if exists (select 1 from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders)
+      and not (o.paid and not o.written_off and o.total > 0 and o.status not in ('cancelled', 'pending_payment'))) then
+    return 'not_settled';
+  end if;
+  if exists (select 1 from public.cfdi_claims c where c.order_id = any(p_orders)
+      and c.request_id is distinct from p_request) then
+    return 'claimed';
+  end if;
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_lock_orders_v1(uuid, uuid[], uuid) from public, anon, authenticated;
+grant execute on function public.cfdi_lock_orders_v1(uuid, uuid[], uuid) to service_role;
+
+-- The local month the orders were paid in, as the ledger records it, or null
+-- when the ledger cannot say. Every payment attributable to an order counts:
+-- its allocations, and for older rows the payments recorded against it. An
+-- offline payment carries the time the money was taken, not the sync, and an
+-- account order is dated by its collection, so this is the month the corte
+-- and the global CFDI count it in. Null — staff review, never a guess — when
+-- any order has no attributable payment (pooled legacy account payments) or
+-- the payments fall in more than one local month (installments across a month
+-- end, or orders paid in different months).
+create or replace function public.cfdi_sale_month_v1(p_restaurant uuid, p_orders uuid[], p_zone text)
+returns date language sql stable security definer set search_path = '' as $$
+  with paid as (
+    select a.order_id, p.created_at
+      from public.payment_allocations a
+      join public.payments p on p.restaurant_id = a.restaurant_id and p.id = a.payment_id
+     where a.restaurant_id = p_restaurant and a.order_id = any(p_orders)
+    union
+    select p.order_id, p.created_at
+      from public.payments p
+     where p.restaurant_id = p_restaurant and p.order_id = any(p_orders)
+  ), months as (
+    select distinct date_trunc('month', created_at at time zone p_zone)::date as month from paid
+  )
+  select case when (select count(distinct order_id) from paid) = cardinality(p_orders)
+      and (select count(*) from months) = 1
+    then (select month from months) end;
+$$;
+revoke all on function public.cfdi_sale_month_v1(uuid, uuid[], text) from public, anon, authenticated;
+grant execute on function public.cfdi_sale_month_v1(uuid, uuid[], text) to service_role;
+
+-- Records a request. Answers {"status": "created", "id": ..., "needs_review":
+-- ...} or one of 'invalid', 'forbidden', 'not_found', 'not_settled',
+-- 'claimed', 'closed', and creates nothing unless created.
 --
--- With orders ('ticket', or 'assisted' from a ticket): every order exists, is
--- this restaurant's, and is settled — paid, not written off, not cancelled,
--- not a till sale still pending. The orders are locked FOR NO KEY UPDATE in id
--- order before the claim check, so of two submits for the same sale the
--- second waits, then sees the first's claims and answers 'claimed'; the
--- unique order_id on cfdi_claims is the backstop for any path that skips
--- the lock. The lock also keeps the orders settled until the claims commit.
+-- Who may send which source. 'ticket' is the customer with a ticket link: the
+-- route accepts only a signed link and passes exactly the orders it names
+-- (PR 2), so this function trusts the order set it is given. 'manual' is the
+-- customer typing a purchase by hand. 'assisted' is staff at the counter:
+-- p_staff_user is the signed-in login, and it must be allowed to manage
+-- facturas (cfdi_may_manage_v1, checked here inside the transaction), because
+-- assisted requests skip the cutoff. p_staff_user is null for the other two.
+--
+-- With orders: every order is this restaurant's and settled, and none is
+-- claimed (cfdi_lock_orders_v1). Without orders ('manual', or 'assisted'
+-- typed by staff): folio, date, amount and currency are all required, and
+-- reserve nothing until staff match the request (cfdi_match_v1). A request
+-- names its purchase one way, never both.
 --
 -- The cutoff. Online intake for a purchase closes at local midnight on the
 -- first day of the next month (restaurants.timezone): the restaurant's global
 -- CFDI for that month is due, and a sale in it cannot also be invoiced on its
--- own without the accountant. The month is the month the sale was settled:
--- the latest ledger payment allocated to the order, else the latest payment
--- recorded against it (older rows with no allocation), else when an offline
--- sale was taken or the order was created. Settlement is what the ledger, the
--- corte and the global CFDI count — an account order eaten on the 30th and
--- paid on the 2nd is next month's income — and an offline payment carries the
--- time the money was taken, not the sync. order.created_at alone would close
--- a pay-later sale before it was paid. Several orders close with the earliest.
+-- own without the accountant. The month is the ledger's (cfdi_sale_month_v1).
+-- When the ledger cannot date the sale, the request is recorded with
+-- needs_review and staff decide rather than a guess closing it. A typed
+-- request is filtered by its typed date here and checked against the real
+-- sale when matched. The check reads clock_timestamp(), not now(): a submit
+-- that waited on an order lock across midnight must see the new month.
 -- Staff ('assisted') may record a request after the cutoff: the restaurant
 -- decides with its accountant.
---
--- Without orders ('manual', or 'assisted' typed by staff): folio, date, amount
--- and currency are all required and are the only reference; a manual request
--- closes by the month of the typed date. Orders and a typed reference are never
--- mixed: a request names its purchase one way.
 create or replace function public.cfdi_submit_v1(
   p_restaurant uuid, p_source text, p_order_ids uuid[], p_folio text, p_purchase_date date,
   p_amount numeric, p_currency text, p_rfc text, p_legal_name text, p_fiscal_cp text,
-  p_regimen text, p_uso text, p_email text, p_locale text, p_actor text
+  p_regimen text, p_uso text, p_email text, p_locale text, p_actor text, p_staff_user uuid
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_zone text;
   v_orders uuid[];
   v_with_orders boolean;
-  v_found int;
-  v_settled_at timestamptz;
+  v_state text;
+  v_month date;
+  v_review boolean := false;
   v_id uuid;
   v_rfc text := upper(btrim(coalesce(p_rfc, '')));
   v_name text := btrim(coalesce(p_legal_name, ''));
@@ -21284,8 +21379,12 @@ declare
   v_folio text := nullif(btrim(coalesce(p_folio, '')), '');
   v_actor text := btrim(coalesce(p_actor, ''));
 begin
-  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r where r.id = p_restaurant;
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r
+    where r.id = p_restaurant for share;
   if not found then return jsonb_build_object('status', 'not_found'); end if;
+  if p_source = 'assisted' and not public.cfdi_may_manage_v1(p_restaurant, p_staff_user) then
+    return jsonb_build_object('status', 'forbidden');
+  end if;
   if array_position(p_order_ids, null) is not null then return jsonb_build_object('status', 'invalid'); end if;
   select coalesce(array_agg(distinct x), '{}') into v_orders from unnest(coalesce(p_order_ids, '{}')) as u(x);
   v_with_orders := cardinality(v_orders) > 0;
@@ -21293,12 +21392,13 @@ begin
   -- Every term is ANDed and the whole is coalesced: a null anywhere is invalid.
   if not coalesce(
     p_source in ('ticket', 'manual', 'assisted')
+    and (p_source = 'assisted' or p_staff_user is null)
     and (p_source <> 'ticket' or v_with_orders)
     and (p_source <> 'manual' or not v_with_orders)
     and cardinality(v_orders) <= 50
     and case when v_with_orders
       then v_folio is null and p_purchase_date is null and p_amount is null and p_currency is null
-      else char_length(v_folio) <= 64 and p_purchase_date <= (now() at time zone v_zone)::date
+      else char_length(v_folio) <= 64 and p_purchase_date <= (clock_timestamp() at time zone v_zone)::date
         and p_amount > 0 and p_amount <= 10000000 and p_amount = round(p_amount, 2)
         and p_currency ~ '^[A-Z]{3}$'
       end
@@ -21314,69 +21414,116 @@ begin
   end if;
 
   if v_with_orders then
-    perform 1 from public.orders o where o.id = any(v_orders) and o.restaurant_id = p_restaurant
-      order by o.id for no key update;
-    select count(*) into v_found from public.orders o where o.id = any(v_orders) and o.restaurant_id = p_restaurant;
-    if v_found <> cardinality(v_orders) then return jsonb_build_object('status', 'not_found'); end if;
-    if exists (select 1 from public.orders o where o.id = any(v_orders)
-        and not (o.paid and not o.written_off and o.status not in ('cancelled', 'pending_payment'))) then
-      return jsonb_build_object('status', 'not_settled');
-    end if;
-    if exists (select 1 from public.cfdi_claims c where c.order_id = any(v_orders)) then
-      return jsonb_build_object('status', 'claimed');
-    end if;
-    select min(settled.at) into v_settled_at
-      from public.orders o
-      cross join lateral (select coalesce(
-        (select max(p.created_at) from public.payment_allocations a
-           join public.payments p on p.restaurant_id = a.restaurant_id and p.id = a.payment_id
-          where a.restaurant_id = o.restaurant_id and a.order_id = o.id),
-        (select max(p.created_at) from public.payments p
-          where p.restaurant_id = o.restaurant_id and p.order_id = o.id),
-        o.offline_at, o.created_at) as at) settled
-      where o.id = any(v_orders) and o.restaurant_id = p_restaurant;
-    if p_source <> 'assisted'
-      and now() >= (date_trunc('month', v_settled_at at time zone v_zone) + interval '1 month') at time zone v_zone then
+    v_state := public.cfdi_lock_orders_v1(p_restaurant, v_orders, null);
+    if v_state <> 'ok' then return jsonb_build_object('status', v_state); end if;
+    v_month := public.cfdi_sale_month_v1(p_restaurant, v_orders, v_zone);
+    v_review := v_month is null;
+    if p_source <> 'assisted' and v_month is not null
+      and clock_timestamp() >= (v_month::timestamp + interval '1 month') at time zone v_zone then
       return jsonb_build_object('status', 'closed');
     end if;
   elsif p_source = 'manual'
-    and now() >= (date_trunc('month', p_purchase_date::timestamp) + interval '1 month') at time zone v_zone then
+    and clock_timestamp() >= (date_trunc('month', p_purchase_date::timestamp) + interval '1 month') at time zone v_zone then
     return jsonb_build_object('status', 'closed');
   end if;
 
-  insert into public.cfdi_requests (restaurant_id, source, folio, purchase_date, amount, currency, locale)
-    values (p_restaurant, p_source, v_folio, p_purchase_date, p_amount, p_currency, p_locale)
+  insert into public.cfdi_requests (restaurant_id, source, folio, purchase_date, amount, currency, locale, needs_review)
+    values (p_restaurant, p_source, v_folio, p_purchase_date, p_amount, p_currency, p_locale, v_review)
     returning id into v_id;
   insert into public.cfdi_claims (request_id, restaurant_id, order_id)
     select v_id, p_restaurant, x from unnest(v_orders) as u(x);
   insert into public.cfdi_request_private (request_id, restaurant_id, rfc, legal_name, fiscal_cp, regimen, uso_cfdi, email)
     values (v_id, p_restaurant, v_rfc, v_name, p_fiscal_cp, p_regimen, p_uso, v_email);
   insert into public.cfdi_events (request_id, restaurant_id, actor, action)
-    values (v_id, p_restaurant, v_actor, 'submitted');
-  return jsonb_build_object('status', 'created', 'id', v_id);
+    values (v_id, p_restaurant, case when p_source = 'assisted' then p_staff_user::text else v_actor end, 'submitted');
+  return jsonb_build_object('status', 'created', 'id', v_id, 'needs_review', v_review);
 end; $$;
-revoke all on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) from public, anon, authenticated;
-grant execute on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) to service_role;
+revoke all on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text, uuid) to service_role;
 
--- Moves a request along: new -> in_progress, new | in_progress ->
--- rejected (reason required), in_progress -> issued (folio fiscal required,
--- and both the PDF and the XML already uploaded, so the customer is never told
--- a factura is ready that cannot be sent). The request row is locked first and
--- the caller's authority is checked inside that lock (cfdi_may_manage_v1),
--- so a demotion between the route's check and this write refuses it. A
--- rejection deletes the claims: the orders may be requested again. Resolving
--- starts the 90-day clock on the customer's fiscal data. Answers 'ok',
--- 'not_found', 'forbidden', 'illegal' (not a move from this state), 'invalid'
--- (missing or malformed reason or folio fiscal), 'files_missing' or
--- 'uuid_taken'.
+-- Staff attach the sale to a request that has none yet (typed by the customer
+-- or by staff): the orders go through the same lock and unique claim as a
+-- ticket, so a typed request cannot invoice a sale a ticket request already
+-- holds, or the reverse. A customer's typed request is held to the cutoff of
+-- the real sale, by when it was sent: sent after the sale's month closed is
+-- 'closed' (reject it; staff may record an assisted request instead). A sale
+-- the ledger cannot date is matched with needs_review. Answers 'ok',
+-- 'not_found', 'forbidden', 'illegal' (resolved, or already matched),
+-- 'invalid', 'not_settled', 'claimed' or 'closed'.
+create or replace function public.cfdi_match_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_order_ids uuid[]
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_zone text;
+  v_request public.cfdi_requests%rowtype;
+  v_orders uuid[];
+  v_state text;
+  v_month date;
+begin
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r
+    where r.id = p_restaurant for share;
+  if not found then return 'not_found'; end if;
+  select * into v_request from public.cfdi_requests
+    where id = p_request and restaurant_id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
+  if v_request.status not in ('new', 'in_progress')
+    or exists (select 1 from public.cfdi_claims c where c.request_id = p_request) then
+    return 'illegal';
+  end if;
+  if p_order_ids is null or array_position(p_order_ids, null) is not null then return 'invalid'; end if;
+  select coalesce(array_agg(distinct x), '{}') into v_orders from unnest(p_order_ids) as u(x);
+  if cardinality(v_orders) not between 1 and 50 then return 'invalid'; end if;
+
+  v_state := public.cfdi_lock_orders_v1(p_restaurant, v_orders, p_request);
+  if v_state <> 'ok' then return v_state; end if;
+  v_month := public.cfdi_sale_month_v1(p_restaurant, v_orders, v_zone);
+  if v_request.source = 'manual' and v_month is not null
+    and v_request.created_at >= (v_month::timestamp + interval '1 month') at time zone v_zone then
+    return 'closed';
+  end if;
+
+  insert into public.cfdi_claims (request_id, restaurant_id, order_id)
+    select p_request, p_restaurant, x from unnest(v_orders) as u(x);
+  update public.cfdi_requests set needs_review = needs_review or v_month is null, updated_at = now()
+    where id = p_request;
+  insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+    values (p_request, p_restaurant, p_actor_user::text, 'matched');
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) to service_role;
+
+-- Moves a request along: new -> in_progress, new | in_progress -> rejected
+-- (reason required), in_progress -> issued. The caller's authority is checked
+-- inside the request's lock (cfdi_may_manage_v1), so a demotion between the
+-- route's check and this write refuses it. A rejection deletes the claims:
+-- the orders may be requested again.
+--
+-- Issuing needs the folio fiscal, both the PDF and the XML (so the customer
+-- is never told a factura is ready that cannot be sent), and a matched sale
+-- ('unmatched' otherwise). The claimed orders are locked and checked again: a
+-- sale cancelled, written off or returned to zero since the request refuses
+-- with 'sale_changed' and flags the request for review. A folio fiscal already
+-- on another request answers 'uuid_taken'; the unique index decides, so two
+-- issues racing with one folio cannot both pass.
+--
+-- Resolving starts the 90-day clock on the customer's fiscal data. Answers
+-- 'ok', 'not_found', 'forbidden', 'illegal' (not a move from this state),
+-- 'invalid' (missing or malformed reason or folio fiscal), 'files_missing',
+-- 'unmatched', 'sale_changed' or 'uuid_taken'.
 create or replace function public.cfdi_transition_v1(
   p_request uuid, p_restaurant uuid, p_actor_user uuid, p_to text, p_reason text, p_cfdi_uuid text
 ) returns text language plpgsql security definer set search_path = '' as $$
 declare
   v_status text;
+  v_orders uuid[];
+  v_constraint text;
   v_reason text := btrim(coalesce(p_reason, ''));
   v_uuid text := upper(btrim(coalesce(p_cfdi_uuid, '')));
 begin
+  perform 1 from public.restaurants r where r.id = p_restaurant for share;
+  if not found then return 'not_found'; end if;
   select status into v_status from public.cfdi_requests
     where id = p_request and restaurant_id = p_restaurant for update;
   if not found then return 'not_found'; end if;
@@ -21395,16 +21542,27 @@ begin
   elsif p_to = 'issued' then
     if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
     if (select count(distinct f.kind) from public.cfdi_files f
-        where f.request_id = p_request and f.restaurant_id = p_restaurant) < 2 then
+        where f.request_id = p_request and f.restaurant_id = p_restaurant and f.purged_at is null) < 2 then
       return 'files_missing';
     end if;
-    if exists (select 1 from public.cfdi_requests q
-        where q.restaurant_id = p_restaurant and q.cfdi_uuid = v_uuid and q.id <> p_request) then
-      return 'uuid_taken';
+    select array_agg(c.order_id order by c.order_id) into v_orders from public.cfdi_claims c
+      where c.request_id = p_request and c.restaurant_id = p_restaurant;
+    if v_orders is null then return 'unmatched'; end if;
+    if public.cfdi_lock_orders_v1(p_restaurant, v_orders, p_request) <> 'ok' then
+      update public.cfdi_requests set needs_review = true, updated_at = now() where id = p_request;
+      insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+        values (p_request, p_restaurant, p_actor_user::text, 'sale_changed');
+      return 'sale_changed';
     end if;
-    update public.cfdi_requests set status = 'issued', cfdi_uuid = v_uuid, issued_at = now(),
-        resolved_at = now(), updated_at = now()
-      where id = p_request;
+    begin
+      update public.cfdi_requests set status = 'issued', cfdi_uuid = v_uuid, issued_at = now(),
+          resolved_at = now(), updated_at = now()
+        where id = p_request;
+    exception when unique_violation then
+      get stacked diagnostics v_constraint = constraint_name;
+      if v_constraint = 'cfdi_requests_cfdi_uuid' then return 'uuid_taken'; end if;
+      raise;
+    end;
   else
     update public.cfdi_requests set status = 'in_progress', updated_at = now() where id = p_request;
   end if;
@@ -21420,15 +21578,35 @@ end; $$;
 revoke all on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
 grant execute on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text) to service_role;
 
--- Deletes the customer fiscal data whose 90 days are up; the request, its
--- files' metadata and its history stay. Answers how many rows went.
+-- Deletes the customer fiscal data whose 90 days are up, and queues the
+-- request's PDF and XML for deletion from storage: the documents carry the
+-- same RFC and name. The request, its claims, its file rows (marked
+-- purged_at) and its history stay, with a 'purged' event. Answers how many
+-- requests were purged.
 create or replace function public.cfdi_purge_v1() returns int
 language plpgsql security definer set search_path = '' as $$
 declare
   v_count int;
 begin
-  delete from public.cfdi_request_private where purge_after < now();
-  get diagnostics v_count = row_count;
+  with gone as (
+    delete from public.cfdi_request_private where purge_after < clock_timestamp()
+    returning request_id, restaurant_id
+  ), files as (
+    update public.cfdi_files f set purged_at = clock_timestamp()
+      from gone where f.request_id = gone.request_id and f.restaurant_id = gone.restaurant_id
+        and f.purged_at is null
+    returning f.object_key, f.restaurant_id, f.request_id
+  ), queued as (
+    insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+      select object_key, restaurant_id, request_id from files
+      on conflict (object_key) do nothing
+    returning 1
+  ), logged as (
+    insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+      select request_id, restaurant_id, 'system', 'purged' from gone
+    returning 1
+  )
+  select count(*) into v_count from gone;
   return v_count;
 end; $$;
 revoke all on function public.cfdi_purge_v1() from public, anon, authenticated;
