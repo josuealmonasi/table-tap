@@ -55,7 +55,7 @@ it("each receipt route uses the shared source and every bill host exposes the se
 it("keeps the printed credential out of the actual PostgREST lookup URL", async () => {
   const code = "K7QM3XW9K7P2";
   const { cardIdForCode, codeDigest } = await import("@/lib/loyalty/credential");
-  const fetchDb = vi.fn(async (_request: RequestInfo | URL) =>
+  const fetchDb = vi.fn<(request: RequestInfo | URL) => Promise<Response>>(async () =>
     Response.json({ id: "10000000-0000-4000-8000-000000000001" }));
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://qr-db.example.invalid");
   vi.stubEnv("SUPABASE_SECRET_KEY", "test-key");

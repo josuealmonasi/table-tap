@@ -1,8 +1,10 @@
 import type { PosSaleBody } from "@/lib/pos-sale";
 
 export function withoutOfflineLoyalty<T extends object>(body: T): Omit<T, "loyaltyCode" | "loyaltyAttachment" | "loyaltyCardId"> {
-  const { loyaltyCode, loyaltyAttachment, loyaltyCardId, ...receipt } = body as T & Pick<PosSaleBody,
-    "loyaltyCode" | "loyaltyAttachment" | "loyaltyCardId">;
+  const receipt = { ...body } as T & Pick<PosSaleBody, "loyaltyCode" | "loyaltyAttachment" | "loyaltyCardId">;
+  delete receipt.loyaltyCode;
+  delete receipt.loyaltyAttachment;
+  delete receipt.loyaltyCardId;
   return receipt;
 }
 
