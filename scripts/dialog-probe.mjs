@@ -10,7 +10,7 @@ const LABELS = `
   [...document.querySelectorAll("button, [role=button]")]
     .filter(b => b.offsetParent !== null && !b.disabled && !b.closest(".tt-lang-option"))
     .map(b => (b.textContent || b.getAttribute("aria-label") || b.getAttribute("title") || "").trim())
-    .filter(t => t.length > 0 && t.length < 40)
+    .filter(t => t.length > 0 && t.length < 80)
 `;
 
 const clickByLabel = (tab, label) =>
@@ -195,6 +195,11 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
       // DIALOGS_TRACE=1 says what became of each button, for a sweep that
       // opened fewer dialogs than it should have.
       if (process.env.DIALOGS_TRACE) log(`      trace ${role} · ${path}: «${label}» ${reached ? "clicked" : "NOT FOUND"}${revealedBy.has(label) ? ` (via «${revealedBy.get(label)}»)` : ""}`);
+      // A control the sweep saw revealed and then could not reach again is a
+      // dialog nobody checked: say so instead of passing (Codex review).
+      if (!reached && revealedBy.has(label)) {
+        bad(`${role} · ${path} → «${label}»`, [`could not reach it again through «${revealedBy.get(label)}»`]);
+      }
       if (!reached) return;
       // A button can legitimately open nothing. Observe the full window then.
       if (!(await dialogOpened(tab, pending, phase))) {

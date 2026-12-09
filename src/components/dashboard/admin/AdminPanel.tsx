@@ -108,7 +108,7 @@ export default function AdminPanel({
           onChange={setTab}
         />
 
-        <div role="tabpanel" id="admin-panel-restaurants" aria-labelledby="admin-tab-restaurants" hidden={tab !== "restaurants"}>
+        <div role="tabpanel" tabIndex={0} id="admin-panel-restaurants" aria-labelledby="admin-tab-restaurants" hidden={tab !== "restaurants"}>
         <AdminRestaurants
           restaurants={restaurants}
           plans={plans}
@@ -123,11 +123,11 @@ export default function AdminPanel({
 
         </div>
 
-        <div role="tabpanel" id="admin-panel-prices" aria-labelledby="admin-tab-prices" hidden={tab !== "prices"}>
+        <div role="tabpanel" tabIndex={0} id="admin-panel-prices" aria-labelledby="admin-tab-prices" hidden={tab !== "prices"}>
         <AdminPrices prices={prices} busy={busy} onSchedule={schedulePrice} />
         </div>
 
-        <div role="tabpanel" id="admin-panel-logins" aria-labelledby="admin-tab-logins" hidden={tab !== "logins"}>
+        <div role="tabpanel" tabIndex={0} id="admin-panel-logins" aria-labelledby="admin-tab-logins" hidden={tab !== "logins"}>
         <div className="tt-section">
           <div className="tt-section-head">
             <h3 className="tt-serif" style={{ margin: 0 }}>
