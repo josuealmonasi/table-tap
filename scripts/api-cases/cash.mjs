@@ -27,18 +27,22 @@ export function cashCases(fx) {
     { name: "GET /api/cash-shift (held cash awaiting review)", as: "cashier", method: "GET", path: "/api/cash-shift", expect: [200],
       check: d => Number.isInteger(d) && d >= 0 || `answered ${JSON.stringify(d)}` },
     { name: "GET /api/cash-shift (the kitchen holds no drawer)", as: "kitchen", method: "GET", path: "/api/cash-shift", expect: [403] },
+    // A currency switch while the cash was counted opens nothing (sweep-bills 4).
+    { name: "POST /api/cash-shift (counted in another currency)", as: "cashier", method: "POST",
+      path: "/api/cash-shift", body: { action: "open", currency: "USD", amount: 100, ref: crypto.randomUUID() }, expect: [409],
+      expectError: /ahora usa MXN|now uses MXN/i },
     { name: "POST /api/cash-shift (the cashier opens a shift)", as: "cashier", method: "POST",
-      path: "/api/cash-shift", body: { action: "open", amount: "1,250.50", ref: openRef }, expect: [200],
+      path: "/api/cash-shift", body: { action: "open", currency: "MXN", amount: "1,250.50", ref: openRef }, expect: [200],
       check: async (d, f) => {
         const { data } = await f.admin.from("cash_shifts").select("opening_amount, opened_by, closed_at").eq("id", d.id).maybeSingle();
         return Number(data?.opening_amount) === 1250.5 && data?.opened_by === "demo-cashier@tabletap.shop" && data?.closed_at === null
           || `stored ${JSON.stringify(data)}`;
       } },
     { name: "POST /api/cash-shift (a second one while it is open)", as: "manager", method: "POST",
-      path: "/api/cash-shift", body: { action: "open", amount: 100, ref: crypto.randomUUID() }, expect: [409],
+      path: "/api/cash-shift", body: { action: "open", currency: "MXN", amount: 100, ref: crypto.randomUUID() }, expect: [409],
       expectError: /ya hay un turno|already open/i },
     { name: "POST /api/cash-shift (the opening's retry answers the same shift)", as: "cashier", method: "POST",
-      path: "/api/cash-shift", body: { action: "open", amount: "1,250.50", ref: openRef }, expect: [200],
+      path: "/api/cash-shift", body: { action: "open", currency: "MXN", amount: "1,250.50", ref: openRef }, expect: [200],
       check: async (d, f) => {
         const { data } = await f.admin.from("cash_shifts").select("id").eq("restaurant_id", r).is("closed_at", null).maybeSingle();
         return d.id === data?.id && d.closed === false || `answered ${JSON.stringify(d)} with ${data?.id} open`;
@@ -60,7 +64,7 @@ export function cashCases(fx) {
     { name: "POST /api/cash-drawer (a waiter refused)", as: "waiter", method: "POST",
       path: "/api/cash-drawer", body: { kind: "withdrawal", amount: 50 }, expect: [403] },
     { name: "POST /api/cash-shift (the kitchen refused)", as: "kitchen", method: "POST",
-      path: "/api/cash-shift", body: { action: "open", amount: 50, ref: crypto.randomUUID() }, expect: [403] },
+      path: "/api/cash-shift", body: { action: "open", currency: "MXN", amount: 50, ref: crypto.randomUUID() }, expect: [403] },
     { name: "DELETE /api/cash-drawer (a cashier cannot strike off a withdrawal)", as: "cashier", method: "DELETE",
       path: "/api/cash-drawer", body: (_f, saved) => ({ id: saved.cashWithdrawal }), expect: [403] },
     { name: "DELETE /api/cash-drawer (a manager strikes it off)", as: "manager", method: "DELETE",
