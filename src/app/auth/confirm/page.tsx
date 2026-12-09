@@ -40,7 +40,7 @@ export default function ConfirmPage() {
   const usable = link.tokenHash !== null && /^[A-Za-z0-9_-]{8,}$/.test(link.tokenHash);
   return (
     <div className="tt-login"><div className="container"><div className="tt-login-card">
-      <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>{t(`authConfirm.title.${kind}`)}</h1>
+      <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>{t(`authConfirm.title.${kind}`)}</h1>
       {usable ? (
         <form method="post" action="/auth/callback">
           <p className="tt-muted" style={{ marginTop: 0 }}>{t(`authConfirm.body.${kind}`)}</p>

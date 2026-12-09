@@ -80,9 +80,9 @@ export default function DigestRecipientsCard() {
       <p className="tt-muted" style={{ marginTop: 0 }}>{t("digestRecipients.cardHelp", { max: String(max) })}</p>
       {failed && <p className="tt-field-error" role="alert">{t("digestRecipients.loadFailed")}</p>}
       {recipients && recipients.length > 0 && (
-        <ul style={{ listStyle: "none", padding: 0, margin: "0 0 12px", display: "grid", gap: 8 }}>
+        <ul style={{ listStyle: "none", padding: 0, margin: "0 0 var(--tt-space-3)", display: "grid", gap: "var(--tt-space-2)" }}>
           {recipients.map(r => (
-            <li key={r.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <li key={r.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--tt-space-2)" }}>
               <span style={{ flex: "1 1 180px", minWidth: 0, overflowWrap: "anywhere" }}>{r.email}</span>
               <span className="tt-muted" style={{ fontSize: 13 }}>{t(r.status === "confirmed" ? "digestRecipients.confirmed" : "digestRecipients.pending")}</span>
               {r.status === "pending" && (

@@ -13,18 +13,18 @@ export default function CostsLoading() {
           <Breadcrumb trail={[{ labelKey: "nav.dashboard", href: "/dashboard" }, { labelKey: "nav.costs" }]} />
         </header>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: "var(--tt-space-2)" }}>
           <Skeleton width={96} height={37} radius={999} />
           <Skeleton width={112} height={37} radius={999} />
         </div>
 
         <div>
-          <Skeleton width="100%" height={13} style={{ marginBottom: 6 }} />
+          <Skeleton width="100%" height={13} style={{ marginBottom: "var(--tt-space-2)" }} />
           <Skeleton width="70%" height={13} />
         </div>
 
         <div>
-          <Skeleton width={120} height={20} style={{ marginBottom: 8 }} />
+          <Skeleton width={120} height={20} style={{ marginBottom: "var(--tt-space-2)" }} />
           {/* The real tile, with placeholders where its figure and label go —
               see the analytics skeleton for why the figure is sized in em. */}
           <div className="tt-analytics-tiles" aria-hidden="true">
@@ -38,16 +38,16 @@ export default function CostsLoading() {
         </div>
 
         <div className="tt-section">
-          <Skeleton width={220} height={20} style={{ marginBottom: 10 }} />
-          <Skeleton width="90%" height={13} style={{ marginBottom: 6 }} />
-          <Skeleton width="80%" height={13} style={{ marginBottom: 12 }} />
+          <Skeleton width={220} height={20} style={{ marginBottom: "var(--tt-space-3)" }} />
+          <Skeleton width="90%" height={13} style={{ marginBottom: "var(--tt-space-2)" }} />
+          <Skeleton width="80%" height={13} style={{ marginBottom: "var(--tt-space-3)" }} />
           <Skeleton width={260} height={44} radius={8} />
         </div>
 
         <div className="tt-section">
-          <Skeleton width={120} height={20} style={{ marginBottom: 10 }} />
+          <Skeleton width={120} height={20} style={{ marginBottom: "var(--tt-space-3)" }} />
           {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} width="100%" height={62} radius={8} style={{ marginBottom: 6 }} />
+            <Skeleton key={i} width="100%" height={62} radius={8} style={{ marginBottom: "var(--tt-space-2)" }} />
           ))}
         </div>
       </div>

@@ -166,7 +166,7 @@ export default function OrderCard({
 
       <div className="tt-order-items">
         {lines.map((item, i) => (
-          <div key={i} style={{ fontSize: 13, marginBottom: 4 }}>
+          <div key={i} style={{ fontSize: 13, marginBottom: "var(--tt-space-1)" }}>
             <span className="tt-muted">{item.qty}× </span>
             {item.emoji} {item.name}
             {modsOf(item) && (
@@ -188,7 +188,7 @@ export default function OrderCard({
         {order.note && (
           <div
             className="tt-accent"
-            style={{ fontSize: 12, fontStyle: "italic", marginTop: 6 }}
+            style={{ fontSize: 12, fontStyle: "italic", marginTop: "var(--tt-space-2)" }}
           >
             📝 {order.note}
           </div>

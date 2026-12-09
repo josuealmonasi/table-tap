@@ -246,7 +246,7 @@ export default function CouponForm({
 
         <label
           className="tt-check-row"
-          style={{ marginTop: 10, display: "flex", gap: 8, alignItems: "flex-start" }}
+          style={{ marginTop: "var(--tt-space-3)", display: "flex", gap: "var(--tt-space-2)", alignItems: "flex-start" }}
         >
           <input
             type="checkbox"

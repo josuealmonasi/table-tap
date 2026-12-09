@@ -126,7 +126,7 @@ export default function RewardsLookup({ initialCode = "", back = null }: Rewards
               : <p className="tt-muted">{t("cardEmail.ownerRequired")}</p>}
             {error && <p className="tt-field-error" role="alert">{error}</p>}
             {saveAgain ? (
-              <div style={{ marginTop: 16 }}>
+              <div style={{ marginTop: "var(--tt-space-4)" }}>
                 <CardDownload face={card.face} qr={card.qr} />
               </div>
             ) : card.saveAgain ? (
@@ -137,14 +137,14 @@ export default function RewardsLookup({ initialCode = "", back = null }: Rewards
                 </button>
               </div>
             ) : (
-              <button type="button" className="tt-btn tt-btn-ghost" style={{ marginTop: 16, width: "100%" }} onClick={showSave}>
+              <button type="button" className="tt-btn tt-btn-ghost" style={{ marginTop: "var(--tt-space-4)", width: "100%" }} onClick={showSave}>
                 {t("loyaltyOffer.downloadAgain")}
               </button>
             )}
             <button
               type="button"
               className="tt-btn tt-btn-ghost"
-              style={{ marginTop: 8, width: "100%" }}
+              style={{ marginTop: "var(--tt-space-2)", width: "100%" }}
               onClick={() => {
                 setCard(null);
                 setCode("");
@@ -169,7 +169,7 @@ export default function RewardsLookup({ initialCode = "", back = null }: Rewards
               void look(code);
             }}
           >
-            <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
+            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
               {t("rewards.title")}
             </h1>
             <p className="tt-muted" style={{ marginTop: 0 }}>
@@ -195,10 +195,10 @@ export default function RewardsLookup({ initialCode = "", back = null }: Rewards
                 {error}
               </p>
             )}
-            <button className="tt-btn tt-btn-primary" type="submit" disabled={busy} style={{ marginTop: 14, width: "100%" }}>
+            <button className="tt-btn tt-btn-primary" type="submit" disabled={busy} style={{ marginTop: "var(--tt-space-4)", width: "100%" }}>
               {busy ? t("rewards.checking") : t("rewards.check")}
             </button>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: 20 }}>
+            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
               {t("rewards.noData")}
             </p>
           </form>

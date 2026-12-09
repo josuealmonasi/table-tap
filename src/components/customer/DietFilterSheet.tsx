@@ -32,7 +32,7 @@ export default function DietFilterSheet({
       label={t("menu.filtersTitle")}
       variant="sheet"
     >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: 12 }}>
+      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
         {t("menu.filtersTitle")}
       </h3>
       <div className="tt-diet-filter">
@@ -52,8 +52,8 @@ export default function DietFilterSheet({
         style={{
           display: "flex",
           justifyContent: "space-between",
-          gap: 8,
-          marginTop: 18,
+          gap: "var(--tt-space-2)",
+          marginTop: "var(--tt-space-4)",
         }}
       >
         <button

@@ -27,7 +27,7 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
 
   return (
     <div>
-      <div className="tt-mod-label" style={{ marginTop: 6 }}>
+      <div className="tt-mod-label" style={{ marginTop: "var(--tt-space-2)" }}>
         {t("menu.optionGroups")}{" "}
         <span className="tt-muted" style={{ fontWeight: 400 }}>
           {t("menu.optionGroupsHint")}
@@ -82,7 +82,7 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
               Worth it for the groups a dish can't be cooked without — steak
               doneness, a base for a build-your-own — and a nuisance anywhere
               else, so it's off by default. */}
-          <label className="tt-check" style={{ marginTop: 8 }}>
+          <label className="tt-check" style={{ marginTop: "var(--tt-space-2)" }}>
             <input
               type="checkbox"
               checked={group.required ?? false}
@@ -96,7 +96,7 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
             </span>
           </label>
 
-          <div className="tt-chips" style={{ marginTop: 8 }}>
+          <div className="tt-chips" style={{ marginTop: "var(--tt-space-2)" }}>
             {group.options.map(option => (
               <button
                 type="button"
@@ -107,12 +107,12 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
                   patchGroup(i, { options: group.options.filter(o => o !== option) })
                 }
               >
-                {option}<CloseIcon size={11} weight="bold" style={{ marginLeft: 6 }} />
+                {option}<CloseIcon size={11} weight="bold" style={{ marginLeft: "var(--tt-space-2)" }} />
               </button>
             ))}
           </div>
 
-          <div className="tt-prodform-row" style={{ marginTop: 8 }}>
+          <div className="tt-prodform-row" style={{ marginTop: "var(--tt-space-2)" }}>
             <input
               className="tt-input"
               style={{ flex: 1 }}

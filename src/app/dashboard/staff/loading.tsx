@@ -25,8 +25,8 @@ export default function StaffLoading() {
         <div className="tt-cols">
           <SectionSkeletonCard headWidth={120}>
             <StaffTableSkeleton rows={3} />
-            <div style={{ marginTop: 16 }}>
-              <Skeleton width={130} height={15} style={{ marginBottom: 12 }} />
+            <div style={{ marginTop: "var(--tt-space-4)" }}>
+              <Skeleton width={130} height={15} style={{ marginBottom: "var(--tt-space-3)" }} />
               <FormSkeleton fields={3} />
             </div>
           </SectionSkeletonCard>

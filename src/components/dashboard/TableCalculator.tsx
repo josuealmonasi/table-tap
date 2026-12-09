@@ -225,7 +225,7 @@ export default function TableCalculator({
   return (
     <>
     <Modal open={open && !writingOff} onClose={onClose} maxWidth={460} label={t("settle.parts")}>
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: 12 }}>
+      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
         {t("settle.partsTitle", { label: tableLabel })}
       </h3>
 
@@ -301,7 +301,7 @@ export default function TableCalculator({
             </button>
             <button
               className="tt-btn tt-btn-ghost tt-btn-lg"
-              style={{ width: "100%", marginTop: 8 }}
+              style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
               disabled={busy || amount <= 0 || tipTooLarge}
               data-whole-bill-collect
               onClick={() => collect("card")}
@@ -313,7 +313,7 @@ export default function TableCalculator({
             {onDiscount && (
               <button
                 className="tt-btn tt-btn-ghost tt-btn-sm"
-                style={{ width: "100%", marginTop: 12 }}
+                style={{ width: "100%", marginTop: "var(--tt-space-3)" }}
                 disabled={busy}
                 onClick={onDiscount}
               >

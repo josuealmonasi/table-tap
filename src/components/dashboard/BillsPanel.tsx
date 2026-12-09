@@ -274,7 +274,7 @@ export default function BillsPanel({
           />
 
           {shown.length === 0 ? (
-            <p className="tt-muted" style={{ marginTop: 16, marginBottom: 4 }}>
+            <p className="tt-muted" style={{ marginTop: "var(--tt-space-4)", marginBottom: "var(--tt-space-1)" }}>
               {t(emptyKey(byPayment))}
             </p>
           ) : (

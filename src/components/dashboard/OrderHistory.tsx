@@ -90,7 +90,7 @@ export default function OrderHistory({
       {!loading && disputes.error && <p role="alert" className="tt-field-error">{t("disputes.unavailable")}</p>}
 
       {!loading && !error && orders.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "12px 0 0" }}>
+        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-3) 0 0" }}>
           {query ? t("orders.historyNoMatch", { query }) : t("orders.noPast")}
         </p>
       )}

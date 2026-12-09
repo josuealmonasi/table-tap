@@ -97,7 +97,7 @@ export default function SectionEditor({
         <div className="tt-section-head">
           {section && renaming ? (
             <form
-              style={{ display: "flex", gap: 8, flex: 1 }}
+              style={{ display: "flex", gap: "var(--tt-space-2)", flex: 1 }}
               // Escape and clicking away both abandon the edit, which is what
               // every other text field on the page does. Without it the only
               // way out was to save something.

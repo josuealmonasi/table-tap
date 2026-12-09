@@ -53,7 +53,7 @@ export default function WriteOffDialog({
 
   return (
     <Modal open={open} onClose={onClose} maxWidth={440} label={t(divided ? "writeOff.rest" : "writeOff.title")}>
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: 4 }}>
+      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-1)" }}>
         {canApprove ? t(divided ? "writeOff.rest" : "writeOff.title") : t("writeOff.askTitle")}
       </h3>
       <p className="tt-muted tt-subline" style={{ fontSize: 13, marginTop: 0 }}>
@@ -122,7 +122,7 @@ export default function WriteOffDialog({
         </button>
         <button
           className="tt-btn tt-btn-ghost"
-          style={{ width: "100%", marginTop: 8 }}
+          style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
           disabled={busy}
           onClick={onClose}
         >

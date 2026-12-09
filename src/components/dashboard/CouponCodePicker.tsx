@@ -94,7 +94,7 @@ export default function CouponCodePicker({
           {shown.length === 0 && (
             <p
               className="tt-muted"
-              style={{ margin: 0, padding: "14px 12px", fontSize: 13 }}
+              style={{ margin: 0, padding: "var(--tt-space-4) var(--tt-space-3)", fontSize: 13 }}
             >
               {t(failed ? "dash.billCodesFailed" : "dash.billCodeNone")}
             </p>

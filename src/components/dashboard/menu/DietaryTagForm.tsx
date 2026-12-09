@@ -44,7 +44,7 @@ export default function DietaryTagForm({
         });
       }}
     >
-      <div className="tt-row" style={{ gap: 8, alignItems: "flex-start" }}>
+      <div className="tt-row" style={{ gap: "var(--tt-space-2)", alignItems: "flex-start" }}>
         <input
           className="tt-input"
           style={{ width: 74, textAlign: "center", flex: "0 0 auto" }}
@@ -82,7 +82,7 @@ export default function DietaryTagForm({
         </p>
       )}
 
-      <div className="tt-row" style={{ justifyContent: "flex-end", gap: 8 }}>
+      <div className="tt-row" style={{ justifyContent: "flex-end", gap: "var(--tt-space-2)" }}>
         <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={onCancel}>
           {t("menu.cancel")}
         </button>

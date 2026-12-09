@@ -143,7 +143,7 @@ export default function PromotionsPanel({
                 opened, and only on save did /api/promotions answer 403 — after
                 the owner had picked the dishes and set a price. */}
             {promosAllowed ? (
-              <div className="tt-promo-add" style={{ marginBottom: 14 }}>
+              <div className="tt-promo-add" style={{ marginBottom: "var(--tt-space-4)" }}>
                 <button
                   className="tt-btn tt-btn-primary tt-btn-sm"
                   onClick={() => setCreating("combo")}
@@ -158,7 +158,7 @@ export default function PromotionsPanel({
                 </button>
               </div>
             ) : (
-              <div style={{ marginBottom: 14 }}>
+              <div style={{ marginBottom: "var(--tt-space-4)" }}>
                 <PlanLock
                   feature="promotions"
                   unlocksWith={promosUnlockWith}

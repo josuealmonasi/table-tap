@@ -61,7 +61,7 @@ export default function TicketTimesCard({
         <h3 className="tt-serif" style={{ margin: 0 }}>{t("ticketTimes.title")}</h3>
       </div>
       <p className="tt-muted" style={{ fontSize: 12, marginTop: 0 }}>{t("ticketTimes.hint")}</p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-3)" }}>
         {field(t("ticketTimes.warn"), warnText, setWarnText)}
         {field(t("ticketTimes.late"), lateText, setLateText)}
       </div>

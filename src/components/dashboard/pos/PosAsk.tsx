@@ -139,7 +139,7 @@ export default function PosAsk({
       </label>
 
       {d.noTicket ? (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "0 0 4px" }}>
+        <p className="tt-muted" style={{ fontSize: 13, margin: "0 0 var(--tt-space-1)" }}>
           {t("pos.noTicketHint")}
         </p>
       ) : d.loyaltyCard && d.cardEmail !== null && canEmailReceipt ? null : canEmailReceipt ? (

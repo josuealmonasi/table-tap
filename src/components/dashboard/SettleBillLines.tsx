@@ -35,7 +35,7 @@ export default function SettleBillLines({ bill, currency }: SettleBillLinesProps
           added in: the waiter needs to know that dish is not being charged
           for, and hiding it is exactly what leads to charging twice. */}
       {bill.paid.orders.length > 0 && (
-        <div className="tt-bill-settled" style={{ marginTop: 10 }}>
+        <div className="tt-bill-settled" style={{ marginTop: "var(--tt-space-3)" }}>
           <button
             type="button"
             className="tt-mod-label tt-paid-toggle"

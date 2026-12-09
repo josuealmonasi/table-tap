@@ -100,7 +100,7 @@ export default function RemoveStaffDialog({ member, busy, onRemove, onClose }: R
           {result.printerReset === false && <p className="tt-field-error" role="alert">{t("dash.removePrinterResetFailed")}</p>}
           {result.accountsReset === true && (result.accounts ?? []).length > 0 && <>
             <p>{t("dash.removeNewAccountCodes")}</p>
-            <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0" }}>
+            <ul style={{ listStyle: "none", padding: 0, margin: "var(--tt-space-2) 0 0" }}>
               {(result.accounts ?? []).map(a => <li key={a.id}><strong>{a.name}</strong> · {formatCode(a.code)}</li>)}
             </ul>
           </>}
@@ -120,13 +120,13 @@ export default function RemoveStaffDialog({ member, busy, onRemove, onClose }: R
             </>
           )}
           {impact?.printer && (
-            <label className="tt-check" style={{ alignItems: "flex-start", marginTop: 12 }}>
+            <label className="tt-check" style={{ alignItems: "flex-start", marginTop: "var(--tt-space-3)" }}>
               <input type="checkbox" checked={resetPrinter} onChange={e => setResetPrinter(e.target.checked)} />
               <span>{t("dash.removeResetPrinter")}<br /><small className="tt-muted">{t("dash.removeResetPrinterHelp")}</small></span>
             </label>
           )}
           {impact && impact.accountsOpened > 0 && (
-            <label className="tt-check" style={{ alignItems: "flex-start", marginTop: 12 }}>
+            <label className="tt-check" style={{ alignItems: "flex-start", marginTop: "var(--tt-space-3)" }}>
               <input type="checkbox" checked={resetAccounts} onChange={e => setResetAccounts(e.target.checked)} />
               <span>{t("dash.removeResetAccounts", { n: impact.accountsOpened })}<br /><small className="tt-muted">{t("dash.removeResetAccountsHelp")}</small></span>
             </label>

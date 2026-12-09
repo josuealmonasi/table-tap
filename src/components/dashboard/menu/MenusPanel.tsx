@@ -199,7 +199,7 @@ export default function MenusPanel({
           <strong>{t("menu.createFirst")}</strong>
           <p
             className="tt-muted"
-            style={{ fontSize: 13, margin: "4px 0 14px", maxWidth: 360 }}
+            style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)", maxWidth: 360 }}
           >
             {t("menu.createFirstDesc")}
           </p>

@@ -68,7 +68,7 @@ export default function CartOverlay({
   const t = useT();
   if (pendingOrder) return (
     <DetailOverlay wide label={t("cart.title")} onClose={onClose}>
-      <div style={{ padding: 16 }}>
+      <div style={{ padding: "var(--tt-space-4)" }}>
         <PendingOrder currency={restaurant.currency} order={pendingOrder} message={t("pending.order")} busy={rest.loading} onSend={() => rest.onCheckout(true)} onDiscard={onDiscardOrder}>
           <p>{t("pending.moreFood")}</p>
         </PendingOrder>

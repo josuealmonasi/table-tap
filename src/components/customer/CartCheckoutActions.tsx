@@ -90,7 +90,7 @@ export default function CartCheckoutActions({
           the one whose bill stays open on the table. */}
           <p
             className="tt-muted"
-            style={{ textAlign: "center", fontSize: 12, marginTop: 12 }}
+            style={{ textAlign: "center", fontSize: 12, marginTop: "var(--tt-space-3)" }}
           >
             {/* What this line says names ONLY the buttons above it. It used to
             be chosen from `payLaterAllowed` alone, so a table with no

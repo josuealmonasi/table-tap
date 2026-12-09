@@ -58,13 +58,13 @@ export default function ResetPasswordForm() {
         {binding === null ? (
           <div className="tt-login-card">
             <div style={{ fontSize: 32 }}>⌛</div>
-            <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
+            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
               {t("auth.linkExpired")}
             </h1>
             <p className="tt-muted" style={{ marginTop: 0 }}>
               {t("auth.linkInvalid")}
             </p>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: 20 }}>
+            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
               <Link href="/forgot-password" className="tt-accent">
                 {t("auth.requestNewLink")}
               </Link>
@@ -73,7 +73,7 @@ export default function ResetPasswordForm() {
         ) : (
           <form className="tt-login-card" onSubmit={handleSubmit}>
             <div style={{ fontSize: 32 }}>🔒</div>
-            <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
+            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
               {t("auth.chooseNewTitle")}
             </h1>
             <p className="tt-muted" style={{ marginTop: 0 }}>
@@ -87,7 +87,7 @@ export default function ResetPasswordForm() {
               autoComplete="new-password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              style={{ marginBottom: 12 }}
+              style={{ marginBottom: "var(--tt-space-3)" }}
               minLength={PASSWORD_MIN}
               required
             />
@@ -98,7 +98,7 @@ export default function ResetPasswordForm() {
               autoComplete="new-password"
               value={confirm}
               onChange={e => setConfirm(e.target.value)}
-              style={{ marginBottom: 12 }}
+              style={{ marginBottom: "var(--tt-space-3)" }}
               minLength={PASSWORD_MIN}
               required
             />

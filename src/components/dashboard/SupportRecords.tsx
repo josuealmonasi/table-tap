@@ -32,7 +32,7 @@ export default function SupportRecords({ records, currency }: SupportRecordsProp
 
   const list = (key: string, rows: ReactNode[]): ReactNode => (
     <div data-support-records={key}>
-      <h3 className="tt-serif" style={{ margin: "16px 0 4px", fontSize: 16 }}>{t(`support.records.${key}`)}</h3>
+      <h3 className="tt-serif" style={{ margin: "var(--tt-space-4) 0 var(--tt-space-1)", fontSize: 16 }}>{t(`support.records.${key}`)}</h3>
       {rows.length ? <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>{rows}</ol>
         : <p className="tt-muted">{t("support.records.none")}</p>}
     </div>

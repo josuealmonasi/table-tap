@@ -158,7 +158,7 @@ export default function CartScreen({
           <span className="tt-badge">{t("menu.table", { label: table.label })}</span>
         )}
       </div>
-      <div style={{ padding: 16 }}>
+      <div style={{ padding: "var(--tt-space-4)" }}>
         {/* Nothing in the cart means nothing to tip on, discount, or pay for.
             Showing the note field, tip picker, coupon link and a MX$0.00 total
             behind a dead "Ir a pagar" just gives the diner a wall of controls
@@ -201,13 +201,13 @@ export default function CartScreen({
                 for the kitchen, a tip or a coupon typed here would reach nobody —
                 the cashier takes all four at the till. */}
             {!orderAtRegister && (
-            <div style={{ marginBottom: 20 }}>
+            <div style={{ marginBottom: "var(--tt-space-5)" }}>
               {/* Only without a table: at a table, the table IS the name, and
                   asking anyway would be collecting a name for nothing. The
                   pickup code still identifies the order — this is what gets
                   called across the room. */}
               {!table && (
-                <label className="tt-field" style={{ marginBottom: 12 }}>
+                <label className="tt-field" style={{ marginBottom: "var(--tt-space-3)" }}>
                   <span className="tt-mod-label">{t("cart.yourName")}</span>
                   <input
                     className="tt-input"

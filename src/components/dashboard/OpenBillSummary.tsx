@@ -23,7 +23,7 @@ export default function OpenBillSummary({
       </h3>
 
       {bill.items.map((item, i) => (
-        <div key={i} className="tt-row tt-muted" style={{ fontSize: 14, marginTop: 6 }}>
+        <div key={i} className="tt-row tt-muted" style={{ fontSize: 14, marginTop: "var(--tt-space-2)" }}>
           <span>
             {item.qty}× {item.name}
           </span>
@@ -36,20 +36,20 @@ export default function OpenBillSummary({
           waiter to explain to the table. Same three rows the diner sees. */}
       {bill.discount > 0 && (
         <>
-          <div className="tt-row" style={{ marginTop: 12, fontSize: 14 }}>
+          <div className="tt-row" style={{ marginTop: "var(--tt-space-3)", fontSize: 14 }}>
             <span className="tt-muted">{t("totals.subtotal")}</span>
             <span className="tt-muted">
               {formatMoney(bill.total + bill.discount, currency)}
             </span>
           </div>
-          <div className="tt-row" style={{ marginTop: 4, fontSize: 14 }}>
+          <div className="tt-row" style={{ marginTop: "var(--tt-space-1)", fontSize: 14 }}>
             <span className="tt-save">{t("totals.discount")}</span>
             <span className="tt-save">−{formatMoney(bill.discount, currency)}</span>
           </div>
         </>
       )}
 
-      <div className="tt-row tt-total" style={{ marginTop: 12 }}>
+      <div className="tt-row tt-total" style={{ marginTop: "var(--tt-space-3)" }}>
         <span>{t("totals.total")}</span>
         <span>{formatMoney(bill.total, currency)}</span>
       </div>

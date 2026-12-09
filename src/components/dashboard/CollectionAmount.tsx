@@ -55,7 +55,7 @@ export default function CollectionAmount({
       </div>
 
       {mode === "split" && (
-        <div style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: "var(--tt-space-4)" }}>
           <div className="tt-mod-label">{t("split.people")}</div>
           <div className="tt-tip-row">
             {WAYS.map(n => (
@@ -71,14 +71,14 @@ export default function CollectionAmount({
           </div>
           {/* Which part is being collected right now, because the waiter is
               going round a table and has to know who is left. */}
-          <p className="tt-muted" style={{ margin: "8px 0 0", fontSize: 13 }}>
+          <p className="tt-muted" style={{ margin: "var(--tt-space-2) 0 0", fontSize: 13 }}>
             {t("settle.shareOf", { n: Math.min(done + 1, plan.length), of: plan.length })}
           </p>
         </div>
       )}
 
       {mode === "amount" && (
-        <div className="tt-field" style={{ marginBottom: 16 }}>
+        <div className="tt-field" style={{ marginBottom: "var(--tt-space-4)" }}>
           <label className="tt-mod-label" htmlFor="tt-calc-amount">
             {t("settle.howMuch")}
           </label>

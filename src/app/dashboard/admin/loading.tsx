@@ -7,7 +7,7 @@ export default function AdminLoading() {
     Array.from({ length: n }).map((_, i) => (
       <div
         key={i}
-        style={{ display: "flex", gap: 12, alignItems: "center", padding: "10px 4px" }}
+        style={{ display: "flex", gap: "var(--tt-space-3)", alignItems: "center", padding: "var(--tt-space-3) var(--tt-space-1)" }}
       >
         <Skeleton width="28%" height={14} />
         <Skeleton width="34%" height={12} />
@@ -24,12 +24,12 @@ export default function AdminLoading() {
         </header>
 
         <div className="tt-section">
-          <Skeleton width={140} height={18} style={{ marginBottom: 12 }} />
+          <Skeleton width={140} height={18} style={{ marginBottom: "var(--tt-space-3)" }} />
           {rows(4)}
         </div>
 
         <div className="tt-section">
-          <Skeleton width={100} height={18} style={{ marginBottom: 12 }} />
+          <Skeleton width={100} height={18} style={{ marginBottom: "var(--tt-space-3)" }} />
           {rows(6)}
         </div>
       </div>

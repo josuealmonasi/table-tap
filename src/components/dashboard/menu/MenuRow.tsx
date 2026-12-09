@@ -171,7 +171,7 @@ export default function MenuRow({
         <button className="tt-menu-name" onClick={() => onOpen(menu)}>
           <span>{menu.name}</span>
           {!menu.active && (
-            <span className="tt-badge" style={{ marginLeft: 8 }}>
+            <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
               {t("menu.hidden")}
             </span>
           )}

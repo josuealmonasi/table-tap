@@ -174,7 +174,7 @@ export default function MenuHeader({
               className="tt-track-banner"
               onClick={() => onTrack(id)}
             >
-              <BillIcon size={14} weight="bold" />{" "}
+              <BillIcon size={14} weight="bold" />
               {(trackIds ?? []).length > 1
                 ? t("menu.trackThisOrder", { code: orderCode(id) })
                 : t("menu.trackOrder")}

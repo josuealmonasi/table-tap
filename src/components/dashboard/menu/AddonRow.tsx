@@ -77,7 +77,7 @@ export default function AddonRow({
             {addon.name}
           </button>
           {!addon.available && (
-            <span className="tt-badge" style={{ marginLeft: 6 }}>
+            <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
               {t("menu.unavailable")}
             </span>
           )}

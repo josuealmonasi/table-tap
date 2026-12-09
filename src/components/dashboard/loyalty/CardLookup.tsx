@@ -109,7 +109,7 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
           ? <p className="tt-muted" style={{ fontSize: 13 }}>{problem}</p>
           : (
             <>
-              <p className="tt-muted" style={{ fontSize: 13, margin: "8px 0" }}>{t("loyaltyAdmin.scanning")}</p>
+              <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0" }}>{t("loyaltyAdmin.scanning")}</p>
               <video ref={videoRef} className="tt-scan-view" muted playsInline />
             </>
           )

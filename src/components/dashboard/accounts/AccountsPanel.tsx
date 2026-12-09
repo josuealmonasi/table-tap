@@ -107,7 +107,7 @@ export default function AccountsPanel({ currency, timeZone, canOpen, unlocksWith
                 aria-label={t("accounts.searchName")}
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                style={{ marginBottom: 10 }}
+                style={{ marginBottom: "var(--tt-space-3)" }}
               />
               <ul className="tt-account-list">
                 {shown.map(a => (

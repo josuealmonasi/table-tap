@@ -48,20 +48,20 @@ export default function SignupVerification({ initialEmail = "", expired = false 
   // bare links: the address field sat flush on a button wider than itself, and
   // the links were the browser's default blue (layout audit, 2026-11-11).
   return <div className="tt-login"><div className="container"><div className="tt-login-card">
-    <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>{t("auth.verifyTitle")}</h1>
+    <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>{t("auth.verifyTitle")}</h1>
     <p className="tt-muted" style={{ marginTop: 0 }}>{t("auth.verifyBody")}</p>
     {expired && <p className="tt-field-error" role="alert">{t("auth.verifyExpired")}</p>}
     <form onSubmit={resend}>
       <input className="tt-input" type="email" autoComplete="email" value={email}
         placeholder={t("auth.emailPlaceholder")} aria-label={t("auth.emailPlaceholder")}
-        onChange={e => setEmail(e.target.value)} style={{ marginBottom: 12 }} required />
+        onChange={e => setEmail(e.target.value)} style={{ marginBottom: "var(--tt-space-3)" }} required />
       <button className="tt-btn tt-btn-primary" style={{ width: "100%" }} disabled={busy || wait > 0 || !email.trim()}>
         {busy ? t("auth.sending") : wait > 0 ? t("auth.resendIn", { time: clock(wait) }) : t("auth.resendVerification")}
       </button>
     </form>
-    {sent && <p className="tt-login-sent" role="status" style={{ marginTop: 12 }}>{t("auth.verificationResent")}</p>}
+    {sent && <p className="tt-login-sent" role="status" style={{ marginTop: "var(--tt-space-3)" }}>{t("auth.verificationResent")}</p>}
     {error && <p className="tt-field-error" role="alert">{error}</p>}
-    <p className="tt-muted" style={{ fontSize: 13, marginTop: 20 }}>
+    <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
       <Link href="/signup/complete" className="tt-accent">{t("auth.verificationContinue")}</Link>
     </p>
     <p className="tt-muted" style={{ fontSize: 13 }}>

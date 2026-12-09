@@ -93,7 +93,7 @@ export default function DishPhotoField({
         <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>
           {t("img.dishHint", { w: String(DISH.width) })}
         </p>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "var(--tt-space-2)", flexWrap: "wrap" }}>
           <button
             type="button"
             className="tt-btn tt-btn-ghost tt-btn-sm"

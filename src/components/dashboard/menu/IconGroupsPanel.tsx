@@ -35,7 +35,7 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
       </div>
 
       {groups.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "8px 0 0" }}>
+        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0 0" }}>
           {t("menu.iconGroupsEmpty")}
         </p>
       )}
@@ -96,7 +96,7 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
 
       <button
         className="tt-add-more"
-        style={{ marginTop: 10 }}
+        style={{ marginTop: "var(--tt-space-3)" }}
         onClick={() => setAdding(true)}
       >
         {t("menu.addIconGroup")}
