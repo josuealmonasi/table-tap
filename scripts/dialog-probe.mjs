@@ -147,7 +147,21 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
   pageFaults.length ? bad(pageWhere, pageFaults) : ok(pageWhere);
   await navigate(tab, url, phase, pending);
   const seen = new Set();
-  for (const label of await tab.evaluate(LABELS)) {
+  // A tab or a menu shows its buttons only once it is clicked, and the labels
+  // were read once, on arrival: when the admin console moved its logins into
+  // a tab and a row's delete into a menu, four dialogs the sweep had always
+  // opened went unchecked and the run still passed. A click that opens no
+  // dialog may reveal buttons; they join the queue, remembering what revealed
+  // them so it can be clicked again first.
+  const queue = [...await tab.evaluate(LABELS)];
+  const revealedBy = new Map();
+  const press = async label => {
+    if (await clickByLabel(tab, label)) return true;
+    const via = revealedBy.get(label);
+    return Boolean(via && (await clickByLabel(tab, via)) && (await clickByLabel(tab, label)));
+  };
+  for (let i = 0; i < queue.length; i++) {
+    const label = queue[i];
     if (seen.has(label) || LEAVES_THE_APP.test(label)) continue;
     seen.add(label);
     // A click that navigated (a link-like button) left every later label to be
@@ -157,9 +171,18 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
     // outside the probe's deadline so a slow page is not a timed-out probe.
     if (!samePage(tab.url(), url)) await navigate(tab, url, phase, pending);
     await deadline(20000, async () => {
-      if (!(await clickByLabel(tab, label))) return;
+      if (!(await press(label))) return;
       // A button can legitimately open nothing. Observe the full window then.
-      if (!(await dialogOpened(tab, pending, phase))) return;
+      if (!(await dialogOpened(tab, pending, phase))) {
+        if (samePage(tab.url(), url)) {
+          for (const more of await tab.evaluate(LABELS)) {
+            if (seen.has(more) || queue.includes(more)) continue;
+            queue.push(more);
+            revealedBy.set(more, label);
+          }
+        }
+        return;
+      }
       await phase("readiness", () => ready(tab, { pending }));
       opened++;
       const where = `${role} · ${path} → «${label}»`;
