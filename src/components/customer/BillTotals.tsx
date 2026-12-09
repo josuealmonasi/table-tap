@@ -17,7 +17,7 @@ interface BillTotalsProps {
 /** What the share being paid comes to, on the checkout's own totals card. */
 export default function BillTotals({ amounts: a, restaurant, tipPct, tipCustom }: BillTotalsProps) {
   const t = useT();
-  if (a.collected) return <div className="tt-card" style={{ padding: 16 }}>
+  if (a.collected) return <div className="tt-card" style={{ padding: "var(--tt-space-4)" }}>
     <p>{t("returns.alreadyCollected", { amount: formatMoney(a.collected, restaurant.currency) })}</p>
     <div className="tt-row"><span>{t("returns.remaining")}</span><strong>{formatMoney(a.food, restaurant.currency)}</strong></div>
     {a.tip > 0 && <div className="tt-row"><span>{t("totals.tip")}</span><span>{formatMoney(a.tip, restaurant.currency)}</span></div>}

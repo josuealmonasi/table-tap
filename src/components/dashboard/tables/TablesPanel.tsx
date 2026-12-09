@@ -164,7 +164,7 @@ export default function TablesPanel({
               <strong>{t("dash.addFirstTable")}</strong>
               <p
                 className="tt-muted"
-                style={{ fontSize: 13, margin: "4px 0 14px", maxWidth: 360 }}
+                style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)", maxWidth: 360 }}
               >
                 {t("dash.addFirstTableDesc")}
               </p>
@@ -179,7 +179,7 @@ export default function TablesPanel({
               {/* Always here, not only past some number of tables: a control
                   that appears when the data does is a control the skeleton
                   can't reserve room for, and the list jumps when it arrives. */}
-              <div className="tt-bill-search" style={{ marginBottom: 14 }}>
+              <div className="tt-bill-search" style={{ marginBottom: "var(--tt-space-4)" }}>
                   <SearchIcon size={16} weight="bold" />
                   <input
                     className="tt-input"
@@ -191,7 +191,7 @@ export default function TablesPanel({
               </div>
 
               {shownTables.length === 0 ? (
-                <p className="tt-muted" style={{ margin: "4px 0" }}>
+                <p className="tt-muted" style={{ margin: "var(--tt-space-1) 0" }}>
                   {t("dash.tableSearchEmpty", { query: query.trim() })}
                 </p>
               ) : (

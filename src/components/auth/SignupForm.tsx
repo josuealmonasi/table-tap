@@ -48,7 +48,7 @@ export default function SignupForm() {
       <div className="container">
         <form className="tt-login-card" onSubmit={handleSubmit}>
           <div style={{ fontSize: 32 }}>🌸</div>
-          <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
+          <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
             {t("auth.createTitle")}
           </h1>
           <p className="tt-muted" style={{ marginTop: 0 }}>
@@ -62,7 +62,7 @@ export default function SignupForm() {
             value={restaurantName}
             maxLength={RESTAURANT_NAME_MAX}
             onChange={e => setRestaurantName(e.target.value)}
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: "var(--tt-space-3)" }}
             required
           />
           <input
@@ -72,7 +72,7 @@ export default function SignupForm() {
             autoComplete="email"
             value={email}
             onChange={e => setEmail(e.target.value)}
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: "var(--tt-space-3)" }}
             required
           />
           {/* Consent is given here, deliberately unticked, with both documents
@@ -113,7 +113,7 @@ export default function SignupForm() {
 
           {error && <p className="tt-field-error">{error}</p>}
 
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: 20 }}>
+          <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
             {t("auth.haveAccount")}{" "}
             <Link href="/login" className="tt-accent">
               {t("auth.signIn")}

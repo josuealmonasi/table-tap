@@ -82,7 +82,7 @@ export function SectionSkeletonCard({
 /** Stacked form controls — the shape most dashboard cards settle into. */
 export function FormSkeleton({ fields = 3 }: { fields?: number }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--tt-space-3)" }}>
       {Array.from({ length: fields }).map((_, i) => (
         <Skeleton key={i} width="100%" height={40} radius={10} />
       ))}

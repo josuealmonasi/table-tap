@@ -54,7 +54,7 @@ export default function MenuItemRow({
           cost, so those two sit together at the top rather than with the
           price stranded under a paragraph of ingredients. */}
       <div className="tt-item-body">
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "var(--tt-space-2)", alignItems: "center", flexWrap: "wrap" }}>
           <strong style={{ fontSize: 15 }}>{item.name}</strong>
           {item.popular && <span className="tt-pop">{t("menu.popular")}</span>}
         </div>

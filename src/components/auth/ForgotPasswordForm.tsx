@@ -43,7 +43,7 @@ export default function ForgotPasswordForm() {
         {sent ? (
           <div className="tt-login-card">
             <div style={{ fontSize: 32 }}>📬</div>
-            <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
+            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
               {t("auth.checkEmail")}
             </h1>
             <p className="tt-muted" style={{ marginTop: 0 }}>
@@ -51,7 +51,7 @@ export default function ForgotPasswordForm() {
               <strong>{email.trim()}</strong>
               {t("auth.resetSentAfter")}
             </p>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: 20 }}>
+            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
               <Link href="/login" className="tt-accent">
                 {t("auth.backToSignIn")}
               </Link>
@@ -60,7 +60,7 @@ export default function ForgotPasswordForm() {
         ) : (
           <form className="tt-login-card" onSubmit={handleSubmit}>
             <div style={{ fontSize: 32 }}>🔑</div>
-            <h1 className="tt-serif" style={{ margin: "8px 0 4px" }}>
+            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
               {t("auth.resetTitle")}
             </h1>
             <p className="tt-muted" style={{ marginTop: 0 }}>
@@ -74,7 +74,7 @@ export default function ForgotPasswordForm() {
               autoComplete="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
-              style={{ marginBottom: 12 }}
+              style={{ marginBottom: "var(--tt-space-3)" }}
               required
             />
             {error && <p className="tt-field-error" role="alert">{error}</p>}
@@ -87,7 +87,7 @@ export default function ForgotPasswordForm() {
               {loading ? t("auth.sending") : t("auth.sendResetLink")}
             </button>
 
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: 20 }}>
+            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
               {t("auth.rememberedIt")}{" "}
               <Link href="/login" className="tt-accent">
                 {t("auth.signIn")}

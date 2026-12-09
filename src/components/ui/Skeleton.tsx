@@ -23,7 +23,7 @@ export function ProductRowSkeleton() {
   return (
     <div className="tt-prod">
       <Skeleton width={48} height={48} radius={10} />
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "var(--tt-space-2)" }}>
         <Skeleton width="40%" />
         <Skeleton width="65%" height={11} />
       </div>
@@ -58,7 +58,7 @@ export function MenuItemRowSkeleton() {
     <div className="tt-item">
       <div
         className="tt-item-body"
-        style={{ display: "flex", flexDirection: "column", gap: 7 }}
+        style={{ display: "flex", flexDirection: "column", gap: "var(--tt-space-2)" }}
       >
         <Skeleton width="55%" height={15} />
         <Skeleton width={64} height={15} />
@@ -80,21 +80,21 @@ export function MenuItemRowSkeleton() {
  */
 export function ListSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }} aria-hidden="true">
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--tt-space-3)" }} aria-hidden="true">
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 12,
-            padding: "12px 14px",
+            gap: "var(--tt-space-3)",
+            padding: "var(--tt-space-3) var(--tt-space-4)",
             border: "1px solid var(--tt-line)",
             borderRadius: "var(--tt-radius)",
           }}
         >
           <Skeleton width={32} height={32} radius={8} />
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "var(--tt-space-2)" }}>
             <Skeleton width={`${52 + ((i * 13) % 26)}%`} height={13} />
             <Skeleton width={`${30 + ((i * 17) % 22)}%`} height={11} />
           </div>

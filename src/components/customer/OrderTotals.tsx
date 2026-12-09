@@ -41,7 +41,7 @@ export default function OrderTotals({
 
   const saved = discount > 0;
   return (
-    <div className="tt-card" style={{ padding: 16 }}>
+    <div className="tt-card" style={{ padding: "var(--tt-space-4)" }}>
       {/* With a discount, lead with what the items cost and show the saving as
           its own line, so the customer can see where the money came off. */}
       {saved && (
@@ -50,7 +50,7 @@ export default function OrderTotals({
             <span className="tt-muted">{t("totals.subtotal")}</span>
             <span>{formatMoney(grossSubtotal ?? subtotal, currency)}</span>
           </div>
-          <div className="tt-row" style={{ marginTop: 8 }}>
+          <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
             <span className="tt-save">{t("totals.discount")}</span>
             <span className="tt-save">−{formatMoney(discount, currency)}</span>
           </div>
@@ -67,7 +67,7 @@ export default function OrderTotals({
         </div>
       )}
       {showTax && (
-        <div className="tt-row" style={{ marginTop: 8 }}>
+        <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
           <span className="tt-muted">{t("totals.iva", { pct: taxPct })}</span>
           <span>{formatMoney(iva, currency)}</span>
         </div>
@@ -75,7 +75,7 @@ export default function OrderTotals({
       {/* Whenever there is one — including a charge on orders placed before
           the restaurant switched it off, which is still in the total. */}
       {(servicePct > 0 || serviceFee > 0) && (
-        <div className="tt-row" style={{ marginTop: 8 }}>
+        <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
           <span className="tt-muted">
             {servicePct > 0 ? t("totals.service", { pct: servicePct }) : t("totals.serviceFlat")}
           </span>
@@ -83,7 +83,7 @@ export default function OrderTotals({
         </div>
       )}
       {tip > 0 && (
-        <div className="tt-row" style={{ marginTop: 8 }}>
+        <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
           <span className="tt-muted">
             {tipPct > 0 ? t("totals.tipPct", { pct: tipPct }) : t("totals.tip")}
           </span>

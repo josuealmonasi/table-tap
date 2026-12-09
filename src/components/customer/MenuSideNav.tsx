@@ -88,7 +88,7 @@ export default function MenuSideNav({ view, categories }: MenuSideNavProps) {
             <button
               type="button"
               className="tt-btn tt-btn-ghost tt-btn-sm"
-              style={{ marginTop: 6, alignSelf: "flex-start", padding: "6px 0" }}
+              style={{ marginTop: "var(--tt-space-2)", alignSelf: "flex-start", padding: "var(--tt-space-2) 0" }}
               onClick={view.clearDiet}
             >
               {t("menu.filtersClear")}

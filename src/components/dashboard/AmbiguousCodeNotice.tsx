@@ -28,11 +28,11 @@ export default function AmbiguousCodeNotice({
   const t = useT();
   if (choices.length < 2) return null;
   return (
-    <div role="status" className="tt-section" style={{ marginTop: 12 }}>
+    <div role="status" className="tt-section" style={{ marginTop: "var(--tt-space-3)" }}>
       <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
         {t("orders.codeAmbiguous", { n: choices.length })}
       </p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)" }}>
         {choices.map(choice => (
           <button
             key={choice.key}

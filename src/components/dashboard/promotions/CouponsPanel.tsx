@@ -84,7 +84,7 @@ export default function CouponsPanel({
       <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
         {t("coupons.hint")}
       </p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)", marginBottom: "var(--tt-space-3)" }}>
         <input type="search" className="tt-input" style={{ flex: "1 1 180px", minWidth: 0 }}
           aria-label={t("couponSearch.search")} placeholder={t("couponSearch.search")}
           value={search} onChange={e => setSearch(e.target.value)} />

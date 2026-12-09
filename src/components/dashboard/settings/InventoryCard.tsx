@@ -75,11 +75,11 @@ export default function InventoryCard({
       {/* Only once the alerts are on: a threshold that warns nobody is a
           question the screen has no reason to ask. */}
       {allowed && enabled && (
-        <div style={{ marginTop: 12 }}>
+        <div style={{ marginTop: "var(--tt-space-3)" }}>
           <label className="tt-field" style={{ maxWidth: 260 }}>
             <span className="tt-mod-label">{t("dash.stockThreshold")}</span>
           </label>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--tt-space-2)" }}>
             <input
               aria-label={t("dash.stockThreshold")}
               className="tt-input"
@@ -98,7 +98,7 @@ export default function InventoryCard({
               {t("dash.stockUnits")}
             </span>
           </div>
-          <p className="tt-muted" style={{ fontSize: 12, marginTop: 6 }}>
+          <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-2)" }}>
             {t("dash.stockThresholdHint")}
           </p>
         </div>

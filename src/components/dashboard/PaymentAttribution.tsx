@@ -105,10 +105,10 @@ export default function PaymentAttribution({ receipts, timeZone }: Props) {
         return <div key={o.id} className="tt-section">
           <strong style={{ display: "block" }}>{o.table_label ?? orderCode(o.id)}&nbsp;·&nbsp;{formatMoney(Number(o.total), o.currency)}</strong>
           {o.status === "cancelled" && <p className="tt-muted">{t("attribution.cancelled")}</p>}
-          <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.inclusive")}
+          <label className="tt-field" style={{ marginTop: "var(--tt-space-3)" }}>{t("attribution.inclusive")}
             <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.amount ?? ""}
               onChange={e => setAmounts(s => ({ ...s, [o.id]: { tip: s[o.id]?.tip ?? "", amount: e.target.value } }))} /></label>
-          <label className="tt-field" style={{ marginTop: 12 }}>{t("attribution.tip")}
+          <label className="tt-field" style={{ marginTop: "var(--tt-space-3)" }}>{t("attribution.tip")}
             <input className="tt-input" type="number" min="0" step="0.01" value={amounts[o.id]?.tip ?? ""}
               onChange={e => setAmounts(s => ({ ...s, [o.id]: { amount: s[o.id]?.amount ?? "", tip: e.target.value } }))} /></label>
           {problem && <p className="tt-field-error" role="alert">{t(`attribution.problem.${problem}`, { amount: formatMoney(limit ?? 0, o.currency) })}</p>}

@@ -10,13 +10,13 @@ export default function OrdersLoading() {
           <Breadcrumb
             trail={[{ labelKey: "nav.dashboard", href: "/dashboard" }, { labelKey: "nav.orders" }]}
           />
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: "var(--tt-space-3)", alignItems: "center" }}>
             <Skeleton width={64} height={44} radius={12} />
             <Skeleton width={96} height={44} radius={12} />
           </div>
         </header>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+        <div style={{ display: "flex", gap: "var(--tt-space-2)", marginBottom: "var(--tt-space-4)" }}>
           <Skeleton width={80} height={38} radius={999} />
           <Skeleton width={80} height={38} radius={999} />
         </div>
@@ -26,7 +26,7 @@ export default function OrdersLoading() {
             <div
               key={i}
               className="tt-order-card"
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+              style={{ display: "flex", flexDirection: "column", gap: "var(--tt-space-3)" }}
             >
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <Skeleton width="45%" height={18} />

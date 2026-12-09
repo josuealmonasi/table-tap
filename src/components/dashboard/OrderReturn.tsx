@@ -78,7 +78,7 @@ export default function OrderReturn({ order, onPrepared }: Props) {
             value={frozen?.reason ?? reason} disabled={pending} required onChange={event => setReason(event.target.value)} />
         </label>
         {error && <p role="alert" className="tt-field-error">{error}</p>}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-4)" }}>
           <button type="submit" className="tt-btn tt-btn-primary" disabled={!valid || attempt.sending()}>
             {t(attempt.sending() ? "common.saving" : pending ? "pending.sendAgain" : "returns.prepare")}
           </button>

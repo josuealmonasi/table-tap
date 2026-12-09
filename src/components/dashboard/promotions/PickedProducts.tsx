@@ -33,7 +33,7 @@ export default function PickedProducts({
     <div>
       <div className="tt-mod-label">{label}</div>
       {picked.length === 0 ? (
-        <p className="tt-muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
+        <p className="tt-muted" style={{ margin: "var(--tt-space-1) 0 0", fontSize: 13 }}>
           {emptyLabel}
         </p>
       ) : (

@@ -83,7 +83,7 @@ export default function IconGroupForm({
         </span>
       </label>
 
-      <div className="tt-row" style={{ justifyContent: "flex-end", gap: 8 }}>
+      <div className="tt-row" style={{ justifyContent: "flex-end", gap: "var(--tt-space-2)" }}>
         <button
           type="button"
           className="tt-btn tt-btn-ghost tt-btn-sm"

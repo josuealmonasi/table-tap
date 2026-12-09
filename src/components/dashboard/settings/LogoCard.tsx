@@ -136,7 +136,7 @@ export default function LogoCard({ restaurant }: { restaurant: Restaurant }) {
           />
         </div>
         <div>
-          <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 4px" }}>
+          <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-1)" }}>
             {t("img.logoSize", { min: String(LOGO.minWidth) })}
           </p>
           {!url && (
@@ -158,7 +158,7 @@ export default function LogoCard({ restaurant }: { restaurant: Restaurant }) {
         }}
       />
 
-      <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-3)", flexWrap: "wrap" }}>
         <button
           type="button"
           className="tt-btn tt-btn-primary tt-btn-sm"

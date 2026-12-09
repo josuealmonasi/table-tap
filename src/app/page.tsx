@@ -17,7 +17,7 @@ export default async function Home() {
               {t("landing.login")}
             </Link>
           </div>
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: 24 }}>
+          <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
             {t("landing.qrHint")}{" "}
             <code>/r/&lt;restaurantId&gt;/t/&lt;tableId&gt;</code>
           </p>

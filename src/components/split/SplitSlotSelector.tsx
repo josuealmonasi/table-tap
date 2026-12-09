@@ -13,10 +13,10 @@ interface Props {
 /** A part can be chosen only while it is free, on the phone and at the till. */
 export default function SplitSlotSelector({ slots, selected, currency, busy = false, onChange }: Props): JSX.Element {
   const t = useT();
-  return <fieldset style={{ border: 0, padding: 0, margin: "12px 0", minWidth: 0 }}>
+  return <fieldset style={{ border: 0, padding: 0, margin: "var(--tt-space-3) 0", minWidth: 0 }}>
     <legend>{t("slots.choose")}</legend>
     {slots.map(slot => <label key={slot.shareNo} data-split-slot={slot.shareNo}
-      style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "10px 0", overflowWrap: "anywhere" }}>
+      style={{ display: "flex", alignItems: "flex-start", gap: "var(--tt-space-2)", margin: "var(--tt-space-3) 0", overflowWrap: "anywhere" }}>
       <input type="checkbox" disabled={busy || slot.paid || slot.paying}
         checked={!slot.paid && !slot.paying && selected.includes(slot.shareNo)}
         onChange={e => onChange(e.target.checked ? [...selected, slot.shareNo].sort((a, b) => a - b) : selected.filter(n => n !== slot.shareNo))} />

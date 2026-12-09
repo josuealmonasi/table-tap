@@ -112,7 +112,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
             {/* Support has seats of its own; saying how many are taken answers
                 "can I add another" before the invite is refused. */}
             {!loading && !error && supportSeats > 0 && (
-              <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 8px" }} data-support-seats>
+              <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-2)" }} data-support-seats>
                 {t("dash.supportSeats", { used: supportUsed, max: supportSeats })}
               </p>
             )}

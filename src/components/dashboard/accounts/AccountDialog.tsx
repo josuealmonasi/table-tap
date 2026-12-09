@@ -197,7 +197,7 @@ export default function AccountDialog({ account, onClose, currency, timeZone, ca
               {approveIn ? t("accounts.limitIn", { currency: approveIn }) : t("accounts.limit")}
             </label>
             {!account.credit_currency && <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>{t("accounts.limitUnconfirmed")}</p>}
-            <div className="tt-row" style={{ gap: 8 }}>
+            <div className="tt-row" style={{ gap: "var(--tt-space-2)" }}>
               <input id="account-limit" className="tt-input" inputMode="decimal" value={limit} onChange={e => setLimit(e.target.value)} />
               <button type="submit" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={!approveIn}>{t("accounts.limitSave")}</button>
             </div>

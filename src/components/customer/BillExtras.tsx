@@ -58,7 +58,7 @@ export default function BillExtras({
           />
         </div>
       )}
-      <div style={{ marginTop: 16 }}>
+      <div style={{ marginTop: "var(--tt-space-4)" }}>
         <TipPicker
           currency={currency}
           tipPct={tipPct}

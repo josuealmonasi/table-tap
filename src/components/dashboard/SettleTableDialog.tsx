@@ -227,7 +227,7 @@ export default function SettleTableDialog({
         maxWidth={460}
         label={t("settle.open")}
       >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: 12 }}>
+      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
         {/* A counter order is not a table: calling it "Mesa ORD-E2EC" leads
             with the one thing it does not have. */}
         {t(tableId ? "settle.title" : "settle.titleToGo", { label: tableLabel })}
@@ -288,7 +288,7 @@ export default function SettleTableDialog({
             </button>
             <button
               className="tt-btn tt-btn-ghost tt-btn-lg"
-              style={{ width: "100%", marginTop: 8 }}
+              style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
               disabled={busy}
               data-whole-bill-collect
               onClick={() => settle("card")}
@@ -305,7 +305,7 @@ export default function SettleTableDialog({
             {canChargeAccount && (
               <button
                 className="tt-btn tt-btn-ghost tt-btn-lg"
-                style={{ width: "100%", marginTop: 8 }}
+                style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
                 disabled={busy || hasRetainedCoverage}
                 onClick={() => setToAccount(true)}
               >
@@ -316,7 +316,7 @@ export default function SettleTableDialog({
             {tableId && canCollectInParts && (
               <button
                 className="tt-btn tt-btn-ghost tt-btn-lg"
-                style={{ width: "100%", marginTop: 8 }}
+                style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
                 disabled={busy}
                 onClick={() => setInParts(true)}
               >
@@ -332,7 +332,7 @@ export default function SettleTableDialog({
                 a path here that assumes a table. */}
             {tableId && <button
               className="tt-btn tt-btn-ghost tt-btn-sm"
-              style={{ width: "100%", marginTop: 12 }}
+              style={{ width: "100%", marginTop: "var(--tt-space-3)" }}
               disabled={busy}
               onClick={() => setAsking(true)}
             >

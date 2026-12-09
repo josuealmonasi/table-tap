@@ -15,7 +15,7 @@ export default function AnalyticsLoading() {
           />
         </header>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+        <div style={{ display: "flex", gap: "var(--tt-space-2)", marginBottom: "var(--tt-space-4)" }}>
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} width={80} height={33} radius={999} />
           ))}
@@ -38,14 +38,14 @@ export default function AnalyticsLoading() {
         </div>
 
         <div className="tt-section">
-          <Skeleton width={140} height={18} style={{ marginBottom: 14 }} />
+          <Skeleton width={140} height={18} style={{ marginBottom: "var(--tt-space-4)" }} />
           <Skeleton width="100%" height={140} radius={12} />
         </div>
 
         <div className="tt-section">
-          <Skeleton width={160} height={18} style={{ marginBottom: 14 }} />
+          <Skeleton width={160} height={18} style={{ marginBottom: "var(--tt-space-4)" }} />
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "9px 4px" }}>
+            <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "var(--tt-space-2) var(--tt-space-1)" }}>
               <Skeleton width="40%" height={14} />
               <Skeleton width={60} height={14} />
             </div>

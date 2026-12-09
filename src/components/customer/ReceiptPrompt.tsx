@@ -102,7 +102,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
           <button
             type="button"
             className="tt-btn tt-btn-ghost"
-            style={{ width: "100%", marginTop: 6 }}
+            style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
             onClick={close}
           >
             {t("receipt.noThanks")}
@@ -119,7 +119,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={false} />
           <button
             className="tt-btn tt-btn-primary"
-            style={{ width: "100%", marginTop: 16 }}
+            style={{ width: "100%", marginTop: "var(--tt-space-4)" }}
             onClick={close}
           >
             {t("receipt.done")}
@@ -136,7 +136,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
 
           <input
             className="tt-input"
-            style={{ width: "100%", marginTop: 12 }}
+            style={{ width: "100%", marginTop: "var(--tt-space-3)" }}
             type="email"
             inputMode="email"
             autoComplete="email"
@@ -171,7 +171,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
 
           <button
             className="tt-btn tt-btn-primary"
-            style={{ width: "100%", marginTop: 14 }}
+            style={{ width: "100%", marginTop: "var(--tt-space-4)" }}
             type="submit"
             disabled={busy || !valid}
           >
@@ -181,7 +181,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
           <button
             type="button"
             className="tt-btn tt-btn-ghost"
-            style={{ width: "100%", marginTop: 6 }}
+            style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
             onClick={close}
           >
             {t("receipt.noThanks")}

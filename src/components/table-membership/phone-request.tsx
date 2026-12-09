@@ -39,7 +39,7 @@ export default function PhoneRequest({ restaurantId, phone, onDecided }: PhoneRe
         <strong>{t("dash.tableN", { label: phone.tableLabel })}</strong>{SEP}
         {t("join.phone", { code: phone.id.slice(0, 6).toUpperCase() })}{SEP}{t("join.ask")}
       </span>
-      <div className="tt-row" style={{ flexWrap: "wrap", gap: 8 }}>
+      <div className="tt-row" style={{ flexWrap: "wrap", gap: "var(--tt-space-2)" }}>
         <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy} onClick={approve}>{t("join.approve")}</button>
         <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={reject}>{t("join.reject")}</button>
       </div>
