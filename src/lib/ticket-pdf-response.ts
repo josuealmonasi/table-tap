@@ -3,6 +3,7 @@
 // (`/api/receipt`) and the till's email (`pos-receipt.ts`). One builder, so
 // the papers and the attachments cannot drift apart.
 import { NextResponse, type NextRequest } from "next/server";
+import { receiptFacturaUrl } from "@/lib/receipt-factura";
 import { receiptModel } from "@/lib/receipt";
 import { ticketPdf } from "@/lib/ticket-pdf";
 import { ticketPlace, ticketText } from "@/lib/ticket-place";
@@ -19,7 +20,7 @@ export interface TicketWhere { name: string; timeZone: string; locale: string }
 /** The production domain Vercel configured, never a Host header a client could choose. */
 export function ticketSite(fallback?: string): string {
   if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  return fallback ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+  return process.env.NEXT_PUBLIC_SITE_URL ?? fallback ?? "http://localhost:3000";
 }
 
 /** The ticket's bytes and the file name it travels under. */
@@ -28,6 +29,7 @@ export async function ticketPdfFile(
   /** Already read for the email's header: read once, not twice. */
   place?: TicketPlace,
   printedAt?: Date,
+  paid = true,
 ): Promise<{ filename: string; content: Buffer }> {
   const model = receiptModel(source.orders, where, t, source.payment, printedAt);
   const firstOrder = source.payment ? null : source.orders[0]?.id;
@@ -35,14 +37,16 @@ export async function ticketPdfFile(
   const qrUrl = new URL(firstOrder ? `/dashboard/bills?order=${firstOrder}` : "/dashboard/bills", site).toString();
   // The visit card presented before paying, as this payment left it.
   const taker = source.payment ? null : await ticketTaker(db, restaurantId, source.orders).catch(() => null);
-  const pdf = await ticketPdf(model, place ?? await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t), qrUrl, undefined, taker);
+  const url = paid ? receiptFacturaUrl(source, site) : undefined;
+  const pdf = await ticketPdf(model, place ?? await ticketPlace(db, restaurantId, t), ticketText(t),
+    ticketLoyalty(source, t), qrUrl, undefined, taker, url ? { label: t("factura.title"), url } : undefined);
   return { filename: `ticket-${model.code}.pdf`, content: Buffer.from(pdf) };
 }
 
 export async function ticketPdfResponse(
-  req: NextRequest, db: Db, restaurantId: string, source: ReceiptSource, where: TicketWhere, t: T,
+  req: NextRequest, db: Db, restaurantId: string, source: ReceiptSource, where: TicketWhere, t: T, paid = true,
 ): Promise<NextResponse> {
-  const file = await ticketPdfFile(db, restaurantId, source, where, t, ticketSite(req.nextUrl.origin));
+  const file = await ticketPdfFile(db, restaurantId, source, where, t, ticketSite(req.nextUrl.origin), undefined, undefined, paid);
   return new NextResponse(new Uint8Array(file.content), { headers: {
     "content-type": "application/pdf",
     "content-disposition": `inline; filename="${file.filename}"`,

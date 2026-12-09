@@ -1,6 +1,7 @@
 import { withReceiptCards } from "@/lib/loyalty/receipt-source";
 import type { ReceiptCard } from "@/lib/loyalty/attachment";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { receiptFacturaUrl } from "@/lib/receipt-factura";
 import { buildReceipt } from "@/lib/receipt";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
@@ -105,6 +106,7 @@ export async function saleReceipt({
         timeZone: (restaurant.timezone as string | null) ?? DEFAULT_TIME_ZONE,
         locale: dateLocale(locale),
         header: issuer ? ticketHeaderLines(issuer) : [],
+        facturaUrl: recorded?.paid ? receiptFacturaUrl({ restaurantId: recorded.restaurant_id, orders: [order] }, ticketSite()) : undefined,
       },
       tr,
       undefined,

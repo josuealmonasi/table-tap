@@ -15,6 +15,7 @@ import { printableReceipt } from "@/lib/print-document";
 import { ticketPdfFile, ticketPdfResponse, ticketSite } from "@/lib/ticket-pdf-response";
 import { ticketHeaderLines, ticketPlace } from "@/lib/ticket-place";
 import { canReadOrderReceipt, canReadSlotReceipt } from "@/lib/receipt-access";
+import { receiptFacturaUrl } from "@/lib/receipt-factura";
 import { canonicalReceiptId } from "@/lib/receipt-ids";
 
 export const runtime = "nodejs";
@@ -46,6 +47,7 @@ const RESENDS_PER_ORDER = 4;
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // Confirmation reads have their own allowance for phones on shared Wi-Fi.
   const statusOnly = req.nextUrl.searchParams.get("status") === "1";
+  const facturaOnly = !statusOnly && req.nextUrl.searchParams.get("factura") === "1";
   const body = await jsonBody<{
     orderId?: string;
     orderIds?: string[];
@@ -57,8 +59,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     version?: ReceiptVersion;
   }>(req);
   const printing = body?.delivery === "print";
-  const onLimiterError = statusOnly || printing ? "allow" : "refuse";
-  if (await isRoomLimited(req, statusOnly ? "receipt-status" : "receipt", statusOnly ? 50 : 5, 60, onLimiterError)) {
+  // Only sending mail refuses when the limiter cannot count; a status read,
+  // a print and the invoice link stay available.
+  const onLimiterError = statusOnly || printing || facturaOnly ? "allow" : "refuse";
+  const bucket = statusOnly ? "receipt-status" : facturaOnly ? "receipt-factura" : "receipt";
+  if (await isRoomLimited(req, bucket, statusOnly || facturaOnly ? 50 : 5, 60, onLimiterError)) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
   if (!body) return await apiError("apiErr.invalidRequest", 400);
@@ -80,7 +85,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (canonical.some(id => id === null)) return await apiError("apiErr.invalidRequest", 400);
   const ids = [...new Set(canonical.filter((id): id is string => id !== null))];
   const address = normalizeEmail(String(email ?? ""));
-  if ((!paymentId && ids.length === 0) || (!statusOnly && !printing && !isValidEmail(address))) {
+  if ((!paymentId && ids.length === 0) || (!statusOnly && !printing && !facturaOnly && !isValidEmail(address))) {
     return await apiError("receipt.badEmail", 400);
   }
 
@@ -99,6 +104,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return await apiError(status === 403 ? "apiErr.forbidden" : status === 404 ? "apiErr.notFound" : "apiErr.generic", status);
   }
   if (statusOnly) return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
+  if (facturaOnly) {
+    return NextResponse.json({ facturaUrl: receiptFacturaUrl(source) }, { headers: { "Cache-Control": "private, no-store" } });
+  }
   // The room was counted before reading the receipt to discover its table.
   if (await isTableLimited(req, "receipt", source.tableId, 5, 60, onLimiterError)) {
     return await apiError("apiErr.tooManyRequests", 429);
@@ -138,7 +146,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // failed read leaves the name alone, never the diner without a receipt.
   const place = await ticketPlace(db, source.restaurantId, t).catch(() => null);
   const printedAt = new Date();
-  const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [] }, t, source.payment, printedAt);
+  const site = ticketSite(req.nextUrl.origin);
+  const facturaUrl = receiptFacturaUrl(source, site);
+  const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [], facturaUrl }, t, source.payment, printedAt);
   // Slot receipts already have their immutable payment id. Order copies keep
   // the included adjustment ids: an empty list still names the original bill.
   // The print/save path uses the same renderer as POS and email, without
@@ -147,7 +157,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // The 80 mm ticket rides along, as on the card's automatic email: the
   // thermal-looking copy with the legal data and the visit card. A PDF that
   // cannot be drawn never holds back the receipt itself.
-  const attachment = await ticketPdfFile(db, source.restaurantId, source, where, t, ticketSite(req.nextUrl.origin), place ?? undefined, printedAt).catch(() => null);
+  const attachment = await ticketPdfFile(db, source.restaurantId, source, where, t, site, place ?? undefined, printedAt).catch(() => null);
   const result = await sendMail({
     to: address,
     subject: receipt.subject,

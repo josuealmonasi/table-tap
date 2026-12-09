@@ -4179,12 +4179,18 @@ dashboard, uploads, CSV and email delivery follow in PR 3.
 
 `POST /api/facturas/requests` accepts a restaurant id, fiscal details,
 locale, and either a signed `ticketToken` or a typed purchase reference.
-Manual submissions and ticket replays receive the same acknowledgment as a
-new request. `POST /api/facturas/resolve` accepts the signed ticket token and
+Manual submissions receive a generic acknowledgment. Ticket replays also
+receive that acknowledgment by default. The intake form opts into the claimed
+status when submitting a verified ticket. `POST /api/facturas/resolve` accepts the signed ticket token and
 returns the restaurant name, printed folio, local settlement date, order
 total, currency, and whether the online window is open. Only the server
 signs tokens, which bind one restaurant and the receipt's ordered order ids.
 Both routes are rate limited and send private, non-cacheable responses.
+
+Paid receipts link to `/r/[restaurantId]/factura` from the diner receipt
+prompt, PDF, and email. The signed link resolves the purchase before showing
+fiscal fields. Split receipts and offline copies use manual intake, which
+accepts the receipt folio, local purchase date, total, and currency.
 
 Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
 is server-only: RLS on, revoked from `anon` and `authenticated`, every child

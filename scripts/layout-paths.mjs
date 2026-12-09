@@ -205,7 +205,10 @@ export const DIALOGS = {
  * crowded screen in the app — photo, options, extras, note, price and counter
  * — and the coupon and the tip open modals on top of the cart.
  */
+export const FACTURA_PATH = "/r/:restaurantId/factura";
+
 export const DINER = [
+  { name: "invoice request", at: FACTURA_PATH, readySelector: "input[name=rfc]", steps: [] },
   // `expect` is what proves we arrived: without it, a step that does not fire
   // leaves the previous screen up and the menu gets measured as something else.
   // It happened — a dish row is a div with role="button", not a <button>, so the

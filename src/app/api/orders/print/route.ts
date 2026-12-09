@@ -5,7 +5,8 @@ import { jsonBody } from "@/lib/json-body";
 import { actingStaff, actingFrontOfHouse } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildReceipt, type ReceiptVersion } from "@/lib/receipt";
-import { ticketPdfResponse } from "@/lib/ticket-pdf-response";
+import { receiptFacturaUrl } from "@/lib/receipt-factura";
+import { ticketSite, ticketPdfResponse } from "@/lib/ticket-pdf-response";
 import { readOrderReceipt, readSlotReceipt, ReceiptReadError, type ReceiptSource } from "@/lib/receipt-source";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { DEFAULT_LOCALE, messagesFor, translate } from "@/lib/i18n";
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
   const { data: order, error: orderError } = orderId ? await db
     .from("orders")
     .select(
-      "id, restaurant_id, items, subtotal, discount, service_fee, tip, total, currency, table_label, created_at, pay_method",
+      "id, restaurant_id, items, subtotal, discount, service_fee, tip, total, currency, table_label, created_at, pay_method, paid, status",
     )
     .eq(actor.role === "kitchen" ? "kitchen_ticket_id" : "id", orderId)
     .eq("restaurant_id", actor.restaurantId)
@@ -99,12 +100,13 @@ export async function POST(req: NextRequest) {
     timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE,
     locale: locale === "en" ? "en-US" : "es-MX",
   };
+  const paid = Boolean(source.payment || (order?.paid && order.status !== "cancelled" && order.status !== "pending_payment"));
   if (body.format === "pdf") {
     // Two layouts, fonts, a QR and maybe a logo per request: throttled before
     // any of it is drawn (Codex review of #620).
     if (await isRoomLimited(req, "ticket-pdf", 30)) return await apiError("apiErr.tooManyRequests", 429);
     // The same calculation as the HTML receipt, laid out as the 80 mm ticket.
-    try { return await ticketPdfResponse(req, db, actor.restaurantId, source, where, t); }
+    try { return await ticketPdfResponse(req, db, actor.restaurantId, source, where, t, paid); }
     catch { return await apiError("apiErr.generic", 503); }
   }
   const receipt = buildReceipt(
@@ -113,6 +115,7 @@ export async function POST(req: NextRequest) {
       name: place?.name ?? "TableTap",
       timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE,
       locale: locale === "en" ? "en-US" : "es-MX",
+      facturaUrl: paid ? receiptFacturaUrl(source, ticketSite(req.nextUrl.origin)) : undefined,
     },
     (key, vars) => translate(messages, key, vars),
     source.payment,

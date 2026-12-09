@@ -61,6 +61,13 @@ it("renders without a visit card or fiscal data", async () => {
   expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
 });
 
+it("embeds the invoice link as a clickable PDF annotation", async () => {
+  const url = "https://example.test/r/sample/factura?t=signed.ticket";
+  const pdf = await ticketPdf(model, place, text, null, "https://example.test", undefined, null,
+    { label: "Request invoice", url });
+  expect(pdf.toString("latin1")).toContain(`/URI (${url})`);
+});
+
 /** Every string the ticket draws, in order (both layout passes). */
 async function drawn(m: ReceiptModel): Promise<string[]> {
   const spy = vi.spyOn(PDFDocument.prototype, "text");

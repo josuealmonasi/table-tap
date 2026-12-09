@@ -70,7 +70,7 @@ for (const size of SIZES) {
   // and the cart broke once over a label that did not fit. The dashboard is
   // checked in Spanish only, which is where the team works.
   for (const lang of ["es", "en"]) for (const flow of DINER) {
-    if (!pageInScope(flow.at ?? "/r/_/t/_")) continue;
+    if (!pageInScope(flow.at?.replace(":restaurantId", fixtures.r.id) ?? "/r/_/t/_")) continue;
     jobs.push({ id: `${size.width}px · diner ${lang} · ${flow.name}`, diner: true,
       options: { ...options, locale: lang === "es" ? "es-MX" : "en-US" },
       run: job => dinerVisit(job, { lang, flow, base: BASE, ...fixtures }),

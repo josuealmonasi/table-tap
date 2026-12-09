@@ -54,6 +54,9 @@ export async function middleware(request: NextRequest) {
       response = NextResponse.next({ request: { headers } });
     }
     response.headers.set("content-security-policy", csp);
+    if (/^\/r\/[^/]+\/factura\/?$/.test(request.nextUrl.pathname)) {
+      response.headers.set("Referrer-Policy", "no-referrer");
+    }
     return response;
   };
 

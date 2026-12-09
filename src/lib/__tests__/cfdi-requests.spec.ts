@@ -95,6 +95,21 @@ describe("customer CFDI intake", () => {
     expect(submissions()[0][1]).toMatchObject({ p_order_ids: orderIds, p_folio: null, p_amount: null, p_email: null });
   });
 
+  it("reports the claimed state only for a verified ticket that opted in", async () => {
+    status = "claimed";
+    const signed = await request({ ...ticket(), reportStatus: true });
+    expect(await signed.json()).toEqual({ ok: true, status: "claimed" });
+    const typed = await request({ ...manual, reportStatus: true });
+    expect(await typed.json()).toEqual({ ok: true });
+  });
+
+  it("reports a machine-readable closed state to the intake form", async () => {
+    status = "closed";
+    const result = await request({ ...manual, reportStatus: true });
+    expect(result.status).toBe(409);
+    expect(await result.json()).toEqual({ status: "closed", error: en.apiErr.facturas.closed });
+  });
+
   it.each(["not_found", "not_settled", "claimed"])("gives manual requests a generic acknowledgment for %s", async result => {
     status = result;
     const res = await request(manual);

@@ -20,7 +20,7 @@ export function offlineReceipt(
     method: "cash" | "card";
     currency: string;
   },
-  place: { name: string; timeZone: string; locale: string },
+  place: { name: string; timeZone: string; locale: string; facturaUrl?: string },
   t: (key: string, vars?: Record<string, string | number>) => string,
 ): string {
   return buildReceipt(
