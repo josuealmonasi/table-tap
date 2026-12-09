@@ -25,6 +25,9 @@ const HAS_LABEL = label => `[...document.querySelectorAll("button, [role=button]
   .some(x => x.offsetParent !== null && !x.disabled &&
     ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)})`;
 
+const REVEALS = label => `[...document.querySelectorAll("[role=tab], [aria-expanded], [aria-haspopup]")]
+  .some(x => ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)})`;
+
 /**
  * Nothing here may hang.
  *
@@ -195,7 +198,11 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
       if (!reached) return;
       // A button can legitimately open nothing. Observe the full window then.
       if (!(await dialogOpened(tab, pending, phase))) {
-        if (samePage(tab.url(), url)) {
+        // Only a control that says it reveals something: a tab, a disclosure
+        // or a menu button. Following every click let the till's product
+        // buttons (each one adds a cart line with its own buttons) grow the
+        // queue until the visit timed out at ten minutes.
+        if (samePage(tab.url(), url) && (await tab.evaluate(REVEALS(label)))) {
           for (const more of await tab.evaluate(LABELS)) {
             if (seen.has(more) || queue.includes(more)) continue;
             queue.push(more);
