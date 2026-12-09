@@ -5067,7 +5067,12 @@ a.tt-btn {
 }
 /* "You have an order in progress" link on the menu — tappable, accent-filled. */
 .tt-track-banner {
-  display: block;
+  /* Icon and words held apart by a gap, not a typed space (layout gate,
+     icon-touches-label 2.8px). */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tt-space-2);
   width: 100%;
   font-family: inherit;
   cursor: pointer;
