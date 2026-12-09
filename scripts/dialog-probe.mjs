@@ -3,9 +3,12 @@ import { deadline } from "./browser-jobs.mjs";
 import { navigate, overlay, ready, trackData } from "./browser-ready.mjs";
 
 /** What a person would call this button. */
+// Never the language switch's options: once buttons a menu reveals were
+// clicked too, "English" turned the page English mid-sweep, and every Spanish
+// label still queued (the admin's delete, suspend, edit) was never found.
 const LABELS = `
   [...document.querySelectorAll("button, [role=button]")]
-    .filter(b => b.offsetParent !== null && !b.disabled)
+    .filter(b => b.offsetParent !== null && !b.disabled && !b.closest(".tt-lang-option"))
     .map(b => (b.textContent || b.getAttribute("aria-label") || b.getAttribute("title") || "").trim())
     .filter(t => t.length > 0 && t.length < 40)
 `;
