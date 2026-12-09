@@ -47,7 +47,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const email = normalizeEmail(String(body?.email ?? ""));
   if (!isValidEmail(email)) return await apiError("digestRecipients.badEmail", 400);
   // Each address costs one email from our domain: bounded per owner.
-  if (await isRateLimited(`digest-recipient:${actor.restaurantId}`, 10, 3600)) return await apiError("apiErr.tooManyWait", 429);
+  if (await isRateLimited(`digest-recipient:${actor.restaurantId}`, 10, 3600, "refuse")) return await apiError("apiErr.tooManyWait", 429);
   try {
     const added = await addRecipient(actor.restaurantId, email, actor.email, actor.userId);
     if (added.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
@@ -71,7 +71,7 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
   const body = await jsonBody<{ id?: unknown; action?: unknown }>(req);
   const id = canonicalUuid(body?.id);
   if (!id || body?.action !== "resend") return await apiError("apiErr.invalidRequest", 400);
-  if (await isRateLimited(`digest-resend:${id}`, 3, 86_400)) return await apiError("apiErr.tooManyWait", 429);
+  if (await isRateLimited(`digest-resend:${id}`, 3, 86_400, "refuse")) return await apiError("apiErr.tooManyWait", 429);
   try {
     const renewed = await renewConfirmation(actor.restaurantId, id);
     if (!renewed) return await apiError("apiErr.notFound", 404);

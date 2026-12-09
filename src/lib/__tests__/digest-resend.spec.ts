@@ -33,7 +33,7 @@ it("uses the same three-resend budget and lookup for equivalent PostgreSQL UUID 
   limit.mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(true);
   for (const variant of [id, id.toUpperCase(), `{${id}}`]) expect((await resend(variant)).status).toBe(200);
   expect((await resend(id.replaceAll("-", ""))).status).toBe(429);
-  expect(limit.mock.calls).toEqual(Array.from({ length: 4 }, () => [`digest-resend:${id}`, 3, 86_400]));
+  expect(limit.mock.calls).toEqual(Array.from({ length: 4 }, () => [`digest-resend:${id}`, 3, 86_400, "refuse"]));
   expect(renew.mock.calls).toEqual(Array.from({ length: 3 }, () => ["r", id]));
 });
 

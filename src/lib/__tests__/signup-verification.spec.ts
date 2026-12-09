@@ -57,7 +57,7 @@ it("prepares a password-free signup without creating Auth or restaurant records"
   const res = await signup(request("", { ...signupBody, password }));
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ ok: true, pendingVerification: true });
-  expect(mock.isRateLimited).toHaveBeenCalledWith("signup:ip", 5, 60);
+  expect(mock.isRateLimited).toHaveBeenCalledWith("signup:ip", 5, 60, "refuse");
   expect(mock.create).not.toHaveBeenCalled();
   expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("request_pending_signup_v2", {
     p_email: payload.email, p_restaurant_name: payload.restaurantName, p_locale: "en",
@@ -185,7 +185,7 @@ it("still resends legacy Auth links for pending owners and preserves the resend 
   await deliverMail();
   expect(mock.resend).toHaveBeenCalledWith({ type: "signup", email: payload.email,
     options: { emailRedirectTo: "https://tabletap.shop/auth/callback?next=/signup/complete" } });
-  expect(mock.isRateLimited).toHaveBeenCalledWith("signup-resend:ip", 5, 60);
+  expect(mock.isRateLimited).toHaveBeenCalledWith("signup-resend:ip", 5, 60, "refuse");
   mock.isRateLimited.mockResolvedValueOnce(true);
   expect((await resend(request("/resend", { email: payload.email }))).status).toBe(429);
 });

@@ -4,8 +4,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 // Shared, DB-backed rate limiting for the public (anon-callable) API routes.
 // Backed by the rate_limits table + rate_limit_hit() so it works across
-// serverless instances, using the secret key. It fails OPEN: if the limiter
-// itself errors we let the request through rather than block a real customer.
+// serverless instances, using the secret key. By default it fails OPEN: if the
+// limiter itself errors we let the request through rather than freeze a real
+// customer's screen. A limit that is the only thing between a caller and
+// guessing a code or sending mail fails CLOSED instead (`onError: "refuse"`):
+// there, a limiter that cannot count is a limiter that is switched off.
 
 /**
  * How many phones one address can be.
@@ -58,23 +61,34 @@ export function clientKey(req: NextRequest): string {
 }
 
 /**
+ * What a limit answers when it cannot count. Pass "refuse" where the limit is
+ * what stops a caller guessing a code (a coupon, a card, a payment or
+ * confirmation token) or sending mail. These used to let every request through
+ * when the limiter's backend failed, so an outage of the counter was an open
+ * door (Codex facturas review, 2026-12-08).
+ */
+export type OnLimiterError = "allow" | "refuse";
+
+/**
  * Records a hit for `bucket` and reports whether it now exceeds `limit` within
- * the rolling `windowSeconds`. Returns false (allow) on any limiter error.
+ * the rolling `windowSeconds`. On a limiter error it answers by `onError`:
+ * allow (the default, for reads a screen polls) or refuse.
  */
 export async function isRateLimited(
   bucket: string,
   limit: number,
   windowSeconds: number,
+  onError: OnLimiterError = "allow",
 ): Promise<boolean> {
   try {
     const { data, error } = await createAdminClient().rpc("rate_limit_hit", {
       p_bucket: bucket,
       p_window_seconds: windowSeconds,
     });
-    if (error) return false;
-    return typeof data === "number" && data > limit;
+    if (error || typeof data !== "number") return onError === "refuse";
+    return data > limit;
   } catch {
-    return false;
+    return onError === "refuse";
   }
 }
 
@@ -111,8 +125,14 @@ function tableKey(address: string, tableId: string | null | undefined): string {
  * inventing table ids meets the ceiling before each new id opens a counter of
  * its own; `isTableLimited` counts the table once the route knows it.
  */
-export async function isRoomLimited(req: NextRequest, name: string, perTable: number, windowSeconds = 60): Promise<boolean> {
-  return isRateLimited(`${name}:${clientKey(req)}`, perTable * TABLES_PER_ADDRESS, windowSeconds);
+export async function isRoomLimited(
+  req: NextRequest,
+  name: string,
+  perTable: number,
+  windowSeconds = 60,
+  onError: OnLimiterError = "allow",
+): Promise<boolean> {
+  return isRateLimited(`${name}:${clientKey(req)}`, perTable * TABLES_PER_ADDRESS, windowSeconds, onError);
 }
 
 /** The second count: this table behind this address. After `isRoomLimited`, never instead of it. */

@@ -13,7 +13,7 @@ export const runtime = "nodejs";
 // hints at other codes. Rate-limited because the code space is small enough to
 // guess at otherwise.
 export async function POST(req: NextRequest) {
-  if (await isRateLimited(`coupon:${clientKey(req)}`, 10, 60)) {
+  if (await isRateLimited(`coupon:${clientKey(req)}`, 10, 60, "refuse")) {
     return NextResponse.json({ valid: false, reason: "tooMany" }, { status: 429 });
   }
 

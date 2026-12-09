@@ -40,7 +40,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const redeeming = req.headers.get("x-table-admission") === "code";
   const bucket = redeeming ? "table-member-code" : "table-member";
   const limit = redeeming ? 10 : forTheRoom(perMinute(MEMBER_POLL_MS));
-  if (await isRoomLimited(req, bucket, limit)) {
+  if (await isRoomLimited(req, bucket, limit, 60, redeeming ? "refuse" : "allow")) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
   const body = await jsonBody<Body>(req);

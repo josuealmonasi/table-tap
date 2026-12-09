@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
  * can make the request. A new address activates only after inbox confirmation.
  */
 export async function POST(req: NextRequest) {
-  if (await isRoomLimited(req, "card-email", 20)) return await apiError("apiErr.tooManyRequests", 429);
+  if (await isRoomLimited(req, "card-email", 20, 60, "refuse")) return await apiError("apiErr.tooManyRequests", 429);
   const body = await jsonBody<{ code?: unknown; email?: unknown; consent?: unknown }>(req);
   const code = normalizeCode(typeof body?.code === "string" ? body.code : "");
   if (!body || !code) return await apiError("rewards.invalid", 400);
@@ -55,8 +55,8 @@ export async function POST(req: NextRequest) {
       if (!matchesOwnerSecret(secret, data.owner_secret_hash)) return await apiError("cardEmail.ownerRequired", 403);
       // Only linking uses these hourly allowances. Authorization comes first
       // so a person with the printed code cannot spend the owner's allowance.
-      if (!removing && (await isRateLimited(`card-email:${code}`, 5, 3600)
-        || await isRateLimited(`card-email-diner:${clientKey(req)}`, DINER_LINKS_PER_ADDRESS, 3600))) {
+      if (!removing && (await isRateLimited(`card-email:${code}`, 5, 3600, "refuse")
+        || await isRateLimited(`card-email-diner:${clientKey(req)}`, DINER_LINKS_PER_ADDRESS, 3600, "refuse"))) {
         return await apiError("apiErr.tooManyRequests", 429);
       }
     }
