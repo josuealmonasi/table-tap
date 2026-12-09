@@ -1920,7 +1920,7 @@ a.tt-btn {
   /* The whole disc sits over the photo, clearing its bottom edge by 10px.
      The margin below has to carry that 10px as well, or the name lands hard
      against the photo instead of a comfortable distance under it. */
-  margin-top: -74px;
+  margin-top: -74px; /* off-scale: pulls the logo disc over the cover photo */
   margin-bottom: var(--tt-space-5);
   width: 64px;
   height: 64px;
@@ -1939,7 +1939,7 @@ a.tt-btn {
    every width. */
 @media (min-width: 1025px) {
   .tt-cover + .tt-menu-header .tt-brand-logo {
-    margin-top: -96px;
+    margin-top: -96px; /* off-scale: pulls the logo disc over the cover photo */
     margin-bottom: var(--tt-space-6);
     width: 84px;
     height: 84px;
@@ -2878,7 +2878,7 @@ a.tt-btn {
    when the cart has something in it, but reserving the space unconditionally
    keeps the list from shifting the moment the first item is added. */
 .tt-dish-layout {
-  padding-bottom: 92px;
+  padding-bottom: 92px; /* off-scale: room for the cart bar */
 }
 .tt-fab {
   width: 100%;
@@ -6233,7 +6233,7 @@ a.tt-btn {
   align-items: center;
   text-align: center;
   gap: var(--tt-space-2);
-  padding: var(--tt-space-8) var(--tt-space-5) 72px;
+  padding: var(--tt-space-8) var(--tt-space-5) 72px; /* off-scale: room under the last line */
   max-width: 420px;
   margin: 0 auto;
 }
@@ -6817,7 +6817,7 @@ a.tt-btn {
 .tt-legal {
   max-width: 680px;
   margin: 0 auto;
-  padding: var(--tt-space-7) var(--tt-space-5) 80px;
+  padding: var(--tt-space-7) var(--tt-space-5) 80px; /* off-scale: room under the last line */
 }
 .tt-legal-title {
   margin: 0;
@@ -8689,7 +8689,7 @@ a.tt-user-plan:hover {
   overflow-wrap: anywhere;
 }
 .tt-place-identity {
-  padding: var(--tt-space-4) 0 96px;
+  padding: var(--tt-space-4) 0 96px; /* off-scale: room for the bottom bar */
   text-align: center;
 }
 .tt-place-identity a,

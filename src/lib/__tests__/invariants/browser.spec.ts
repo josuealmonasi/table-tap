@@ -382,3 +382,26 @@ describe("a field label is a block", () => {
     expect(offenders, offenders.join("\n")).toEqual([]);
   });
 });
+
+describe("one spacing scale", () => {
+  // Owner, 2026-12-08: screens looked piled up in one place and loose in the
+  // next, because the stylesheet used 40 different gap, margin and padding
+  // values. Every spacing value is now one of --tt-space-1..8; 0–2px
+  // hairlines are the only literals, and a geometric exception says why on
+  // its own line with an "off-scale:" comment.
+  it("uses only the spacing tokens in globals.css", () => {
+    const lines = read("src/app/globals.css").split("\n");
+    const offenders: string[] = [];
+    const decl = /(?<![-\w])(gap|row-gap|column-gap|margin(-[a-z-]+)?|padding(-[a-z-]+)?)\s*:\s*([^;}]+)/g;
+    lines.forEach((line, i) => {
+      if (line.includes("off-scale:")) return;
+      for (const m of line.matchAll(decl)) {
+        const literal = (t: string): boolean => /^-?\d*\.?\d+(px|rem|em)$/.test(t);
+        const hairline = (t: string): boolean => /^-?[012](\.\d+)?px$/.test(t);
+        const bad = m[4].split(/\s+/).filter(t => literal(t) && !hairline(t));
+        if (bad.length) offenders.push(`globals.css:${i + 1}: ${line.trim()}`);
+      }
+    });
+    expect(offenders, "use var(--tt-space-N), or add an off-scale: comment saying why").toEqual([]);
+  });
+});
