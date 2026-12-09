@@ -39,7 +39,7 @@ export default function NfcStickerAction({ tableTitle, url }: NfcStickerActionPr
       </button>
       <Modal open={open} onClose={closeGuide} title={t("dash.nfcTitle", { table: tableTitle })} maxWidth={460}>
         <p className="tt-qr-url">{url}</p>
-        <ol>
+        <ol className="tt-steps">
           <li>{t("dash.nfcBuy")}</li>
           <li>{t("dash.nfcWrite")}</li>
           <li>{t("dash.nfcLock")}</li>
