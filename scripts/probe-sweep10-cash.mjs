@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import pg from "pg";
+const PROBE_PLAN = { plan: "servicio" };
 
 // Production-refusing guard copied from probe-account-credit.mjs.
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,7 +60,7 @@ try {
   await Promise.all(clients.map(client => client.connect()));
   const openerPid = (await opener.query("select pg_backend_pid() pid")).rows[0].pid;
   const collectorPid = (await collector.query("select pg_backend_pid() pid")).rows[0].pid;
-  await db.query("insert into restaurants(id,name,plan,plan_status,currency) values($1,'Cash probe','servicio','active','MXN'),($2,'Foreign cash probe','servicio','active','MXN')", restaurants);
+  await db.query("insert into restaurants(id,name,plan,plan_status,currency) values($1,'Cash probe',$3,'active','MXN'),($2,'Foreign cash probe',$3,'active','MXN')", [...restaurants, PROBE_PLAN.plan]);
 
   // F1: close A owns the lock; opening B queues first; collection queues next.
   const shiftA = await open(db), table = randomUUID(), session = randomUUID(), order = randomUUID();
