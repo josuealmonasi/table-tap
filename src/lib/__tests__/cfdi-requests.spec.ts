@@ -70,7 +70,7 @@ describe("customer CFDI intake", () => {
       p_restaurant: restaurantId, p_source: "manual", p_order_ids: null, p_folio: "ABC-123",
       p_purchase_date: "2024-02-29", p_amount: 12.34, p_currency: "MXN", p_rfc: "XAXX010101000",
       p_legal_name: "Test Company", p_fiscal_cp: "01234", p_regimen: "616", p_uso: "S01",
-      p_email: "mail@example.test", p_locale: "en", p_actor: "customer",
+      p_email: "mail@example.test", p_locale: "en", p_actor: "customer", p_staff_user: null,
     }]]);
   });
 

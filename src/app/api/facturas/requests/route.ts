@@ -27,11 +27,13 @@ export async function POST(req: NextRequest): Promise<Response> {
       p_currency: args.p_currency, p_rfc: args.p_rfc, p_legal_name: args.p_legal_name,
       p_fiscal_cp: args.p_fiscal_cp, p_regimen: args.p_regimen, p_uso: args.p_uso,
       p_email: args.p_email, p_locale: args.p_locale, p_actor: args.p_actor,
+      p_staff_user: null,
     });
     if (error) return cfdiError("apiErr.generic", 503);
     switch (data?.status) {
       case "created":
       case "claimed":
+      case "needs_review":
         return cfdiJson({ ok: true });
       case "not_found":
         return args.p_source === "manual" ? cfdiJson({ ok: true }) : cfdiError("apiErr.facturas.notFound", 404);
