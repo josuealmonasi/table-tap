@@ -41,7 +41,7 @@ describe("the Support role", () => {
 
   it("the database allows the role and gives it seats and a limit", () => {
     const schema = readFileSync("supabase/schema.sql", "utf8");
-    expect(schema).toContain("'kitchen', 'support'));");
+    expect(schema).toContain("'kitchen', 'support', 'contador'));");
     expect(schema).toMatch(/max_support int not null default 1/);
     expect(schema).toMatch(/support_limit numeric not null default 1000/);
   });

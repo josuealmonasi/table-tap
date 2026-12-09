@@ -4167,3 +4167,96 @@ lowercase address. Retries skip addresses already recorded and reuse the
 same provider key for each outstanding mailbox. Low-stock-only reports with
 nothing to report are suppressed. Both the confirmation and stop pages require
 a POST. Each message also carries a one-click unsubscribe for its own address.
+
+## Facturas (CFDI requests), PR 1 of 3: data and authorization
+
+TableTap collects factura requests and hands the documents back; it does not
+stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
+uploads the PDF and XML, and TableTap emails them to the customer. Available
+on every plan. This PR adds only the schema and its functions; the intake
+routes, ticket links and public form come in PR 2, and the dashboard, uploads,
+CSV and email delivery in PR 3.
+
+Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
+is server-only: RLS on, revoked from `anon` and `authenticated`, every child
+row tied to its restaurant by a tenant-qualified foreign key.
+
+- `cfdi_requests`: source (`ticket` from a ticket link, `manual` typed by
+  the customer from the restaurant QR, `assisted` recorded by staff), status,
+  a hand-typed purchase reference (folio, date, amount, currency — required
+  for `manual`), rejection reason, folio fiscal (`cfdi_uuid`, unique per
+  restaurant), locale, and `needs_review` when staff must decide.
+- `cfdi_claims`: which orders a request covers. `order_id` is unique, so an
+  order belongs to at most one open or issued request.
+- `cfdi_request_private`: the customer's RFC, legal name, fiscal CP,
+  régimen, uso CFDI and optional email, in a row of its own so it can be purged.
+- `cfdi_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
+  by derived storage key and SHA-256.
+- `cfdi_events`: who did what and when; no personal data.
+- `cfdi_purge_queue`: storage keys of purged documents waiting to be deleted.
+
+Statuses: `new → in_progress → issued`, and `rejected` from either open
+state with a reason the customer reads. `issued` needs both files uploaded
+and the folio fiscal. A rejection deletes the request's claims, so the
+customer can send a new request for the same purchase. Both resolved states
+are final. The stored values are English; the UI shows them as Nueva / En
+proceso / Emitida / Rechazada (the i18n keys come with PR 2 and 3).
+
+Who may submit. A `ticket` request is trusted with the order set it names
+because the route (PR 2a) accepts only a signed ticket link and passes exactly
+its orders; the database cannot tell a guessed order id from a real receipt.
+A `manual` request is the customer typing folio, date, amount and currency.
+An `assisted` request takes the signed-in staff login, and `cfdi_submit_v1`
+checks inside the transaction that it may manage facturas (`forbidden`
+otherwise), because assisted requests skip the cutoff.
+
+`cfdi_submit_v1` locks the orders and checks that every one exists, belongs
+to the restaurant, is settled (paid, not written off, not cancelled, not a
+pending till sale, total above zero) and is not already claimed, so two submits
+for one sale cannot both succeed (`claimed`). Online intake for a purchase
+closes at local midnight on the first day of the next month
+(`restaurants.timezone`), read with `clock_timestamp()` so a submit that waited
+on a lock across midnight sees the new month. The month comes from the ledger
+alone (`cfdi_sale_month_v1`): every payment attributable to the orders, by
+allocation or by the payment's own order. When an order has no attributable
+payment (pooled legacy account collections) or the payments fall in more than
+one local month (installments, or orders paid in different months), nothing is
+guessed: the request is recorded with `needs_review` and staff decide. A typed
+request is filtered by the month of its typed date. Staff (`assisted`) may
+record a request after the cutoff.
+
+A typed request reserves nothing until staff match it (`cfdi_match_v1`): the
+orders go through the same lock and unique claim as a ticket, and a customer's
+typed request sent after the real sale's month closed answers `closed`. A
+request with no claimed orders cannot be issued (`unmatched`).
+
+`cfdi_transition_v1` locks the request and rechecks inside that lock that
+the caller is the owner or a staff `owner`/`manager`, holding their staff row
+for share (`cfdi_may_manage_v1`; the planned contador role is one more name
+in its list). Issuing locks the claimed orders and checks them again: a sale
+cancelled, written off or returned to zero since the request answers
+`sale_changed` and flags the request for review. A folio fiscal already on
+another request answers `uuid_taken`, decided by the unique index so two
+concurrent issues cannot both pass. Every function locks the restaurant row
+first, then the request, the staff row and the orders, the order
+`admin_delete_restaurant` uses.
+
+`cfdi_files` keys are derived, `<restaurant>/<request>/<kind>`, enforced by a
+CHECK, so a row can only point at its own tenant's object. Resolving a request
+sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
+whose time is up, marks the request's files `purged_at`, and queues their
+storage keys in `cfdi_purge_queue` (no foreign keys, so a pending deletion
+outlives the request) for the server to delete from the bucket; the request,
+its claims and its history stay, with a `purged` event. `cfdi_events` is
+append-only through the functions: the server key may only read it. The
+scheduled purge call and the queue worker come with PR 3.
+
+
+**Contador role and stored documents (PR 3 schema).** `contador` is a staff
+role that handles invoices only: `cfdi_may_manage_v1` admits it, `works_at`
+excludes it so RLS gives it no menu, order or table reads, and the app's
+membership guard refuses it on every other route and page. Issued PDF and XML
+files live in the private `cfdi-files` bucket (5 MB, PDF/XML only, no storage
+policy: server key only) at `<restaurant>/<request>/<pdf|xml>`. The 90-day
+purge and restaurant deletion both queue both derived keys in
+`cfdi_purge_queue` for the server to delete, registered or not.
