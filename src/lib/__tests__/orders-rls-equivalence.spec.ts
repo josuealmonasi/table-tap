@@ -81,7 +81,12 @@ describe("orders access is computed once without changing the audience", () => {
   it("leaves the helper definitions and service-request write checks alone", () => {
     for (const helper of ["owns_restaurant", "has_role", "works_at"]) {
       const definition = new RegExp(`create or replace function public\\.${helper}\\([\\s\\S]+?\\n\\$\\$;`);
-      expect(schema.match(definition)?.[0]).toBe(before.match(definition)?.[0]);
+      // The one later change: a contador (invoices only) no longer counts as
+      // working at the restaurant. Everything else must be the snapshot.
+      const current = schema.match(definition)?.[0]
+        .replace(/\n\s*-- A contador[^\n]*\n\s*-- menu[^\n]*\n/, "\n")
+        .replace(/\n\s+and s\.role <> 'contador'\);/, ");");
+      expect(current).toBe(before.match(definition)?.[0]);
     }
     const update = /create policy "team updates service requests"[^;]+;/;
     expect(schema.match(update)?.[0]).toBe(before.match(update)?.[0]);

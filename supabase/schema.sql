@@ -307,7 +307,7 @@ create table if not exists staff (
 alter table staff add column if not exists role text not null default 'kitchen';
 alter table staff drop constraint if exists staff_role_check;
 alter table staff add constraint staff_role_check
-  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen', 'support'));
+  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen', 'support', 'contador'));
 
 create index if not exists staff_restaurant_idx on staff(restaurant_id);
 
@@ -486,6 +486,18 @@ update storage.buckets
        allowed_mime_types = array['image/webp', 'image/jpeg', 'image/png']
  where id = 'menu';
 
+-- Issued invoices (CFDI PDF and XML). Private, and no storage policy names it,
+-- so only the server key reads or writes it; keys are
+-- <restaurant>/<request>/<pdf|xml>, checked again on cfdi_files.
+insert into storage.buckets (id, name, public)
+values ('cfdi-files', 'cfdi-files', false)
+on conflict (id) do nothing;
+update storage.buckets
+   set public = false,
+       file_size_limit = 5 * 1024 * 1024,
+       allowed_mime_types = array['application/pdf', 'application/xml', 'text/xml']
+ where id = 'cfdi-files';
+
 -- Reads the restaurant id out of an object path, or null when the path is not
 -- shaped like one. Kept as a function because a bare `::uuid` cast raises on
 -- anything else, and a policy that can raise is a policy that can be tripped
@@ -526,7 +538,10 @@ stable
 set search_path = public
 as $$
   select owns_restaurant(rid)
-      or exists (select 1 from staff s where s.restaurant_id = rid and s.user_id = auth.uid());
+      -- A contador handles invoices through the server and nothing else: no
+      -- menu, orders or tables through RLS.
+      or exists (select 1 from staff s where s.restaurant_id = rid and s.user_id = auth.uid()
+                   and s.role <> 'contador');
 $$;
 revoke all on function public.works_at(uuid) from public;
 grant execute on function public.works_at(uuid) to anon, authenticated;
@@ -11743,6 +11758,14 @@ begin
     return jsonb_build_object('outcome', 'provider');
   end if;
   if p_check_only is distinct from false then return jsonb_build_object('outcome', 'ready'); end if;
+  -- Invoice documents live in storage, not in rows: queue every key this
+  -- restaurant could have written before its requests cascade away.
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select r.restaurant_id::text || '/' || r.id::text || '/' || k.kind, r.restaurant_id, r.id
+      from public.cfdi_requests r cross join (values ('pdf'), ('xml')) k(kind)
+     where r.restaurant_id = p_restaurant
+       and not exists (select 1 from public.cfdi_purge_queue q
+                        where q.object_key = r.restaurant_id::text || '/' || r.id::text || '/' || k.kind);
   foreach v_table in array array[
     'stripe_disputes', 'stripe_dispute_movements', 'stripe_dispute_events',
     'orders', 'payments', 'payment_allocations', 'refund_operations',
@@ -21265,7 +21288,7 @@ begin
   perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
   if found then return true; end if;
   perform 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user
-    and st.role in ('owner', 'manager') for share;
+    and st.role in ('owner', 'manager', 'contador') for share;
   return found;
 end; $$;
 revoke all on function public.cfdi_may_manage_v1(uuid, uuid) from public, anon, authenticated;
@@ -21595,10 +21618,14 @@ begin
     update public.cfdi_files f set purged_at = clock_timestamp()
       from gone where f.request_id = gone.request_id and f.restaurant_id = gone.restaurant_id
         and f.purged_at is null
-    returning f.object_key, f.restaurant_id, f.request_id
+    returning f.object_key
   ), queued as (
+    -- Both derived keys, not just the registered files: an upload that
+    -- reached storage but failed before its row was written is still there.
     insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
-      select object_key, restaurant_id, request_id from files
+      select gone.restaurant_id::text || '/' || gone.request_id::text || '/' || k.kind,
+             gone.restaurant_id, gone.request_id
+        from gone cross join (values ('pdf'), ('xml')) k(kind)
       on conflict (object_key) do nothing
     returning 1
   ), logged as (

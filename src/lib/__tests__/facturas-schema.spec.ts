@@ -94,7 +94,7 @@ describe("facturas rules live in the database", () => {
       const body = fn(name);
       expect(body.indexOf("for update"), name).toBeLessThan(body.indexOf("cfdi_may_manage_v1"));
     }
-    expect(fn("cfdi_may_manage_v1")).toContain("st.role in ('owner', 'manager') for share");
+    expect(fn("cfdi_may_manage_v1")).toContain("st.role in ('owner', 'manager', 'contador') for share");
   });
 
   it("locks the orders before it looks for claims, and counts only settled sales with a total", () => {
@@ -148,5 +148,17 @@ describe("facturas rules live in the database", () => {
     expect(body).toContain("insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)");
     expect(body).toContain("'system', 'purged'");
     expect(body).not.toMatch(/delete from public\.cfdi_(requests|claims|events|files)\b/);
+  });
+});
+
+describe("contador and stored invoice files", () => {
+  const schema = readFileSync("supabase/schema.sql", "utf8");
+  it("admits contador to invoices and keeps it out of works_at", () => {
+    expect(schema).toMatch(/st\.role in \('owner', 'manager', 'contador'\)/);
+    expect(schema).toMatch(/s\.user_id = auth\.uid\(\)\s+and s\.role <> 'contador'/);
+  });
+  it("keeps the invoice bucket private and queues both derived keys on purge and deletion", () => {
+    expect(schema).toMatch(/values \('cfdi-files', 'cfdi-files', false\)/);
+    expect(schema.match(/cross join \(values \('pdf'\), \('xml'\)\) k\(kind\)/g)?.length).toBe(2);
   });
 });

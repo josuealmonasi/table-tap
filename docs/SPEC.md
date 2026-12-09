@@ -4250,3 +4250,13 @@ outlives the request) for the server to delete from the bucket; the request,
 its claims and its history stay, with a `purged` event. `cfdi_events` is
 append-only through the functions: the server key may only read it. The
 scheduled purge call and the queue worker come with PR 3.
+
+
+**Contador role and stored documents (PR 3 schema).** `contador` is a staff
+role that handles invoices only: `cfdi_may_manage_v1` admits it, `works_at`
+excludes it so RLS gives it no menu, order or table reads, and the app's
+membership guard refuses it on every other route and page. Issued PDF and XML
+files live in the private `cfdi-files` bucket (5 MB, PDF/XML only, no storage
+policy: server key only) at `<restaurant>/<request>/<pdf|xml>`. The 90-day
+purge and restaurant deletion both queue both derived keys in
+`cfdi_purge_queue` for the server to delete, registered or not.
