@@ -21,21 +21,22 @@ export async function readDiscountBlockers(restaurantId: string, requests: Disco
   const codes = requests.map(request => normalizeCoupon(request.code)).filter(isValidCouponFormat);
   const [orders, coupons, plan] = await Promise.all([
     everyRowIn<DiscountOrder>(requests.flatMap(request => request.order_ids), (ids, a, b) => db.from("orders")
-      .select(DISCOUNT_ORDER_COLUMNS).is("account_id", null).eq("restaurant_id", restaurantId)
+      .select(DISCOUNT_ORDER_COLUMNS).eq("restaurant_id", restaurantId)
       .in("id", ids).order("id").range(a, b), "the discount orders"),
     everyRowIn<CouponRow>(codes, (slice, a, b) => db.from("coupons").select(COUPON_COLUMNS)
       .eq("restaurant_id", restaurantId).or(slice.map(code => `code.ilike.${code}`).join(","))
       .order("id").range(a, b), "the discount coupons"),
     getPlan(restaurantId),
   ]);
-  const byOrder = new Map(discountableOrders(orders).map(order => [order.id, order]));
+  const byOrder = new Map(orders.map(order => [order.id, order]));
   const byCode = new Map(coupons.filter(coupon => couponInPlan(plan?.limits, coupon))
     .map(coupon => [coupon.code.toUpperCase(), coupon]));
   return new Map(requests.map(request => {
-    const eligible = [...new Set(request.order_ids)].flatMap(id => byOrder.get(id) ?? []);
-    if (eligible.length === 0) return [request.id, "apiErr.nothingToDiscount"];
+    const requested = [...new Set(request.order_ids)].flatMap(id => byOrder.get(id) ?? []);
     // A request saved before bills were held to one currency: Reject stays (reviewbills).
-    if (mixesCurrencies(eligible)) return [request.id, "apiErr.discountTwoCurrencies"];
+    if (mixesCurrencies(requested)) return [request.id, "apiErr.discountTwoCurrencies"];
+    const eligible = discountableOrders(requested);
+    if (eligible.length === 0) return [request.id, "apiErr.nothingToDiscount"];
     const coupon = byCode.get(normalizeCoupon(request.code)) ?? null;
     const quote = discountApprovalQuote(coupon, eligible, request.order_ids.length, Number(request.amount));
     if (!("problem" in quote)) return [request.id, null];
