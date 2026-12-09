@@ -71,6 +71,9 @@ const NOT_DEMO_DATA = new Set([
   "unmatched_refund_notices", // a refund that beat its checkout's webhook; settlement consumes it
   "ticket_email_outbox", // filled by the trigger on paid orders; a seeded row would email a demo address
   "cash_withdrawal_retired_refs", // retry bookkeeping a manager's removal writes; nothing to show on a screen
+  // Facturas PR 1 is schema only; no screen reads these yet. The dashboard PR
+  // (PR 3) seeds them and removes these lines.
+  "factura_requests", "factura_claims", "factura_request_private", "factura_files", "factura_events",
 ]);
 
 describe("the demo shows the whole app", () => {

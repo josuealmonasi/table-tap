@@ -21088,3 +21088,348 @@ end;
 $$;
 revoke all on function public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]) from public, anon, authenticated;
 grant execute on function public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]) to service_role;
+
+-- ============================================================================
+-- Facturas, PR 1 of 3: data and authorization (owner 2026-12-08). TableTap
+-- only collects CFDI requests and hands the documents back: the restaurant
+-- issues, stamps and cancels the factura in its own SAT or PAC system, then
+-- uploads the PDF and XML, which are emailed to the customer. A request comes
+-- from a ticket link (prefilled with the purchase), from the restaurant's QR
+-- with the purchase typed by hand, or from staff at the counter ('assisted').
+-- nueva -> en_proceso -> emitida; rechazada from either open state, with a
+-- reason the customer reads. A rejected request is final: the customer sends
+-- a new one. Every table is server-only; the routes check who is asking.
+-- Available on every plan, so nothing here reads the plan.
+-- ============================================================================
+create table if not exists factura_requests (
+  id              uuid primary key default gen_random_uuid(),
+  restaurant_id   uuid not null references restaurants(id) on delete cascade,
+  source          text not null check (source in ('ticket', 'manual', 'assisted')),
+  status          text not null default 'nueva' check (status in ('nueva', 'en_proceso', 'emitida', 'rechazada')),
+  -- What the customer typed to identify a purchase with no ticket link. Staff
+  -- match it by hand; the numbers prove nothing, so they reserve nothing.
+  folio           text check (folio is null or char_length(folio) between 1 and 64),
+  purchase_date   date,
+  amount          numeric check (amount is null or (amount > 0 and amount <= 10000000 and amount = round(amount, 2))),
+  currency        text check (currency is null or currency ~ '^[A-Z]{3}$'),
+  rejection_reason text check (rejection_reason is null or char_length(btrim(rejection_reason)) between 3 and 500),
+  -- The folio fiscal SAT gave the CFDI, upper-case.
+  cfdi_uuid       text check (cfdi_uuid is null
+    or cfdi_uuid ~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'),
+  issued_at       timestamptz,
+  resolved_at     timestamptz,
+  locale          text not null default 'es' check (locale in ('es', 'en')),
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  unique (restaurant_id, id),
+  -- A hand-typed request carries the whole reference, or staff cannot find it.
+  constraint factura_requests_manual_reference check (source <> 'manual'
+    or (folio is not null and purchase_date is not null and amount is not null and currency is not null)),
+  -- The customer is told why: a rejection without a reason is a dead end.
+  constraint factura_requests_reason_iff_rejected check ((status = 'rechazada') = (rejection_reason is not null)),
+  constraint factura_requests_issued_has_uuid check ((status = 'emitida') = (cfdi_uuid is not null and issued_at is not null)),
+  constraint factura_requests_resolved_at check ((status in ('emitida', 'rechazada')) = (resolved_at is not null))
+);
+create index if not exists factura_requests_inbox on factura_requests (restaurant_id, status, created_at desc);
+-- One request per CFDI: the same folio fiscal typed on two requests is a typo
+-- that would mail one customer another's factura.
+create unique index if not exists factura_requests_cfdi_uuid on factura_requests (restaurant_id, cfdi_uuid)
+  where cfdi_uuid is not null;
+alter table public.factura_requests enable row level security;
+revoke all on factura_requests from anon, authenticated, public;
+grant select, insert, update, delete on public.factura_requests to service_role;
+
+-- Which sales a request covers. An order belongs to at most one open or issued
+-- request, so a ticket reprinted, scanned twice, or sent from two phones cannot
+-- be invoiced twice. A rejection deletes the claims and frees the orders for a
+-- new request. Both keys are tenant-qualified: a claim cannot join one
+-- restaurant's request to another's order.
+create table if not exists factura_claims (
+  request_id    uuid not null,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  order_id      uuid not null unique,
+  created_at    timestamptz not null default now(),
+  primary key (request_id, order_id),
+  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade,
+  foreign key (restaurant_id, order_id) references orders(restaurant_id, id) on delete cascade
+);
+alter table public.factura_claims enable row level security;
+revoke all on factura_claims from anon, authenticated, public;
+grant select, insert, update, delete on public.factura_claims to service_role;
+
+-- The customer's fiscal identity, in its own row so it can be deleted on its
+-- own: 90 days after the request is resolved (`purge_after`), the request and
+-- its history stay and this row goes. The restaurant keeps its accounting copy
+-- in its own SAT records. Null `purge_after` while the request is open.
+create table if not exists factura_request_private (
+  request_id      uuid primary key,
+  restaurant_id   uuid not null references restaurants(id) on delete cascade,
+  rfc             text not null check (rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'),
+  legal_name      text not null check (char_length(btrim(legal_name)) between 1 and 300),
+  fiscal_cp       text not null check (fiscal_cp ~ '^[0-9]{5}$'),
+  regimen         text not null check (regimen ~ '^[0-9]{3}$'),
+  uso_cfdi        text not null check (uso_cfdi ~ '^[A-Z]{1,2}[0-9]{2}$'),
+  -- Optional: without it the restaurant hands the factura over in person.
+  email           text check (email is null or (char_length(email) between 3 and 254 and email ~ '^[^@[:space:]]+@[^@[:space:]]+$')),
+  email_verified_at timestamptz,
+  purge_after     timestamptz,
+  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade
+);
+create index if not exists factura_request_private_purge on factura_request_private (purge_after)
+  where purge_after is not null;
+alter table public.factura_request_private enable row level security;
+revoke all on factura_request_private from anon, authenticated, public;
+grant select, insert, update, delete on public.factura_request_private to service_role;
+
+-- The uploaded PDF and XML: one of each per request, in private storage under
+-- `object_key`. Size caps match what the upload route will accept.
+create table if not exists factura_files (
+  id            uuid primary key default gen_random_uuid(),
+  request_id    uuid not null,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  kind          text not null check (kind in ('pdf', 'xml')),
+  object_key    text not null unique check (char_length(object_key) between 1 and 512),
+  bytes         int not null check (bytes > 0 and bytes <= case kind when 'pdf' then 5242880 else 1048576 end),
+  sha256        text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  created_at    timestamptz not null default now(),
+  unique (request_id, kind),
+  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade
+);
+alter table public.factura_files enable row level security;
+revoke all on factura_files from anon, authenticated, public;
+grant select, insert, update, delete on public.factura_files to service_role;
+
+-- What happened to a request and who did it. No personal data: `actor` is a
+-- staff login's id or 'customer', never the customer's RFC, name or email,
+-- so this history outlives the 90-day purge without keeping what it removes.
+create table if not exists factura_events (
+  id            bigserial primary key,
+  request_id    uuid not null,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  actor         text not null check (char_length(actor) between 1 and 200),
+  action        text not null check (action ~ '^[a-z_]{1,40}$'),
+  at            timestamptz not null default now(),
+  foreign key (restaurant_id, request_id) references factura_requests(restaurant_id, id) on delete cascade
+);
+create index if not exists factura_events_request on factura_events (request_id, at);
+alter table public.factura_events enable row level security;
+revoke all on factura_events from anon, authenticated, public;
+grant select, insert, update, delete on public.factura_events to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- May this login manage the restaurant's factura requests? The owner, or a
+-- staff member whose role is in the list below. The staff row is held FOR
+-- SHARE (the owner's restaurant row likewise) until the caller commits, so a
+-- demotion or an ownership transfer in between waits for the write or makes it
+-- refuse, as add_stock_email_recipient_v2 does. A new role that may manage
+-- facturas (the planned contador) is one more name in the list.
+create or replace function public.factura_may_manage_v1(p_restaurant uuid, p_user uuid)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if p_user is null then return false; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
+  if found then return true; end if;
+  perform 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user
+    and st.role in ('owner', 'manager') for share;
+  return found;
+end; $$;
+revoke all on function public.factura_may_manage_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.factura_may_manage_v1(uuid, uuid) to service_role;
+
+-- Records a request. Answers {"status": "created", "id": ...} or one of
+-- 'invalid', 'not_found', 'not_settled', 'claimed', 'closed', and creates
+-- nothing unless created.
+--
+-- With orders ('ticket', or 'assisted' from a ticket): every order exists, is
+-- this restaurant's, and is settled — paid, not written off, not cancelled,
+-- not a till sale still pending. The orders are locked FOR NO KEY UPDATE in id
+-- order before the claim check, so of two submits for the same sale the
+-- second waits, then sees the first's claims and answers 'claimed'; the
+-- unique order_id on factura_claims is the backstop for any path that skips
+-- the lock. The lock also keeps the orders settled until the claims commit.
+--
+-- The cutoff. Online intake for a purchase closes at local midnight on the
+-- first day of the next month (restaurants.timezone): the restaurant's global
+-- CFDI for that month is due, and a sale in it cannot also be invoiced on its
+-- own without the accountant. The month is the month the sale was settled:
+-- the latest ledger payment allocated to the order, else the latest payment
+-- recorded against it (older rows with no allocation), else when an offline
+-- sale was taken or the order was created. Settlement is what the ledger, the
+-- corte and the global CFDI count — an account order eaten on the 30th and
+-- paid on the 2nd is next month's income — and an offline payment carries the
+-- time the money was taken, not the sync. order.created_at alone would close
+-- a pay-later sale before it was paid. Several orders close with the earliest.
+-- Staff ('assisted') may record a request after the cutoff: the restaurant
+-- decides with its accountant.
+--
+-- Without orders ('manual', or 'assisted' typed by staff): folio, date, amount
+-- and currency are all required and are the only reference; a manual request
+-- closes by the month of the typed date. Orders and a typed reference are never
+-- mixed: a request names its purchase one way.
+create or replace function public.factura_submit_v1(
+  p_restaurant uuid, p_source text, p_order_ids uuid[], p_folio text, p_purchase_date date,
+  p_amount numeric, p_currency text, p_rfc text, p_legal_name text, p_fiscal_cp text,
+  p_regimen text, p_uso text, p_email text, p_locale text, p_actor text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_zone text;
+  v_orders uuid[];
+  v_with_orders boolean;
+  v_found int;
+  v_settled_at timestamptz;
+  v_id uuid;
+  v_rfc text := upper(btrim(coalesce(p_rfc, '')));
+  v_name text := btrim(coalesce(p_legal_name, ''));
+  v_email text := nullif(lower(btrim(coalesce(p_email, ''))), '');
+  v_folio text := nullif(btrim(coalesce(p_folio, '')), '');
+  v_actor text := btrim(coalesce(p_actor, ''));
+begin
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r where r.id = p_restaurant;
+  if not found then return jsonb_build_object('status', 'not_found'); end if;
+  if array_position(p_order_ids, null) is not null then return jsonb_build_object('status', 'invalid'); end if;
+  select coalesce(array_agg(distinct x), '{}') into v_orders from unnest(coalesce(p_order_ids, '{}')) as u(x);
+  v_with_orders := cardinality(v_orders) > 0;
+
+  -- Every term is ANDed and the whole is coalesced: a null anywhere is invalid.
+  if not coalesce(
+    p_source in ('ticket', 'manual', 'assisted')
+    and (p_source <> 'ticket' or v_with_orders)
+    and (p_source <> 'manual' or not v_with_orders)
+    and cardinality(v_orders) <= 50
+    and case when v_with_orders
+      then v_folio is null and p_purchase_date is null and p_amount is null and p_currency is null
+      else char_length(v_folio) <= 64 and p_purchase_date <= (now() at time zone v_zone)::date
+        and p_amount > 0 and p_amount <= 10000000 and p_amount = round(p_amount, 2)
+        and p_currency ~ '^[A-Z]{3}$'
+      end
+    and v_rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'
+    and char_length(v_name) between 1 and 300
+    and p_fiscal_cp ~ '^[0-9]{5}$'
+    and p_regimen ~ '^[0-9]{3}$'
+    and p_uso ~ '^[A-Z]{1,2}[0-9]{2}$'
+    and (v_email is null or (char_length(v_email) between 3 and 254 and v_email ~ '^[^@[:space:]]+@[^@[:space:]]+$'))
+    and p_locale in ('es', 'en')
+    and char_length(v_actor) between 1 and 200, false) then
+    return jsonb_build_object('status', 'invalid');
+  end if;
+
+  if v_with_orders then
+    perform 1 from public.orders o where o.id = any(v_orders) and o.restaurant_id = p_restaurant
+      order by o.id for no key update;
+    select count(*) into v_found from public.orders o where o.id = any(v_orders) and o.restaurant_id = p_restaurant;
+    if v_found <> cardinality(v_orders) then return jsonb_build_object('status', 'not_found'); end if;
+    if exists (select 1 from public.orders o where o.id = any(v_orders)
+        and not (o.paid and not o.written_off and o.status not in ('cancelled', 'pending_payment'))) then
+      return jsonb_build_object('status', 'not_settled');
+    end if;
+    if exists (select 1 from public.factura_claims c where c.order_id = any(v_orders)) then
+      return jsonb_build_object('status', 'claimed');
+    end if;
+    select min(settled.at) into v_settled_at
+      from public.orders o
+      cross join lateral (select coalesce(
+        (select max(p.created_at) from public.payment_allocations a
+           join public.payments p on p.restaurant_id = a.restaurant_id and p.id = a.payment_id
+          where a.restaurant_id = o.restaurant_id and a.order_id = o.id),
+        (select max(p.created_at) from public.payments p
+          where p.restaurant_id = o.restaurant_id and p.order_id = o.id),
+        o.offline_at, o.created_at) as at) settled
+      where o.id = any(v_orders) and o.restaurant_id = p_restaurant;
+    if p_source <> 'assisted'
+      and now() >= (date_trunc('month', v_settled_at at time zone v_zone) + interval '1 month') at time zone v_zone then
+      return jsonb_build_object('status', 'closed');
+    end if;
+  elsif p_source = 'manual'
+    and now() >= (date_trunc('month', p_purchase_date::timestamp) + interval '1 month') at time zone v_zone then
+    return jsonb_build_object('status', 'closed');
+  end if;
+
+  insert into public.factura_requests (restaurant_id, source, folio, purchase_date, amount, currency, locale)
+    values (p_restaurant, p_source, v_folio, p_purchase_date, p_amount, p_currency, p_locale)
+    returning id into v_id;
+  insert into public.factura_claims (request_id, restaurant_id, order_id)
+    select v_id, p_restaurant, x from unnest(v_orders) as u(x);
+  insert into public.factura_request_private (request_id, restaurant_id, rfc, legal_name, fiscal_cp, regimen, uso_cfdi, email)
+    values (v_id, p_restaurant, v_rfc, v_name, p_fiscal_cp, p_regimen, p_uso, v_email);
+  insert into public.factura_events (request_id, restaurant_id, actor, action)
+    values (v_id, p_restaurant, v_actor, 'submitted');
+  return jsonb_build_object('status', 'created', 'id', v_id);
+end; $$;
+revoke all on function public.factura_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.factura_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) to service_role;
+
+-- Moves a request along: nueva -> en_proceso, nueva | en_proceso ->
+-- rechazada (reason required), en_proceso -> emitida (folio fiscal required,
+-- and both the PDF and the XML already uploaded, so the customer is never told
+-- a factura is ready that cannot be sent). The request row is locked first and
+-- the caller's authority is checked inside that lock (factura_may_manage_v1),
+-- so a demotion between the route's check and this write refuses it. A
+-- rejection deletes the claims: the orders may be requested again. Resolving
+-- starts the 90-day clock on the customer's fiscal data. Answers 'ok',
+-- 'not_found', 'forbidden', 'illegal' (not a move from this state), 'invalid'
+-- (missing or malformed reason or folio fiscal), 'files_missing' or
+-- 'uuid_taken'.
+create or replace function public.factura_transition_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_to text, p_reason text, p_cfdi_uuid text
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_status text;
+  v_reason text := btrim(coalesce(p_reason, ''));
+  v_uuid text := upper(btrim(coalesce(p_cfdi_uuid, '')));
+begin
+  select status into v_status from public.factura_requests
+    where id = p_request and restaurant_id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if not public.factura_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
+  if not coalesce((v_status = 'nueva' and p_to in ('en_proceso', 'rechazada'))
+      or (v_status = 'en_proceso' and p_to in ('emitida', 'rechazada')), false) then
+    return 'illegal';
+  end if;
+
+  if p_to = 'rechazada' then
+    if char_length(v_reason) not between 3 and 500 then return 'invalid'; end if;
+    delete from public.factura_claims where request_id = p_request and restaurant_id = p_restaurant;
+    update public.factura_requests set status = 'rechazada', rejection_reason = v_reason,
+        resolved_at = now(), updated_at = now()
+      where id = p_request;
+  elsif p_to = 'emitida' then
+    if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
+    if (select count(distinct f.kind) from public.factura_files f
+        where f.request_id = p_request and f.restaurant_id = p_restaurant) < 2 then
+      return 'files_missing';
+    end if;
+    if exists (select 1 from public.factura_requests q
+        where q.restaurant_id = p_restaurant and q.cfdi_uuid = v_uuid and q.id <> p_request) then
+      return 'uuid_taken';
+    end if;
+    update public.factura_requests set status = 'emitida', cfdi_uuid = v_uuid, issued_at = now(),
+        resolved_at = now(), updated_at = now()
+      where id = p_request;
+  else
+    update public.factura_requests set status = 'en_proceso', updated_at = now() where id = p_request;
+  end if;
+
+  if p_to in ('emitida', 'rechazada') then
+    update public.factura_request_private set purge_after = now() + interval '90 days'
+      where request_id = p_request and restaurant_id = p_restaurant;
+  end if;
+  insert into public.factura_events (request_id, restaurant_id, actor, action)
+    values (p_request, p_restaurant, p_actor_user::text, p_to);
+  return 'ok';
+end; $$;
+revoke all on function public.factura_transition_v1(uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.factura_transition_v1(uuid, uuid, uuid, text, text, text) to service_role;
+
+-- Deletes the customer fiscal data whose 90 days are up; the request, its
+-- files' metadata and its history stay. Answers how many rows went.
+create or replace function public.factura_purge_v1() returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_count int;
+begin
+  delete from public.factura_request_private where purge_after < now();
+  get diagnostics v_count = row_count;
+  return v_count;
+end; $$;
+revoke all on function public.factura_purge_v1() from public, anon, authenticated;
+grant execute on function public.factura_purge_v1() to service_role;

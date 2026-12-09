@@ -4167,3 +4167,53 @@ lowercase address. Retries skip addresses already recorded and reuse the
 same provider key for each outstanding mailbox. Low-stock-only reports with
 nothing to report are suppressed. Both the confirmation and stop pages require
 a POST. Each message also carries a one-click unsubscribe for its own address.
+
+## Facturas (CFDI requests), PR 1 of 3: data and authorization
+
+TableTap collects factura requests and hands the documents back; it does not
+stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
+uploads the PDF and XML, and TableTap emails them to the customer. Available
+on every plan. This PR adds only the schema and its functions; the intake
+routes, ticket links and public form come in PR 2, and the dashboard, uploads,
+CSV and email delivery in PR 3.
+
+Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
+is server-only: RLS on, revoked from `anon` and `authenticated`, every child
+row tied to its restaurant by a tenant-qualified foreign key.
+
+- `factura_requests`: source (`ticket` from a ticket link, `manual` typed by
+  the customer from the restaurant QR, `assisted` recorded by staff), status,
+  a hand-typed purchase reference (folio, date, amount, currency — required
+  for `manual`), rejection reason, folio fiscal (`cfdi_uuid`, unique per
+  restaurant), locale.
+- `factura_claims`: which orders a request covers. `order_id` is unique, so an
+  order belongs to at most one open or issued request.
+- `factura_request_private`: the customer's RFC, legal name, fiscal CP,
+  régimen, uso CFDI and optional email, in a row of its own so it can be purged.
+- `factura_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
+  by storage key and SHA-256.
+- `factura_events`: who did what and when; no personal data.
+
+Statuses: `nueva → en_proceso → emitida`, and `rechazada` from either open
+state with a reason the customer reads. `emitida` needs both files uploaded
+and the folio fiscal. A rejection deletes the request's claims, so the
+customer can send a new request for the same purchase. Both resolved states
+are final.
+
+`factura_submit_v1` checks that every order exists, belongs to the restaurant
+and is settled (paid, not written off, not cancelled, not a pending till sale),
+locks the orders, and answers `claimed` if any is already claimed, so two
+submits for one sale cannot both succeed. Online intake for a purchase closes
+at local midnight on the first day of the next month (`restaurants.timezone`).
+The month is the month the sale was settled: the latest ledger payment
+allocated to the order, falling back to its own payment, then to when an
+offline sale was taken or the order was created. A manual request closes by
+the month of its typed date. Staff (`assisted`) may record a request after the
+cutoff.
+
+`factura_transition_v1` locks the request and rechecks inside that lock that
+the caller is the owner or a staff `owner`/`manager`, holding their staff row
+for share (`factura_may_manage_v1`; the planned contador role is one more name
+in its list). Resolving a request sets `purge_after` to 90 days later, and
+`factura_purge_v1` deletes the fiscal data whose time is up; the request and
+its history stay. The scheduled call to the purge comes with PR 3.
