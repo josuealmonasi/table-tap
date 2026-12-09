@@ -4427,6 +4427,9 @@ a.tt-btn {
   white-space: nowrap;
   cursor: pointer;
 }
+@media (max-width: 700px) {
+  .tt-admin-tab { padding: var(--tt-space-3); }
+}
 .tt-admin-tab[aria-selected="true"] {
   color: var(--tt-ink);
   border-bottom-color: var(--tt-accent);
