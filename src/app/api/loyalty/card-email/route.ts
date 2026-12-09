@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
@@ -16,12 +17,11 @@ export const dynamic = "force-dynamic";
 /** Diner address changes per hour from one network address, across every card. */
 const DINER_LINKS_PER_ADDRESS = 20;
 
-/** GET ?code= — staff only: masked for the floor, full for owner and manager. */
-export async function GET(req: NextRequest) {
+/** Staff only: masked for the floor, full for owner and manager. */
+async function readEmail(req: NextRequest, code: string | null) {
   if (await isRoomLimited(req, "card-email-read", 60)) return await apiError("apiErr.tooManyRequests", 429);
   const actor = await actingFrontOfHouse();
   if (!actor) return await apiError("apiErr.forbidden", 403);
-  const code = normalizeCode(req.nextUrl.searchParams.get("code") ?? "");
   if (!code) return await apiError("rewards.invalid", 400);
   const { data, error } = await createAdminClient().from("loyalty_cards").select("email, pending_email_expires_at")
     .eq("restaurant_id", actor.restaurantId).eq("code", code).maybeSingle();
@@ -31,17 +31,17 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST { code, email | null, consent } — link, replace or remove the card's
- * address. Staff of the card's restaurant or the phone holding its secret
- * can make the request. A new address activates only after inbox confirmation.
+ * POST { action: "read", code } reads the address. POST { code, email, consent }
+ * links, replaces or removes it for staff or the phone holding its secret.
  */
 export async function POST(req: NextRequest) {
-  const body = await jsonBody<{ code?: unknown; email?: unknown; consent?: unknown }>(req);
+  const body = await jsonBody<{ action?: unknown; code?: unknown; email?: unknown; consent?: unknown }>(req);
+  const code = normalizeCode(typeof body?.code === "string" ? body.code : "");
+  if (body?.action === "read") return readEmail(req, code);
   const removing = body?.email === null || body?.email === "";
   if (await isRoomLimited(req, "card-email", 20, 60, removing ? "allow" : "refuse")) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
-  const code = normalizeCode(typeof body?.code === "string" ? body.code : "");
   if (!body || !code) return await apiError("rewards.invalid", 400);
   const email = removing ? null : normalizeEmail(body.email);
   if (!removing && !email) return await apiError("cardEmail.invalid", 400);
@@ -57,8 +57,7 @@ export async function POST(req: NextRequest) {
       if (!matchesOwnerSecret(secret, data.owner_secret_hash)) return await apiError("cardEmail.ownerRequired", 403);
       // Only linking uses these hourly allowances. Authorization comes first
       // so a person with the printed code cannot spend the owner's allowance.
-      if (!removing && (await isRateLimited(`card-email:${code}`, 5, 3600, "refuse")
-        || await isRateLimited(`card-email-diner:${clientKey(req)}`, DINER_LINKS_PER_ADDRESS, 3600, "refuse"))) {
+      if (!removing && await linkLimited(req, code)) {
         return await apiError("apiErr.tooManyRequests", 429);
       }
     }
@@ -68,7 +67,7 @@ export async function POST(req: NextRequest) {
     if (result.outcome === "unknown") return await apiError("apiErr.loyaltyNotHere", 404);
     if (result.outcome === "forbidden") return await apiError("cardEmail.ownerRequired", 403);
     if (result.outcome === "submitted" && email) {
-      await sendCardEmailConfirmation(req, code, email, result.token);
+      await sendCardEmailConfirmation(req, email, result.token);
     }
     if (result.outcome === "saved") {
       return NextResponse.json({ outcome: "saved", email: emailForRole(result.email, Boolean(actor && MANAGES(actor.role))) });
@@ -77,4 +76,12 @@ export async function POST(req: NextRequest) {
   } catch {
     return await apiError("apiErr.generic", 503);
   }
+}
+
+async function linkLimited(req: NextRequest, code: string): Promise<boolean> {
+  const secret = process.env.SUPABASE_SECRET_KEY;
+  if (!secret) return true;
+  const key = createHmac("sha256", secret).update(`card-email|${code}`).digest("hex");
+  return await isRateLimited(`card-email:${key}`, 5, 3600, "refuse")
+    || await isRateLimited(`card-email-diner:${clientKey(req)}`, DINER_LINKS_PER_ADDRESS, 3600, "refuse");
 }

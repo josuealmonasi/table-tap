@@ -13,6 +13,8 @@
 
 export const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const CODE_LENGTH = 12;
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const MENU_PATH = new RegExp(`^/r/${UUID}(/t/${UUID})?$`);
 
 /** A new card code. Random from the platform, never from Math.random. */
 export function newCode(): string {
@@ -60,11 +62,25 @@ export function codeFromScan(text: string): string | null {
   const trimmed = text.trim();
   try {
     const url = new URL(trimmed);
-    const c = url.searchParams.get("c");
-    return c ? normalizeCode(c) : null;
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || !isRewardsPath(url.pathname)) return null;
+    return codeFromRewardsUrl(url);
   } catch {
     return normalizeCode(trimmed);
   }
+}
+
+export function isRewardsPath(pathname: string): boolean {
+  return pathname === "/rewards" || pathname === "/rewards/";
+}
+
+export function codeFromRewardsUrl(url: URL): string | null {
+  const codes = [...url.searchParams.getAll("c"), ...new URLSearchParams(url.hash.slice(1)).getAll("c")];
+  return codes.length === 1 ? normalizeCode(codes[0]) : null;
+}
+
+/** Allow the rewards screen to return to a TableTap menu. */
+export function rewardsBackPath(back: unknown): string | null {
+  return typeof back === "string" && MENU_PATH.test(back) ? back : null;
 }
 
 /**
@@ -72,5 +88,5 @@ export function codeFromScan(text: string): string | null {
  * the page can offer the way back to it (the page checks it is a menu).
  */
 export function rewardsPath(code: string, back?: string | null): string {
-  return `/rewards?c=${code}${back ? `&back=${encodeURIComponent(back)}` : ""}`;
+  return `/rewards${back ? `?back=${encodeURIComponent(back)}` : ""}#c=${encodeURIComponent(code)}`;
 }

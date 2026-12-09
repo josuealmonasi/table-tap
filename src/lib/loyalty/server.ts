@@ -64,7 +64,7 @@ export async function cardState(card: CardRow, programReward: string): Promise<C
     db.from("loyalty_redemptions").select("step").eq("card_id", card.id).eq("round_no", card.round_no),
   ]);
   if (progress.error || done.error) {
-    console.error("loyalty card read failed:", (progress.error ?? done.error)?.message);
+    console.error("loyalty card read failed");
     return null;
   }
   return {
@@ -150,7 +150,7 @@ export async function stamp(restaurantId: string, code: string, actor: string, s
     p_order: saleId,
   });
   if (error) {
-    console.error("loyalty stamp failed:", error.message);
+    console.error("loyalty stamp failed");
     return { error: "failed" };
   }
   const row = (data as { progress: number; goal: number; stamped: boolean; refusal: StampRefusal | null }[] | null)?.[0];

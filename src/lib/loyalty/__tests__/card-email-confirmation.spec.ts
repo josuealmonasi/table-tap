@@ -21,26 +21,27 @@ it.each([
   ["es", "Confirma tu correo para recibir tickets de TableTap", "7 días"],
 ])("sends a single confirmation with %s copy and a link back to TableTap", async (locale, subject, expiry) => {
   mocks.send.mockResolvedValue({ sent: true });
-  await sendCardEmailConfirmation(request(locale), code, email, token);
+  await sendCardEmailConfirmation(request(locale), email, token);
   expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     to: email, subject, text: expect.stringContaining(expiry),
     html: expect.stringContaining(`https://tabletap.test/tickets/confirm?t=${token}&amp;lang=${locale}`),
     idempotencyKey: `card-email-confirm-${tokenHash(token)}`, throwOnUncertainDelivery: true,
   }));
+  expect(JSON.stringify(mocks.send.mock.calls[0][0])).not.toContain(code);
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
 it("clears only the refused token so a later request can try again", async () => {
   mocks.send.mockResolvedValue({ sent: false, reason: "failed" });
   mocks.update.mockReturnValue({ eq: mocks.eq });
-  mocks.eq.mockReturnValueOnce({ eq: mocks.eq }).mockResolvedValueOnce({ error: null });
-  await expect(sendCardEmailConfirmation(request("en"), code, email, token)).rejects.toThrow();
+  mocks.eq.mockResolvedValueOnce({ error: null });
+  await expect(sendCardEmailConfirmation(request("en"), email, token)).rejects.toThrow();
   expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ pending_email: null, pending_email_token_hash: null }));
-  expect(mocks.eq.mock.calls).toEqual([["code", code], ["pending_email_token_hash", tokenHash(token)]]);
+  expect(mocks.eq).toHaveBeenCalledExactlyOnceWith("pending_email_token_hash", tokenHash(token));
 });
 
 it("preserves the confirmation when the provider may already have accepted it", async () => {
   mocks.send.mockRejectedValue(new Error("reply lost"));
-  await expect(sendCardEmailConfirmation(request("en"), code, email, token)).rejects.toThrow("reply lost");
+  await expect(sendCardEmailConfirmation(request("en"), email, token)).rejects.toThrow("reply lost");
   expect(mocks.update).not.toHaveBeenCalled();
 });

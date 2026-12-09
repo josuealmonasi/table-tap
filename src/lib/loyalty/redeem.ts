@@ -33,7 +33,7 @@ export async function redeem(
     p_step: step, p_round: round, p_request_key: requestKey,
   });
   if (error || !data) {
-    console.error("loyalty redeem failed:", error?.message);
+    console.error("loyalty redeem failed");
     return { error: "failed" };
   }
   const row = data as RedemptionSnapshot | Exclude<RedeemResult, CardResult>;

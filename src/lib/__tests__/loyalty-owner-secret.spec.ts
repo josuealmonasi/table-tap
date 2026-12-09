@@ -3,18 +3,18 @@ import { NextRequest } from "next/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Role } from "@/lib/membership";
 import { POST as createCard } from "@/app/api/loyalty/card/route";
-import { GET, PATCH, DELETE } from "@/app/api/rewards/route";
+import { POST, PATCH, DELETE } from "@/app/api/rewards/route";
 import { DELETE as managerDelete } from "@/app/api/loyalty/lookup/route";
 
 const db = vi.hoisted(() => ({
   insert: vi.fn(), update: vi.fn(), delete: vi.fn(), rpc: vi.fn(), getMember: vi.fn(), sendConfirmation: vi.fn(),
-  select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn(), single: vi.fn(), order: vi.fn(), limit: vi.fn(),
+  select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn(), single: vi.fn(), order: vi.fn(), limit: vi.fn(), rateLimited: vi.fn(),
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => db, rpc: db.rpc }) }));
 vi.mock("@/lib/membership", async original => ({ ...await original<typeof import("@/lib/membership")>(), getMember: db.getMember }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null }));
 vi.mock("@/lib/plan-guard", () => ({ frozenBlocks: async () => null, planBlocks: async () => null }));
-vi.mock("@/lib/rate-limit", () => ({ PHONES_PER_ADDRESS: 20, clientKey: () => "ip", isRateLimited: async () => false }));
+vi.mock("@/lib/rate-limit", () => ({ PHONES_PER_ADDRESS: 20, clientKey: () => "ip", isRateLimited: db.rateLimited }));
 vi.mock("@/lib/table-membership", () => ({}));
 vi.mock("@/lib/loyalty/card-email-confirmation", () => ({ sendCardEmailConfirmation: db.sendConfirmation }));
 vi.mock("@/lib/loyalty/pass", () => ({ readVisitPass: () => ({ place: "counter" }), placeLimit: () => ({}), PASS_SECONDS: 1 }));
@@ -28,13 +28,14 @@ vi.mock("@/lib/loyalty/server", () => ({
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
 
 const code = "K7QM3XW9K7P2";
-const cookieName = `tt-loyalty-owner-${code}`;
-const emailCookieName = `tt-loyalty-email-owner-${code}`;
 const secret = "A".repeat(43);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const ownerKey = (code: string) => hash(`loyalty-owner-cookie|${code}`);
+const cookieName = `tt-loyalty-owner-${ownerKey(code)}`;
+const emailCookieName = `tt-loyalty-email-owner-${ownerKey(code)}`;
 const restaurant = "10000000-0000-4000-8000-000000000001";
-const rewards = (method: string, cookie?: string) => new NextRequest(`https://test/api/rewards?c=${code}`, {
-  method, headers: cookie ? { cookie } : {},
+const rewards = (method: string, cookie?: string) => new NextRequest("https://test/api/rewards", {
+  method, headers: cookie ? { cookie } : {}, body: JSON.stringify({ code }),
 });
 
 beforeEach(() => {
@@ -47,6 +48,21 @@ beforeEach(() => {
   db.limit.mockReturnValue(db);
   db.maybeSingle.mockResolvedValue({ data: { id: "card", owner_secret_hash: hash(secret) }, error: null });
   db.getMember.mockResolvedValue({ membership: null });
+  db.rateLimited.mockResolvedValue(false);
+});
+
+it.each([POST, PATCH, DELETE])("refuses a credential supplied only in the API URL ($name)", async handler => {
+  const response = await handler(new NextRequest(`https://test/api/rewards?c=${code}`, { method: handler.name }));
+  expect(response.status).toBe(400);
+  expect(db.select).not.toHaveBeenCalled();
+  expect(db.delete).not.toHaveBeenCalled();
+});
+
+it("requires the limiter to count before reading a card", async () => {
+  db.rateLimited.mockResolvedValue(true);
+  expect((await POST(rewards("POST"))).status).toBe(429);
+  expect(db.rateLimited).toHaveBeenCalledWith("rewards:ip", 10, 60, "refuse");
+  expect(db.select).not.toHaveBeenCalled();
 });
 
 it("shows whether this browser can delete the card without exposing its key or hash", async () => {
@@ -54,9 +70,8 @@ it("shows whether this browser can delete the card without exposing its key or h
     id: "card", restaurant_id: restaurant, created_at: "2026-11-24", owner_secret_hash: hash(secret),
   }, error: null });
   db.single.mockResolvedValue({ data: { name: "Cafe" }, error: null });
-  const owner = await GET(rewards("GET", `${cookieName}=${secret}`));
-  const guest = await GET(rewards("GET"));
-  expect(owner.headers.get("cache-control")).toBe("private, no-store");
+  const owner = await POST(rewards("POST", `${cookieName}=${secret}`));
+  const guest = await POST(rewards("POST"));
   const body = await owner.json();
   expect(body.canDelete).toBe(true);
   expect(owner.cookies.get(emailCookieName)).toMatchObject({ value: secret, path: "/api/loyalty/card-email", httpOnly: true, sameSite: "strict" });
@@ -76,9 +91,9 @@ it("creates a different random HttpOnly deletion key for each card and stores ju
     }));
     expect(response.status).toBe(200);
     const body = await response.json();
-    const cookie = response.cookies.get(`tt-loyalty-owner-${body.code}`);
+    const cookie = response.cookies.get(`tt-loyalty-owner-${ownerKey(body.code)}`);
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "strict", path: "/api/rewards" });
-    expect(response.cookies.get(`tt-loyalty-email-owner-${body.code}`)).toMatchObject({
+    expect(response.cookies.get(`tt-loyalty-email-owner-${ownerKey(body.code)}`)).toMatchObject({
       value: cookie?.value, httpOnly: true, sameSite: "strict", path: "/api/loyalty/card-email",
     });
     expect(cookie?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -102,21 +117,25 @@ it("uses the new card's owner secret to stage an optional email and sends its co
     method: "POST", body: JSON.stringify({ restaurantId: restaurant, email: "owner@example.invalid", consent: true }),
   }));
   const body = await response.json();
-  const cookie = response.cookies.get(`tt-loyalty-owner-${body.code}`)!;
-  const token = db.sendConfirmation.mock.calls[0][3] as string;
+  const cookie = response.cookies.get(`tt-loyalty-owner-${ownerKey(body.code)}`)!;
+  const token = db.sendConfirmation.mock.calls[0][2] as string;
   expect(body.email).toBe("submitted");
   expect(db.rpc).toHaveBeenCalledWith("set_card_email_v2", expect.objectContaining({
     p_restaurant: restaurant, p_code: body.code, p_email: "owner@example.invalid",
     p_owner_hash: hash(cookie.value), p_actor: null, p_token_hash: hash(token),
   }));
-  expect(db.sendConfirmation).toHaveBeenCalledWith(expect.any(NextRequest), body.code, "owner@example.invalid", token);
+  expect(db.sendConfirmation).toHaveBeenCalledWith(expect.any(NextRequest), "owner@example.invalid", token);
   expect(JSON.stringify(body)).not.toContain(token);
 });
 
-it("renews the owner's cookie when the card is saved again", async () => {
-  const response = await PATCH(rewards("PATCH", `${cookieName}=${secret}`));
+it.each([cookieName, `tt-loyalty-owner-${code}`])("renews or migrates the owner cookie on a save (%s)", async name => {
+  const response = await PATCH(rewards("PATCH", `${name}=${secret}`));
   expect(response.status).toBe(200);
   expect(response.cookies.get(cookieName)).toMatchObject({ value: secret, httpOnly: true, maxAge: 365 * 86400 });
+  if (name !== cookieName) {
+    expect(response.cookies.get(name)).toMatchObject({ value: "", maxAge: 0, path: "/api/rewards" });
+    expect(response.cookies.get(`tt-loyalty-email-owner-${code}`)).toMatchObject({ value: "", maxAge: 0, path: "/api/loyalty/card-email" });
+  }
   expect(db.update).toHaveBeenCalledWith({ saved_at: expect.any(String) });
   expect(await response.json()).toEqual({ ok: true, saved: true });
 });
@@ -140,8 +159,8 @@ it("shows the masked ticket address only to the phone holding the card's key", a
     email: "ana@example.invalid", ladder_at: "2026-11-24", saved_at: "2026-11-24",
   }, error: null });
   db.single.mockResolvedValue({ data: { name: "Cafe" }, error: null });
-  const owner = await (await GET(rewards("GET", `${cookieName}=${secret}`))).json();
-  const guest = await (await GET(rewards("GET"))).json();
+  const owner = await (await POST(rewards("POST", `${cookieName}=${secret}`))).json();
+  const guest = await (await POST(rewards("POST"))).json();
   expect(owner.email).toBe("a***@example.invalid");
   expect(guest.email).toBeNull();
   expect(JSON.stringify(guest)).not.toContain("example.invalid");
@@ -179,7 +198,7 @@ it("returns 404 for a card that no longer exists", async () => {
   expect((await DELETE(rewards("DELETE"))).status).toBe(404);
 });
 
-const lookup = () => new NextRequest(`https://test/api/loyalty/lookup?c=${code}`, { method: "DELETE" });
+const lookup = () => new NextRequest("https://test/api/loyalty/lookup", { method: "DELETE", body: JSON.stringify({ code }) });
 function signIn(role: Role, restaurantId = restaurant): void {
   db.getMember.mockResolvedValue({ user: { email: "staff@example.invalid" }, membership: { role, restaurant: { id: restaurantId } } });
 }

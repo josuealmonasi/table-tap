@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useT } from "@/lib/i18n/context";
 import { useQrCamera } from "@/hooks/useQrCamera";
 import ScanButton from "@/components/ui/ScanButton";
-import { codeFromScan, formatCode, normalizeCode } from "@/lib/loyalty/code";
+import { codeFromScan, normalizeCode } from "@/lib/loyalty/code";
 import CardLookupResult, { type LookedUp } from "./CardLookupResult";
 
 interface CardLookupProps {
@@ -23,7 +23,7 @@ interface CardLookupProps {
 export default function CardLookup({ active, support = false }: CardLookupProps) {
   const t = useT();
   const [typed, setTyped] = useState("");
-  const [card, setCard] = useState<LookedUp | null>(null);
+  const [result, setResult] = useState<{ code: string; card: LookedUp } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -33,12 +33,19 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/loyalty/lookup?c=${code}`);
+      const res = await fetch("/api/loyalty/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
       const data = await res.json();
       if (!res.ok) {
-        setCard(null);
+        setResult(null);
         setError(data.error ?? t("apiErr.generic"));
-      } else setCard(data as LookedUp);
+      } else {
+        setResult({ code, card: data as LookedUp });
+        setTyped(current => normalizeCode(current) === code ? "" : current);
+      }
     } catch {
       setError(t("done.networkError"));
     } finally {
@@ -54,11 +61,9 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
     },
     () => {
       const code = found.current;
+      found.current = null;
       setScanning(false);
-      if (code) {
-        setTyped(formatCode(code));
-        void look(code);
-      }
+      if (code) void look(code);
     },
     t("loyalty.noCamera"),
   );
@@ -66,7 +71,7 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
   const code = normalizeCode(typed);
 
   function clearDeleted(code: string): void {
-    setCard(current => current?.code === code ? null : current);
+    setResult(current => current?.code === code ? null : current);
   }
 
   return (
@@ -116,8 +121,9 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
       )}
       {error && <p className="tt-field-error" role="alert">{error}</p>}
 
-      {!card && !error && !scanning && <p className="tt-muted" style={{ fontSize: 13 }}>{t("loyaltyAdmin.lookupHint")}</p>}
-      {card && <CardLookupResult card={card} active={active} onChanged={look} onDeleted={clearDeleted} support={support} />}
+      {!result && !error && !scanning && <p className="tt-muted" style={{ fontSize: 13 }}>{t("loyaltyAdmin.lookupHint")}</p>}
+      {result && <CardLookupResult key={result.code} code={result.code} card={result.card}
+        active={active} onChanged={look} onDeleted={clearDeleted} support={support} />}
     </section>
   );
 }

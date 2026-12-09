@@ -27,7 +27,7 @@ export async function adjustStamps(restaurantId: string, code: string, actor: st
     p_restaurant: restaurantId, p_code: code, p_actor: actor, p_delta: delta, p_reason: reason,
   });
   if (error) {
-    console.error("loyalty adjust failed:", error.message);
+    console.error("loyalty adjust failed");
     return { error: "failed" };
   }
   const row = (data as { progress: number; goal: number; refusal: AdjustRefusal | null }[] | null)?.[0];

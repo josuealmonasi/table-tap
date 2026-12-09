@@ -3,8 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { clientKey, isRateLimited } from "@/lib/rate-limit";
-import { normalizeCode } from "@/lib/loyalty/code";
-import { hashOwnerSecret, keepEmailOwnerSecret, keepOwnerSecret, matchesOwnerSecret, readOwnerSecret } from "@/lib/loyalty/owner-secret";
+import { readCardCode } from "@/lib/loyalty/request-code";
+import { hashOwnerSecret, keepOwnerSecret, matchesOwnerSecret, readOwnerSecret, refreshOwnerEmailAccess } from "@/lib/loyalty/owner-secret";
 import { cardFace } from "@/lib/loyalty/face";
 import { qrGrid } from "@/lib/loyalty/qr-grid";
 import { CARD_COLUMNS, cardState, type CardRow } from "@/lib/loyalty/server";
@@ -12,21 +12,22 @@ import { ladderOf, sameLadder } from "@/lib/loyalty/ladder";
 
 export const runtime = "nodejs";
 
-// GET /api/rewards?c=K7QM3XW9TB4R — where a loyalty card stands, for whoever
-// holds its printed code.
+const limited = (req: NextRequest) => isRateLimited(`rewards:${clientKey(req)}`, 10, 60, "refuse");
+
+// POST /api/rewards { code } — where a loyalty card stands, for whoever holds it.
 //
 // It answers with what the card itself would show and nothing more — the
 // restaurant, the progress, the rewards, the days of the last visit and of each
 // reward spent. Never who stamped it, never the card's internal id.
-export async function GET(req: NextRequest) {
+export async function POST(req: NextRequest) {
   // Sixty bits cannot be walked, but a page that answers "no such card" as fast
   // as it is asked is still an oracle. Ten looks a minute is plenty for a
   // person with a card in their hand.
-  if (await isRateLimited(`rewards:${clientKey(req)}`, 10, 60)) {
+  if (await limited(req)) {
     return await apiError("apiErr.tooManyWait", 429);
   }
 
-  const code = normalizeCode(req.nextUrl.searchParams.get("c") ?? "");
+  const code = await readCardCode(req);
   if (!code) return await apiError("rewards.invalid", 400);
 
   const db = createAdminClient();
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest) {
       owner_secret_hash: string | null; pending_email_expires_at: string | null;
     }>();
   if (error) {
-    console.error("rewards: card read failed:", error.message);
+    console.error("rewards: card read failed");
     return await apiError("apiErr.generic", 500);
   }
   if (!card) return await apiError("rewards.notFound", 404);
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
   ]);
   const failed = [restaurant, program, lastVisit, spent].find(r => r.error);
   if (failed?.error || !restaurant.data) {
-    console.error("rewards: read failed:", failed?.error?.message ?? "no restaurant");
+    console.error("rewards: related card data read failed");
     return await apiError("apiErr.generic", 500);
   }
   const state = await cardState(card, program.data?.reward ?? "");
@@ -98,25 +99,25 @@ export async function GET(req: NextRequest) {
     memberSince: card.created_at.slice(0, 10),
     lastVisit: lastVisit.data?.visit_day ?? null,
     redeemed: (spent.data ?? []).map(r => ({ day: r.created_at.slice(0, 10), reward: r.reward })),
-  }, { headers: { "Cache-Control": "private, no-store" } });
+  });
   // Phones with the original rewards-only cookie can edit from this screen.
-  return owned && secret ? keepEmailOwnerSecret(response, code, secret) : response;
+  return owned && secret ? refreshOwnerEmailAccess(req, response, code, secret) : response;
 }
 
 // Anyone with the printed code can save the picture, but only the phone
 // holding the card's key records it: a copied code must not clear the owner's
 // "save it again" prompt while their saved image is stale (Codex bl40 #7).
 export async function PATCH(req: NextRequest) {
-  if (await isRateLimited(`rewards:${clientKey(req)}`, 10, 60)) {
+  if (await limited(req)) {
     return await apiError("apiErr.tooManyWait", 429);
   }
-  const code = normalizeCode(req.nextUrl.searchParams.get("c") ?? "");
+  const code = await readCardCode(req);
   if (!code) return await apiError("rewards.invalid", 400);
 
   const db = createAdminClient();
   const { data: card, error } = await db.from("loyalty_cards").select("owner_secret_hash").eq("code", code).maybeSingle();
   if (error) {
-    console.error("rewards: card read failed:", error.message);
+    console.error("rewards: card read failed");
     return await apiError("apiErr.generic", 500);
   }
   if (!card) return await apiError("rewards.notFound", 404);
@@ -126,19 +127,19 @@ export async function PATCH(req: NextRequest) {
     .update({ saved_at: new Date().toISOString() })
     .eq("code", code).eq("owner_secret_hash", card.owner_secret_hash);
   if (writeError) {
-    console.error("rewards: saved-at write failed:", writeError.message);
+    console.error("rewards: saved-at write failed");
     return await apiError("apiErr.generic", 500);
   }
-  return keepOwnerSecret(NextResponse.json({ ok: true, saved: true }), code, secret);
+  return keepOwnerSecret(NextResponse.json({ ok: true, saved: true }), code, secret, req);
 }
 
 // The delete itself checks both keys. Older cards without a hash can be
 // deleted by the restaurant through its manager's card lookup.
 export async function DELETE(req: NextRequest) {
-  if (await isRateLimited(`rewards:${clientKey(req)}`, 10, 60)) {
+  if (await limited(req)) {
     return await apiError("apiErr.tooManyWait", 429);
   }
-  const code = normalizeCode(req.nextUrl.searchParams.get("c") ?? "");
+  const code = await readCardCode(req);
   if (!code) return await apiError("rewards.invalid", 400);
 
   const db = createAdminClient();
@@ -147,15 +148,15 @@ export async function DELETE(req: NextRequest) {
     const { data: gone, error } = await db.from("loyalty_cards").delete()
       .eq("code", code).eq("owner_secret_hash", hashOwnerSecret(secret)).select("id");
     if (error) {
-      console.error("rewards: card delete failed:", error.message);
+      console.error("rewards: card delete failed");
       return await apiError("apiErr.generic", 500);
     }
-    if (gone?.length) return keepOwnerSecret(NextResponse.json({ ok: true }), code, null);
+    if (gone?.length) return keepOwnerSecret(NextResponse.json({ ok: true }), code, null, req);
   }
 
   const { data: card, error } = await db.from("loyalty_cards").select("id").eq("code", code).maybeSingle();
   if (error) {
-    console.error("rewards: card read failed:", error.message);
+    console.error("rewards: card read failed");
     return await apiError("apiErr.generic", 500);
   }
   return card ? await apiError("rewards.askRestaurantToDelete", 403) : await apiError("rewards.notFound", 404);

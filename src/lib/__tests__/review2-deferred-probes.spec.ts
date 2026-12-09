@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { splitTipPrincipal } from "@/lib/tip-base";
 import { hashOwnerSecret } from "@/lib/loyalty/owner-secret";
@@ -27,8 +27,13 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (tabl
   return q;
 } }) }));
 import { POST } from "@/app/api/loyalty/card-email/route";
-import { GET } from "@/app/api/rewards/route";
-beforeEach(() => { f.taken = false; f.email = null; });
+import { POST as readRewards } from "@/app/api/rewards/route";
+beforeEach(() => {
+  vi.stubEnv("SUPABASE_SECRET_KEY", "test-server-key");
+  f.taken = false;
+  f.email = null;
+});
+afterEach(() => vi.unstubAllEnvs());
 // Every card saves independently, so the later read cannot disclose another card.
 it("N12: subsequent rewards reads must not reveal whether the submitted address is taken", async () => {
   const answers = [];
@@ -39,7 +44,8 @@ it("N12: subsequent rewards reads must not reveal whether the submitted address 
       code: "K7QM-3XW9-K7P2", email: "ana@example.invalid", consent: true,
     }) }));
     expect(response.status).toBe(200);
-    answers.push((await (await GET(new NextRequest("https://test/api/rewards?c=K7QM3XW9K7P2", {
+    answers.push((await (await readRewards(new NextRequest("https://test/api/rewards", {
+      method: "POST", body: JSON.stringify({ code: "K7QM3XW9K7P2" }),
       headers: { cookie: `tt-loyalty-owner-K7QM3XW9K7P2=${ownerSecret}` } }))).json()).email);
   }
   expect(answers[1]).toEqual(answers[0]);

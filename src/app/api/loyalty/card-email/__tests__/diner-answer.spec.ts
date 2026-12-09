@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { hashOwnerSecret } from "@/lib/loyalty/owner-secret";
 
@@ -34,11 +34,14 @@ const post = (ownerSecret: string | null = secret, email: string | null = "Ana@E
     headers: ownerSecret ? { cookie: `tt-loyalty-email-owner-${code}=${ownerSecret}` } : {},
     body: JSON.stringify({ code: "K7QM-3XW9-K7P2", email, consent: true }) }));
 beforeEach(() => {
+  vi.stubEnv("SUPABASE_SECRET_KEY", "test-server-key");
   f.actor = null; f.limited.clear(); f.buckets = [];
   f.hash = hashOwnerSecret(secret); f.write.mockReset(); f.send.mockReset();
   f.roomLimit.mockReset().mockResolvedValue(false);
   f.outcome = { outcome: "pending" };
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 it("sends one inbox confirmation for a new pending diner address", async () => {
   f.outcome = { outcome: "submitted", token: "token" };
@@ -46,7 +49,7 @@ it("sends one inbox confirmation for a new pending diner address", async () => {
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ outcome: "submitted" });
   expect(f.write).toHaveBeenCalledWith(code, "ana@example.invalid", { ownerHash: f.hash });
-  expect(f.send).toHaveBeenCalledWith(expect.any(NextRequest), code, "ana@example.invalid", "token");
+  expect(f.send).toHaveBeenCalledWith(expect.any(NextRequest), "ana@example.invalid", "token");
   f.outcome = { outcome: "pending" };
   expect(await (await post()).json()).toEqual({ outcome: "submitted" });
   expect(f.send).toHaveBeenCalledTimes(1);
@@ -94,7 +97,8 @@ it("lets an authorized diner remove an email when the room counter fails", async
 
 it("limits a diner per card and per network address", async () => {
   await post();
-  expect(f.buckets).toEqual(["card-email:K7QM3XW9K7P2", "card-email-diner:ip-key"]);
+  expect(f.buckets).toEqual([expect.stringMatching(/^card-email:[a-f0-9]{64}$/), "card-email-diner:ip-key"]);
+  expect(f.buckets[0]).not.toContain(code);
   f.limited.add("card-email-diner:");
   expect((await post()).status).toBe(429);
   f.limited.clear(); f.limited.add("card-email:");

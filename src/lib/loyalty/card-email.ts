@@ -38,7 +38,7 @@ export async function setCardEmail(code: string, email: string | null, authority
     p_owner_hash: "ownerHash" in authority ? authority.ownerHash : null,
     p_token_hash: token ? tokenHash(token) : null,
   });
-  if (error) throw new Error(`Could not save the card's email: ${error.message}`);
+  if (error) throw new Error("Could not save the card's email");
   if (data === "saved" && email) return { outcome: "saved", email };
   if (data === "submitted" && token) return { outcome: "submitted", token };
   if (data === "pending" || data === "removed" || data === "unknown" || data === "forbidden") return { outcome: data };

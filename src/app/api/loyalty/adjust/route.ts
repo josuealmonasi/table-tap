@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     entity: "loyalty",
     action: "adjusted",
     detail: logDetail({
-      card: code.slice(0, 4),
+      card: code.slice(-4),
       visits: result.standing.visits,
       goal: result.standing.goal,
       note: `${delta > 0 ? "+" : ""}${delta} · ${reason}`,

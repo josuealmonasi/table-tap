@@ -43,7 +43,7 @@ const cases = [
   ["accounts PATCH limit", () => accounts.PATCH(call("/api/accounts", "PATCH", { id, action: "limit", limit: 500, currency: "MXN" }))],
   ["accounts PATCH code", () => accounts.PATCH(call("/api/accounts", "PATCH", { id, action: "code" }))],
   ["accounts PATCH close", () => accounts.PATCH(call("/api/accounts", "PATCH", { id, action: "close" }))],
-  ["loyalty card DELETE", () => lookup.DELETE(call("/api/loyalty/lookup?c=ABCD-EFGH-JKMN", "DELETE"))],
+  ["loyalty card DELETE", () => lookup.DELETE(call("/api/loyalty/lookup", "DELETE", { code: "ABCD-EFGH-JKMN" }))],
   ["loyalty visit DELETE", () => visit.DELETE(call("/api/loyalty/visit", "DELETE", { id }))],
   ["digest recipient POST", () => digest.POST(call("/api/settings/digest-recipients", "POST", { email: "a@b.mx" }))],
   ["digest recipient PATCH resend", () => digest.PATCH(call("/api/settings/digest-recipients", "PATCH", { id, action: "resend" }))],

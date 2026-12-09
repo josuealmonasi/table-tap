@@ -9,14 +9,28 @@ vi.mock("@/lib/i18n/context", () => ({ useT: () => t, useLocale: () => ({ locale
 vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
 vi.mock("../RewardsCard", () => ({ default: () => <div>Card</div> }));
 vi.mock("@/components/loyalty/CardDownload", () => ({ default: () => null }));
+const code = "K7QM3XW9K7P2";
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
+  window.history.replaceState(null, "", `/rewards?back=%2Fr%2Fmenu#c=${code}`);
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ email: "diner@example.com", face: { printedCode: "K7QM-3XW9-K7P2" }, restaurant: { id: "r" }, qr: [] })));
   host = document.createElement("div"); root = createRoot(host);
 });
+it("clears the credential from browser history before looking it up", async () => {
+  vi.mocked(fetch).mockImplementationOnce(async () => {
+    expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("?back=%2Fr%2Fmenu");
+    return Response.json({ face: { printedCode: code }, restaurant: { id: "r" } });
+  });
+  await act(async () => root.render(<React.StrictMode><RewardsLookup /></React.StrictMode>));
+  expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/rewards", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ code }),
+  }));
+  expect(host.textContent).toContain("Card");
+});
 it("directs the guest to the restaurant when this browser cannot delete the card", async () => {
-  await act(async () => root.render(<RewardsLookup initialCode="K7QM3XW9K7P2" />));
+  await act(async () => root.render(<RewardsLookup />));
   expect(host.textContent).toContain("Pide al restaurante que borre esta tarjeta.");
   expect(host.textContent).toContain(t("cardEmail.ownerRequired"));
   expect([...host.querySelectorAll("button")].some(b => b.textContent === t("cardEmail.edit"))).toBe(false);
@@ -24,12 +38,13 @@ it("directs the guest to the restaurant when this browser cannot delete the card
 });
 
 it("deletes the displayed card when authorized", async () => {
-  const code = "K7QM3XW9K7P2";
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ canDelete: true, email: null, face: { printedCode: code }, restaurant: { id: "r" } }));
-  await act(async () => root.render(<RewardsLookup initialCode={code} />));
+  await act(async () => root.render(<RewardsLookup />));
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true }));
   await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Borrar mi tarjeta")!.click());
-  expect(fetch).toHaveBeenCalledWith(`/api/rewards?c=${code}`, { method: "DELETE" });
+  expect(fetch).toHaveBeenCalledWith("/api/rewards", expect.objectContaining({
+    method: "DELETE", body: JSON.stringify({ code }),
+  }));
   expect(host.textContent).toContain("Tu tarjeta se borró");
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
@@ -37,9 +52,9 @@ it("shows the active masked address and lets the owner remove it", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({
     canDelete: true, email: "d***@example.com", face: { printedCode: "K7QM-3XW9-K7P2" }, restaurant: { id: "r" },
   }));
-  await act(async () => root.render(<RewardsLookup initialCode="K7QM3XW9K7P2" />));
+  await act(async () => root.render(<RewardsLookup />));
   expect(host.textContent).toContain("d***@example.com");
-  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/api/rewards?c=K7QM3XW9K7P2"]);
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/api/rewards"]);
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ outcome: "removed" }));
   await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Quitar correo")!.click());
   expect(JSON.parse(vi.mocked(fetch).mock.calls[1][1]!.body as string)).toEqual({ code: "K7QM3XW9K7P2", email: null, consent: false });

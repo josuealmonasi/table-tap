@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
+import { TextEncoder } from "node:util";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,6 +15,8 @@ let send!: (c: LoyaltyCommand) => Promise<LoyaltyAnswer>;
 function Probe() { send = useLoyaltyCommand().run; return null; }
 beforeEach(async () => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubGlobal("TextEncoder", TextEncoder);
   localStorage.clear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(<Probe />));

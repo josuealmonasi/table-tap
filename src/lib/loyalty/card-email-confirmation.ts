@@ -7,7 +7,7 @@ import { siteOrigin } from "@/lib/site-origin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /** Only the request that created the pending token gets to send it. */
-export async function sendCardEmailConfirmation(req: NextRequest, code: string, email: string, token: string): Promise<void> {
+export async function sendCardEmailConfirmation(req: NextRequest, email: string, token: string): Promise<void> {
   const locale = requestLocale(req);
   const link = `${siteOrigin(req)}/tickets/confirm?t=${token}&lang=${locale}`;
   const messages = messagesFor(locale);
@@ -24,12 +24,12 @@ export async function sendCardEmailConfirmation(req: NextRequest, code: string, 
   });
   if (result.sent) return;
 
-  // Release a definite refusal so the user can retry. A replaced or already
-  // confirmed token no longer matches, and an uncertain send throws above.
+  // The token hash is unique. A replaced or already confirmed token no longer
+  // matches, and an uncertain send throws above.
   const { error } = await createAdminClient().from("loyalty_cards").update({
     pending_email: null, pending_email_token_hash: null, pending_email_expires_at: null,
     pending_email_notice_version: null, pending_email_set_by: null,
-  }).eq("code", code).eq("pending_email_token_hash", hash);
+  }).eq("pending_email_token_hash", hash);
   if (error) throw new Error("Could not clear the refused card email confirmation");
   throw new Error("Could not send the card email confirmation");
 }

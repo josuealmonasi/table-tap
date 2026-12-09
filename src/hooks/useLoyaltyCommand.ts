@@ -38,13 +38,13 @@ export function useLoyaltyCommand(): { busy: boolean; run: (command: LoyaltyComm
     if (sending.current) return { status: "busy" };
     sending.current = true;
     setBusy(true);
-    let request: ReturnType<typeof redeemRequest> | undefined;
+    let request: Awaited<ReturnType<typeof redeemRequest>> | undefined;
     try {
       if (command.redeem) {
         const { code, round, step } = command.redeem;
         if (typeof round !== "number" || step === undefined) return { status: "refused", error: t("apiErr.loyaltyRoundChanged") };
         try {
-          request = redeemRequest(code, round, step);
+          request = await redeemRequest(code, round, step);
         } catch {
           return { status: "refused", error: t("loyalty.saveRetry") };
         }
@@ -58,7 +58,7 @@ export function useLoyaltyCommand(): { busy: boolean; run: (command: LoyaltyComm
       if (!res.ok) return { status: "refused", error: (data.error as string | undefined) ?? t("apiErr.generic") };
       // The answer is already on its way to the screen. A cleanup failure must
       // not turn a successful handover into an error inviting another try.
-      if (request) { try { forgetRedeemRequest(request); } catch {} }
+      if (request) { try { await forgetRedeemRequest(request); } catch {} }
       return { status: "done", data };
     } catch {
       // A redemption keeps its saved key until the same handover is answered.

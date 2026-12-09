@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { hashOwnerSecret } from "@/lib/loyalty/owner-secret";
 
@@ -64,7 +64,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
   return q;
 } }) }));
 const { POST } = await import("../route");
-const { GET } = await import("@/app/api/rewards/route");
+const { POST: readRewards } = await import("@/app/api/rewards/route");
 const { POST: confirm } = await import("@/app/api/tickets/confirm/route");
 const { setCardEmail } = await import("@/lib/loyalty/card-email");
 const confirmToken = (token: string) => confirm(new NextRequest("https://test/api/tickets/confirm", {
@@ -78,7 +78,11 @@ async function pendingToken(cardCode: string, email: string): Promise<string> {
 async function link(cardCode: string, email: string): Promise<void> {
   expect((await confirmToken(await pendingToken(cardCode, email))).status).toBe(200);
 }
-beforeEach(() => { state.cards = []; });
+beforeEach(() => {
+  vi.stubEnv("SUPABASE_SECRET_KEY", "test-server-key");
+  state.cards = [];
+});
+afterEach(() => vi.unstubAllEnvs());
 
 it.each([null, "old@example.invalid"])("saves on this card whether another card has the address, starting with %s", async previous => {
   const answers = [];
@@ -91,7 +95,9 @@ it.each([null, "old@example.invalid"])("saves on this card whether another card 
       method: "POST", headers: { cookie: `tt-loyalty-email-owner-${code}=${secret}` }, body: JSON.stringify({
       code, email: "Ana@Example.invalid", consent: true,
     }) }));
-    const rewards = await GET(new NextRequest("https://test/api/rewards?c=K7QM3XW9K7P2", { headers: { cookie: `tt-loyalty-owner-${code}=${secret}` } }));
+    const rewards = await readRewards(new NextRequest("https://test/api/rewards", {
+      method: "POST", headers: { cookie: `tt-loyalty-owner-${code}=${secret}` }, body: JSON.stringify({ code }),
+    }));
     answers.push({ status: post.status, post: await post.json(), rewards: await rewards.json() });
     expect(state.cards[1].email).toBe(shared ? "ana@example.invalid" : null);
   }

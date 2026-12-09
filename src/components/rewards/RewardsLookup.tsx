@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { formatCode, normalizeCode } from "@/lib/loyalty/code";
@@ -13,75 +13,81 @@ import CardEmail from "@/components/loyalty/CardEmail.react-component";
 import RewardsSkeleton from "./RewardsSkeleton";
 
 interface RewardsLookupProps {
-  /** From the card's QR link, so the camera lands straight on the answer. */
-  initialCode?: string;
   /** The menu the diner came from, already checked to be one (`/r/…`). */
   back?: string | null;
 }
 
 /** The /rewards page: a code in, where the card stands out. */
-export default function RewardsLookup({ initialCode = "", back = null }: RewardsLookupProps) {
+export default function RewardsLookup({ back = null }: RewardsLookupProps) {
   const t = useT();
   const { locale } = useLocale();
-  const [code, setCode] = useState(initialCode ? formatCode(normalizeCode(initialCode) ?? initialCode) : "");
+  const [code, setCode] = useState("");
   const [card, setCard] = useState<CardStanding | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveAgain, setSaveAgain] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const lookupVersion = useRef(0);
   const confirm = useConfirm();
 
   async function forget(): Promise<void> {
     const normal = card?.canDelete ? normalizeCode(card.face.printedCode) : null;
     if (!normal) return;
+    const version = lookupVersion.current;
     const ok = await confirm({
       title: t("loyaltyOffer.forgetTitle"),
       message: t("loyaltyOffer.forgetBody"),
       confirmLabel: t("loyaltyOffer.forget"),
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || version !== lookupVersion.current) return;
     setError(null);
     try {
-      const res = await fetch(`/api/rewards?c=${normal}`, { method: "DELETE" });
+      const res = await fetch("/api/rewards", cardRequest(normal, "DELETE"));
       const data = await res.json().catch(() => ({}));
+      if (res.ok) forgetDeviceCode(normal);
+      if (version !== lookupVersion.current) return;
       if (!res.ok) {
         setError(data.error ?? t("apiErr.generic"));
         return;
       }
-      forgetDeviceCode(normal);
       setCard(null);
       setCode("");
       setNotice(t("loyaltyOffer.forgotten"));
     } catch {
-      setError(t("done.networkError"));
+      if (version === lookupVersion.current) setError(t("done.networkError"));
     }
   }
 
   const look = useCallback(
     async (typed: string) => {
+      const version = ++lookupVersion.current;
       const normal = normalizeCode(typed);
+      setCard(null);
+      setSaveAgain(false);
+      setNotice(null);
       if (!normal) {
+        setBusy(false);
         setError(t("rewards.invalid"));
         return;
       }
       setBusy(true);
       setError(null);
       try {
-        const res = await fetch(`/api/rewards?c=${normal}`);
+        const res = await fetch("/api/rewards", cardRequest(normal, "POST"));
         const data = await res.json();
+        if (version !== lookupVersion.current) return;
         if (!res.ok) {
           // No such card any more: the menu's "My card" must stop opening it.
           if (res.status === 404) forgetDeviceCode(normal);
-          setCard(null);
           setError(data.error ?? t("apiErr.generic"));
         } else {
           setCard(data as CardStanding);
         }
       } catch {
-        setError(t("done.networkError"));
+        if (version === lookupVersion.current) setError(t("done.networkError"));
       } finally {
-        setBusy(false);
+        if (version === lookupVersion.current) setBusy(false);
       }
     },
     [t],
@@ -98,13 +104,30 @@ export default function RewardsLookup({ initialCode = "", back = null }: Rewards
   function showSave(): void {
     setSaveAgain(true);
     const normal = normalizeCode(card?.face.printedCode ?? "");
-    if (normal) void fetch(`/api/rewards?c=${normal}`, { method: "PATCH" }).catch(() => undefined);
+    if (normal) void fetch("/api/rewards", cardRequest(normal, "PATCH")).catch(() => undefined);
   }
 
   // The QR brought a code: answer at once rather than make them press a button.
   useEffect(() => {
-    if (initialCode) void look(initialCode);
-  }, [initialCode, look]);
+    let active = true;
+    function openCard(): void {
+      if (!active) return;
+      const url = new URL(window.location.href);
+      const codes = new URLSearchParams(url.hash.slice(1)).getAll("c");
+      if (!codes.length) return;
+      window.history.replaceState(null, "", url.pathname + url.search);
+      const normal = codes.length === 1 ? normalizeCode(codes[0]) : null;
+      setCode(normal ? formatCode(normal) : "");
+      void look(normal ?? "");
+    }
+    // Let the App Router install its history handler before replacing the URL.
+    queueMicrotask(openCard);
+    window.addEventListener("hashchange", openCard);
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", openCard);
+    };
+  }, [look]);
 
   return (
     <div className="tt-login">
@@ -206,4 +229,12 @@ export default function RewardsLookup({ initialCode = "", back = null }: Rewards
       </div>
     </div>
   );
+}
+
+function cardRequest(code: string, method: "POST" | "PATCH" | "DELETE"): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  };
 }

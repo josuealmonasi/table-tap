@@ -2419,6 +2419,9 @@ email or phone.
   `/rewards?c=…`, so a diner can point their own camera at their card.
   `loyalty_cards.code` holds the rule as a check constraint and
   `src/lib/loyalty/code.ts` makes codes by it; a test compares the two.
+  Treat the complete code and its QR as a bearer credential. A loyalty
+  attachment, card row ID or last four characters grants no Saldo spending
+  authority. This change hardens existing loyalty cards before Saldo funding.
 - **Progress is counted, never stored**: visits minus the visits rewards used,
   by `loyalty_progress()`. A counter beside the rows would be a second record.
 - **One visit per card per day**, in the restaurant's time zone — a unique key,
@@ -2523,11 +2526,25 @@ their camera opens the card's QR link with it filled in. It shows the visits,
 what is left and for what, every reward on the ladder and whether it is
 redeemed, ready or how far off (`LadderSteps`, the same list the staff see), the
 last visit and the rewards spent — what the card
-itself would show, never who stamped it or the card's row id. `GET
-/api/rewards` answers it, public and limited to ten looks a minute per address.
-The printed code grants lookup. The page is `noindex`, since a code in its
-address is the card. "What the card needs next" is one function, `nextStep()`,
+itself would show, never who stamped it or the card's row id. `POST
+/api/rewards` takes `{ code }` and limits requests to ten a minute per address,
+including saves and deletes. A limiter failure refuses the request. The
+printed code grants lookup. At application ingress the original QR query is
+redirected to a browser fragment. The browser removes the fragment from the
+current history entry before lookup. In-app links start with a fragment.
+Rewards and loyalty routes use `Cache-Control: private, no-store` and
+`Referrer-Policy: no-referrer`, and the rewards page is `noindex`.
+"What the card needs next" is one function, `nextStep()`,
 so this page and the staff scanner cannot word it differently.
+
+Staff card and card-email lookups send the presented code in a JSON body.
+Routine staff responses, receipts, receipt emails, exports and app logs omit
+the complete credential. The dashboard and receipts show a suffix where they
+need to identify a card. The rewards page and card download still show the
+complete credential to the diner. Before funding, verify credential redaction
+in hosting and database API logs and drains. Printed links carry the code on
+their first request, and some server-side card queries filter by code. Reissue
+the same kind of loyalty QR for any card whose prior exposure cannot be ruled out.
 
 **"Sellar tarjeta"** is the staff side, on Cuentas and at the till, for the
 owner, a manager, a waiter or a cashier — never the kitchen. One dialog: the
@@ -2608,12 +2625,14 @@ menu streams, so the skeleton holds the row and the list does not jump.
 restaurant's mark and name on the accent, a line per reward, the QR (smaller as
 the ladder grows, never under the rewards), the code in groups of four — because the phone has the emoji a restaurant uses as
 its mark and a server has no emoji font. The QR library stays on the server:
-`POST /api/loyalty/card` and `GET /api/rewards` send the QR as a grid of modules
+`POST /api/loyalty/card` and `POST /api/rewards` send the QR as a grid of modules
 (`qrGrid()`) and the canvas paints the squares. `/rewards` can draw the card
 again for a diner who lost the picture. Deleting a card with its visits and
 rewards requires the printed code and the phone's deletion key. Card creation
-sets a per-card HttpOnly cookie and stores its SHA-256 hash on the card. Saving
-the picture again renews that cookie when it matches the card. Guests with an
+sets per-card HttpOnly cookies whose names use a hash of the card code, and
+stores the deletion key's SHA-256 hash on the card. A valid legacy owner
+cookie is migrated on lookup or save. Saving the picture again renews the
+owner cookies when the key matches the card. Guests with an
 older card or without the key can ask the restaurant to delete it. An owner or
 manager can delete a card of their own restaurant from the dashboard card
 lookup, which records the deletion in the activity log in the same transaction.

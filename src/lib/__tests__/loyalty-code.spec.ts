@@ -47,9 +47,19 @@ describe("a loyalty card's code", () => {
 
   it("finds the code in whatever a camera read", () => {
     expect(codeFromScan("https://tabletap.mx/rewards?c=K7QM3XW9TB4R")).toBe("K7QM3XW9TB4R");
+    expect(codeFromScan("https://tabletap.mx/rewards#c=K7QM3XW9TB4R")).toBe("K7QM3XW9TB4R");
     expect(codeFromScan("K7QM-3XW9-TB4R")).toBe("K7QM3XW9TB4R");
     // Somebody else's QR — a menu, a Wi-Fi code — is not a card.
     expect(codeFromScan("https://tabletap.mx/r/abc")).toBeNull();
     expect(codeFromScan("WIFI:S:Casa;T:WPA;P:secret;;")).toBeNull();
+  });
+
+  it.each([
+    "https://tabletap.mx/r/menu?c=K7QM3XW9TB4R",
+    "https://tabletap.mx/rewards?c=K7QM3XW9TB4R#c=K7QM3XW9K7P2",
+    "https://tabletap.mx/rewards?c=K7QM3XW9TB4R&c=K7QM3XW9K7P2",
+    "ftp://tabletap.mx/rewards?c=K7QM3XW9TB4R",
+  ])("rejects unrelated or ambiguous QR payloads (%s)", payload => {
+    expect(codeFromScan(payload)).toBeNull();
   });
 });

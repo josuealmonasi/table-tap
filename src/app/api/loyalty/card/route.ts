@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
       if (email && body?.consent === true) {
         try {
           const result = await setCardEmail(code, email, { restaurantId, ownerHash: ownerSecretHash });
-          if (result.outcome === "submitted") await sendCardEmailConfirmation(req, code, email, result.token);
+          if (result.outcome === "submitted") await sendCardEmailConfirmation(req, email, result.token);
           emailAnswer = result.outcome === "submitted" || result.outcome === "pending" ? "submitted" : "failed";
         } catch {
           emailAnswer = "failed";
@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
       return keepOwnerSecret(response, code, secret);
     }
     if (error.code !== "23505") {
-      console.error("loyalty card create failed:", error.message);
+      console.error("loyalty card create failed");
       return await apiError("apiErr.generic", 500);
     }
   }
