@@ -5533,11 +5533,16 @@ a.tt-btn {
 .tt-acc-item + .tt-acc-item {
   border-top: 1px solid var(--tt-cream);
 }
+/* The group's name and the picked emoji are held apart: "Complementos de
+   bebida" ran 0.9px from its 🥛 in the add-on dialog, which the dialogs sweep
+   first reached once it followed buttons a click reveals. */
 .tt-acc-head {
   width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: var(--tt-space-3);
+  text-align: left;
   background: var(--tt-white);
   border: none;
   padding: var(--tt-space-3) var(--tt-space-4);
