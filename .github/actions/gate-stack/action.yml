@@ -97,6 +97,19 @@ runs:
 
     # The same scripts that build the dev project: the schema file, the test
     # logins and platform admin (db:seed), and the demo restaurant (db:mock).
+    # The loyalty QR digest key: a fresh one per run, in this stack's Vault
+    # before the schema (which backfills card digests with it) and in the env
+    # for `next start`. Masked; nothing real is at stake in a throwaway stack.
+    - name: Loyalty credential key for this run
+      if: inputs.build-only != 'true'
+      shell: bash
+      run: |
+        key=$(openssl rand -hex 32)
+        echo "::add-mask::$key"
+        echo "LOYALTY_CREDENTIAL_KEY=$key" >> "$GITHUB_ENV"
+        psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v key="$key" -q \
+          -c "select vault.create_secret(:'key', 'loyalty_credential_key')" > /dev/null
+
     - name: Create the schema and seed it
       if: inputs.build-only != 'true'
       shell: bash
