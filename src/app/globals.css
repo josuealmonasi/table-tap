@@ -5389,7 +5389,9 @@ a.tt-btn {
 .tt-modal .tt-prodform-actions {
   bottom: -24px;
   margin: var(--tt-space-2) calc(-1 * var(--tt-space-5)) calc(-1 * var(--tt-space-5));
-  padding: var(--tt-space-4) var(--tt-space-5);
+  /* 12px, not 16: the taller bar sat 2.6px from the last add-on chip at
+     820px (layout gate, spacing scale). */
+  padding: var(--tt-space-3) var(--tt-space-5);
 }
 /* On a phone the dashboard's tab bar is fixed to the bottom of the screen, so
    a bar sticking to bottom: 0 sat UNDER it: editing the restaurant in
