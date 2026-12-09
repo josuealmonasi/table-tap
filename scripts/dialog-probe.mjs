@@ -18,6 +18,10 @@ const clickByLabel = (tab, label) =>
     if (!b) return false; b.click(); return true;
   })()`);
 
+const HAS_LABEL = label => `[...document.querySelectorAll("button, [role=button]")]
+  .some(x => x.offsetParent !== null && !x.disabled &&
+    ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)})`;
+
 /**
  * Nothing here may hang.
  *
@@ -160,12 +164,11 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
     const via = revealedBy.get(label);
     return Boolean(via && (await reach(via)) && (await clickByLabel(tab, label)));
   };
-  // An earlier click may have hidden it: a second tab hides the first one's
-  // rows. Start the page again and look once more.
-  const press = async label => {
-    if (await reach(label)) return true;
-    await navigate(tab, url, phase, pending);
-    return reach(label);
+  // Whether it, or what revealed it, can be clicked from here. An earlier
+  // click may have hidden both: a second tab hides the first one's rows.
+  const findable = async label => {
+    for (let at = label; at; at = revealedBy.get(at)) if (await tab.evaluate(HAS_LABEL(at))) return true;
+    return false;
   };
   for (let i = 0; i < queue.length; i++) {
     const label = queue[i];
@@ -176,9 +179,9 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
     // «Main Menu Abrir →» went first, so the menus' rename, copy and delete
     // dialogs were never checked by any run. Come back before the next click,
     // outside the probe's deadline so a slow page is not a timed-out probe.
-    if (!samePage(tab.url(), url)) await navigate(tab, url, phase, pending);
+    if (!samePage(tab.url(), url) || !(await findable(label))) await navigate(tab, url, phase, pending);
     await deadline(20000, async () => {
-      if (!(await press(label))) return;
+      if (!(await reach(label))) return;
       // A button can legitimately open nothing. Observe the full window then.
       if (!(await dialogOpened(tab, pending, phase))) {
         if (samePage(tab.url(), url)) {
