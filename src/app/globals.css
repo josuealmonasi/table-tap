@@ -5386,6 +5386,12 @@ a.tt-btn {
    bar 24px above the visible edge and the chips scrolled through the strip
    underneath it. Cancelling the padding puts it back on the edge. Both -24s
    below are .tt-dialog's padding; they move together. */
+/* Whatever the dialog scrolls into view (keyboard focus, a jump to a field)
+   stops above the sticky save bar instead of behind it. Without it the last
+   add-on chips parked under the bar, 2.6px from its button (layout gate). */
+.tt-modal:has(.tt-prodform-actions) {
+  scroll-padding-bottom: var(--tt-space-8);
+}
 .tt-modal .tt-prodform-actions {
   bottom: -24px;
   margin: var(--tt-space-2) calc(-1 * var(--tt-space-5)) calc(-1 * var(--tt-space-5));
