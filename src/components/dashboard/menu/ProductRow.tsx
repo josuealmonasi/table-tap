@@ -126,7 +126,7 @@ export default function ProductRow({
 
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
-              style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}
+              style={{ display: "flex", gap: "var(--tt-space-2)", alignItems: "center", flexWrap: "wrap" }}
             >
               {/* The name opens the editor. The pencil is easy to miss in a
                   row of four icons, and clicking a thing to change it is what

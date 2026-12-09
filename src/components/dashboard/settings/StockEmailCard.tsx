@@ -169,7 +169,7 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
             const stopped = recipient.status === "stopped";
             const pending = recipient.status === "pending";
             const expired = pending && Date.parse(recipient.confirm_sent_at) < Date.parse(inviteCutoff);
-            return <li key={recipient.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            return <li key={recipient.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--tt-space-2)" }}>
               <span style={{ flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>{recipient.email}</span>
               {(stopped || pending) && <span className="tt-badge">
                 {t(stopped ? "stockEmail.stopped" : expired ? "stockEmail.expired" : "stockEmail.pending")}

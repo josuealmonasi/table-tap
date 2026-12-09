@@ -9,6 +9,6 @@ describe("dish footer separation", () => {
     expect(component).toContain('className="tt-dish-detail-scroll"');
     expect(component).toContain("lineTotal < fullPrice");
     expect(css).toMatch(/\.tt-dish-detail-scroll\s*\{[^}]*overflow-y:\s*auto/);
-    expect(css).toMatch(/\.tt-dish-detail \.tt-detail-actions\s*\{[^}]*padding:\s*(?:1[89]|[2-9]\d)px/);
+    expect(css).toMatch(/\.tt-dish-detail \.tt-detail-actions\s*\{[^}]*padding:\s*(?:(?:1[89]|[2-9]\d)px|var\(--tt-space-[5-8]\))/);
   });
 });

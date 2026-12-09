@@ -95,37 +95,37 @@ export default function PrintingCard({
         checked={enabled}
         disabled={saving || busy}
         onChange={next => void toggle(next)}
-        style={{ marginTop: 12 }}
+        style={{ marginTop: "var(--tt-space-3)" }}
       />
 
       {/* Only once printing is on: a printer URL for a restaurant that is not
           printing is a secret with nothing to protect and nothing to do. */}
       {enabled && (
-        <div style={{ marginTop: 14 }}>
+        <div style={{ marginTop: "var(--tt-space-4)" }}>
           <p className="tt-mod-label">{t("dash.printerUrlLabel")}</p>
           {url ? (
             <>
               <input className="tt-input" readOnly value={url} onFocus={e => e.target.select()} />
-              <p className="tt-muted" style={{ fontSize: 12, marginTop: 6 }}>
+              <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-2)" }}>
                 {t("dash.printerUrlCopyHint")}
               </p>
             </>
           ) : (
-            <p className="tt-muted" style={{ fontSize: 13, margin: "0 0 10px" }}>
+            <p className="tt-muted" style={{ fontSize: 13, margin: "0 0 var(--tt-space-3)" }}>
               {hasToken ? t("dash.printerUrlHidden") : t("dash.printerUrlNone")}
             </p>
           )}
           <button
             type="button"
             className="tt-btn"
-            style={{ marginTop: 10 }}
+            style={{ marginTop: "var(--tt-space-3)" }}
             disabled={busy || saving}
             onClick={() => void issue()}
           >
             {hasToken ? t("dash.printerUrlRotate") : t("dash.printerUrlCreate")}
           </button>
           {hasToken && (
-            <p className="tt-muted" style={{ fontSize: 12, marginTop: 8 }}>
+            <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-2)" }}>
               {t("dash.printerUrlRotateHint")}
             </p>
           )}

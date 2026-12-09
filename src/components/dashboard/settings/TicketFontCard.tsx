@@ -34,8 +34,8 @@ export default function TicketFontCard({ font, saving, save }: TicketFontCardPro
       <div className="tt-section-head">
         <h3 className="tt-serif" style={{ margin: 0 }}>{t("ticketFont.title")}</h3>
       </div>
-      <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 12px" }}>{t("ticketFont.hint")}</p>
-      <div role="radiogroup" aria-label={t("ticketFont.title")} style={{ display: "grid", gap: 10 }}>
+      <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-3)" }}>{t("ticketFont.hint")}</p>
+      <div role="radiogroup" aria-label={t("ticketFont.title")} style={{ display: "grid", gap: "var(--tt-space-3)" }}>
         {TICKET_FONTS.map(id => (
           <div key={id} className="tt-ticket-font">
             <label className="tt-ticket-font-pick">

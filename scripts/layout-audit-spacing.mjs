@@ -210,6 +210,15 @@ export const SPACING_AUDIT = String.raw`
       /^(sticky|fixed)$/.test(getComputedStyle(el).position) || pinned(el.parentElement));
     return pinnedCache.get(el);
   };
+  // The closest sticky or fixed box. Pinned controls are compared only with
+  // others in that same box: a dialog's overlay is fixed, so a sticky save bar
+  // inside it is a second pinned box, and the fields scrolling under the bar
+  // are not "touching" its button (2.6px, product dialog at 820px, 2026-12-08).
+  const pinBox = el => {
+    for (let at = el; at; at = at.parentElement)
+      if (/^(sticky|fixed)$/.test(getComputedStyle(at).position)) return at;
+    return null;
+  };
   for (const el of all) {
     if (!bars.length || !readable(el)) continue;
     const s = getComputedStyle(el), layer = barLayer(el);
@@ -342,7 +351,7 @@ export const SPACING_AUDIT = String.raw`
       if (el.matches(borderControl) && !context.paintedControl && paintsBox && !optionRow) {
         // A pinned bar's controls are compared only with each other: against the
         // page scrolling past, the gap changes with every scroll position.
-        if (!context.joined) add(pinned(el) ? pinnedControlGroups : controlGroups, context.layer, { r: ink, text });
+        if (!context.joined) pinned(el) ? add(pinnedControlGroups, pinBox(el), { r: ink, text }) : add(controlGroups, context.layer, { r: ink, text });
         context.paintedControl = el;
       }
       // Unpainted controls use their descendant text Ranges below, never their

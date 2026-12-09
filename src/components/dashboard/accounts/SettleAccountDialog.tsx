@@ -103,7 +103,7 @@ export default function SettleAccountDialog({
         <button type="button" className="tt-btn tt-btn-primary tt-btn-lg" style={{ width: "100%" }} disabled={busy || tip > owed || !ref} onClick={() => void collect("cash")}>
           {t("settle.cash")}
         </button>
-        <button type="button" className="tt-btn tt-btn-ghost tt-btn-lg" style={{ width: "100%", marginTop: 8 }} disabled={busy || tip > owed || !ref} onClick={() => void collect("card")}>
+        <button type="button" className="tt-btn tt-btn-ghost tt-btn-lg" style={{ width: "100%", marginTop: "var(--tt-space-2)" }} disabled={busy || tip > owed || !ref} onClick={() => void collect("card")}>
           {t("settle.card")}
         </button>
       </div>

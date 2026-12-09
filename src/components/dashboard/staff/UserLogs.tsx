@@ -116,7 +116,7 @@ export default function UserLogs({ restaurantId, currency }: UserLogsProps) {
       )}
       {loading && <LogRowsSkeleton rows={6} />}
       {!loading && !error && logs.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "12px 0 0" }}>
+        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-3) 0 0" }}>
           {query ? t("dash.logsNoMatch", { query }) : t("dash.logsEmpty")}
         </p>
       )}

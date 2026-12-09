@@ -27,7 +27,7 @@ export default function OrderStatusTimeline({
   const isReady = status === "ready";
 
   return (
-    <div className="tt-card" style={{ padding: 20 }}>
+    <div className="tt-card" style={{ padding: "var(--tt-space-5)" }}>
       <div className="tt-tracker">
         {STEPS.map((step, i) => {
           const done = i < activeIndex;
@@ -59,7 +59,7 @@ export default function OrderStatusTimeline({
         <div
           style={{
             textAlign: "center",
-            marginTop: 16,
+            marginTop: "var(--tt-space-4)",
             fontSize: 14,
             fontWeight: 700,
             color: "var(--tt-success)",
@@ -76,7 +76,7 @@ export default function OrderStatusTimeline({
       ) : (
         <div
           className="tt-muted"
-          style={{ textAlign: "center", marginTop: 16, fontSize: 13 }}
+          style={{ textAlign: "center", marginTop: "var(--tt-space-4)", fontSize: 13 }}
         >
           {t("tracker.wait")}
         </div>

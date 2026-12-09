@@ -92,7 +92,7 @@ export default function ProgramForm({ program }: ProgramFormProps) {
       <button
         type="button"
         className="tt-btn tt-btn-primary"
-        style={{ marginTop: 16 }}
+        style={{ marginTop: "var(--tt-space-4)" }}
         disabled={saving || !changed || "error" in checked}
         onClick={() => void save()}
       >

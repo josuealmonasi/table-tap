@@ -35,7 +35,7 @@ const ROLE_KEY: Record<AdminUserRow["role"], string> = {
 export default function AdminUsersTable({ users, adminUserId, busy, showRestaurant, onEdit, onDelete }: AdminUsersTableProps) {
   const t = useT();
   const row = showRestaurant ? "tt-admin-tr" : "tt-admin-tr tt-admin-tr--team";
-  if (!users.length) return <p className="tt-muted" style={{ margin: "6px 0", fontSize: 13 }}>{t("admin.noTeam")}</p>;
+  if (!users.length) return <p className="tt-muted" style={{ margin: "var(--tt-space-2) 0", fontSize: 13 }}>{t("admin.noTeam")}</p>;
   return (
     <div className="tt-admin-table">
       <div className={`${row} tt-staff-thead`} aria-hidden="true">

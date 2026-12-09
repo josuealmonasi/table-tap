@@ -37,7 +37,7 @@ export default function ComboCard({
       }}
     >
       <div className="tt-item-body">
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "var(--tt-space-2)", alignItems: "center", flexWrap: "wrap" }}>
           <strong style={{ fontSize: 15 }}>{combo.name}</strong>
         </div>
         <div className="tt-price" style={{ fontSize: 15 }}>

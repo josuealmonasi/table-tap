@@ -57,7 +57,7 @@ export default function AdminEditUser({ user, onClose }: AdminEditUserProps) {
       maxWidth={460}
       title={t("common.editingNamed", { name: user.full_name || user.email })}
     >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: 4 }}>
+      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-1)" }}>
         {t("admin.editUserTitle", { email: user.email })}
       </h3>
       <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
@@ -143,7 +143,7 @@ export default function AdminEditUser({ user, onClose }: AdminEditUserProps) {
       </form>
       {/* Only someone already on a team, never the founding owner themself. */}
       {!user.founding && user.restaurant_id && ["owner", "manager", "waiter", "cashier", "kitchen"].includes(user.role) && (
-        <div className="tt-prodform-actions" style={{ justifyContent: "flex-start", marginTop: 12 }}>
+        <div className="tt-prodform-actions" style={{ justifyContent: "flex-start", marginTop: "var(--tt-space-3)" }}>
           {confirmTransfer ? (
             <>
               <span className="tt-muted" style={{ fontSize: 13 }}>{t("adminOwner.confirm", { email: user.email, name: user.restaurant_name ?? "" })}</span>

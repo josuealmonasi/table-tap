@@ -67,7 +67,7 @@ export default function TermsGate() {
 
       <button
         className="tt-btn tt-btn-primary"
-        style={{ width: "100%", marginTop: 16 }}
+        style={{ width: "100%", marginTop: "var(--tt-space-4)" }}
         disabled={busy}
         onClick={accept}
       >

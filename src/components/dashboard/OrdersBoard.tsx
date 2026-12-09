@@ -176,7 +176,7 @@ export default function OrdersBoard({
               { labelKey: "nav.orders" },
             ]}
           />
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: "var(--tt-space-3)", alignItems: "center" }}>
             <div className="tt-stat">
               <strong className="tt-accent">{ordersReadFailed ? "—" : activeCount}</strong>
               <span>{t("orders.active")}</span>

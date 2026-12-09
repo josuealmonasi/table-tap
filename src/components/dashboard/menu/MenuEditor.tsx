@@ -110,7 +110,7 @@ export default function MenuEditor({
           <div className="container">
             {recoveryNotice}
             <ModalRecoveryContext.Provider value={{ blocked: editor.loadFailed, notice: recoveryNotice }}>
-            <fieldset disabled={editor.loadFailed} style={{ border: 0, padding: 0, marginInline: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>
+            <fieldset disabled={editor.loadFailed} style={{ border: 0, padding: 0, marginInline: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: "var(--tt-space-4)" }}>
             {costsAllowed && recipe && (
               <MenuRecipeDialog key={recipe.id} productId={recipe.id} productName={recipe.name}
                 ask={recipe.ask} onClose={() => setRecipe(null)} />
@@ -152,14 +152,14 @@ export default function MenuEditor({
                   <strong>{t("menu.addFirstSection")}</strong>
                   <p
                     className="tt-muted"
-                    style={{ fontSize: 13, margin: "4px 0 14px", maxWidth: 360 }}
+                    style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)", maxWidth: 360 }}
                   >
                     {t("menu.addFirstSectionHint", { name: liveName })}
                   </p>
                   <AddSectionForm onAdd={addSection} autoFocus />
                   {/* Or the whole menu at once: a café switching over brings
                       the spreadsheet it already keeps, or starts from ours. */}
-                  <div className="tt-import-links" style={{ marginTop: 12, justifyContent: "center" }}>
+                  <div className="tt-import-links" style={{ marginTop: "var(--tt-space-3)", justifyContent: "center" }}>
                     <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setImporting("file")}>
                       {t("menuImport.open")}
                     </button>
@@ -262,7 +262,7 @@ export default function MenuEditor({
                 {/* Step 3 — optional add-ons, attached to products in this menu.
                 Sits beside the sections on desktop, below them on mobile. */}
                 <aside className="tt-menu-side">
-                  <div className="tt-section-head" style={{ marginTop: 8 }}>
+                  <div className="tt-section-head" style={{ marginTop: "var(--tt-space-2)" }}>
                     <h3 className="tt-serif" style={{ margin: 0 }}>
                       {t("menu.extras")}{" "}
                       <span

@@ -127,7 +127,7 @@ export default function ItemDetailScreen({
             <BackIcon size={18} weight="bold" />
           </button>
         </div>
-        <div style={{ padding: 20 }}>
+        <div style={{ padding: "var(--tt-space-5)" }}>
           <div className="tt-detail-head">
             <h2 className="tt-serif" style={{ margin: 0, fontSize: 24 }}>
               {item.name}
@@ -157,7 +157,7 @@ export default function ItemDetailScreen({
           )}
 
           {dietaryTags(item.dietary, allTags).length > 0 && (
-            <div className="tt-diet-row" style={{ marginBottom: 16 }}>
+            <div className="tt-diet-row" style={{ marginBottom: "var(--tt-space-4)" }}>
               {dietaryTags(item.dietary, allTags).map(tag => (
                 <span
                   key={tag.key}
@@ -181,7 +181,7 @@ export default function ItemDetailScreen({
           ))}
 
           {extras.length > 0 && (
-            <div className="tt-dish-extras" style={{ marginBottom: 20 }}>
+            <div className="tt-dish-extras" style={{ marginBottom: "var(--tt-space-5)" }}>
               <div className="tt-mod-label">
                 {t("item.addExtras")} <span className="tt-muted">{t("item.optional")}</span>
               </div>
@@ -204,7 +204,7 @@ export default function ItemDetailScreen({
             </div>
           )}
 
-          <div style={{ marginBottom: 20 }}>
+          <div style={{ marginBottom: "var(--tt-space-5)" }}>
             <NoteField
               label={t("item.specialRequests")}
               placeholder={t("item.requestsPlaceholder")}

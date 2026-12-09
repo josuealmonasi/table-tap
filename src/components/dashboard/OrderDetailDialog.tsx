@@ -109,7 +109,7 @@ export default function OrderDetailDialog({
 
   return (
     <Modal open={open} onClose={onClose} maxWidth={460} label={boardOrderCode(order)}>
-      <div className="tt-row" style={{ alignItems: "baseline", gap: 10 }}>
+      <div className="tt-row" style={{ alignItems: "baseline", gap: "var(--tt-space-3)" }}>
         <h3 className="tt-serif" style={{ margin: 0 }}>
           {order.table_label
             ? t("dash.tableN", { label: order.table_label })
@@ -127,7 +127,7 @@ export default function OrderDetailDialog({
           <CloseIcon size={16} weight="bold" />
         </button>
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, margin: "4px 0 14px" }}>
+      <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)" }}>
         {placed.toLocaleTimeString(dateLocale(locale), { hour: "2-digit", minute: "2-digit" })}
         {SEP}
         {t(statusMeta(order.status).labelKey)}
@@ -167,7 +167,7 @@ export default function OrderDetailDialog({
       ))}
 
       {order.note && (
-        <p className="tt-accent" style={{ fontSize: 13, fontStyle: "italic", marginTop: 12 }}>
+        <p className="tt-accent" style={{ fontSize: 13, fontStyle: "italic", marginTop: "var(--tt-space-3)" }}>
           📝 {order.note}
         </p>
       )}
@@ -178,13 +178,13 @@ export default function OrderDetailDialog({
           somebody asks weeks later with no way to answer it. */}
       {money && Number(money.discount ?? 0) > 0 && (
         <>
-          <div className="tt-row" style={{ marginTop: 14, fontSize: 14 }}>
+          <div className="tt-row" style={{ marginTop: "var(--tt-space-4)", fontSize: 14 }}>
             <span className="tt-muted">{t("totals.subtotal")}</span>
             <span className="tt-muted">
               {formatMoney(Number(money.total) + Number(money.discount), currency)}
             </span>
           </div>
-          <div className="tt-row" style={{ marginTop: 4, fontSize: 14 }}>
+          <div className="tt-row" style={{ marginTop: "var(--tt-space-1)", fontSize: 14 }}>
             <span className="tt-save">
               {money.coupon_code
                 ? t("totals.discountCode", { code: money.coupon_code })
@@ -197,7 +197,7 @@ export default function OrderDetailDialog({
         </>
       )}
 
-      {money && <div className="tt-row tt-total" style={{ marginTop: 14 }}>
+      {money && <div className="tt-row tt-total" style={{ marginTop: "var(--tt-space-4)" }}>
         <span>{t("totals.total")}</span>
         <span>{formatMoney(money.total, currency)}</span>
       </div>}

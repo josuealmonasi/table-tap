@@ -20,7 +20,7 @@ export default function BulkBar({ count, onCancel, onDelete }: BulkBarProps) {
       <span style={{ fontSize: 14 }}>
         <strong>{count}</strong> {t("menu.selected")}
       </span>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div style={{ display: "flex", gap: "var(--tt-space-2)" }}>
         <button className="tt-btn tt-btn-ghost tt-btn-sm" onClick={onCancel}>
           {t("menu.cancel")}
         </button>

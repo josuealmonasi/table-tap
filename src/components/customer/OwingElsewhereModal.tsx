@@ -32,7 +32,7 @@ export default function OwingElsewhereModal({
       maxWidth={400}
       label={t("sitting.title")}
     >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: 8 }}>
+      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-2)" }}>
         {t("sitting.title")}
       </h3>
       <p className="tt-muted" style={{ marginTop: 0 }}>

@@ -39,7 +39,7 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
       </div>
 
       {tags.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "8px 0 0" }}>
+        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0 0" }}>
           {t("menu.dietaryEmpty")}
         </p>
       )}
@@ -96,7 +96,7 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
         </div>
       ))}
 
-      <button className="tt-add-more" style={{ marginTop: 10 }} onClick={() => setAdding(true)}>
+      <button className="tt-add-more" style={{ marginTop: "var(--tt-space-3)" }} onClick={() => setAdding(true)}>
         {t("menu.addDietary")}
       </button>
 

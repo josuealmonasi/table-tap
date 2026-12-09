@@ -35,7 +35,7 @@ export default function ManualReturnAttribution({ operationId, onRecorded }: Pro
     } catch { toast(t("done.networkError"), "error"); }
     finally { attempt.ended(); }
   }
-  return <details style={{ width: "100%", marginTop: 8 }}>
+  return <details style={{ width: "100%", marginTop: "var(--tt-space-2)" }}>
     <summary>{t("returns.manualTitle")}</summary>
     <form onSubmit={record}>
       <p className="tt-muted">{t("returns.manualHelp")}</p>

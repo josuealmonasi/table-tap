@@ -9,7 +9,7 @@ export default function Loading() {
           <Skeleton width={160} height={34} radius={10} />
         </header>
         <section className="tt-section">
-          <Skeleton width="70%" height={14} style={{ marginBottom: 12 }} />
+          <Skeleton width="70%" height={14} style={{ marginBottom: "var(--tt-space-3)" }} />
           <ListSkeleton rows={3} />
         </section>
       </div>

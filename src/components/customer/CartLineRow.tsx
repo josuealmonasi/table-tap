@@ -89,7 +89,7 @@ export default function CartLineRow({
   return (
     <div
       className={`tt-card ${soldOut ? "tt-cart-soldout" : ""}`}
-      style={{ padding: 14 }}
+      style={{ padding: "var(--tt-space-4)" }}
     >
       {/* Centred, so the price and the controls sit on the dish's own line
           instead of stepping down it. */}
@@ -101,7 +101,7 @@ export default function CartLineRow({
           <strong>
             {item.qty}× {item.name}
             {soldOut && (
-              <span className="tt-badge" style={{ marginLeft: 8 }}>
+              <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
                 {t("cart.soldOut")}
               </span>
             )}

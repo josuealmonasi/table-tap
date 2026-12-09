@@ -112,7 +112,7 @@ export default function ComboDetailScreen({
         </button>
       </div>
 
-      <div style={{ padding: 20 }}>
+      <div style={{ padding: "var(--tt-space-5)" }}>
         <div className="tt-detail-head">
           <h2 className="tt-serif" style={{ margin: 0, fontSize: 24 }}>
             {combo.name}
@@ -157,7 +157,7 @@ export default function ComboDetailScreen({
               ))}
 
               {offered.length > 0 && (
-                <div style={{ marginBottom: 12 }}>
+                <div style={{ marginBottom: "var(--tt-space-3)" }}>
                   <div className="tt-mod-label">
                     {t("item.addExtras")}{" "}
                     <span className="tt-muted">{t("combo.extrasCharged")}</span>

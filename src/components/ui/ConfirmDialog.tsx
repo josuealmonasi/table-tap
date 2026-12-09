@@ -129,7 +129,7 @@ function Dialog({
           {options.title}
         </h3>
         {options.message && (
-          <p className="tt-muted" style={{ marginTop: 8 }}>
+          <p className="tt-muted" style={{ marginTop: "var(--tt-space-2)" }}>
             {options.message}
           </p>
         )}

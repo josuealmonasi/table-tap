@@ -135,7 +135,7 @@ export default function PadOrderPanel(p: PadOrderPanelProps) {
 
       {/* Nothing is charged here. The table settles at the end, which is what
           the bill screen is for. */}
-      <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 10px" }}>
+      <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-3)" }}>
         {t("waiter.paysLater")}
       </p>
 

@@ -57,7 +57,7 @@ export default function CardEmail({ code, diner = false, initialEmail, initialPe
     finally { setBusy(false); }
   }
 
-  return <fieldset disabled={busy || disabled} style={{ border: 0, padding: 0, margin: "12px 0", minWidth: 0 }}>
+  return <fieldset disabled={busy || disabled} style={{ border: 0, padding: 0, margin: "var(--tt-space-3) 0", minWidth: 0 }}>
     <legend>{t("cardEmail.title")}</legend>
     {linked !== undefined ? <p style={{ overflowWrap: "anywhere" }}>{linked || t("cardEmail.none")}</p>
       // A failed read is said once, by the alert below (review screens5).

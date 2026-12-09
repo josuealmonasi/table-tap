@@ -26,7 +26,7 @@ export default function TillCard({ till, currency }: { till: Till; currency: str
       </div>
 
       {till.count === 0 ? (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "8px 0 0" }}>
+        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0 0" }}>
           {t("till.empty")}
         </p>
       ) : (
