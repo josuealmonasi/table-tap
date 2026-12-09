@@ -65,10 +65,10 @@ export default function RateDishesSheet({
 
   return (
     <Modal open={open} onClose={onClose} label={t("rating.title")} variant="sheet">
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-1)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-1">
         {t("rating.title")}
       </h3>
-      <p className="tt-muted" style={{ marginTop: 0, fontSize: 14 }}>
+      <p className="tt-muted tt-mt-0 tt-text-14">
         {t("rating.subtitle")}
       </p>
 

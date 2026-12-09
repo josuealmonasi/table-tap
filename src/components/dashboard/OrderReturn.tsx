@@ -64,21 +64,21 @@ export default function OrderReturn({ order, onPrepared }: Props) {
     </button>
     <Modal open={open} onClose={() => setOpen(false)} maxWidth={440} label={t("returns.action")}>
       <form onSubmit={send} data-return-form>
-        <h3 className="tt-serif" style={{ marginTop: 0 }}>{t("returns.order", { code: orderCode(order.id) })}</h3>
+        <h3 className="tt-serif tt-mt-0">{t("returns.order", { code: orderCode(order.id) })}</h3>
         <p className="tt-muted">{t("returns.saleKept")}</p>
         <p>{t("returns.upTo", { amount: formatMoney((frozen?.expected.totalCents ?? receiptCents(order.total)) / 100, order.currency) })}</p>
         {attempt.unconfirmed() && <PendingAttempt message={t("returns.unconfirmed")} busy={attempt.sending()} onDiscard={() => { attempt.clear(); setError(""); }} />}
         <label className="tt-field">{t("returns.amount")}
-          <input className="tt-input" style={{ width: "100%" }} inputMode="decimal" aria-label={t("returns.amount")}
+          <input className="tt-input tt-w-full" inputMode="decimal" aria-label={t("returns.amount")}
             value={frozen ? (frozen.amountCents / 100).toFixed(2) : amount} disabled={pending} required
             onChange={event => setAmount(event.target.value)} />
         </label>
         <label className="tt-field">{t("returns.reason")}
-          <input className="tt-input" style={{ width: "100%" }} aria-label={t("returns.reason")} maxLength={500}
+          <input className="tt-input tt-w-full" aria-label={t("returns.reason")} maxLength={500}
             value={frozen?.reason ?? reason} disabled={pending} required onChange={event => setReason(event.target.value)} />
         </label>
         {error && <p role="alert" className="tt-field-error">{error}</p>}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-4)" }}>
+        <div className="tt-flex tt-flex-wrap tt-gap-2 tt-mt-4">
           <button type="submit" className="tt-btn tt-btn-primary" disabled={!valid || attempt.sending()}>
             {t(attempt.sending() ? "common.saving" : pending ? "pending.sendAgain" : "returns.prepare")}
           </button>

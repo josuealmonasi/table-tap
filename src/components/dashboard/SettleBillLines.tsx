@@ -26,7 +26,7 @@ export default function SettleBillLines({ bill, currency }: SettleBillLinesProps
     <>
       <div className="tt-mod-label">{t("settle.items")}</div>
       {bill.others.items.concat(bill.mine.items).map((item, i) => (
-        <div key={i} className="tt-muted tt-subline" style={{ fontSize: 13 }}>
+        <div key={i} className="tt-muted tt-subline tt-text-13">
           {item.qty}× {item.emoji} {item.name}
         </div>
       ))}
@@ -35,7 +35,7 @@ export default function SettleBillLines({ bill, currency }: SettleBillLinesProps
           added in: the waiter needs to know that dish is not being charged
           for, and hiding it is exactly what leads to charging twice. */}
       {bill.paid.orders.length > 0 && (
-        <div className="tt-bill-settled" style={{ marginTop: "var(--tt-space-3)" }}>
+        <div className="tt-bill-settled tt-mt-3">
           <button
             type="button"
             className="tt-mod-label tt-paid-toggle"
@@ -56,7 +56,7 @@ export default function SettleBillLines({ bill, currency }: SettleBillLinesProps
           </button>
           {(showPaid ? bill.paid.items : bill.paid.items.slice(0, PAID_LINES_SHOWN)).map(
             (item, i) => (
-              <div key={i} className="tt-muted tt-subline" style={{ fontSize: 13 }}>
+              <div key={i} className="tt-muted tt-subline tt-text-13">
                 {item.qty}× {item.emoji} {item.name}
               </div>
             ),
@@ -66,7 +66,7 @@ export default function SettleBillLines({ bill, currency }: SettleBillLinesProps
 
       <div className="tt-bill-total tt-row">
         <strong>{t("settle.total")}</strong>
-        <strong style={{ fontSize: 18 }}>{formatMoney(bill.total, currency)}</strong>
+        <strong className="tt-text-18">{formatMoney(bill.total, currency)}</strong>
       </div>
     </>
   );

@@ -176,14 +176,14 @@ export default function OrdersBoard({
               { labelKey: "nav.orders" },
             ]}
           />
-          <div style={{ display: "flex", gap: "var(--tt-space-3)", alignItems: "center" }}>
+          <div className="tt-flex tt-gap-3 tt-items-center">
             <div className="tt-stat">
               <strong className="tt-accent">{ordersReadFailed ? "—" : activeCount}</strong>
               <span>{t("orders.active")}</span>
             </div>
             {showRevenue && !kitchen && (
               <div className="tt-stat">
-                <strong style={{ color: "var(--tt-success)" }}>
+                <strong className="tt-text-success">
                   <OrdersTakings restaurantId={restaurant.id} currency={restaurant.currency} initialCollected={collectedToday} />
                 </strong>
                 <span>{t("orders.today")}</span>

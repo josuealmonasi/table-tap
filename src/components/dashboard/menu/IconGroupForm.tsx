@@ -76,14 +76,14 @@ export default function IconGroupForm({
           value={icons}
           onChange={e => setIcons(e.target.value)}
         />
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {chosen.length > 0
             ? t("menu.iconGroupCount", { n: chosen.length })
             : t("menu.iconGroupIconsHint")}
         </span>
       </label>
 
-      <div className="tt-row" style={{ justifyContent: "flex-end", gap: "var(--tt-space-2)" }}>
+      <div className="tt-row tt-justify-end tt-gap-2">
         <button
           type="button"
           className="tt-btn tt-btn-ghost tt-btn-sm"

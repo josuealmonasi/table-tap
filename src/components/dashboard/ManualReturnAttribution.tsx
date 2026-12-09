@@ -35,12 +35,12 @@ export default function ManualReturnAttribution({ operationId, onRecorded }: Pro
     } catch { toast(t("done.networkError"), "error"); }
     finally { attempt.ended(); }
   }
-  return <details style={{ width: "100%", marginTop: "var(--tt-space-2)" }}>
+  return <details className="tt-w-full tt-mt-2">
     <summary>{t("returns.manualTitle")}</summary>
     <form onSubmit={record}>
       <p className="tt-muted">{t("returns.manualHelp")}</p>
       <label className="tt-field">{t("returns.manualId")}
-        <input className="tt-input" style={{ width: "100%" }} aria-label={t("returns.manualId")} maxLength={100}
+        <input className="tt-input tt-w-full" aria-label={t("returns.manualId")} maxLength={100}
           value={frozen?.refundId ?? refundId} disabled={attempt.pending()} onChange={event => setRefundId(event.target.value)} required />
       </label>
       <button type="submit" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={attempt.sending() || !/^re_[a-zA-Z0-9]+$/.test(frozen?.refundId ?? refundId)}>

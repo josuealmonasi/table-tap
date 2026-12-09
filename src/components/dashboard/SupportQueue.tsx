@@ -73,12 +73,12 @@ export default function SupportQueue({ items, limit, currency }: SupportQueuePro
   return (
     <section className="tt-section">
       <div className="tt-section-head">
-        <h2 className="tt-serif" style={{ margin: 0 }}>{t("support.title")}</h2>
-        <span className="tt-muted" style={{ fontSize: 12 }}>{t("support.limit", { amount: formatMoney(limit, currency) })}</span>
+        <h2 className="tt-serif tt-m-0">{t("support.title")}</h2>
+        <span className="tt-muted tt-text-12">{t("support.limit", { amount: formatMoney(limit, currency) })}</span>
       </div>
       <p className="tt-muted">{t("support.intro")}</p>
       {items.length === 0 && <p className="tt-muted" data-support-empty>{t("support.empty")}</p>}
-      <ol className="tt-support-queue" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      <ol className="tt-support-queue tt-list-reset">
         {items.map(item => {
           const decision = supportDecision(item, limit);
           const blocker = item.kind === "discount" ? item.approvalBlocker : null;

@@ -194,7 +194,7 @@ export default function BillSheet({
   return (
     <Modal open={open} onClose={onClose} maxWidth={460} label={t("bill.open")}>
       {splitError && <p className="tt-field-error" role="alert">{splitError}</p>}
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-3">
         {t("bill.title", { label: tableLabel })}
       </h3>
 

@@ -44,17 +44,15 @@ export default function DietaryTagForm({
         });
       }}
     >
-      <div className="tt-row" style={{ gap: "var(--tt-space-2)", alignItems: "flex-start" }}>
+      <div className="tt-row tt-gap-2 tt-items-start">
         <input
-          className="tt-input"
-          style={{ width: 74, textAlign: "center", flex: "0 0 auto" }}
+          className="tt-input tt-diet-icon-width tt-text-center tt-flex-auto-size"
           aria-label={t("menu.dietaryEmoji")}
           value={emoji}
           onChange={e => setEmoji(e.target.value)}
         />
         <input
-          className="tt-input"
-          style={{ flex: 1, minWidth: 0 }}
+          className="tt-input tt-flex-1 tt-min-w-0"
           placeholder={t("menu.dietaryName")}
           aria-label={t("menu.dietaryName")}
           value={label}
@@ -77,12 +75,12 @@ export default function DietaryTagForm({
       )}
 
       {builtIn && (
-        <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>
+        <p className="tt-muted tt-text-12 tt-m-0">
           {t("menu.dietaryBuiltInHint")}
         </p>
       )}
 
-      <div className="tt-row" style={{ justifyContent: "flex-end", gap: "var(--tt-space-2)" }}>
+      <div className="tt-row tt-justify-end tt-gap-2">
         <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={onCancel}>
           {t("menu.cancel")}
         </button>

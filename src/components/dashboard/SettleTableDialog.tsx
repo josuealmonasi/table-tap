@@ -227,7 +227,7 @@ export default function SettleTableDialog({
         maxWidth={460}
         label={t("settle.open")}
       >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-3">
         {/* A counter order is not a table: calling it "Mesa ORD-E2EC" leads
             with the one thing it does not have. */}
         {t(tableId ? "settle.title" : "settle.titleToGo", { label: tableLabel })}
@@ -248,8 +248,7 @@ export default function SettleTableDialog({
           <p className="tt-field-error" role="alert">{t("settle.loadFailed")}</p>
           <div className="tt-bill-actions">
             <button
-              className="tt-btn tt-btn-primary tt-btn-lg"
-              style={{ width: "100%" }}
+              className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
               onClick={() => void reread.current()}
             >
               {t("settle.retry")}
@@ -271,15 +270,14 @@ export default function SettleTableDialog({
               dialog's direct-child layout and pushed the cash amounts against
               its edge at 360px. inert still blocks every control below while
               a card is being attached. */}
-          <div inert={attachingCard} style={{ display: "contents" }}>
+          <div inert={attachingCard} className="tt-contents">
           {slotSplits.length > 0 ? <TableSplitCollection canApprove={canApprove} onWriteOff={setWritingOff} splits={slotSplits}
             remaining={bill.total} refresh={refreshBill} onCollected={onSettled} onReceipt={rememberReceipt} /> : <>
           <CashChange amount={bill.total} currency={currency} />
 
           <div className="tt-bill-actions">
             <button
-              className="tt-btn tt-btn-primary tt-btn-lg"
-              style={{ width: "100%" }}
+              className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
               disabled={busy}
               data-whole-bill-collect
               onClick={() => settle("cash")}
@@ -287,8 +285,7 @@ export default function SettleTableDialog({
               {t("settle.cash")}
             </button>
             <button
-              className="tt-btn tt-btn-ghost tt-btn-lg"
-              style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+              className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
               disabled={busy}
               data-whole-bill-collect
               onClick={() => settle("card")}
@@ -304,8 +301,7 @@ export default function SettleTableDialog({
                 typed — with the customer's cash already on the table. */}
             {canChargeAccount && (
               <button
-                className="tt-btn tt-btn-ghost tt-btn-lg"
-                style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+                className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
                 disabled={busy || hasRetainedCoverage}
                 onClick={() => setToAccount(true)}
               >
@@ -315,8 +311,7 @@ export default function SettleTableDialog({
             {canChargeAccount && hasRetainedCoverage && <p className="tt-muted">{t("accounts.chargePartlyPaid")}</p>}
             {tableId && canCollectInParts && (
               <button
-                className="tt-btn tt-btn-ghost tt-btn-lg"
-                style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+                className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
                 disabled={busy}
                 onClick={() => setInParts(true)}
               >
@@ -331,8 +326,7 @@ export default function SettleTableDialog({
                 the board, which already asks for a reason, rather than through
                 a path here that assumes a table. */}
             {tableId && <button
-              className="tt-btn tt-btn-ghost tt-btn-sm"
-              style={{ width: "100%", marginTop: "var(--tt-space-3)" }}
+              className="tt-btn tt-btn-ghost tt-btn-sm tt-w-full tt-mt-3"
               disabled={busy}
               onClick={() => setAsking(true)}
             >

@@ -81,11 +81,11 @@ export default function LoyaltyOffer({ offer, asked = false }: LoyaltyOfferProps
     return (
       <section className={frame} aria-live="polite">
         <strong>{t("loyaltyOffer.ready")}</strong>
-        <p className="tt-muted" style={{ margin: 0 }}>{t("loyaltyOffer.saveHint")}</p>
+        <p className="tt-muted tt-m-0">{t("loyaltyOffer.saveHint")}</p>
         {card.email && <p className="tt-muted">{t(card.email === "submitted" ? "cardEmail.pending" : "cardEmail.failed")}</p>}
         <CardDownload face={card.face} qr={card.qr} />
         {/* The same size as the save hint above it, centred under the card. */}
-        <Link className="tt-accent" style={{ fontSize: 12, textAlign: "center", alignSelf: "center" }}
+        <Link className="tt-accent tt-text-12 tt-text-center tt-self-center"
           href={rewardsPath(card.face.printedCode.replace(/-/g, ""), pathname)}>
           {t("loyaltyOffer.checkLater")}
         </Link>
@@ -97,7 +97,7 @@ export default function LoyaltyOffer({ offer, asked = false }: LoyaltyOfferProps
   return (
     <section className={frame}>
       <strong>{t("loyaltyOffer.title", { name: offer.restaurantName })}</strong>
-      <p className="tt-muted" style={{ margin: 0 }}>
+      <p className="tt-muted tt-m-0">
         {t("loyaltyOffer.body", { rewards: ladderLines(offer.steps, t).join(SEP) })}
       </p>
       <CardEmailFields email={email} consent={consent} onEmail={setEmail} onConsent={setConsent} diner optional />

@@ -155,11 +155,11 @@ export default function BillDiscountDialog({
         <OpenBillSummary bill={bill} currency={currency} />
 
         {discountBlocked ? (
-          <p className="tt-muted" style={{ marginTop: "var(--tt-space-4)" }}>
+          <p className="tt-muted tt-mt-4">
             {t(discountBlocked)}
           </p>
         ) : (
-          <form onSubmit={submit} style={{ marginTop: "var(--tt-space-4)" }}>
+          <form onSubmit={submit} className="tt-mt-4">
             <CouponCodePicker
               code={code}
               onCode={pick}
@@ -170,7 +170,7 @@ export default function BillDiscountDialog({
             />
             {paymentCheck.action}
             {error && (
-              <p className="tt-field-error" style={{ margin: "var(--tt-space-2) 0 0" }}>
+              <p className="tt-field-error tt-m-0 tt-mt-2">
                 {error}
               </p>
             )}
@@ -178,7 +178,7 @@ export default function BillDiscountDialog({
                 form does on the right. It used to hang on its own line against
                 the opposite edge from the other two. They sit as far apart as
                 the row allows, which is what keeps a thumb off the wrong one. */}
-            <div className="tt-prodform-actions" style={{ marginTop: "var(--tt-space-4)" }}>
+            <div className="tt-prodform-actions tt-mt-4">
               <button
                 type="button"
                 className="tt-btn tt-btn-ghost tt-btn-sm tt-bill-close"

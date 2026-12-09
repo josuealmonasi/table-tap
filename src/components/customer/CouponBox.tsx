@@ -89,10 +89,10 @@ export default function CouponBox({
         label={t("coupon.title")}
       >
         <form onSubmit={submit}>
-          <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-1)" }}>
+          <h3 className="tt-serif tt-mt-0 tt-mb-1">
             {t("coupon.title")}
           </h3>
-          <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+          <p className="tt-muted tt-mt-0 tt-text-13">
             {t("coupon.hint", { format: COUPON_PATTERN_HINT })}
           </p>
           <input
@@ -107,7 +107,7 @@ export default function CouponBox({
           />
           {error && <p className="tt-field-error">{error}</p>}
           <div
-            style={{ display: "flex", justifyContent: "flex-end", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-4)" }}
+            className="tt-flex tt-justify-end tt-gap-2 tt-mt-4"
           >
             <button
               type="button"

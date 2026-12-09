@@ -37,10 +37,10 @@ export default function ComboCard({
       }}
     >
       <div className="tt-item-body">
-        <div style={{ display: "flex", gap: "var(--tt-space-2)", alignItems: "center", flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 15 }}>{combo.name}</strong>
+        <div className="tt-flex tt-gap-2 tt-items-center tt-flex-wrap">
+          <strong className="tt-text-15">{combo.name}</strong>
         </div>
-        <div className="tt-price" style={{ fontSize: 15 }}>
+        <div className="tt-price tt-text-15">
           {saving > 0 && (
             <s className="tt-was">{formatMoney(combo.regularPrice, currency)}</s>
           )}

@@ -225,7 +225,7 @@ export default function TableCalculator({
   return (
     <>
     <Modal open={open && !writingOff} onClose={onClose} maxWidth={460} label={t("settle.parts")}>
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-3">
         {t("settle.partsTitle", { label: tableLabel })}
       </h3>
 
@@ -259,7 +259,7 @@ export default function TableCalculator({
             )}
             <div className="tt-bill-total tt-row">
               <strong>{t("settle.owed")}</strong>
-              <strong style={{ fontSize: 18 }}>{formatMoney(owed, currency)}</strong>
+              <strong className="tt-text-18">{formatMoney(owed, currency)}</strong>
             </div>
           </div>
 
@@ -291,8 +291,7 @@ export default function TableCalculator({
 
           <div className="tt-bill-actions">
             <button
-              className="tt-btn tt-btn-primary tt-btn-lg"
-              style={{ width: "100%" }}
+              className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
               disabled={busy || amount <= 0 || tipTooLarge}
               data-whole-bill-collect
               onClick={() => collect("cash")}
@@ -300,8 +299,7 @@ export default function TableCalculator({
               {t("settle.cash")} · {formatMoney(taken.amount, currency)}
             </button>
             <button
-              className="tt-btn tt-btn-ghost tt-btn-lg"
-              style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+              className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
               disabled={busy || amount <= 0 || tipTooLarge}
               data-whole-bill-collect
               onClick={() => collect("card")}
@@ -312,8 +310,7 @@ export default function TableCalculator({
                 waiter asks from here rather than leaving the table to do it. */}
             {onDiscount && (
               <button
-                className="tt-btn tt-btn-ghost tt-btn-sm"
-                style={{ width: "100%", marginTop: "var(--tt-space-3)" }}
+                className="tt-btn tt-btn-ghost tt-btn-sm tt-w-full tt-mt-3"
                 disabled={busy}
                 onClick={onDiscount}
               >

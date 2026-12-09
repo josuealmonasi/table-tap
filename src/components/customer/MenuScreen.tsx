@@ -173,7 +173,7 @@ export default function MenuScreen({
               {filtered.length === 0 &&
                 shownCombos.length === 0 &&
                 (search.trim() || diet.length > 0) && (
-                  <p className="tt-muted" style={{ textAlign: "center", fontSize: 14 }}>
+                  <p className="tt-muted tt-text-center tt-text-14">
                     {search.trim()
                       ? t("menu.noSearchMatch", { q: search.trim() })
                       : t("menu.noDietMatch")}

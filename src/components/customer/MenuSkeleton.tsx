@@ -58,7 +58,7 @@ export default function MenuSkeleton({
           </div>
           {/* The tagline is a line of text 18px tall; a 12px bar is drawn in
               it, not instead of it, or the header comes up 6px short. */}
-          <div style={{ marginTop: "var(--tt-space-2)", height: 18, display: "flex", alignItems: "center" }}>
+          <div className="tt-mt-2 tt-menu-skeleton-subtitle-height tt-flex tt-items-center">
             <Skeleton width={120} height={12} />
           </div>
           {/* The table's badge and its service row, measured off the real
@@ -73,7 +73,7 @@ export default function MenuSkeleton({
               {loyalty && <Skeleton width={150} height={28} radius={999} />}
             </div>
           )}
-          {table && <Skeleton height={34} radius={999} style={{ marginTop: "var(--tt-space-3)" }} />}
+          {table && <Skeleton height={34} radius={999} className="tt-mt-3" />}
         </div>
       </div>
 
@@ -96,7 +96,7 @@ export default function MenuSkeleton({
                 name, so full-width bars merged into one blob. Text-width bars
                 inside the same padding read as the list they replace. */}
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} style={{ padding: "var(--tt-space-2) var(--tt-space-3)" }}>
+              <div key={i} className="tt-p-2-3">
                 <Skeleton width={`${46 + ((i * 17) % 38)}%`} height={14} />
               </div>
             ))}

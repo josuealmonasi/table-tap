@@ -143,8 +143,7 @@ export default function ProductForm({
     <form className="tt-prodform" onSubmit={handleSubmit}>
       <div className="tt-prodform-row">
         <input
-          className="tt-input"
-          style={{ flex: 1 }}
+          className="tt-input tt-flex-1"
           placeholder={t("menu.productNamePlaceholder")}
           value={name}
           onChange={e => setName(e.target.value)}
@@ -152,8 +151,7 @@ export default function ProductForm({
           required
         />
         <input
-          className="tt-input"
-          style={{ width: 110 }}
+          className="tt-input tt-menu-number-width"
           type="number"
           step="0.01"
           min="0"
@@ -213,7 +211,7 @@ export default function ProductForm({
         />
         {t("menu.skipsKitchen")}
       </label>
-      <p className="tt-muted" style={{ fontSize: 12, margin: "-2px 0 0 var(--tt-space-5)" }}>
+      <p className="tt-muted tt-text-12 tt-product-field-hint-margin">
         {t("menu.skipsKitchenHint")}
       </p>
 

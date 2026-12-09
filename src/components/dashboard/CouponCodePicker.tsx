@@ -57,8 +57,7 @@ export default function CouponCodePicker({
         </label>
         <input
           id="tt-bill-code"
-          className="tt-input"
-          style={{ width: "100%" }}
+          className="tt-input tt-w-full"
           value={code}
           placeholder={t("dash.billCodePick")}
           role="combobox"
@@ -93,8 +92,7 @@ export default function CouponCodePicker({
         <div className="tt-code-list" id="tt-bill-code-list" role="listbox">
           {shown.length === 0 && (
             <p
-              className="tt-muted"
-              style={{ margin: 0, padding: "var(--tt-space-4) var(--tt-space-3)", fontSize: 13 }}
+              className="tt-muted tt-m-0 tt-p-4-3 tt-text-13"
             >
               {t(failed ? "dash.billCodesFailed" : "dash.billCodeNone")}
             </p>
@@ -111,7 +109,7 @@ export default function CouponCodePicker({
             >
               <span className="tt-code-name">
                 <strong>{option.code}</strong>
-                <span className="tt-muted tt-subline" style={{ fontSize: 12 }}>
+                <span className="tt-muted tt-subline tt-text-12">
                   {option.kind === "percent"
                     ? t("dash.billCodePct", { pct: String(option.value) })
                     : t("dash.billCodeFixed", {
@@ -122,7 +120,7 @@ export default function CouponCodePicker({
                     : ""}
                 </span>
               </span>
-              <strong className="tt-accent" style={{ flex: "none" }}>
+              <strong className="tt-accent tt-flex-none">
                 −{formatMoney(option.amount, currency)}
               </strong>
             </button>

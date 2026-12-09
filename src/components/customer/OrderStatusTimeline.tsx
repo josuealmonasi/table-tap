@@ -27,7 +27,7 @@ export default function OrderStatusTimeline({
   const isReady = status === "ready";
 
   return (
-    <div className="tt-card" style={{ padding: "var(--tt-space-5)" }}>
+    <div className="tt-card tt-p-5">
       <div className="tt-tracker">
         {STEPS.map((step, i) => {
           const done = i < activeIndex;
@@ -57,13 +57,7 @@ export default function OrderStatusTimeline({
       </div>
       {isReady ? (
         <div
-          style={{
-            textAlign: "center",
-            marginTop: "var(--tt-space-4)",
-            fontSize: 14,
-            fontWeight: 700,
-            color: "var(--tt-success)",
-          }}
+          className="tt-text-center tt-mt-4 tt-text-14 tt-weight-700 tt-text-success"
         >
           {/* An order with no table was placed from the general QR: nobody is
               carrying it anywhere, and the diner collects it with the code in
@@ -75,8 +69,7 @@ export default function OrderStatusTimeline({
         </div>
       ) : (
         <div
-          className="tt-muted"
-          style={{ textAlign: "center", marginTop: "var(--tt-space-4)", fontSize: 13 }}
+          className="tt-muted tt-text-center tt-mt-4 tt-text-13"
         >
           {t("tracker.wait")}
         </div>

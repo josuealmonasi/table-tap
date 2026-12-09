@@ -49,12 +49,11 @@ export default function DashboardHome({ restaurant, role, schedules, setup = [] 
 
         {!restaurant.accepting_orders && (
           <div
-            className="tt-closed-banner"
-            style={{ marginTop: 0, marginBottom: "var(--tt-space-4)" }}
+            className="tt-closed-banner tt-mt-0 tt-mb-4"
             role="status"
           >
             {t("dash.ordersPausedBanner")}{" "}
-            <Link href="/dashboard/settings" style={{ fontWeight: 600 }}>
+            <Link href="/dashboard/settings" className="tt-weight-600">
               {t("dash.resumeInSettings")}
             </Link>
           </div>
@@ -69,11 +68,10 @@ export default function DashboardHome({ restaurant, role, schedules, setup = [] 
         {/* Only the sides are reset: the top margin is the dashboard's 16px
             rhythm. An inline `margin: 0` here beat it, and the Menús card sat
             flush against "Para empezar" (owner's screenshot, 2026-11-11). */}
-        <fieldset disabled={editor.loadFailed} style={{ border: 0, marginInline: 0, padding: 0, minWidth: 0 }}>
+        <fieldset disabled={editor.loadFailed} className="tt-fieldset-reset">
         {editor.loading ? (
           <div
-            className="tt-section"
-            style={{ display: "flex", flexDirection: "column", gap: "var(--tt-space-3)" }}
+            className="tt-section tt-flex tt-flex-col tt-gap-3"
           >
             <Skeleton width={120} height={18} />
             {Array.from({ length: menuRows }).map((_, i) => (
@@ -109,7 +107,7 @@ export default function DashboardHome({ restaurant, role, schedules, setup = [] 
                   <Glyph size={26} className="tt-tile-emoji" />
                   <strong>{t(tile.titleKey)}</strong>
                   <span className="tt-muted">{t(tile.descKey)}</span>
-                  <span className="tt-badge" style={{ marginTop: "var(--tt-space-2)" }}>
+                  <span className="tt-badge tt-mt-2">
                     {t("dash.comingSoon")}
                   </span>
                 </div>

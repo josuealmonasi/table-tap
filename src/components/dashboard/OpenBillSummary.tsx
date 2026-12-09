@@ -16,14 +16,14 @@ export default function OpenBillSummary({
   const currency = bill.currency ?? menuCurrency;
   return (
     <>
-      <h3 className="tt-serif" style={{ marginTop: 0 }}>
+      <h3 className="tt-serif tt-mt-0">
         {bill.tableLabel
           ? t("dash.tableN", { label: bill.tableLabel })
           : t("dash.billsToGo")}
       </h3>
 
       {bill.items.map((item, i) => (
-        <div key={i} className="tt-row tt-muted" style={{ fontSize: 14, marginTop: "var(--tt-space-2)" }}>
+        <div key={i} className="tt-row tt-muted tt-text-14 tt-mt-2">
           <span>
             {item.qty}× {item.name}
           </span>
@@ -36,20 +36,20 @@ export default function OpenBillSummary({
           waiter to explain to the table. Same three rows the diner sees. */}
       {bill.discount > 0 && (
         <>
-          <div className="tt-row" style={{ marginTop: "var(--tt-space-3)", fontSize: 14 }}>
+          <div className="tt-row tt-mt-3 tt-text-14">
             <span className="tt-muted">{t("totals.subtotal")}</span>
             <span className="tt-muted">
               {formatMoney(bill.total + bill.discount, currency)}
             </span>
           </div>
-          <div className="tt-row" style={{ marginTop: "var(--tt-space-1)", fontSize: 14 }}>
+          <div className="tt-row tt-mt-1 tt-text-14">
             <span className="tt-save">{t("totals.discount")}</span>
             <span className="tt-save">−{formatMoney(bill.discount, currency)}</span>
           </div>
         </>
       )}
 
-      <div className="tt-row tt-total" style={{ marginTop: "var(--tt-space-3)" }}>
+      <div className="tt-row tt-total tt-mt-3">
         <span>{t("totals.total")}</span>
         <span>{formatMoney(bill.total, currency)}</span>
       </div>

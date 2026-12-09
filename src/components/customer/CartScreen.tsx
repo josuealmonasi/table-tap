@@ -151,21 +151,21 @@ export default function CartScreen({
         <button className="tt-back-inline" onClick={onAddMore}>
           <BackIcon size={18} weight="bold" />
         </button>
-        <h2 className="tt-serif" style={{ margin: 0, fontSize: 20 }}>
+        <h2 className="tt-serif tt-m-0 tt-text-20">
           {t("cart.title")}
         </h2>
         {table && (
           <span className="tt-badge">{t("menu.table", { label: table.label })}</span>
         )}
       </div>
-      <div style={{ padding: "var(--tt-space-4)" }}>
+      <div className="tt-p-4">
         {/* Nothing in the cart means nothing to tip on, discount, or pay for.
             Showing the note field, tip picker, coupon link and a MX$0.00 total
             behind a dead "Ir a pagar" just gives the diner a wall of controls
             that can't do anything. One way out instead. */}
         {items.length === 0 ? (
           <div className="tt-cart-empty">
-            <p className="tt-muted" style={{ margin: 0 }}>
+            <p className="tt-muted tt-m-0">
               {t("cart.empty")}
             </p>
             <button className="tt-btn tt-btn-primary" onClick={onAddMore}>
@@ -201,13 +201,13 @@ export default function CartScreen({
                 for the kitchen, a tip or a coupon typed here would reach nobody —
                 the cashier takes all four at the till. */}
             {!orderAtRegister && (
-            <div style={{ marginBottom: "var(--tt-space-5)" }}>
+            <div className="tt-mb-5">
               {/* Only without a table: at a table, the table IS the name, and
                   asking anyway would be collecting a name for nothing. The
                   pickup code still identifies the order — this is what gets
                   called across the room. */}
               {!table && (
-                <label className="tt-field" style={{ marginBottom: "var(--tt-space-3)" }}>
+                <label className="tt-field tt-mb-3">
                   <span className="tt-mod-label">{t("cart.yourName")}</span>
                   <input
                     className="tt-input"

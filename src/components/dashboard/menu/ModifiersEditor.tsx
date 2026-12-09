@@ -27,9 +27,9 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
 
   return (
     <div>
-      <div className="tt-mod-label" style={{ marginTop: "var(--tt-space-2)" }}>
+      <div className="tt-mod-label tt-mt-2">
         {t("menu.optionGroups")}{" "}
-        <span className="tt-muted" style={{ fontWeight: 400 }}>
+        <span className="tt-muted tt-weight-400">
           {t("menu.optionGroupsHint")}
         </span>
       </div>
@@ -46,15 +46,13 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
         return <div key={i} className="tt-modgroup">
           <div className="tt-prodform-row">
             <input
-              className="tt-input"
-              style={{ flex: 1 }}
+              className="tt-input tt-flex-1"
               placeholder={t("menu.groupNamePlaceholder")}
               value={group.label}
               onChange={e => patchGroup(i, { label: e.target.value })}
             />
             <select
-              className="tt-input"
-              style={{ width: 130 }}
+              className="tt-input tt-modifier-kind-width"
               value={group.type}
               aria-label={t("menu.choiceType")}
               onChange={e => patchGroup(i, { type: e.target.value as Modifier["type"] })}
@@ -82,7 +80,7 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
               Worth it for the groups a dish can't be cooked without — steak
               doneness, a base for a build-your-own — and a nuisance anywhere
               else, so it's off by default. */}
-          <label className="tt-check" style={{ marginTop: "var(--tt-space-2)" }}>
+          <label className="tt-check tt-mt-2">
             <input
               type="checkbox"
               checked={group.required ?? false}
@@ -90,13 +88,13 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
             />
             <span>
               {t("menu.groupRequired")}{" "}
-              <span className="tt-muted" style={{ fontWeight: 400 }}>
+              <span className="tt-muted tt-weight-400">
                 {t("menu.groupRequiredHint")}
               </span>
             </span>
           </label>
 
-          <div className="tt-chips" style={{ marginTop: "var(--tt-space-2)" }}>
+          <div className="tt-chips tt-mt-2">
             {group.options.map(option => (
               <button
                 type="button"
@@ -107,15 +105,14 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
                   patchGroup(i, { options: group.options.filter(o => o !== option) })
                 }
               >
-                {option}<CloseIcon size={11} weight="bold" style={{ marginLeft: "var(--tt-space-2)" }} />
+                {option}<CloseIcon size={11} weight="bold" className="tt-ml-2" />
               </button>
             ))}
           </div>
 
-          <div className="tt-prodform-row" style={{ marginTop: "var(--tt-space-2)" }}>
+          <div className="tt-prodform-row tt-mt-2">
             <input
-              className="tt-input"
-              style={{ flex: 1 }}
+              className="tt-input tt-flex-1"
               placeholder={t("menu.addOptionPlaceholder")}
               value={draft}
               aria-invalid={duplicate || undefined}
@@ -142,8 +139,7 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
 
       <button
         type="button"
-        className="tt-add-more"
-        style={{ marginBottom: 0 }}
+        className="tt-add-more tt-mb-0"
         onClick={() => onChange([...value, { label: "", type: "single", options: [] }])}
       >
         {t("menu.addOptionGroup")}

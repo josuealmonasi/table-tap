@@ -37,7 +37,7 @@ export default function CoverBanner({
            breakpoint up. Claiming 460 everywhere had the optimiser serve a
            phone-sized file to a desktop banner, which is a blurry one. */
         sizes="(max-width: 1024px) 100vw, 1080px"
-        style={{ objectFit: "cover" }}
+        className="tt-object-cover"
         priority={priority}
       />
     </div>

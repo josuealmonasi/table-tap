@@ -26,16 +26,16 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("menu.iconGroupsTitle")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("menu.iconGroupsHint")}
         </span>
       </div>
 
       {groups.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0 0" }}>
+        <p className="tt-muted tt-text-13 tt-m-0 tt-mt-2">
           {t("menu.iconGroupsEmpty")}
         </p>
       )}
@@ -46,7 +46,7 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
             <div className="tt-prod-thumb">
               <span>{group.items[0]?.emoji ?? "🎨"}</span>
             </div>
-            <div style={{ flex: 1 }}>
+            <div className="tt-flex-1">
               <button
                 type="button"
                 className="tt-prod-name"
@@ -55,7 +55,7 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
               >
                 {group.name}
               </button>
-              <div className="tt-muted" style={{ fontSize: 13, marginTop: 2 }}>
+              <div className="tt-muted tt-text-13 tt-mt-1">
                 {group.items.map(i => i.emoji).join(" ")}
               </div>
             </div>
@@ -95,8 +95,7 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
       ))}
 
       <button
-        className="tt-add-more"
-        style={{ marginTop: "var(--tt-space-3)" }}
+        className="tt-add-more tt-mt-3"
         onClick={() => setAdding(true)}
       >
         {t("menu.addIconGroup")}

@@ -27,8 +27,7 @@ export default function ProductStockFields(p: ProductStockFieldsProps) {
     <>
       <div className="tt-prodform-row">
         <input
-          className="tt-input"
-          style={{ width: 110 }}
+          className="tt-input tt-menu-number-width"
           type="number"
           step="1"
           min="0"
@@ -37,7 +36,7 @@ export default function ProductStockFields(p: ProductStockFieldsProps) {
           value={p.discountPct}
           onChange={e => p.onDiscountPct(e.target.value)}
         />
-        <span className="tt-muted" style={{ fontSize: 13 }}>
+        <span className="tt-muted tt-text-13">
           {p.pct > 0 ? (
             <>
               <s>{formatMoney(p.basePrice, p.currency)}</s>{" "}
@@ -54,8 +53,7 @@ export default function ProductStockFields(p: ProductStockFieldsProps) {
 
       <div className="tt-prodform-row">
         {p.inventoryAllowed && <input
-          className="tt-input"
-          style={{ width: 110 }}
+          className="tt-input tt-menu-number-width"
           type="number"
           step="1"
           min="0"
@@ -67,7 +65,7 @@ export default function ProductStockFields(p: ProductStockFieldsProps) {
           value={p.stock}
           onChange={e => p.onStock(e.target.value)}
         />}
-        <span className="tt-muted" style={{ fontSize: 13 }}>
+        <span className="tt-muted tt-text-13">
           {p.inventoryAllowed ? t("menu.stockHint") : t("menu.stockLocked")}
         </span>
       </div>

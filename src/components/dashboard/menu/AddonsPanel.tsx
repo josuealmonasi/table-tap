@@ -48,21 +48,21 @@ export default function AddonsPanel({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("menu.extrasTitle")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("menu.attachToProducts")}
         </span>
       </div>
 
       {addons.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13 }}>
+        <p className="tt-muted tt-text-13">
           {t("menu.noExtras")}
         </p>
       )}
       {addons.length > 0 && shown.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13 }}>
+        <p className="tt-muted tt-text-13">
           {t("menu.noExtrasSearch")}
         </p>
       )}

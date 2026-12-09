@@ -37,7 +37,7 @@ function BillLine({
   const charged = (itemSalePrice(price, discountPct) + extrasEach) * qty;
   const listed = (price + extrasEach) * qty;
   return (
-    <div className="tt-card" style={{ padding: "var(--tt-space-4)" }}>
+    <div className="tt-card tt-p-4">
       <div className="tt-line">
         <div className="tt-line-thumb">
           <DishImage url={imageUrl} emoji={emoji} name={name} />
@@ -49,7 +49,7 @@ function BillLine({
         </div>
         <div className="tt-line-actions">
           {charged < listed && (
-            <span className="tt-was" style={{ fontSize: 13 }}>
+            <span className="tt-was tt-text-13">
               {formatMoney(listed, currency)}
             </span>
           )}
@@ -84,7 +84,7 @@ export default function BillSection({
   const shown = foldable && !open ? side.items.slice(0, PAID_LINES_SHOWN) : side.items;
   return (
     <div className={settled ? "tt-bill-settled" : undefined}>
-      <div className="tt-mod-label" style={{ marginTop: "var(--tt-space-1)" }}>
+      <div className="tt-mod-label tt-mt-1">
         {heading}
         {settled && <span className="tt-badge tt-badge-green">{"\u2713"}</span>}
         {foldable && (

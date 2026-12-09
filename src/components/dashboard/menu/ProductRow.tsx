@@ -124,9 +124,9 @@ export default function ProductRow({
             )}
           </div>
 
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="tt-flex-1 tt-min-w-0">
             <div
-              style={{ display: "flex", gap: "var(--tt-space-2)", alignItems: "center", flexWrap: "wrap" }}
+              className="tt-flex tt-gap-2 tt-items-center tt-flex-wrap"
             >
               {/* The name opens the editor. The pencil is easy to miss in a
                   row of four icons, and clicking a thing to change it is what
@@ -155,12 +155,12 @@ export default function ProductRow({
               )}
             </div>
             {product.description && (
-              <div className="tt-desc tt-muted" style={{ margin: "2px 0" }}>
+              <div className="tt-desc tt-muted tt-m-1-0">
                 {product.description}
               </div>
             )}
             {linkedNames.length > 0 && (
-              <div className="tt-muted" style={{ fontSize: 12 }}>
+              <div className="tt-muted tt-text-12">
                 + {linkedNames.map(a => a.name).join(", ")}
               </div>
             )}

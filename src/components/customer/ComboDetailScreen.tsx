@@ -112,9 +112,9 @@ export default function ComboDetailScreen({
         </button>
       </div>
 
-      <div style={{ padding: "var(--tt-space-5)" }}>
+      <div className="tt-p-5">
         <div className="tt-detail-head">
-          <h2 className="tt-serif" style={{ margin: 0, fontSize: 24 }}>
+          <h2 className="tt-serif tt-m-0 tt-text-24">
             {combo.name}
           </h2>
           <span className="tt-price-lg">
@@ -125,7 +125,7 @@ export default function ComboDetailScreen({
           </span>
         </div>
         {combo.description && (
-          <p className="tt-muted" style={{ lineHeight: 1.6 }}>
+          <p className="tt-muted tt-dish-description-leading">
             {combo.description}
           </p>
         )}
@@ -157,7 +157,7 @@ export default function ComboDetailScreen({
               ))}
 
               {offered.length > 0 && (
-                <div style={{ marginBottom: "var(--tt-space-3)" }}>
+                <div className="tt-mb-3">
                   <div className="tt-mod-label">
                     {t("item.addExtras")}{" "}
                     <span className="tt-muted">{t("combo.extrasCharged")}</span>
@@ -190,8 +190,7 @@ export default function ComboDetailScreen({
 
         <div className="tt-detail-actions">
           <button
-            className="tt-btn tt-btn-primary"
-            style={{ flex: 1 }}
+            className="tt-btn tt-btn-primary tt-flex-1"
             disabled={missing.length > 0}
             onClick={handleAdd}
           >

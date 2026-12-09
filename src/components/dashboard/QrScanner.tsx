@@ -54,12 +54,12 @@ export default function QrScanner({
       <Modal open={open} onClose={() => setOpen(false)} maxWidth={420} title={title}>
         <div className="tt-scan-stage">
           {problem ? (
-            <p className="tt-muted" style={{ fontSize: 14 }}>
+            <p className="tt-muted tt-text-14">
               {problem}
             </p>
           ) : (
             <>
-              <p className="tt-muted" style={{ fontSize: 13 }}>
+              <p className="tt-muted tt-text-13">
                 {hint}
               </p>
               <video ref={videoRef} className="tt-scan-view" muted playsInline />

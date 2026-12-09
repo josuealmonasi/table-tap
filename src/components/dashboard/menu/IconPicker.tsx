@@ -59,7 +59,7 @@ export default function IconPicker({
                     left exactly as they wrote it. */}
                 <span>{g.labelKey ? t(g.labelKey) : g.name}</span>
                 <span className="tt-acc-right">
-                  {selected && <span style={{ fontSize: 15 }}>{selected.emoji}</span>}
+                  {selected && <span className="tt-text-15">{selected.emoji}</span>}
                   <span className="tt-acc-chevron">
                     <ExpandIcon
                       size={13}

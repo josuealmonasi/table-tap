@@ -26,7 +26,7 @@ export default function MoveToSection({
 
   return (
     <div>
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-3)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-3">
         {t("menu.moveTo", { name: productName })}
       </h3>
 
@@ -47,15 +47,14 @@ export default function MoveToSection({
           ))}
         </div>
       ) : (
-        <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+        <p className="tt-muted tt-text-13 tt-mt-0">
           {t("menu.noSections")}
         </p>
       )}
 
       {onCreateCategory && (
         <form
-          className="tt-add-section"
-          style={{ marginTop: "var(--tt-space-4)" }}
+          className="tt-add-section tt-mt-4"
           onSubmit={async e => {
             e.preventDefault();
             if (!newName.trim()) return;
@@ -81,7 +80,7 @@ export default function MoveToSection({
         </form>
       )}
 
-      <div className="tt-prodform-actions" style={{ marginTop: "var(--tt-space-4)" }}>
+      <div className="tt-prodform-actions tt-mt-4">
         <button
           type="button"
           className="tt-btn tt-btn-ghost tt-btn-sm"
