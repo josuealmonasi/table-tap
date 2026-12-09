@@ -21361,7 +21361,7 @@ declare
 begin
   if p_kind is null or p_kind not in ('pdf', 'xml') or p_upload is null or p_stored is null
     or (p_kind = 'xml') <> (p_stamp_uuid is not null) or p_bytes is null
-    or p_bytes not between 1 and case when p_kind = 'pdf' then 5242880 else 1048576 end
+    or p_bytes not between 1 and (case when p_kind = 'pdf' then 5242880 else 1048576 end)
     or p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
     return 'invalid';
   end if;
