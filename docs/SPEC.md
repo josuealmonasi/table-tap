@@ -4207,13 +4207,18 @@ row tied to its restaurant by a tenant-qualified foreign key.
 - `cfdi_request_private`: the customer's RFC, legal name, fiscal CP,
   régimen, uso CFDI and optional email, in a row of its own so it can be purged.
 - `cfdi_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
-  by derived storage key and SHA-256.
+  by derived storage key, SHA-256, upload ID and, for the XML, the folio
+  fiscal its timbre carries (`stamp_uuid`). The server key may read it; every
+  write goes through `cfdi_record_file_v1`.
 - `cfdi_events`: who did what and when; no personal data.
 - `cfdi_purge_queue`: storage keys of purged documents waiting to be deleted.
+- `cfdi_upload_reservations`: keys handed out for uploads not finalized yet,
+  with an expiry. No foreign keys and no access for any key.
 
 Statuses: `new → in_progress → issued`, and `rejected` from either open
 state with a reason the customer reads. `issued` needs both files uploaded
-and the folio fiscal. A rejection deletes the request's claims, so the
+through the finalizer and the folio fiscal, which must match the XML's timbre
+(`stamp_mismatch` otherwise). A rejection deletes the request's claims, so the
 customer can send a new request for the same purchase. Both resolved states
 are final. The stored values are English; the UI shows them as Nueva / En
 proceso / Emitida / Rechazada (the i18n keys come with PR 2 and 3).
@@ -4259,6 +4264,16 @@ first, then the request, the staff row and the orders, the order
 
 `cfdi_files` keys are derived from the restaurant, request, kind and upload ID.
 A CHECK binds each row to its own tenant's object and also accepts legacy keys.
+An upload is two calls to `cfdi_record_file_v1` around the storage write: the
+first reserves a fresh key for 15 minutes (or answers `stored` when the same
+file is already recorded); the second, under the request's lock, checks the
+reservation is live and the object is in the bucket, writes the row and
+releases the reservation. Only an `in_progress` request takes files, a
+recorded file is never swapped for a different one (`file_conflict`), and a
+refusal after the upload expires the reservation so the purge removes the
+object. Legacy rows (no upload ID, written before PDF/XML validation) do not
+count towards issuing; uploading again replaces them once and queues the
+legacy key.
 Resolving a request sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
 whose time is up, marks the request's files `purged_at`, and queues their
 storage keys in `cfdi_purge_queue` (no foreign keys, so a pending deletion

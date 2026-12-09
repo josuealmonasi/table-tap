@@ -73,6 +73,7 @@ const NOT_DEMO_DATA = new Set([
   "cash_withdrawal_retired_refs", // retry bookkeeping a manager's removal writes; nothing to show on a screen
   "cfdi_files", // a file row requires a real uploaded object
   "cfdi_purge_queue", // real document removal work only
+  "cfdi_upload_reservations", // an upload in flight; only the upload route reserves a key
 ]);
 
 describe("the demo shows the whole app", () => {

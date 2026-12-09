@@ -11766,6 +11766,14 @@ begin
      where r.restaurant_id = p_restaurant
        and not exists (select 1 from public.cfdi_purge_queue q
                         where q.object_key = r.restaurant_id::text || '/' || r.id::text || '/' || k.kind);
+  -- Every registered file too (per-upload keys), and every upload still
+  -- reserved: expired now, so the next purge queues its key.
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select f.object_key, f.restaurant_id, f.request_id from public.cfdi_files f
+     where f.restaurant_id = p_restaurant
+       and not exists (select 1 from public.cfdi_purge_queue q where q.object_key = f.object_key);
+  update public.cfdi_upload_reservations set expires_at = clock_timestamp()
+   where restaurant_id = p_restaurant;
   foreach v_table in array array[
     'stripe_disputes', 'stripe_dispute_movements', 'stripe_dispute_events',
     'orders', 'payments', 'payment_allocations', 'refund_operations',
@@ -21210,10 +21218,16 @@ revoke all on cfdi_request_private from anon, authenticated, public;
 grant select, insert, update, delete on public.cfdi_request_private to service_role;
 
 -- The uploaded PDF and XML: one of each per request, in private storage. The
--- key is derived, never chosen: '<restaurant>/<request>/<kind>', so a row can
--- only ever point at its own tenant's object. Size caps match what the upload
--- route will accept. `purged_at` is set when the purge queues the object for
--- deletion; the row stays as the record that a document existed.
+-- key is derived, never chosen: '<restaurant>/<request>/<kind>/<upload>', so a
+-- row can only ever point at its own tenant's object, and each upload attempt
+-- has its own key (cleanup of an abandoned attempt cannot race the next one).
+-- Rows from before upload_id existed keep '<restaurant>/<request>/<kind>' and
+-- were never validated: issuing needs files with an upload_id. An XML written
+-- by the finalizer carries the folio fiscal its timbre names (stamp_uuid), so
+-- the issue can check it against the folio staff type. Size caps match what
+-- the upload route will accept. `purged_at` is set when the purge queues the
+-- object for deletion; the row stays as the record that a document existed.
+-- Every write goes through cfdi_record_file_v1.
 create table if not exists cfdi_files (
   id            uuid primary key default gen_random_uuid(),
   request_id    uuid not null,
@@ -21225,12 +21239,24 @@ create table if not exists cfdi_files (
   created_at    timestamptz not null default now(),
   purged_at     timestamptz,
   unique (request_id, kind),
-  constraint cfdi_files_object_key check (object_key = restaurant_id::text || '/' || request_id::text || '/' || kind),
   foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
+);
+alter table public.cfdi_files add column if not exists upload_id uuid;
+alter table public.cfdi_files add column if not exists stamp_uuid uuid;
+alter table public.cfdi_files drop constraint if exists cfdi_files_object_key;
+alter table public.cfdi_files add constraint cfdi_files_object_key check (
+  object_key = restaurant_id::text || '/' || request_id::text || '/' || kind
+    || coalesce('/' || upload_id::text, '')
+);
+alter table public.cfdi_files drop constraint if exists cfdi_files_validated_stamp;
+alter table public.cfdi_files add constraint cfdi_files_validated_stamp check (
+  (upload_id is not null and kind = 'xml') = (stamp_uuid is not null)
 );
 alter table public.cfdi_files enable row level security;
 revoke all on cfdi_files from anon, authenticated, public;
-grant select, insert, update, delete on public.cfdi_files to service_role;
+-- Reads only: every write goes through the finalizer below.
+revoke insert, update, delete on public.cfdi_files from service_role;
+grant select on public.cfdi_files to service_role;
 
 -- What happened to a request and who did it. No personal data: `actor` is a
 -- staff login's id or 'customer', never the customer's RFC, name or email,
@@ -21268,6 +21294,23 @@ create index if not exists cfdi_purge_queue_pending on cfdi_purge_queue (queued_
 alter table public.cfdi_purge_queue enable row level security;
 revoke all on cfdi_purge_queue from anon, authenticated, public;
 grant select, update on public.cfdi_purge_queue to service_role;
+
+-- A storage key handed out for an upload that has not been finalized yet. The
+-- upload route reserves the key before it writes to storage; the finalizer
+-- (cfdi_record_file_v1) deletes the reservation when it records the file, and
+-- the purge queues any reservation that expired, so an upload abandoned
+-- halfway is still deleted. No foreign keys: a restaurant deletion can race an
+-- upload already underway, and the key must outlive both. Ids only.
+create table if not exists cfdi_upload_reservations (
+  object_key    text primary key,
+  restaurant_id uuid not null,
+  request_id    uuid not null,
+  expires_at    timestamptz not null
+);
+create index if not exists cfdi_upload_reservations_expiry
+  on public.cfdi_upload_reservations (expires_at);
+alter table public.cfdi_upload_reservations enable row level security;
+revoke all on cfdi_upload_reservations from anon, authenticated, public, service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
 -- Lock order, in every function below: the restaurant row (FOR SHARE), then
@@ -21293,6 +21336,98 @@ begin
 end; $$;
 revoke all on function public.cfdi_may_manage_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.cfdi_may_manage_v1(uuid, uuid) to service_role;
+
+-- Records an uploaded PDF or XML, in two calls around the storage write.
+-- p_stored false reserves the key '<restaurant>/<request>/<kind>/<upload>' for
+-- 15 minutes and answers 'ok' (or 'stored' when this exact file is already
+-- recorded, so the route skips the upload). p_stored true, after the object is
+-- in storage, writes the cfdi_files row under the request's lock and releases
+-- the reservation. Only an in_progress request takes files, a recorded file is
+-- never replaced by a different one ('file_conflict'), and an XML must carry
+-- the folio fiscal of its timbre. A legacy file (no upload_id) is replaced
+-- once, and its old key queued for deletion. On any refusal after the upload
+-- the reservation is expired at once, so the purge deletes the object.
+-- Answers 'ok', 'stored', 'invalid', 'not_found', 'forbidden', 'illegal' or
+-- 'file_conflict'.
+create or replace function public.cfdi_record_file_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_kind text,
+  p_upload uuid, p_bytes int, p_sha256 text, p_stamp_uuid uuid, p_stored boolean
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_key text := p_restaurant::text || '/' || p_request::text || '/' || p_kind || '/' || p_upload::text;
+  v_status text;
+  v_old public.cfdi_files%rowtype;
+  v_outcome text;
+begin
+  if p_kind is null or p_kind not in ('pdf', 'xml') or p_upload is null or p_stored is null
+    or (p_kind = 'xml') <> (p_stamp_uuid is not null) or p_bytes is null
+    or p_bytes not between 1 and case when p_kind = 'pdf' then 5242880 else 1048576 end
+    or p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    return 'invalid';
+  end if;
+
+  perform 1 from public.restaurants where id = p_restaurant for share;
+  if found then
+    select status into v_status from public.cfdi_requests
+      where id = p_request and restaurant_id = p_restaurant for update;
+  end if;
+  if v_status is null then
+    v_outcome := 'not_found';
+  elsif not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then
+    v_outcome := 'forbidden';
+  elsif v_status <> 'in_progress' then
+    v_outcome := 'illegal';
+  else
+    select * into v_old from public.cfdi_files
+      where request_id = p_request and restaurant_id = p_restaurant and kind = p_kind;
+    if v_old.purged_at is not null then
+      v_outcome := 'illegal';
+    elsif v_old.upload_id is not null then
+      if v_old.sha256 = p_sha256 and v_old.bytes = p_bytes
+        and v_old.stamp_uuid is not distinct from p_stamp_uuid then
+        v_outcome := case when p_stored then 'ok' else 'stored' end;
+      else
+        v_outcome := 'file_conflict';
+      end if;
+    end if;
+  end if;
+
+  if v_outcome is not null then
+    if p_stored then
+      update public.cfdi_upload_reservations set expires_at = clock_timestamp() where object_key = v_key;
+    end if;
+    return v_outcome;
+  end if;
+
+  if not p_stored then
+    insert into public.cfdi_upload_reservations (object_key, restaurant_id, request_id, expires_at)
+      values (v_key, p_restaurant, p_request, clock_timestamp() + interval '15 minutes');
+    return 'ok';
+  end if;
+
+  -- The reservation serializes the finalizer with the SQL that queues expirations.
+  perform 1 from public.cfdi_upload_reservations
+    where object_key = v_key and expires_at > clock_timestamp() for update;
+  if not found then return 'illegal'; end if;
+  if not exists (select 1 from storage.objects where bucket_id = 'cfdi-files' and name = v_key) then
+    return 'file_conflict';
+  end if;
+
+  -- Legacy open files were unvalidated. Replace their metadata once and retire the legacy key.
+  if v_old.object_key is not null then
+    insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+      values (v_old.object_key, p_restaurant, p_request) on conflict (object_key) do nothing;
+  end if;
+  insert into public.cfdi_files (request_id, restaurant_id, kind, object_key, bytes, sha256, upload_id, stamp_uuid)
+    values (p_request, p_restaurant, p_kind, v_key, p_bytes, p_sha256, p_upload, p_stamp_uuid)
+  on conflict (request_id, kind) do update set
+    object_key = excluded.object_key, bytes = excluded.bytes, sha256 = excluded.sha256,
+    upload_id = excluded.upload_id, stamp_uuid = excluded.stamp_uuid;
+  delete from public.cfdi_upload_reservations where object_key = v_key;
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean) to service_role;
 
 -- Locks a request's orders (FOR NO KEY UPDATE, id order) and says whether
 -- they can be invoiced: 'ok', 'not_found' (missing, or another restaurant's),
@@ -21523,8 +21658,10 @@ grant execute on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) to serv
 -- route's check and this write refuses it. A rejection deletes the claims:
 -- the orders may be requested again.
 --
--- Issuing needs the folio fiscal, both the PDF and the XML (so the customer
--- is never told a factura is ready that cannot be sent), and a matched sale
+-- Issuing needs the folio fiscal, both the PDF and the XML recorded by the
+-- finalizer (so the customer is never told a factura is ready that cannot be
+-- sent; a legacy unvalidated upload must be uploaded again), the XML's timbre
+-- naming that same folio fiscal ('stamp_mismatch' otherwise), and a matched sale
 -- ('unmatched' otherwise). The claimed orders are locked and checked again: a
 -- sale cancelled, written off or returned to zero since the request refuses
 -- with 'sale_changed' and flags the request for review. A folio fiscal already
@@ -21534,7 +21671,7 @@ grant execute on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) to serv
 -- Resolving starts the 90-day clock on the customer's fiscal data. Answers
 -- 'ok', 'not_found', 'forbidden', 'illegal' (not a move from this state),
 -- 'invalid' (missing or malformed reason or folio fiscal), 'files_missing',
--- 'unmatched', 'sale_changed' or 'uuid_taken'.
+-- 'stamp_mismatch', 'unmatched', 'sale_changed' or 'uuid_taken'.
 create or replace function public.cfdi_transition_v1(
   p_request uuid, p_restaurant uuid, p_actor_user uuid, p_to text, p_reason text, p_cfdi_uuid text
 ) returns text language plpgsql security definer set search_path = '' as $$
@@ -21565,9 +21702,15 @@ begin
   elsif p_to = 'issued' then
     if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
     if (select count(distinct f.kind) from public.cfdi_files f
-        where f.request_id = p_request and f.restaurant_id = p_restaurant and f.purged_at is null) < 2 then
+        where f.request_id = p_request and f.restaurant_id = p_restaurant and f.purged_at is null
+          and f.upload_id is not null) < 2 then
       return 'files_missing';
     end if;
+    -- The folio fiscal staff typed must be the one the XML's timbre carries.
+    if not exists (
+      select 1 from public.cfdi_files f where f.request_id = p_request and f.restaurant_id = p_restaurant
+        and f.kind = 'xml' and f.purged_at is null and f.stamp_uuid = v_uuid::uuid
+    ) then return 'stamp_mismatch'; end if;
     select array_agg(c.order_id order by c.order_id) into v_orders from public.cfdi_claims c
       where c.request_id = p_request and c.restaurant_id = p_restaurant;
     if v_orders is null then return 'unmatched'; end if;
@@ -21604,13 +21747,25 @@ grant execute on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text
 -- Deletes the customer fiscal data whose 90 days are up, and queues the
 -- request's PDF and XML for deletion from storage: the documents carry the
 -- same RFC and name. The request, its claims, its file rows (marked
--- purged_at) and its history stay, with a 'purged' event. Answers how many
--- requests were purged.
+-- purged_at) and its history stay, with a 'purged' event. It also queues the
+-- keys of uploads reserved but never finalized, and re-arms a key already
+-- deleted when storage has an object there again (an upload that committed
+-- after the worker deleted its key). Answers how many requests were purged.
 create or replace function public.cfdi_purge_v1() returns int
 language plpgsql security definer set search_path = '' as $$
 declare
   v_count int;
 begin
+  with expired as (
+    delete from public.cfdi_upload_reservations where expires_at <= clock_timestamp()
+    returning object_key, restaurant_id, request_id
+  )
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select object_key, restaurant_id, request_id from expired on conflict (object_key) do nothing;
+  update public.cfdi_purge_queue q set deleted_at = null, queued_at = clock_timestamp()
+    from storage.objects o
+   where o.bucket_id = 'cfdi-files' and o.name = q.object_key and q.deleted_at is not null;
+
   with gone as (
     delete from public.cfdi_request_private where purge_after < clock_timestamp()
     returning request_id, restaurant_id
@@ -21618,14 +21773,15 @@ begin
     update public.cfdi_files f set purged_at = clock_timestamp()
       from gone where f.request_id = gone.request_id and f.restaurant_id = gone.restaurant_id
         and f.purged_at is null
-    returning f.object_key
+    returning f.object_key, f.restaurant_id, f.request_id
   ), queued as (
-    -- Both derived keys, not just the registered files: an upload that
-    -- reached storage but failed before its row was written is still there.
+    -- Both legacy derived keys and every registered file: a legacy upload
+    -- that reached storage but failed before its row was written is still there.
     insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
       select gone.restaurant_id::text || '/' || gone.request_id::text || '/' || k.kind,
              gone.restaurant_id, gone.request_id
         from gone cross join (values ('pdf'), ('xml')) k(kind)
+      union select object_key, restaurant_id, request_id from files
       on conflict (object_key) do nothing
     returning 1
   ), logged as (
