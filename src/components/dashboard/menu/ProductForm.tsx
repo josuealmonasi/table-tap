@@ -213,7 +213,7 @@ export default function ProductForm({
         />
         {t("menu.skipsKitchen")}
       </label>
-      <p className="tt-muted" style={{ fontSize: 12, margin: "-2px 0 0 26px" }}>
+      <p className="tt-muted" style={{ fontSize: 12, margin: "-2px 0 0 var(--tt-space-5)" }}>
         {t("menu.skipsKitchenHint")}
       </p>
 

@@ -404,4 +404,22 @@ describe("one spacing scale", () => {
     });
     expect(offenders, "use var(--tt-space-N), or add an off-scale: comment saying why").toEqual([]);
   });
+
+  it("uses only the spacing tokens in inline styles", () => {
+    // 481 inline spacing values sat outside the stylesheet, so a screen could
+    // still pick its own gaps. A literal above 2px in a style={{…}} gap,
+    // margin or padding is refused; use "var(--tt-space-N)".
+    const key = /\b(gap|rowGap|columnGap|margin[A-Z]?\w*|padding[A-Z]?\w*)\s*:\s*(-?\d+(?![\d.\w])|["'][^"'\n]*["'])/g;
+    const offenders: string[] = [];
+    for (const file of walkAll("src").filter(f => f.endsWith(".tsx") && !f.includes("__tests__"))) {
+      for (const style of read(file).matchAll(/style=\{\{([\s\S]*?)\}\}/g)) {
+        for (const m of style[1].matchAll(key)) {
+          const values = m[2].replace(/["']/g, "").split(/\s+/);
+          const bad = values.some(v => /^-?\d+(px)?$/.test(v) && Math.abs(parseInt(v, 10)) > 2);
+          if (bad) offenders.push(`${file}: ${m[0]}`);
+        }
+      }
+    }
+    expect(offenders, "use var(--tt-space-N) in inline spacing").toEqual([]);
+  });
 });
