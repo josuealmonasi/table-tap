@@ -3,8 +3,8 @@ import { couponProblem, toAppliedCoupon, type CouponProblem, type CouponRow } fr
 import { applyCoupon } from "@/lib/pricing";
 import type { Order } from "@/lib/types";
 
-export const DISCOUNT_ORDER_COLUMNS = "id, total, tip, service_fee, paid, written_off, status, coupon_code, currency";
-export type DiscountOrder = Pick<Order, "id" | "total" | "tip" | "service_fee" | "paid" | "written_off" | "status" | "coupon_code" | "currency">;
+export const DISCOUNT_ORDER_COLUMNS = "id, total, tip, service_fee, paid, written_off, status, coupon_code, currency, account_id";
+export type DiscountOrder = Pick<Order, "id" | "total" | "tip" | "service_fee" | "paid" | "written_off" | "status" | "coupon_code" | "currency" | "account_id">;
 
 type DiscountApprovalQuote =
   | { code: string; amount: number }

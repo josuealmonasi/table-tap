@@ -83,18 +83,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const { data: rows, error: readError } = await db
     .from("orders")
     .select(DISCOUNT_ORDER_COLUMNS)
-    .is("account_id", null)
     .eq("restaurant_id", actor.restaurantId)
     .in("id", request.order_ids);
 
   if (readError) return await apiError("apiErr.verifyOrders", 503);
-  const orders = discountableOrders(rows ?? []);
+  const requested = rows ?? [];
+  // Saved before bills were held to one currency: it can only be rejected.
+  if (mixesCurrencies(requested)) return await apiError("apiErr.discountTwoCurrencies", 409);
+  const orders = discountableOrders(requested);
   if (orders.length === 0) {
     await decide("rejected");
     return await apiError("apiErr.nothingToDiscount", 409);
   }
-  // Saved before bills were held to one currency: it can only be rejected.
-  if (mixesCurrencies(orders)) return await apiError("apiErr.discountTwoCurrencies", 409);
 
   // A failed lookup is not "no such code" (findCoupon throws): the code may be
   // perfectly good, so it is kept and the person is asked to try again.

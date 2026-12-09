@@ -126,7 +126,8 @@ export default function ShiftBlock({ shifts, currency, timeZone, restaurantName 
       <CashMovementDialog
         kind={dialog === "opening" || dialog === "withdrawal" ? dialog : null}
         shiftId={current?.shift.id}
-        currency={dialog === "opening" ? currency : drawerCurrency}
+        currency={currency}
+        shiftCurrency={drawerCurrency}
         onClose={() => setDialog(null)}
         onSaved={() => router.refresh()}
       />

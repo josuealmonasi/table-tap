@@ -63,7 +63,8 @@ export default function PosCashDrawer({ shiftOpen, currency, shiftCurrency = cur
         shiftId={shiftId}
         kind={dialog === "opening" || dialog === "withdrawal" ? dialog : null}
         onClose={() => setDialog(null)}
-        currency={dialog === "opening" ? currency : shiftCurrency}
+        currency={currency}
+        shiftCurrency={shiftCurrency}
         onSaved={refresh}
       />
       <CloseShiftDialog

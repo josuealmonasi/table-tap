@@ -20795,7 +20795,8 @@ $$;
 revoke all on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) from public, anon, authenticated, service_role;
 grant execute on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) to authenticated;
 
--- =====================================================================-- Support's limit, decided by the database (sweep-support 1-4).
+-- ============================================================================
+-- Support's limit, decided by the database (sweep-support 1-4).
 --
 -- The routes compared one request's number with the limit, in no currency,
 -- read before the write: an older US$900 refund passed an MX$1,000 limit, one

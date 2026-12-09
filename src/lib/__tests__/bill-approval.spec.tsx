@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readFileSync } from "node:fs";
 
 const { state, mutate, rpc, log, resolve } = vi.hoisted(() => ({
-  state: { amount: 10, total: 1000, missing: false, readError: false },
+  state: { amount: 10, total: 1000, missing: false, readError: false, mixed: false },
   mutate: vi.fn(), rpc: vi.fn(), log: vi.fn(), resolve: vi.fn(),
 }));
 vi.mock("@/lib/whole-bill-pages", () => ({ resolveCheckoutPages: resolve }));
@@ -22,9 +22,11 @@ vi.mock("@/lib/coupon-service", () => ({
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc,
   from: (table: string) => {
+    const orders = [{ id: "o1", total: state.total, paid: false, written_off: false, status: "received", session_id: "s1", currency: "MXN" }];
+    if (state.mixed) orders.push({ ...orders[0], id: "o2", paid: true, currency: "USD" });
     const answer = () => table === "bill_splits" ? { data: [], error: null } : table === "orders"
-      ? { data: state.missing ? [] : [{ id: "o1", total: state.total, paid: false, written_off: false, status: "received", session_id: "s1" }], error: state.readError ? { message: "down" } : null }
-      : { data: { id: "ask", order_ids: ["o1"], amount: state.amount, code: "FREE", reason: "walkout", status: "pending" }, error: null };
+      ? { data: state.missing ? [] : orders, error: state.readError ? { message: "down" } : null }
+      : { data: { id: "ask", order_ids: orders.map(order => order.id), amount: state.amount, code: "FREE", reason: "walkout", status: "pending" }, error: null };
     const q: Record<string, unknown> = {};
     for (const m of ["select", "eq", "in", "is", "update"]) q[m] = () => q;
     q.maybeSingle = async () => answer();
@@ -38,7 +40,7 @@ const request = (reviewedAmount?: number, approve = true) => new NextRequest("ht
   method: "POST", body: JSON.stringify({ requestId: "ask", approve, reviewedAmount }),
 });
 beforeEach(() => {
-  Object.assign(state, { amount: 10, total: 1000, missing: false, readError: false });
+  Object.assign(state, { amount: 10, total: 1000, missing: false, readError: false, mixed: false });
   mutate.mockReset().mockResolvedValue(true);
   rpc.mockReset().mockResolvedValue({ data: "approved", error: null });
   log.mockReset(); resolve.mockReset().mockResolvedValue("unverified");
@@ -89,6 +91,14 @@ for (const [kind, route] of [["write-off", writeOff], ["discount", discount]] as
     });
   });
 }
+it("keeps the mixed-currency approval error after the USD order is paid", async () => {
+  state.mixed = true;
+  const response = await discount(request(10));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "apiErr.discountTwoCurrencies" });
+  expect(rpc).not.toHaveBeenCalled();
+});
+
 it("approval request tables grant only scoped reads to authenticated clients", () => {
   const sql = readFileSync("supabase/schema.sql", "utf8");
   for (const table of ["discount_requests", "write_off_requests"]) {
