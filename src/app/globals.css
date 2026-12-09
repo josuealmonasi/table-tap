@@ -4330,13 +4330,13 @@ a.tt-btn {
   /* Every row is its own grid, so no column may be sized by its content:
      an `auto` actions column put each row's columns somewhere else and the
      header lined up with none of them. */
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 56px 72px 288px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 64px 72px 336px;
 }
 /* Tablet band: the row's three actions take a line of their own under it,
    rather than squeezing the name and owner to a word each. */
 @media (min-width: 701px) and (max-width: 1024px) {
   .tt-admin-tr--rest {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 48px 72px;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 72px 72px;
   }
   .tt-admin-tr--rest > .tt-admin-row-actions {
     grid-column: 1 / -1;
