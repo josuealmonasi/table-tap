@@ -64,6 +64,7 @@ export default function TableRow({
         subtitle={t("dash.orderTagged")}
         qr={qr}
         downloadName={`table-${table.label}`}
+        showNfc
       />
       <div className="tt-table-actions">
         <Modal

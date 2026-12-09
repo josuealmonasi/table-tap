@@ -359,6 +359,10 @@ definitively refused batch stays pending for the original report day.
   renaming or moving the table rotates it, and the dashboard's QR changes with
   it. Tables created before keys existed have none, and their printed QRs keep
   calling the waiter until the table is renamed.
+  In Mesas, owners and managers can copy the exact QR URL from the table's
+  NFC action and follow the guide to write and lock an NTAG213 or NTAG215
+  sticker, keeping the printed QR as a fallback. If the QR URL changes,
+  replace any locked sticker with one written using the new URL.
 - **The general QR** → `/r/<restaurantId>`. No table: the diner pays online, or
   walks to the till with a code. Counter orders can carry a name so the cashier
   can call it out.
