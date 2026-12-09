@@ -185,7 +185,11 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
     // outside the probe's deadline so a slow page is not a timed-out probe.
     if (!samePage(tab.url(), url) || !(await findable(label))) await navigate(tab, url, phase, pending);
     await deadline(20000, async () => {
-      if (!(await reach(label))) return;
+      const reached = await reach(label);
+      // DIALOGS_TRACE=1 says what became of each button, for a sweep that
+      // opened fewer dialogs than it should have.
+      if (process.env.DIALOGS_TRACE) log(`      trace ${role} · ${path}: «${label}» ${reached ? "clicked" : "NOT FOUND"}${revealedBy.has(label) ? ` (via «${revealedBy.get(label)}»)` : ""}`);
+      if (!reached) return;
       // A button can legitimately open nothing. Observe the full window then.
       if (!(await dialogOpened(tab, pending, phase))) {
         if (samePage(tab.url(), url)) {
