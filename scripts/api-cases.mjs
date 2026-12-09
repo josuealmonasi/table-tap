@@ -40,12 +40,14 @@ import { retriesCases } from "./api-cases/retries.mjs";
 import { paymentCheckCases } from "./api-cases/payment-check.mjs";
 import { recoveryCases } from "./api-cases/recovery.mjs";
 import { heldResolveCases } from "./api-cases/held-resolve.mjs";
+import { facturasCases } from "./api-cases/facturas.mjs";
 
 export function cases(fx) {
   return [
     ...recoveryCases(fx),
     ...disputeCases(fx),
     ...heldResolveCases(fx),
+    ...facturasCases(),
     ...adminOpeningCases(fx),
     ...menuCopyCases(fx),
     ...membershipCases(fx),

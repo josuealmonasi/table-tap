@@ -1,0 +1,52 @@
+import type { NextRequest } from "next/server";
+import { cfdiError, cfdiJson } from "@/lib/cfdi-response";
+import { cfdiSubmitArgs } from "@/lib/cfdi-submit";
+import { jsonBody } from "@/lib/json-body";
+import { isRateLimited, isRoomLimited } from "@/lib/rate-limit";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export const runtime = "nodejs";
+
+const REQUESTS_PER_RESTAURANT = 100;
+
+export async function POST(req: NextRequest): Promise<Response> {
+  if (await isRoomLimited(req, "cfdi-submit", 5, 900, "refuse")) {
+    return cfdiError("apiErr.tooManyRequests", 429);
+  }
+
+  try {
+    const args = cfdiSubmitArgs(await jsonBody<Record<string, unknown>>(req));
+    if (!args) return cfdiError("apiErr.facturas.invalid", 400);
+    if (await isRateLimited(`cfdi-submit-restaurant:${args.p_restaurant}`, REQUESTS_PER_RESTAURANT, 900, "refuse")) {
+      return cfdiError("apiErr.tooManyRequests", 429);
+    }
+
+    const { data, error } = await createAdminClient().rpc("cfdi_submit_v1", {
+      p_restaurant: args.p_restaurant, p_source: args.p_source, p_order_ids: args.p_order_ids,
+      p_folio: args.p_folio, p_purchase_date: args.p_purchase_date, p_amount: args.p_amount,
+      p_currency: args.p_currency, p_rfc: args.p_rfc, p_legal_name: args.p_legal_name,
+      p_fiscal_cp: args.p_fiscal_cp, p_regimen: args.p_regimen, p_uso: args.p_uso,
+      p_email: args.p_email, p_locale: args.p_locale, p_actor: args.p_actor,
+      p_staff_user: null,
+    });
+    if (error) return cfdiError("apiErr.generic", 503);
+    switch (data?.status) {
+      case "created":
+      case "claimed":
+      case "needs_review":
+        return cfdiJson({ ok: true });
+      case "not_found":
+        return args.p_source === "manual" ? cfdiJson({ ok: true }) : cfdiError("apiErr.facturas.notFound", 404);
+      case "not_settled":
+        return args.p_source === "manual" ? cfdiJson({ ok: true }) : cfdiError("apiErr.facturas.notSettled", 409);
+      case "closed":
+        return cfdiError("apiErr.facturas.closed", 409);
+      case "invalid":
+        return cfdiError("apiErr.facturas.invalid", 400);
+      default:
+        return cfdiError("apiErr.generic", 503);
+    }
+  } catch {
+    return cfdiError("apiErr.generic", 503);
+  }
+}
