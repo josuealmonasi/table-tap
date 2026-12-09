@@ -52,7 +52,7 @@ it.each(["owner", "manager", "waiter", "cashier"] as const)("allows %s to search
 it("rate-limits staff searches before reading the ledger", async () => {
   state.limited.mockResolvedValue(true);
   expect((await get("PAY-1A2B3C4D")).status).toBe(429);
-  expect(state.limited).toHaveBeenCalledWith("payment-code:restaurant:cashier@example.com", 30, 60);
+  expect(state.limited).toHaveBeenCalledWith("payment-code:restaurant:cashier@example.com", 30, 60, "refuse");
   expect(state.lookup).not.toHaveBeenCalled();
 });
 

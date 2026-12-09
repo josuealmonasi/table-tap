@@ -23,7 +23,7 @@ const SAME_ANSWER = { ok: true } as const;
  * Auth email template (its link carries the token in the fragment).
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRateLimited(`password-reset:${clientKey(req)}`, 5, 60)) {
+  if (await isRateLimited(`password-reset:${clientKey(req)}`, 5, 60, "refuse")) {
     return await apiError("apiErr.tooManyAttempts", 429);
   }
   const body = await jsonBody<{ email?: unknown }>(req);

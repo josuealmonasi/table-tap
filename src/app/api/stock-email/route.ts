@@ -103,7 +103,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const body = await jsonBody<{ email?: unknown }>(req);
     const email = typeof body?.email === "string" ? normalizeEmail(body.email) : "";
     if (!isValidEmail(email)) return apiError("apiErr.stockEmailAddress", 400);
-    if (await isRateLimited(`stock-email-recipient:${actor.restaurantId}`, 10, 3600)) return apiError("apiErr.tooManyWait", 429);
+    if (await isRateLimited(`stock-email-recipient:${actor.restaurantId}`, 10, 3600, "refuse")) return apiError("apiErr.tooManyWait", 429);
 
     const db = createAdminClient();
     const restaurant = await readRestaurant(db, actor.restaurantId);

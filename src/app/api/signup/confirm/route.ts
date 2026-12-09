@@ -10,7 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRateLimited(`signup-confirm:${clientKey(req)}`, 5, 60)) {
+  if (await isRateLimited(`signup-confirm:${clientKey(req)}`, 5, 60, "refuse")) {
     return await apiError("apiErr.tooManyAttempts", 429);
   }
   const body = await jsonBody<{ token?: unknown; password?: unknown; restaurantName?: unknown }>(req);

@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 // POST /api/digest/confirm { token } — the button on /digest/confirm. Mail scanners
 // open links, so only this POST changes anything. Answers the restaurant's name.
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRateLimited(`digest-confirm:${clientKey(req)}`, 10, 60)) return await apiError("apiErr.tooManyWait", 429);
+  if (await isRateLimited(`digest-confirm:${clientKey(req)}`, 10, 60, "refuse")) return await apiError("apiErr.tooManyWait", 429);
   const body = await jsonBody<{ token?: unknown }>(req);
   if (!validToken(body?.token)) return await apiError("apiErr.notFound", 404);
   try {

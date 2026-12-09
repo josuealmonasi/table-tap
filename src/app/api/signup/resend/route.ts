@@ -13,13 +13,13 @@ export const runtime = "nodejs";
 
 /** Resending never changes a password, a restaurant or an existing trial. */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRateLimited(`signup-resend:${clientKey(req)}`, 5, 60)) return await apiError("apiErr.tooManyAttempts", 429);
+  if (await isRateLimited(`signup-resend:${clientKey(req)}`, 5, 60, "refuse")) return await apiError("apiErr.tooManyAttempts", 429);
   const body = await jsonBody<{ email?: unknown }>(req);
   if (typeof body?.email !== "string" || !isValidEmail(body.email)) return await apiError("apiErr.signupFields", 400);
   const email = normalizeEmail(body.email);
   // One link per address a minute, whoever asks: the screen counts the same
   // minute down, so its button never offers a send this refuses.
-  if (await isRateLimited(`signup-resend-email:${signupHash(email)}`, 1, RESEND_COOLDOWN_SECONDS)) {
+  if (await isRateLimited(`signup-resend-email:${signupHash(email)}`, 1, RESEND_COOLDOWN_SECONDS, "refuse")) {
     return await apiError("apiErr.tooManyWait", 429);
   }
 

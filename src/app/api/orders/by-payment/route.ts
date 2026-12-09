@@ -23,7 +23,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!actor) return await apiError("apiErr.forbidden", 403);
   const range = paymentCodeRange(req.nextUrl.searchParams.get("code") ?? "");
   if (!range) return await apiError("apiErr.invalidRequest", 400);
-  if (await isRateLimited(`payment-code:${actor.restaurantId}:${actor.email}`, 30, 60)) {
+  if (await isRateLimited(`payment-code:${actor.restaurantId}:${actor.email}`, 30, 60, "refuse")) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
   try {

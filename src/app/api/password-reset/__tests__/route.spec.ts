@@ -79,7 +79,7 @@ it("caps mail per canonical inbox with the same answer, and limits each network 
 
   mock.isRateLimited.mockResolvedValueOnce(true);
   expect((await ask("someone@example.com")).status).toBe(429);
-  expect(mock.isRateLimited).toHaveBeenCalledWith("password-reset:ip", 5, 60);
+  expect(mock.isRateLimited).toHaveBeenCalledWith("password-reset:ip", 5, 60, "refuse");
 });
 
 it("leaves the canonical inbox budget untouched when the exact reset address is ineligible", async () => {

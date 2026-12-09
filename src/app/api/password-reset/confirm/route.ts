@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!sameSitePost(req, req.nextUrl.origin)) return await apiError("apiErr.invalidRequest", 403);
-  if (await isRateLimited(`password-reset-confirm:${clientKey(req)}`, 5, 60)) {
+  if (await isRateLimited(`password-reset-confirm:${clientKey(req)}`, 5, 60, "refuse")) {
     return await apiError("apiErr.tooManyAttempts", 429);
   }
   const body = await jsonBody<{ binding?: unknown; password?: unknown }>(req);

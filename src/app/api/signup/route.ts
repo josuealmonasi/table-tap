@@ -15,7 +15,7 @@ import { TERMS_TEXT_HASH } from "@/lib/terms-evidence";
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRateLimited(`signup:${clientKey(req)}`, 5, 60)) {
+  if (await isRateLimited(`signup:${clientKey(req)}`, 5, 60, "refuse")) {
     return await apiError("apiErr.tooManyAttempts", 429);
   }
 
