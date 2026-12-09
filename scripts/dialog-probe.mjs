@@ -159,10 +159,14 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
   // them so it can be clicked again first.
   const queue = [...await tab.evaluate(LABELS)];
   const revealedBy = new Map();
+  // What revealed it may be a toggle that is still open, so one click closes
+  // it: a second click opens it again.
   const reach = async label => {
     if (await clickByLabel(tab, label)) return true;
     const via = revealedBy.get(label);
-    return Boolean(via && (await reach(via)) && (await clickByLabel(tab, label)));
+    if (!via || !(await reach(via))) return false;
+    if (await clickByLabel(tab, label)) return true;
+    return Boolean((await clickByLabel(tab, via)) && (await clickByLabel(tab, label)));
   };
   // Whether it, or what revealed it, can be clicked from here. An earlier
   // click may have hidden both: a second tab hides the first one's rows.
