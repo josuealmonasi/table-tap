@@ -9,12 +9,20 @@ import { recordReviewed } from "@/lib/reviewed-collection";
 
 const A = "11111111-1111-4111-8111-111111111111";
 
-it("accepts only a short list of order ids (sweep-bills 1)", () => {
+it("accepts UUID lists and rejects missing or malformed order IDs", () => {
   expect(reviewedOrderIds([A])).toEqual([A]);
   expect(reviewedOrderIds([])).toEqual([]);
   expect(reviewedOrderIds(undefined)).toBeNull();
   expect(reviewedOrderIds(["not-a-uuid"])).toBeNull();
-  expect(reviewedOrderIds(Array(501).fill(A))).toBeNull();
+});
+
+it("passes all 501 reviewed order IDs to the collection RPC", async () => {
+  const ids = Array.from({ length: 501 }, (_, index) => `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`);
+  const orderIds = reviewedOrderIds(ids);
+  expect(orderIds).toEqual(ids);
+  await recordReviewed({ restaurantId: "r", email: "w@example.com" } as never,
+    { tableId: "t", expected: 200, currency: "MXN", orderIds }, 200, 0, "cash", "ref");
+  expect(rpc).toHaveBeenLastCalledWith("collect_table_reviewed_v2", expect.objectContaining({ p_order_ids: ids }));
 });
 
 it("sends the reviewed orders and reports an order added since as changed (sweep-bills 1)", async () => {
@@ -22,8 +30,7 @@ it("sends the reviewed orders and reports an order added since as changed (sweep
   // have closed the new round as paid with the old total.
   const r = await recordReviewed({ restaurantId: "r", email: "w@example.com" } as never,
     { tableId: "t", expected: 200, currency: "MXN", orderIds: [A] }, 200, 0, "cash", "ref");
-  expect(rpc.mock.calls[0][0]).toBe("collect_table_reviewed_v2");
-  expect(rpc.mock.calls[0][1]).toMatchObject({ p_order_ids: [A] });
+  expect(rpc).toHaveBeenLastCalledWith("collect_table_reviewed_v2", expect.objectContaining({ p_order_ids: [A] }));
   expect(r).toMatchObject({ changed: true, owed: 300 });
 });
 
@@ -39,4 +46,11 @@ it("the database answers a list-less request as changed unless its receipt was s
   const v2 = sql.split("create or replace function public.collect_table_reviewed_v2(").at(-1)!.split("$$;")[0]!;
   expect(v2).toContain("if p_order_ids is null or not (v_ids <@ p_order_ids) then");
   expect(v2.indexOf("from payments")).toBeLessThan(v2.indexOf("p_order_ids is null"));
+});
+
+it("still bounds a hostile list", async () => {
+  const { reviewedOrderIds } = await import("@/lib/reviewed-order-ids");
+  const id = "11111111-1111-4111-8111-111111111111";
+  expect(reviewedOrderIds(Array(5000).fill(id))).toHaveLength(5000);
+  expect(reviewedOrderIds(Array(5001).fill(id))).toBeNull();
 });

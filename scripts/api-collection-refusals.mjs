@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { twoSittingCollection } from "./api-part-collection.mjs";
 
 /** Refusals are judged by unchanged receipts, allocations and orders. */
@@ -23,6 +22,7 @@ export function collectionRefusals() {
     return {
       name: `POST /api/table-payment/part (S21 ${kind === "tip" ? "ten plus fifty is refused before collection" : "a reviewed hundred now owing fifty is refused"})`,
       as: "waiter", method: "POST", path: "/api/table-payment/part", expect: [kind === "tip" ? 400 : 409],
+      ...(kind === "balance" ? { expectError: /(?:It now owes|Ahora faltan) MX\$50\.00\./ } : {}),
       arrange: async f => {
         const clean = await seeded.arrange(f);
         try {
@@ -35,8 +35,8 @@ export function collectionRefusals() {
           return clean;
         } catch (error) { await clean(); throw error; }
       },
-      body: f => ({ tableId, expected: kind === "tip" ? 200 : 100, currency: f.restaurant.currency,
-        amount: kind === "tip" ? 10 : 100, tip: kind === "tip" ? 50 : 0, method: "cash", ref: randomUUID() }),
+      body: f => ({ ...seeded.body(f), expected: kind === "tip" ? 200 : 100,
+        amount: kind === "tip" ? 10 : 100, tip: kind === "tip" ? 50 : 0 }),
       effect: async f => await snapshot(f) === before || "a refused collection changed money or the orders",
     };
   });

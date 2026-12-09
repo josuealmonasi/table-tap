@@ -7,7 +7,10 @@ const closeBill = vi.fn();
 const logEvent = vi.fn();
 vi.mock("@/lib/api-guard", () => ({ actingFrontOfHouse: async () => ({ restaurantId: "r1", email: "waiter@example.com" }) }));
 vi.mock("@/lib/plan-guard", () => ({ planBlocks: async () => null }));
-vi.mock("@/lib/api-error", () => ({ apiError: async (key: string, status: number) => Response.json({ error: key }, { status }) }));
+vi.mock("@/lib/api-error", () => ({
+  apiError: async (key: string, status: number, _vars?: unknown, extra?: Record<string, unknown>) =>
+    Response.json({ error: key, ...extra }, { status }),
+}));
 vi.mock("@/lib/activity-log", () => ({ logEvent: (...args: unknown[]) => logEvent(...args) }));
 vi.mock("@/lib/table-outstanding", () => ({ tableOutstanding: (...args: unknown[]) => outstanding(...args) }));
 vi.mock("@/lib/part-payment", () => ({
@@ -39,9 +42,10 @@ it("returns a saved MX$200 receipt when a lost response is retried against lower
   outstanding.mockResolvedValue({ orders: [], sittings: [{ id: "s2", owed: 100 }], ordered: 100, owed: 100, collected: 0, tips: 0 });
   record.mockResolvedValue({ wrote: false, refused: true, covered: false, landed: 200, tip: 0 });
   const response = await POST(new NextRequest("http://localhost/api/table-payment/part", {
-    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "tap", orderIds: [] }),
+    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "tap" }),
   }));
   expect(response.status).toBe(200);
+  expect(record.mock.calls[0][1]).toMatchObject({ orderIds: null });
   expect(record.mock.calls[0][2]).toBe(200);
   expect(await response.json()).toMatchObject({ amount: 200, tip: 0, duplicate: true });
 });
@@ -62,9 +66,21 @@ it("S21 refuses a reviewed MX$100 balance now owing MX$50 before recording", asy
     method: "POST", body: JSON.stringify({ tableId: "t1", expected: 100, currency: "MXN", amount: 100, tip: 0, method: "cash", ref: "stale", orderIds: [] }),
   }));
   expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "apiErr.collectionBalanceChanged", code: "balance_changed", owed: 50, currency: "MXN" });
   expect(logEvent).not.toHaveBeenCalled();
   expect(closeBill).not.toHaveBeenCalled();
   expect(record.mock.calls[0][1]).toEqual({ tableId: "t1", expected: 100, currency: "MXN", skipTicketEmail: false, orderIds: [] });
+});
+
+it("asks a tab without reviewed orders to reload when there is no saved receipt", async () => {
+  record.mockResolvedValue({ changed: true, owed: 200 });
+  const response = await POST(new NextRequest("http://localhost/api/table-payment/part", {
+    method: "POST", body: JSON.stringify({ tableId: "t1", expected: 200, currency: "MXN", amount: 200, method: "cash", ref: "old-tab" }),
+  }));
+  expect(record.mock.calls[0][1]).toMatchObject({ orderIds: null });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "apiErr.refreshToCollect" });
+  expect(closeBill).not.toHaveBeenCalled();
 });
 
 // A tab or cached till from before the reviewed balance shipped sends neither

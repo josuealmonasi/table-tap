@@ -21034,3 +21034,57 @@ end;
 $$;
 revoke all on function public.open_cash_shift_v3(uuid, text, numeric, uuid, text) from public, anon, authenticated;
 grant execute on function public.open_cash_shift_v3(uuid, text, numeric, uuid, text) to service_role;
+
+-- ============================================================================
+-- sweep-bills 2: held cash handed back is recorded in one step. Returning it
+-- needed an approved withdrawal first, but the withdrawal's room check could
+-- not see the held receipt, which only resolve_held_sale recognizes: an empty
+-- drawer that took MX$100 offline refused the MX$100 payout, and the
+-- unresolved sale then blocked closing the shift. Now the payout and the
+-- receipt land in one transaction under the money lock, and the drawer is
+-- checked once, after both. A replay answers the resolution already made.
+create or replace function public.resolve_held_return_v1(
+  p_restaurant uuid, p_ref uuid, p_actor text, p_reason text, p_collector text,
+  p_amount numeric, p_currency text, p_collected_at timestamptz, p_seen_payouts uuid[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare s cash_shifts; v_done held_sale_resolutions; v_payout uuid; v_result jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_done from held_sale_resolutions where restaurant_id = p_restaurant and pos_ref = p_ref;
+  if found then
+    return public.resolve_held_sale(p_restaurant, p_ref, p_actor, p_reason, 'returned_cash', p_collector,
+      p_amount, p_currency, p_collected_at, null, null, v_done.payout_id);
+  end if;
+  select * into s from cash_shifts where restaurant_id = p_restaurant and closed_at is null for update;
+  if not found then raise exception 'open shift required'; end if;
+  -- Foreign cash handed back never entered this drawer's books: no payout.
+  if p_currency is distinct from s.currency then
+    return public.resolve_held_sale(p_restaurant, p_ref, p_actor, p_reason, 'returned_cash', p_collector,
+      p_amount, p_currency, p_collected_at, null, null, null);
+  end if;
+  if p_amount is null or p_amount <= 0 or p_amount > 1000000 or p_amount <> round(p_amount, 2)
+    or length(btrim(coalesce(p_reason, ''))) not between 8 and 500 then
+    raise exception 'invalid resolution';
+  end if;
+  -- A matching withdrawal the form never listed may be this very cash already
+  -- paid out: recording another would count it twice (reviewbills2). The
+  -- manager chooses again, with it listed.
+  if exists(select 1 from cash_movements m where m.restaurant_id = p_restaurant and m.shift_id = s.id
+      and m.kind = 'withdrawal' and m.purpose = 'other' and m.status = 'approved' and m.currency = p_currency
+      and m.amount = p_amount and m.id <> all(coalesce(p_seen_payouts, '{}'))
+      and not exists(select 1 from held_sale_resolutions h where h.restaurant_id = p_restaurant and h.payout_id = m.id)) then
+    raise exception 'payout choice needed';
+  end if;
+  insert into cash_movements(restaurant_id, shift_id, currency, kind, status, amount, note, actor_email, purpose, created_at)
+    values(p_restaurant, s.id, s.currency, 'withdrawal', 'approved', p_amount, left(btrim(p_reason), 140), p_actor, 'other', clock_timestamp())
+    returning id into v_payout;
+  -- Checks the manager, the receipt and the currency, and recognizes the receipt.
+  v_result := public.resolve_held_sale(p_restaurant, p_ref, p_actor, p_reason, 'returned_cash', p_collector,
+    p_amount, p_currency, p_collected_at, null, null, v_payout);
+  -- Both sides are in the books now: the drawer may not go below zero.
+  perform public.check_cash_withdrawal_room(p_restaurant, s.id, 0, true);
+  return v_result;
+end;
+$$;
+revoke all on function public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]) from public, anon, authenticated;
+grant execute on function public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]) to service_role;
