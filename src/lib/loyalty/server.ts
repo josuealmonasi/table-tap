@@ -6,6 +6,7 @@
 // screen that offered "Sellar tarjeta" to a restaurant whose program is off
 // would be offering a button the route then refuses, the app's oldest bug.
 // ============================================================================
+import { cardIdForCode, cardLabel } from "./credential";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { can, type PlanLimits } from "@/lib/plan";
 import { standing, type Standing } from "@/lib/loyalty/standing";
@@ -82,27 +83,28 @@ export async function cardState(card: CardRow, programReward: string): Promise<C
  */
 export async function standingAfter(
   restaurantId: string,
-  code: string,
+  cardId: string,
   answered: { progress: number; goal: number },
 ): Promise<CardResult> {
-  return (await standingNow(restaurantId, code)) ?? {
+  return (await standingNow(restaurantId, cardId)) ?? {
     standing: standing(answered.progress, [{ visits: answered.goal, reward: "" }]),
     round: null,
+    label: cardLabel(cardId),
   };
 }
 
 /** One of this restaurant's cards, where it stands now. */
-async function standingNow(restaurantId: string, code: string): Promise<CardResult | null> {
+async function standingNow(restaurantId: string, cardId: string): Promise<CardResult | null> {
   const { data: card, error } = await createAdminClient()
     .from("loyalty_cards")
     .select(CARD_COLUMNS)
     .eq("restaurant_id", restaurantId)
-    .eq("code", code)
+    .eq("id", cardId)
     .maybeSingle();
   if (error || !card) return null;
   const program = await programOf(restaurantId);
   const state = await cardState(card, program?.reward ?? "");
-  return state ? { standing: standing(state.progress, state.ladder, state.done), round: card.round_no } : null;
+  return state ? { standing: standing(state.progress, state.ladder, state.done), round: card.round_no, label: cardLabel(card.id) } : null;
 }
 
 /** The program available under the restaurant's plan and settings. */
@@ -122,6 +124,7 @@ export interface CardResult {
   standing: Standing;
   /** Null only when the post-stamp read failed; never guess a redeemable round. */
   round: number | null;
+  label?: string;
 }
 
 /** Why the sale named for a stamp did not qualify (`loyalty_stamp_v2`). */
@@ -142,10 +145,12 @@ export type StampResult =
  * override, which the route alone may decide (review 2026-11-25).
  */
 export async function stamp(restaurantId: string, code: string, actor: string, saleId: string | null): Promise<StampResult> {
+  const cardId = await cardIdForCode(code, restaurantId).catch(() => undefined);
+  if (!cardId) return { error: cardId === null ? "notHere" : "failed" };
   const db = createAdminClient();
-  const { data, error } = await db.rpc("loyalty_stamp_v2", {
+  const { data, error } = await db.rpc("loyalty_stamp_by_card", {
     p_restaurant: restaurantId,
-    p_code: code,
+    p_card: cardId,
     p_actor: actor,
     p_order: saleId,
   });
@@ -156,5 +161,5 @@ export async function stamp(restaurantId: string, code: string, actor: string, s
   const row = (data as { progress: number; goal: number; stamped: boolean; refusal: StampRefusal | null }[] | null)?.[0];
   if (!row) return { error: "notHere" };
   if (row.refusal) return { refused: row.refusal };
-  return { ...await standingAfter(restaurantId, code, row), stamped: row.stamped };
+  return { ...await standingAfter(restaurantId, cardId, row), stamped: row.stamped };
 }

@@ -15,7 +15,7 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
  */
 export function ticketLoyalty(source: Pick<ReceiptSource, "orders" | "payment">, t: T): TicketLoyalty | null {
   const card: ReceiptCard | null | undefined = source.payment?.loyalty ?? source.orders.find(o => o.loyalty)?.loyalty;
-  if (!card) return null;
+  if (!card || !/^[0-9A-HJKMNP-TV-Z]{4,8}$/.test(card.suffix)) return null;
   const step = nextStep(card.standing);
-  return { last4: card.suffix.slice(-4), progress: card.standing.visits, goal: card.standing.goal, message: t(step.key, step.vars) };
+  return { last4: card.suffix, progress: card.standing.visits, goal: card.standing.goal, message: t(step.key, step.vars) };
 }

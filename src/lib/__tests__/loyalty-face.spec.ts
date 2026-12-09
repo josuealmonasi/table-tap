@@ -8,7 +8,7 @@ describe("what every presentation of a card draws from", () => {
   it("prints the code in groups and points the QR at the rewards page", () => {
     const face = cardFace(restaurant, card, "https://tabletap.mx");
     expect(face.printedCode).toBe("K7QM-3XW9-TB4R");
-    expect(face.qrPayload).toBe("https://tabletap.mx/rewards?c=K7QM3XW9TB4R");
+    expect(face.qrPayload).toBe("https://tabletap.mx/rewards#c=K7QM3XW9TB4R");
     expect(face.standing.next).toEqual({ visits: 8, reward: "Postre gratis" });
     expect(face.standing).toMatchObject({ visits: 3, goal: 8, toGo: 5, ready: false });
   });

@@ -1,3 +1,4 @@
+import { cardIdForCode, cardLabel } from "./credential";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { standing } from "./standing";
 import type { CardResult } from "./server";
@@ -28,8 +29,10 @@ interface RedemptionSnapshot {
 export async function redeem(
   restaurantId: string, code: string, actor: string, step: number, round: number, requestKey: string,
 ): Promise<RedeemResult> {
-  const { data, error } = await createAdminClient().rpc("loyalty_redeem_once", {
-    p_restaurant: restaurantId, p_code: code, p_actor: actor,
+  const cardId = await cardIdForCode(code, restaurantId).catch(() => undefined);
+  if (!cardId) return { error: cardId === null ? "notHere" : "failed" };
+  const { data, error } = await createAdminClient().rpc("loyalty_redeem_once_by_card", {
+    p_restaurant: restaurantId, p_card: cardId, p_actor: actor,
     p_step: step, p_round: round, p_request_key: requestKey,
   });
   if (error || !data) {
@@ -40,5 +43,5 @@ export async function redeem(
   if ("error" in row) return row;
   // Read the saved answer, never today's standing: a retry after a lost
   // response must still describe the reward that was actually handed over.
-  return { standing: standing(row.progress, row.steps, row.done), round: row.round_no, spent: row.reward };
+  return { standing: standing(row.progress, row.steps, row.done), round: row.round_no, spent: row.reward, label: cardLabel(cardId) };
 }

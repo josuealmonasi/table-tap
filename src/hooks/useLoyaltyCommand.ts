@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n/context";
-import { redeemRequest, forgetRedeemRequest } from "@/lib/loyalty/redeem-request";
+import { redeemRequest, forgetRedeemRequest, migrateRedeemRequests } from "@/lib/loyalty/redeem-request";
 
 /** One staff action on a visit card: a stamp, a redemption, an undone visit. */
 export interface LoyaltyCommand {
@@ -33,6 +33,7 @@ export function useLoyaltyCommand(): { busy: boolean; run: (command: LoyaltyComm
   const t = useT();
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  useEffect(() => { void migrateRedeemRequests().catch(() => undefined); }, []);
 
   const run = useCallback(async (command: LoyaltyCommand): Promise<LoyaltyAnswer> => {
     if (sending.current) return { status: "busy" };

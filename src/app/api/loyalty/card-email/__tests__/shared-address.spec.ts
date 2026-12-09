@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { codeDigest } from "@/lib/loyalty/credential";
 import { hashOwnerSecret } from "@/lib/loyalty/owner-secret";
 
 const secret = "A".repeat(43);
@@ -30,7 +31,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
     if (card) activate(card, card.pending_email);
     return { data: Boolean(card), error: null };
   }
-  const card = state.cards.find(row => (!args.p_restaurant || row.restaurant_id === args.p_restaurant) && row.code === args.p_code);
+  const card = state.cards.find(row => (!args.p_restaurant || row.restaurant_id === args.p_restaurant) && row.id === args.p_card);
   if (!card) return { data: "unknown", error: null };
   if (!args.p_actor && card.owner_secret_hash !== args.p_owner_hash) return { data: "forbidden", error: null };
   if (args.p_email === null || args.p_email === card.email) {
@@ -45,7 +46,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
   const filters: Record<string, string> = {};
   let patch: Record<string, string | null> | undefined;
   const answer = () => {
-    const rows = state.cards.filter(row => Object.entries(filters).every(([key, value]) => row[key] === value));
+    const rows = state.cards.filter(row => Object.entries(filters).every(([key, value]) => (key === "credential_digest" ? codeDigest(row.code!) : row[key]) === value));
     const row = rows[0];
     if (table === "loyalty_cards" && patch && row) {
       if (patch.email && /create unique index if not exists loyalty_cards_email_once/i.test(schema)
@@ -66,12 +67,12 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
 const { POST } = await import("../route");
 const { POST: readRewards } = await import("@/app/api/rewards/route");
 const { POST: confirm } = await import("@/app/api/tickets/confirm/route");
-const { setCardEmail } = await import("@/lib/loyalty/card-email");
+const { setCardEmailById } = await import("@/lib/loyalty/card-email");
 const confirmToken = (token: string) => confirm(new NextRequest("https://test/api/tickets/confirm", {
   method: "POST", body: JSON.stringify({ token }),
 }));
 async function pendingToken(cardCode: string, email: string): Promise<string> {
-  const result = await setCardEmail(cardCode, email, owner);
+  const result = await setCardEmailById(state.cards.find(card => card.code === cardCode)!.id!, email, owner);
   if (result.outcome !== "submitted") throw new Error("Expected one new confirmation");
   return result.token;
 }
@@ -98,7 +99,9 @@ it.each([null, "old@example.invalid"])("saves on this card whether another card 
     const rewards = await readRewards(new NextRequest("https://test/api/rewards", {
       method: "POST", headers: { cookie: `tt-loyalty-owner-${code}=${secret}` }, body: JSON.stringify({ code }),
     }));
-    answers.push({ status: post.status, post: await post.json(), rewards: await rewards.json() });
+    const { view, ...standing } = await rewards.json();
+    expect(view).toMatch(/^[a-f0-9]{32}$/);
+    answers.push({ status: post.status, post: await post.json(), rewards: standing });
     expect(state.cards[1].email).toBe(shared ? "ana@example.invalid" : null);
   }
   expect(answers[1]).toEqual(answers[0]);
@@ -143,7 +146,7 @@ it("a repeated same-address save keeps the delivered stop link on its own card",
   await link(code, "ana@example.invalid");
   await link(state.cards[1].code!, "ana@example.invalid");
   const token = state.cards[0].email_unsubscribe!;
-  await setCardEmail(code, "ana@example.invalid", owner);
+  await setCardEmailById("own", "ana@example.invalid", owner);
   expect(state.cards[0].email_unsubscribe).toBe(token);
   const response = await stop(new NextRequest("https://test/api/tickets/stop", { method: "POST", body: JSON.stringify({ token }) }));
   expect(response.status).toBe(200);
@@ -171,13 +174,13 @@ it("removing and re-adding an address starts a new consent generation", async ()
   state.cards = [{ id: "own", code, restaurant_id: "r", email: null, owner_secret_hash: ownerHash }];
   await link(code, "ana@example.invalid");
   const token = state.cards[0].email_unsubscribe;
-  await setCardEmail(code, null, owner);
+  await setCardEmailById("own", null, owner);
   await link(code, "ana@example.invalid");
   expect(state.cards[0].email_unsubscribe).not.toBe(token);
 });
 
 it("preserves the active destination until confirmation and consumes the token", async () => {
-  const card = { code, email: "old@example.invalid", email_unsubscribe: "old-key", owner_secret_hash: ownerHash };
+  const card = { id: "own", code, email: "old@example.invalid", email_unsubscribe: "old-key", owner_secret_hash: ownerHash };
   state.cards = [card];
   const token = await pendingToken(code, "new@example.invalid");
   expect(card.email).toBe("old@example.invalid");
@@ -189,12 +192,12 @@ it("preserves the active destination until confirmation and consumes the token",
 });
 
 it.each(["expired", "replaced", "removed"])("rejects a %s confirmation", async reason => {
-  const card = { code, email: "old@example.invalid", owner_secret_hash: ownerHash, ...pendingFields };
+  const card = { id: "own", code, email: "old@example.invalid", owner_secret_hash: ownerHash, ...pendingFields };
   state.cards = [card];
   const token = await pendingToken(code, "new@example.invalid");
   if (reason === "expired") state.cards[0].pending_email_expires_at = new Date(0).toISOString();
   if (reason === "replaced") await pendingToken(code, "replacement@example.invalid");
-  if (reason === "removed") await setCardEmail(code, null, owner);
+  if (reason === "removed") await setCardEmailById("own", null, owner);
   expect((await confirmToken(token)).status).toBe(404);
   expect(card.email).toBe(reason === "removed" ? null : "old@example.invalid");
 });

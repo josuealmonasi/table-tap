@@ -175,7 +175,7 @@ it.each([["waiter", "d***@example.com"], ["manager", "diner@example.com"], [null
   const response = await getAttachment(req);
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual(previous);
-  expect(previous).toEqual({ enabled: true, card: { suffix: "K7P2", progress: 5, goal: 8, email } });
+  expect(previous).toEqual({ enabled: true, card: { suffix: "CARD", progress: 5, goal: 8, email } });
   expect(reads).toHaveLength(8);
   expect(countReads("table_sessions")).toBe(2);
   expect(countReads("loyalty_programs")).toBe(1);

@@ -60,3 +60,30 @@ it("shows the active masked address and lets the owner remove it", async () => {
   expect(JSON.parse(vi.mocked(fetch).mock.calls[1][1]!.body as string)).toEqual({ code: "K7QM3XW9K7P2", email: null, consent: false });
   expect(host.textContent).toContain("Sin correo");
 });
+
+it("restores the same card after reload or a back navigation using only the view handle", async () => {
+  const view = "1".repeat(32);
+  const card = { view, face: { printedCode: code }, restaurant: { id: "r" } };
+  vi.mocked(fetch).mockImplementation(async () => Response.json(card));
+  await act(async () => root.render(<RewardsLookup back="/r/menu" />));
+  expect(window.location.hash).toBe(`#v=${view}`);
+  expect(host.querySelector("a")?.getAttribute("href")).toBe("/r/menu");
+
+  const restored = document.createElement("div");
+  const restoredRoot = createRoot(restored);
+  await act(async () => restoredRoot.render(<RewardsLookup />));
+  expect(fetch).toHaveBeenLastCalledWith("/api/rewards", expect.objectContaining({ body: JSON.stringify({ view }) }));
+  expect(restored.textContent).toContain("Card");
+  await act(async () => restoredRoot.unmount());
+});
+
+it("surfaces an owner save refusal while the card stays available for download", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    canDelete: true, email: null, face: { printedCode: code }, restaurant: { id: "r" }, saveAgain: true,
+  }));
+  await act(async () => root.render(<RewardsLookup />));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: t("apiErr.tooManyWait") }, { status: 429 }));
+  await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === t("rewards.saveAgainAction"))!.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("apiErr.tooManyWait"));
+  expect(host.textContent).toContain("Card");
+});

@@ -2526,25 +2526,29 @@ their camera opens the card's QR link with it filled in. It shows the visits,
 what is left and for what, every reward on the ladder and whether it is
 redeemed, ready or how far off (`LadderSteps`, the same list the staff see), the
 last visit and the rewards spent — what the card
-itself would show, never who stamped it or the card's row id. `POST
-/api/rewards` takes `{ code }` and limits requests to ten a minute per address,
-including saves and deletes. A limiter failure refuses the request. The
-printed code grants lookup. At application ingress the original QR query is
-redirected to a browser fragment. The browser removes the fragment from the
-current history entry before lookup. In-app links start with a fragment.
-Rewards and loyalty routes use `Cache-Control: private, no-store` and
-`Referrer-Policy: no-referrer`, and the rewards page is `noindex`.
-"What the card needs next" is one function, `nextStep()`,
-so this page and the staff scanner cannot word it differently.
+itself would show, without staff identities or the card's row ID. Lookup has
+a room-sized rate limit. Owner writes have a separate room budget and a per-card
+budget after verifying the owner's cookie; a failed limiter refuses the request.
+A short-lived, HttpOnly view handle lets the browser reopen the same card on
+refresh or Back. The device's “My card” uses a longer-lived HttpOnly handle.
+Browser storage remembers only that a device card was saved. Legacy saved
+codes are exchanged for the handle when the diner next opens them.
 
-Staff card and card-email lookups send the presented code in a JSON body.
-Routine staff responses, receipts, receipt emails, exports and app logs omit
-the complete credential. The dashboard and receipts show a suffix where they
-need to identify a card. The rewards page and card download still show the
-complete credential to the diner. Before funding, verify credential redaction
-in hosting and database API logs and drains. Printed links carry the code on
-their first request, and some server-side card queries filter by code. Reissue
-the same kind of loyalty QR for any card whose prior exposure cannot be ruled out.
+New images, replacements and in-app links carry the credential in a fragment.
+Legacy printed links keep working through a browser-bound redirect; their first
+request still carries the old query at the hosting edge. Before lookup the
+browser clears the credential from the current history entry. Rewards and
+loyalty routes use `Cache-Control: private, no-store` and
+`Referrer-Policy: no-referrer`. The rewards page is `noindex`.
+
+Staff card and email lookups send the presented code in a JSON body. The server
+resolves it by keyed digest and sends card IDs to the database writers. The till
+retains a restaurant-scoped attachment that cannot redeem rewards. Recovery
+keeps the same sale reference, and queue responses and accounting copies omit
+the loyalty attachment. Routine screens, receipts and audit events use a label
+derived from the card's independent row ID. Card issuance uses 128 random bits.
+Before funding, verify redaction in the hosting and database logs and drains, and
+reissue any card whose previous exposure cannot be ruled out.
 
 **"Sellar tarjeta"** is the staff side, on Cuentas and at the till, for the
 owner, a manager, a waiter or a cashier — never the kitchen. One dialog: the

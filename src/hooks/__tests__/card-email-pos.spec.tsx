@@ -39,7 +39,7 @@ beforeEach(async () => {
     : Response.json({ settled: true, orderId: "sale", total: 100, code: "sale", receiptHtml: "ticket" })));
   host = document.createElement("div"); root = createRoot(host);
   await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><Harness /></SWRConfig>));
-  await act(async () => details.setLoyaltyCard({ code: "K7QM3XW9K7P2", suffix: "K7P2", progress: 1, goal: 8 }));
+  await act(async () => details.setLoyaltyCard({ code: "K7QM3XW9K7P2", attachment: "pos-card-reference", suffix: "K7P2", progress: 1, goal: 8 }));
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
 it("shows the masked card address, sends skip, and keeps the choice in offline replay", async () => {
@@ -47,8 +47,10 @@ it("shows the masked card address, sends skip, and keeps the choice in offline r
   expect(host.querySelector('input[type="email"]')).toBeNull(); expect(check("cardEmail.skip")).toBeTruthy();
   await act(async () => check("cardEmail.skip")!.click());
   await act(async () => charge.charge("cash"));
-  expect(JSON.parse(post()[1]!.body as string)).toMatchObject({ skipTicketEmail: true, loyaltyCode: "K7QM3XW9K7P2" });
-  expect(replayBody(s.hold.mock.calls[0][0]).skipTicketEmail).toBe(true);
+  expect(JSON.parse(post()[1]!.body as string)).toMatchObject({ skipTicketEmail: true, loyaltyAttachment: "pos-card-reference" });
+  const held = s.hold.mock.calls[0][0];
+  expect(JSON.stringify(held)).not.toContain("K7QM3XW9K7P2");
+  expect(replayBody(held)).toMatchObject({ skipTicketEmail: true, loyaltyAttachment: "pos-card-reference" });
 });
 it("automatically emailed tickets do not print a second paper copy or send a per-sale email", async () => {
   await act(async () => details.setEmail("old@example.com"));

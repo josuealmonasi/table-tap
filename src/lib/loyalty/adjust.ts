@@ -1,4 +1,5 @@
 // SERVER-ONLY. Stamps added or taken back by hand (backlog 115).
+import { cardIdForCode } from "./credential";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { standingAfter, type CardResult } from "@/lib/loyalty/server";
 import { REASON_MAX, REASON_MIN } from "@/lib/loyalty/adjust-limits";
@@ -23,8 +24,10 @@ export function adjustReason(value: unknown): string | null {
  * never past the card's goal — so two hands on one card cannot both pass.
  */
 export async function adjustStamps(restaurantId: string, code: string, actor: string, delta: number, reason: string): Promise<AdjustResult> {
-  const { data, error } = await createAdminClient().rpc("loyalty_adjust_v1", {
-    p_restaurant: restaurantId, p_code: code, p_actor: actor, p_delta: delta, p_reason: reason,
+  const cardId = await cardIdForCode(code, restaurantId).catch(() => undefined);
+  if (!cardId) return { error: cardId === null ? "notHere" : "failed" };
+  const { data, error } = await createAdminClient().rpc("loyalty_adjust_by_card", {
+    p_restaurant: restaurantId, p_card: cardId, p_actor: actor, p_delta: delta, p_reason: reason,
   });
   if (error) {
     console.error("loyalty adjust failed");
@@ -33,5 +36,5 @@ export async function adjustStamps(restaurantId: string, code: string, actor: st
   const row = (data as { progress: number; goal: number; refusal: AdjustRefusal | null }[] | null)?.[0];
   if (!row) return { error: "notHere" };
   if (row.refusal) return { refused: row.refusal };
-  return standingAfter(restaurantId, code, row);
+  return standingAfter(restaurantId, cardId, row);
 }

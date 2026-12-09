@@ -1,10 +1,11 @@
 // ============================================================================
 // The code on a loyalty card.
 //
-// Twelve Crockford base32 characters: 60 random bits, printed in three groups
+// Legacy cards use twelve Crockford base32 characters, printed in three groups
 // of four and carried by the card's QR. The alphabet has no I, L, O or U, so a
 // diner typing it off a photo cannot confuse a 1 with an I or a 0 with an O —
-// and if they do, `normalizeCode` reads it the way they meant.
+// and if they do, `normalizeCode` reads it the way they meant. New cards use
+// 32 hex characters for 128 random bits.
 //
 // `loyalty_cards.code` holds the same rule as a check constraint, and
 // `code.spec.ts` compares the two, because a code the app makes and the
@@ -16,7 +17,7 @@ export const CODE_LENGTH = 12;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const MENU_PATH = new RegExp(`^/r/${UUID}(/t/${UUID})?$`);
 
-/** A new card code. Random from the platform, never from Math.random. */
+/** The legacy-length generator shared by accounts and staff links. */
 export function newCode(): string {
   const bytes = new Uint8Array(CODE_LENGTH);
   crypto.getRandomValues(bytes);
@@ -36,9 +37,16 @@ export function normalizeCode(input: string): string | null {
     .replace(/[\s-]/g, "")
     .replace(/O/g, "0")
     .replace(/[IL]/g, "1");
+  if (code.length === 32) return /^[0-9A-F]{32}$/.test(code) ? code : null;
   if (code.length !== CODE_LENGTH) return null;
   for (const ch of code) if (!CODE_ALPHABET.includes(ch)) return null;
   return code;
+}
+
+/** Shared account codes are still twelve characters. */
+export function normalizeLegacyCode(input: string): string | null {
+  const code = normalizeCode(input);
+  return code?.length === CODE_LENGTH ? code : null;
 }
 
 /** As printed on the card: K7QM-3XW9-TB4R. */
@@ -48,7 +56,7 @@ export function formatCode(code: string): string {
 
 /** Where the card's QR points: the diner's own progress. */
 export function rewardsLink(origin: string, code: string): string {
-  return `${origin.replace(/\/+$/, "")}/rewards?c=${code}`;
+  return `${origin.replace(/\/+$/, "")}/rewards#c=${code}`;
 }
 
 /**
@@ -62,7 +70,7 @@ export function codeFromScan(text: string): string | null {
   const trimmed = text.trim();
   try {
     const url = new URL(trimmed);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password || !isRewardsPath(url.pathname)) return null;
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
     return codeFromRewardsUrl(url);
   } catch {
     return normalizeCode(trimmed);

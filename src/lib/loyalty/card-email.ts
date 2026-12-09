@@ -30,10 +30,10 @@ type CardEmailAuthority = { restaurantId: string; actor: string } | { ownerHash:
  * address gets a new "stop" link secret, so an old email's link cannot remove
  * the new one. Each card may use the same address independently.
  */
-export async function setCardEmail(code: string, email: string | null, authority: CardEmailAuthority): Promise<SetEmailResult> {
+export async function setCardEmailById(cardId: string, email: string | null, authority: CardEmailAuthority): Promise<SetEmailResult> {
   const token = email ? newToken() : null;
-  const { data, error } = await createAdminClient().rpc("set_card_email_v2", {
-    p_restaurant: authority.restaurantId ?? null, p_code: code, p_email: email, p_notice: TERMS_VERSION,
+  const { data, error } = await createAdminClient().rpc("set_card_email_by_card", {
+    p_restaurant: authority.restaurantId ?? null, p_card: cardId, p_email: email, p_notice: TERMS_VERSION,
     p_actor: "actor" in authority ? authority.actor : null,
     p_owner_hash: "ownerHash" in authority ? authority.ownerHash : null,
     p_token_hash: token ? tokenHash(token) : null,

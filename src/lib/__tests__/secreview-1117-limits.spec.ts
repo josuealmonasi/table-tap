@@ -25,13 +25,13 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => {
     const q: Record<string, unknown> = {};
     for (const m of ["select", "eq", "is", "in", "order", "limit"]) q[m] = () => q;
-    q.maybeSingle = async () => ({ data: { owner_secret_hash: hashOwnerSecret(ownerSecret) }, error: null });
+    q.maybeSingle = async () => ({ data: { id: "own", owner_secret_hash: hashOwnerSecret(ownerSecret) }, error: null });
     return { from: () => q, rpc: async () => ({ data: null, error: null }) };
   },
 }));
 vi.mock("@/lib/loyalty/card-email", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/loyalty/card-email")>()),
-  setCardEmail: async (_code: string, email: string | null) => {
+  setCardEmailById: async (_code: string, email: string | null) => {
     state.saved.push(email);
     return email ? { outcome: "saved", email } : { outcome: "removed" };
   },
@@ -65,7 +65,7 @@ describe("a diner's card email", () => {
 
   it("can always be removed, even when the Wi-Fi's shared allowance is spent", async () => {
     state.limited.add("card-email-diner:");
-    state.limited.add("card-email:");
+    state.limited.add("card-email-id:");
     const res = await post({ code: "ABCD2345EFGH", email: null });
     expect(res.status).toBe(200);
     expect(state.saved).toEqual([null]);

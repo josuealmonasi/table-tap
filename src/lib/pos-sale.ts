@@ -7,6 +7,9 @@ import { orderCode, type OrderLineItem } from "@/lib/types";
 /** What the till sends when a cashier rings a sale. */
 export interface PosSaleBody {
   loyaltyCode?: string;
+  loyaltyAttachment?: string;
+  /** Resolved by the server, solely for an approved queued receipt. */
+  loyaltyCardId?: string;
   /** The cashier chose not to email this sale's ticket to the card's address. */
   skipTicketEmail?: boolean;
   posRef?: string;

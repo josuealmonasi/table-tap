@@ -170,6 +170,8 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       { loyaltyCode: sale.loyaltyCode, posRef: sale.posRef, at: sale.at, lines: sale.items, charge: sale.charge, method: sale.method, currency: restaurant.currency },
       { name: restaurant.name, timeZone: restaurant.timezone ?? "America/Mexico_City", locale: dateLocale(locale),
         facturaUrl: new URL(`/r/${restaurant.id}/factura`, window.location.origin).href }, t,
+      { loyaltyLabel: sale.loyaltyLabel, posRef: sale.posRef, at: sale.at, lines: sale.items, charge: sale.charge, method: sale.method, currency: restaurant.currency },
+      { name: restaurant.name, timeZone: restaurant.timezone ?? "America/Mexico_City", locale: dateLocale(locale) }, t,
     );
     if (receiptHtml && paper) printReceipt(receiptHtml, paper);
     // Kept even when it printed: a blocked or jammed print must still leave
@@ -201,7 +203,8 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     // The one-sale email already delivers this ticket. A lost card-save reply must not send it twice.
     const skipTicketEmail = details.skipTicketEmail || details.noTicket || Boolean(details.loyaltyCard && saleEmail) || undefined;
     const sale: HeldSale | null = method === "account" ? null : {
-      loyaltyCode: details.loyaltyCard?.code,
+      loyaltyAttachment: details.loyaltyCard?.attachment,
+      loyaltyLabel: details.loyaltyCard?.attachment ? details.loyaltyCard.suffix : undefined,
       skipTicketEmail,
       preparationPending: navigator.onLine,
       posRef, collector, collectorContext, restaurantId: restaurant.id, at: new Date().toISOString(), method, items: orderItemsWithRevenue(lines, pricing),
@@ -257,7 +260,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       try {
         const request = JSON.stringify({
           posRef,
-          loyaltyCode: details.loyaltyCard?.code,
+          loyaltyAttachment: details.loyaltyCard?.attachment,
           skipTicketEmail,
           collectorContext,
           currency: restaurant.currency,

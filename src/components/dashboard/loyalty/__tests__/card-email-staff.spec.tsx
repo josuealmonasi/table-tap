@@ -35,8 +35,12 @@ const code = "K7QM3XW9K7P2";
 const progress = standing(1, [{ visits: 8, reward: "Coffee" }]);
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => url === "/api/loyalty/card-email" ? Response.json({ email: "j***@hotmail.com" })
-    : Response.json({ enabled: true, card: { suffix: "K7P2", progress: 1, goal: 8 } })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/loyalty/card-email") return Response.json({ email: "j***@hotmail.com" });
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (body.verify) return Response.json({ matches: body.code === code }, { status: body.code === code ? 200 : 404 });
+    return Response.json({ enabled: true, card: { suffix: "K7P2", progress: 1, goal: 8 } });
+  }));
   host = document.createElement("div"); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); });
@@ -68,7 +72,7 @@ it("only offers deltas that put banked stamps within the goal", async () => {
   const card = await response.json();
   await render(<CardLookupResult code={code} card={card} active support onChanged={vi.fn()} onDeleted={vi.fn()} />);
   expect(card.standing.visits).toBe(5);
-  expect(card.suffix).toBe("K7P2");
+  expect(card.suffix).toBe("CARD");
   expect(JSON.stringify(card)).not.toContain(code);
   expect(host.textContent).not.toContain("K7QM-3XW9-K7P2");
   const steps = host.querySelectorAll<HTMLButtonElement>("[data-stamp-adjust] [role=group] button:not(:disabled)");
@@ -85,6 +89,6 @@ it("refuses a different card while checking an attached card's email", async () 
   await render(<AttachCard active target={{ tableId: "table" }} />);
   await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Agregar/cambiar correo")!.click());
   await act(async () => { f.scan!("K7QM3XW9ABCD"); });
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("···· K7P2");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("K7P2");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/loyalty/card-email")).toBe(false);
 });

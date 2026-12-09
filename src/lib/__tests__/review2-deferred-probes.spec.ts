@@ -8,7 +8,7 @@ vi.mock("@/lib/api-guard", () => ({ actingFrontOfHouse: async () => null }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/rate-limit", () => ({ clientKey: () => "ip", isRoomLimited: async () => false, isRateLimited: async () => false }));
 vi.mock("@/lib/loyalty/card-email", async original => ({ ...await original<typeof import("@/lib/loyalty/card-email")>(),
-  setCardEmail: async () => {
+  setCardEmailById: async () => {
     f.email = "ana@example.invalid";
     return { outcome: "saved", email: f.email };
   },

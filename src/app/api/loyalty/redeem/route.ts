@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     actor: actor.email,
     entity: "loyalty",
     action: "redeemed",
-    detail: logDetail({ card: code.slice(-4), reward: result.spent }),
+    detail: logDetail({ card: result.label, reward: result.spent }),
   });
   return NextResponse.json(result);
 }

@@ -1,3 +1,19 @@
+const LEGACY_SLOT = /^tt-loyalty-redeem:([0-9A-HJKMNP-TV-Z]{12}):(\d+):(\d+)$/;
+
+export async function migrateRedeemRequests(): Promise<void> {
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
+  await Promise.all(keys.map(async name => {
+    const match = name?.match(LEGACY_SLOT);
+    if (!name || !match) return;
+    const [, code, round, step] = match;
+    const slot = await retrySlot(code, Number(round), Number(step));
+    const key = localStorage.getItem(name);
+    if (!key) return;
+    if (!localStorage.getItem(slot)) localStorage.setItem(slot, key);
+    localStorage.removeItem(name);
+  }));
+}
+
 export interface RedemptionRequest {
   code: string;
   round: number;

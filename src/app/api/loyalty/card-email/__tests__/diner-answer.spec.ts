@@ -18,12 +18,12 @@ vi.mock("@/lib/rate-limit", () => ({
   isRateLimited: async (bucket: string) => { f.buckets.push(bucket); return [...f.limited].some(b => bucket.startsWith(b)); },
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => {
-  const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { owner_secret_hash: f.hash }, error: null }) };
+  const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { id: "card", owner_secret_hash: f.hash }, error: null }) };
   return q;
 } }) }));
 vi.mock("@/lib/loyalty/card-email", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/loyalty/card-email")>()),
-  setCardEmail: (...args: unknown[]) => { f.write(...args); return f.outcome; },
+  setCardEmailById: (...args: unknown[]) => { f.write(...args); return f.outcome; },
 }));
 vi.mock("@/lib/loyalty/card-email-confirmation", () => ({
   sendCardEmailConfirmation: (...args: unknown[]) => f.send(...args),
@@ -48,7 +48,7 @@ it("sends one inbox confirmation for a new pending diner address", async () => {
   const res = await post();
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ outcome: "submitted" });
-  expect(f.write).toHaveBeenCalledWith(code, "ana@example.invalid", { ownerHash: f.hash });
+  expect(f.write).toHaveBeenCalledWith("card", "ana@example.invalid", { ownerHash: f.hash });
   expect(f.send).toHaveBeenCalledWith(expect.any(NextRequest), "ana@example.invalid", "token");
   f.outcome = { outcome: "pending" };
   expect(await (await post()).json()).toEqual({ outcome: "submitted" });
@@ -75,14 +75,14 @@ it("shows staff the saved address in their permitted form", async () => {
   const res = await post(null);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ outcome: "saved", email: "a***@example.invalid" });
-  expect(f.write).toHaveBeenCalledWith(code, "ana@example.invalid", { restaurantId: "r1", actor: "staff@test" });
+  expect(f.write).toHaveBeenCalledWith("card", "ana@example.invalid", { restaurantId: "r1", actor: "staff@test" });
 });
 
 it("lets front-of-house staff remove an email without the owner cookie", async () => {
   f.actor = { restaurantId: "r1", email: "staff@test", role: "waiter" };
   f.outcome = { outcome: "removed" };
   expect(await (await post(null, null)).json()).toEqual({ outcome: "removed" });
-  expect(f.write).toHaveBeenCalledWith(code, null, { restaurantId: "r1", actor: "staff@test" });
+  expect(f.write).toHaveBeenCalledWith("card", null, { restaurantId: "r1", actor: "staff@test" });
 });
 
 it("lets an authorized diner remove an email when the room counter fails", async () => {
@@ -91,16 +91,16 @@ it("lets an authorized diner remove an email when the room counter fails", async
   expect((await post()).status).toBe(429);
   expect(f.write).not.toHaveBeenCalled();
   expect(await (await post(secret, null)).json()).toEqual({ outcome: "removed" });
-  expect(f.write).toHaveBeenCalledExactlyOnceWith(code, null, { ownerHash: f.hash });
+  expect(f.write).toHaveBeenCalledExactlyOnceWith("card", null, { ownerHash: f.hash });
   expect(f.send).not.toHaveBeenCalled();
 });
 
 it("limits a diner per card and per network address", async () => {
   await post();
-  expect(f.buckets).toEqual([expect.stringMatching(/^card-email:[a-f0-9]{64}$/), "card-email-diner:ip-key"]);
+  expect(f.buckets).toEqual(["card-email-id:card", "card-email-diner:ip-key"]);
   expect(f.buckets[0]).not.toContain(code);
   f.limited.add("card-email-diner:");
   expect((await post()).status).toBe(429);
-  f.limited.clear(); f.limited.add("card-email:");
+  f.limited.clear(); f.limited.add("card-email-id:");
   expect((await post()).status).toBe(429);
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { walk, walkAll, schema, sources, read } from "./helpers";
 
+const contractSchema = schema + "\n" + read("loop/codex/qrfix-migration.sql");
+
 describe("a new table decides whether the world can read it", () => {
   it("locks down or explicitly grants every table created after the blanket revoke", () => {
     // `revoke all on all tables in schema public from anon` runs once, partway
@@ -225,7 +227,7 @@ describe("a database call names the arguments its function takes", () => {
   // So every `.rpc()` with a literal argument object must fit one overload in
   // schema.sql: no unknown names, and every argument without a default given.
   const signatures = new Map<string, { name: string; optional: boolean }[][]>();
-  for (const m of schema.matchAll(/create or replace function public\.(\w+)\s*\(([\s\S]*?)\)\s*returns/gi)) {
+  for (const m of contractSchema.matchAll(/create or replace function public\.(\w+)\s*\(([\s\S]*?)\)\s*returns/gi)) {
     const args = m[2].replace(/--[^\n]*/g, "").split(",").map(a => a.trim()).filter(Boolean)
       .map(a => ({ name: a.split(/\s+/)[0], optional: /\bdefault\b|=/.test(a) }));
     signatures.set(m[1], [...(signatures.get(m[1]) ?? []), args]);
@@ -313,7 +315,7 @@ describe("a query names only columns its table has", () => {
       if (c && !/^(primary|foreign|unique|check|constraint)$/i.test(c[1])) add(m[1], c[1]);
     }
   }
-  for (const m of schema.matchAll(/alter table\s+(?:public\.)?(\w+)\s+add column if not exists\s+(\w+)/g)) add(m[1], m[2]);
+  for (const m of contractSchema.matchAll(/alter table\s+(?:public\.)?(\w+)\s+add column if not exists\s+(\w+)/g)) add(m[1], m[2]);
   for (const m of schema.matchAll(/alter table\s+(?:public\.)?(\w+)\s+rename column \w+ to (\w+)/g)) add(m[1], m[2]);
   const files = [...walk("src"), ...walkAll("scripts").filter(f => /\.mjs$/.test(f))];
 

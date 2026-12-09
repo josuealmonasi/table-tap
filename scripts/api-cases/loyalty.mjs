@@ -4,6 +4,7 @@ export function loyaltyCases(fx) {
   const { restaurant, paidOrder } = fx;
   const r = restaurant.id;
   const sharedCode = randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase().replaceAll("0", "2").replaceAll("1", "3");
+  let deletedLoyaltyLabel;
   const ownedCode = randomBytes(6).toString("hex").toUpperCase();
   const ownerSecret = randomBytes(32).toString("base64url");
   const confirmation = randomBytes(32).toString("base64url");
@@ -55,7 +56,7 @@ export function loyaltyCases(fx) {
       expectError: /tantos sellos|that many stamps/, arrange: arrangeCards(activeCard()) },
     { name: "POST /api/loyalty/lookup (Support reads a card to fix it)", as: "support", method: "POST",
       path: "/api/loyalty/lookup", body: { code: sharedCode }, expect: [200], arrange: arrangeCards(activeCard()),
-      check: data => data.suffix === sharedCode.slice(-4) && !JSON.stringify(data).includes(sharedCode)
+      check: data => /^[A-F0-9]{8}$/.test(data.suffix ?? "") && !JSON.stringify(data).includes(sharedCode)
         && Array.isArray(data.adjusted) && Array.isArray(data.visits) },
     { name: "POST /api/loyalty/card-email (needs the consent tick)", as: "waiter", method: "POST", path: "/api/loyalty/card-email",
       body: { code: fx.stampableCode ?? "", email: "api-gate@example.invalid", consent: false }, expect: [400] },
@@ -145,9 +146,6 @@ export function loyaltyCases(fx) {
       } },
     { name: "PATCH /api/rewards (a copied code saves the picture)", as: "diner", method: "PATCH",
       path: "/api/rewards", body: { code: fx.loyaltyCode ?? "no-card-in-the-seed" },
-      // Its own address: rewards allows 10 a minute per address, and this
-      // extra case would push a later rewards case into 429.
-      headers: { "x-forwarded-for": "203.0.113.231" },
       arrange: f => withSeedCardOwned(f),
       expect: [200],
       effect: async f => {
@@ -254,8 +252,8 @@ export function loyaltyCases(fx) {
       },
       expect: [200],
       check: d => {
-        if (!/^[0-9A-HJKMNP-TV-Z]{12}$/.test(d.code ?? "")) return `no valid code in ${JSON.stringify(d).slice(0, 80)}`;
-        if (!d.face?.qrPayload?.endsWith(`/rewards?c=${d.code}`)) return "the QR does not point at the card's own page";
+        if (!/^[0-9A-F]{32}$/.test(d.code ?? "")) return `no valid code in ${JSON.stringify(d).slice(0, 80)}`;
+        if (!d.face?.qrPayload?.endsWith(`/rewards#c=${d.code}`)) return "the QR does not point at the card's own page";
         if (!(d.qr?.size > 0 && d.qr.bits.length === d.qr.size * d.qr.size)) return "the QR grid is not square";
         return JSON.stringify(d).includes("@") ? "the new card names somebody" : true;
       } },
@@ -264,10 +262,10 @@ export function loyaltyCases(fx) {
       expect: [409], expectError: /ya hizo su tarjeta|already made its card/i },
     { name: "POST /api/loyalty/card (from the counter menu)", as: "diner", method: "POST",
       path: "/api/loyalty/card", body: async f => ({ restaurantId: r, pass: await f.visitPass(`/r/${r}`) }),
-      expect: [200], check: d => /^[0-9A-HJKMNP-TV-Z]{12}$/.test(d.code ?? "") || "no card from the counter menu" },
+      expect: [200], check: d => /^[0-9A-F]{32}$/.test(d.code ?? "") || "no card from the counter menu" },
     { name: "POST /api/loyalty/card (from an order's tracker)", as: "diner", method: "POST",
       path: "/api/loyalty/card", body: async f => ({ restaurantId: r, pass: await f.visitPass(`/order/${f.paidOrder}`) }),
-      expect: [200], check: d => /^[0-9A-HJKMNP-TV-Z]{12}$/.test(d.code ?? "") || "no card from the tracker" },
+      expect: [200], check: d => /^[0-9A-F]{32}$/.test(d.code ?? "") || "no card from the tracker" },
     { name: "POST /api/loyalty/card (from outside: no pass)", as: "diner", method: "POST",
       path: "/api/loyalty/card", body: { restaurantId: r },
       expect: [403], expectError: /desde la carta|from the restaurant's menu/i },
@@ -308,11 +306,16 @@ export function loyaltyCases(fx) {
       path: "/api/loyalty/lookup", body: { code: fx.throwawayCode }, expect: [403] },
     { name: "DELETE /api/loyalty/lookup (manager deletes a legacy card and records it)", as: "manager", method: "DELETE",
       path: "/api/loyalty/lookup", body: { code: fx.throwawayCode }, expect: [200],
+      arrange: async f => {
+        const { data, error } = await f.admin.from("loyalty_cards").select("id").eq("code", f.throwawayCode).single();
+        if (error || !data) throw new Error("Missing legacy card fixture");
+        deletedLoyaltyLabel = data.id.replaceAll("-", "").slice(0, 8).toUpperCase();
+      },
       effect: async f => {
         const { count } = await f.admin.from("loyalty_cards").select("id", { count: "exact", head: true }).eq("code", f.throwawayCode);
         if (count !== 0) return "the card is still there";
         const { data } = await f.admin.from("user_logs").select("id, actor_email").eq("restaurant_id", r)
-          .eq("entity", "loyalty").eq("action", "deleted").eq("detail", `card=${f.throwawayCode.slice(0, 4)}`);
+          .eq("entity", "loyalty").eq("action", "deleted").eq("detail", `card=${deletedLoyaltyLabel}`);
         const added = data?.filter(log => !f.billLogsBefore.includes(log.id));
         return (added?.length === 1 && added[0].actor_email.includes("@")) || "the manager's deletion was not logged once";
       } },

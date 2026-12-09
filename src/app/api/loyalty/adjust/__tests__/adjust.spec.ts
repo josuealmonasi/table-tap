@@ -10,6 +10,7 @@ vi.mock("@/lib/loyalty/server", () => ({
   loyaltyOn: state.on,
   standingAfter: async (_r: string, _c: string, row: { progress: number; goal: number }) => ({ standing: { visits: row.progress, goal: row.goal }, round: 0 }),
 }));
+vi.mock("@/lib/loyalty/credential", () => ({ cardIdForCode: async () => "card" }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: state.rpc }) }));
 
 import { POST } from "../route";
@@ -63,8 +64,8 @@ it("answers 404 for a card that is not this restaurant's", async () => {
 it("adjusts, then logs who did it, by how much and why", async () => {
   const res = await send({ code: CODE, delta: -2, reason: "  stamped   twice " });
   expect(res.status).toBe(200);
-  expect(state.rpc).toHaveBeenCalledWith("loyalty_adjust_v1", {
-    p_restaurant: "r", p_code: CODE, p_actor: "help@test.com", p_delta: -2, p_reason: "stamped twice",
+  expect(state.rpc).toHaveBeenCalledWith("loyalty_adjust_by_card", {
+    p_restaurant: "r", p_card: "card", p_actor: "help@test.com", p_delta: -2, p_reason: "stamped twice",
   });
   expect(state.log).toHaveBeenCalledWith(expect.objectContaining({ actor: "help@test.com", entity: "loyalty", action: "adjusted" }));
   expect(state.log.mock.calls[0][0].detail).toMatch(/note=-2.*stamped.*twice/);

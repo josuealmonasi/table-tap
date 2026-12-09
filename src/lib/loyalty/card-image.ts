@@ -128,8 +128,9 @@ export async function drawCard(face: CardFace, qr: QrGrid, labels: CardLabels): 
 
   // The code, for the day the camera will not read it.
   ctx.fillStyle = ink;
-  ctx.font = `700 64px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  ctx.fillText(face.printedCode, W / 2, 1180);
+  const codeSize = face.printedCode.length > 15 ? 36 : 64;
+  ctx.font = `700 ${codeSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.fillText(face.printedCode, W / 2, 1180, W - 160);
   ctx.fillStyle = muted;
   fitText(ctx, labels.showIt, W - 160, 34, "500");
   ctx.fillText(labels.showIt, W / 2, 1245);

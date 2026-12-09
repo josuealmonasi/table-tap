@@ -4,6 +4,7 @@ import nextConfig from "../../../next.config";
 import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { contentSecurityPolicy, loopbackDatabase } from "@/lib/csp";
+import { readLegacyCard } from "@/lib/loyalty/card-handles";
 import { middleware } from "@/middleware";
 
 /**
@@ -41,7 +42,14 @@ describe("security headers", () => {
     expect(target.origin).toBe("https://tabletap.test");
     expect(target.pathname).toBe("/rewards");
     expect([...target.searchParams]).toEqual([["back", menu]]);
-    expect(target.hash).toBe("#c=K7QM3XW9K7P2");
+    expect(target.hash).not.toContain("K7QM3XW9K7P2");
+    const token = new URLSearchParams(target.hash.slice(1)).get("legacy");
+    const cookie = response.cookies.get(`tt-loyalty-legacy-${token}`)!;
+    const lookup = (header?: string) => new NextRequest("https://tabletap.test/api/rewards", { headers: header ? { cookie: header } : {} });
+    expect(cookie).toMatchObject({ httpOnly: true, path: "/api/rewards", maxAge: 120 });
+    expect(response.headers.get("set-cookie")).not.toContain("K7QM3XW9K7P2");
+    expect(await readLegacyCard(lookup(), token)).toBeNull();
+    expect(await readLegacyCard(lookup(`${cookie.name}=${cookie.value}`), token)).toBe("K7QM3XW9K7P2");
     const logging = nextConfig.logging;
     const incoming = logging && logging.incomingRequests;
     expect(incoming && typeof incoming === "object" && incoming.ignore?.some(rule => rule.test(path))).toBe(true);
@@ -50,7 +58,7 @@ describe("security headers", () => {
   it.each(["c=invalid", "c=K7QM3XW9K7P2&c=ABCD3XW9K7P2"])(
     "drops invalid or ambiguous legacy credentials and external return targets (%s)", async query => {
       const response = await middleware(new NextRequest(`https://tabletap.test/rewards?${query}&back=//other.test`));
-      expect(response.headers.get("location")).toBe("https://tabletap.test/rewards#c=");
+      expect(response.headers.get("location")).toBe("https://tabletap.test/rewards#legacy=");
     },
   );
 
