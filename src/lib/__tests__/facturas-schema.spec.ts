@@ -59,8 +59,8 @@ describe("facturas rules live in the database", () => {
   });
 
   it("requires a reason exactly when rejected and a folio fiscal when issued", () => {
-    expect(section).toContain("check ((status = 'rechazada') = (rejection_reason is not null))");
-    expect(section).toContain("check ((status = 'emitida') = (cfdi_uuid is not null and issued_at is not null))");
+    expect(section).toContain("check ((status = 'rejected') = (rejection_reason is not null))");
+    expect(section).toContain("check ((status = 'issued') = (cfdi_uuid is not null and issued_at is not null))");
     expect(section).toContain("rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'");
     expect(section).toContain("case kind when 'pdf' then 5242880 else 1048576 end");
   });

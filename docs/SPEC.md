@@ -4194,11 +4194,12 @@ row tied to its restaurant by a tenant-qualified foreign key.
   by storage key and SHA-256.
 - `factura_events`: who did what and when; no personal data.
 
-Statuses: `nueva → en_proceso → emitida`, and `rechazada` from either open
-state with a reason the customer reads. `emitida` needs both files uploaded
+Statuses: `new → in_progress → issued`, and `rejected` from either open
+state with a reason the customer reads. `issued` needs both files uploaded
 and the folio fiscal. A rejection deletes the request's claims, so the
 customer can send a new request for the same purchase. Both resolved states
-are final.
+are final. The stored values are English; the UI shows them as Nueva / En
+proceso / Emitida / Rechazada (the i18n keys come with PR 2 and 3).
 
 `factura_submit_v1` checks that every order exists, belongs to the restaurant
 and is settled (paid, not written off, not cancelled, not a pending till sale),

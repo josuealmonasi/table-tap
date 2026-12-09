@@ -66,12 +66,6 @@ const SKIP = [
 /** Where the sources are. `supabase` holds the schema, which is source too. */
 const ROOTS = ["src", "scripts", "supabase"];
 
-/** Every single-word value a CHECK constraint in the schema lists: `status in ('nueva', ...)`. */
-const STORED_VALUES = new Set(
-  [...readFileSync("supabase/schema.sql", "utf8").matchAll(/\bin \(((?:'[a-z_]+'(?:,\s*)?)+)\)/g)]
-    .flatMap(m => [...m[1].matchAll(/'([a-z_]+)'/g)].map(v => v[1])),
-);
-
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
@@ -255,10 +249,6 @@ function spanishOutput(path: string): string[] {
       // An attribute selector matches the UI's own words on purpose
       // (`button[aria-label^='Agregar ']`); it passed only while an unrelated
       // English sentence happened to contain "button".
-      // A snake_case name ("factura_files") is a table or function, and a word a
-      // schema CHECK lists ("rechazada") is a stored value: identifiers the
-      // database spells that way, not sentences.
-      if (/^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(m[2]) || STORED_VALUES.has(m[2])) continue;
       if (/^[a-z]{2}-[A-Z]{2}$/.test(m[2].trim()) || m[2].includes("/") || /\[[a-z-]+[\^$*~|]?=/.test(m[2])) continue;
       if (text.trim().length < 4) continue;
       if (readsSpanish(text, 1)) out.push(`${path}:${i + 1}  ${m[2].slice(0, 60)}`);

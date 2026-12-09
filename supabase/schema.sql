@@ -21096,7 +21096,7 @@ grant execute on function public.resolve_held_return_v1(uuid, uuid, text, text, 
 -- uploads the PDF and XML, which are emailed to the customer. A request comes
 -- from a ticket link (prefilled with the purchase), from the restaurant's QR
 -- with the purchase typed by hand, or from staff at the counter ('assisted').
--- nueva -> en_proceso -> emitida; rechazada from either open state, with a
+-- new -> in_progress -> issued; rejected from either open state, with a
 -- reason the customer reads. A rejected request is final: the customer sends
 -- a new one. Every table is server-only; the routes check who is asking.
 -- Available on every plan, so nothing here reads the plan.
@@ -21105,7 +21105,7 @@ create table if not exists factura_requests (
   id              uuid primary key default gen_random_uuid(),
   restaurant_id   uuid not null references restaurants(id) on delete cascade,
   source          text not null check (source in ('ticket', 'manual', 'assisted')),
-  status          text not null default 'nueva' check (status in ('nueva', 'en_proceso', 'emitida', 'rechazada')),
+  status          text not null default 'new' check (status in ('new', 'in_progress', 'issued', 'rejected')),
   -- What the customer typed to identify a purchase with no ticket link. Staff
   -- match it by hand; the numbers prove nothing, so they reserve nothing.
   folio           text check (folio is null or char_length(folio) between 1 and 64),
@@ -21126,9 +21126,9 @@ create table if not exists factura_requests (
   constraint factura_requests_manual_reference check (source <> 'manual'
     or (folio is not null and purchase_date is not null and amount is not null and currency is not null)),
   -- The customer is told why: a rejection without a reason is a dead end.
-  constraint factura_requests_reason_iff_rejected check ((status = 'rechazada') = (rejection_reason is not null)),
-  constraint factura_requests_issued_has_uuid check ((status = 'emitida') = (cfdi_uuid is not null and issued_at is not null)),
-  constraint factura_requests_resolved_at check ((status in ('emitida', 'rechazada')) = (resolved_at is not null))
+  constraint factura_requests_reason_iff_rejected check ((status = 'rejected') = (rejection_reason is not null)),
+  constraint factura_requests_issued_has_uuid check ((status = 'issued') = (cfdi_uuid is not null and issued_at is not null)),
+  constraint factura_requests_resolved_at check ((status in ('issued', 'rejected')) = (resolved_at is not null))
 );
 create index if not exists factura_requests_inbox on factura_requests (restaurant_id, status, created_at desc);
 -- One request per CFDI: the same folio fiscal typed on two requests is a typo
@@ -21358,8 +21358,8 @@ end; $$;
 revoke all on function public.factura_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.factura_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text) to service_role;
 
--- Moves a request along: nueva -> en_proceso, nueva | en_proceso ->
--- rechazada (reason required), en_proceso -> emitida (folio fiscal required,
+-- Moves a request along: new -> in_progress, new | in_progress ->
+-- rejected (reason required), in_progress -> issued (folio fiscal required,
 -- and both the PDF and the XML already uploaded, so the customer is never told
 -- a factura is ready that cannot be sent). The request row is locked first and
 -- the caller's authority is checked inside that lock (factura_may_manage_v1),
@@ -21381,18 +21381,18 @@ begin
     where id = p_request and restaurant_id = p_restaurant for update;
   if not found then return 'not_found'; end if;
   if not public.factura_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
-  if not coalesce((v_status = 'nueva' and p_to in ('en_proceso', 'rechazada'))
-      or (v_status = 'en_proceso' and p_to in ('emitida', 'rechazada')), false) then
+  if not coalesce((v_status = 'new' and p_to in ('in_progress', 'rejected'))
+      or (v_status = 'in_progress' and p_to in ('issued', 'rejected')), false) then
     return 'illegal';
   end if;
 
-  if p_to = 'rechazada' then
+  if p_to = 'rejected' then
     if char_length(v_reason) not between 3 and 500 then return 'invalid'; end if;
     delete from public.factura_claims where request_id = p_request and restaurant_id = p_restaurant;
-    update public.factura_requests set status = 'rechazada', rejection_reason = v_reason,
+    update public.factura_requests set status = 'rejected', rejection_reason = v_reason,
         resolved_at = now(), updated_at = now()
       where id = p_request;
-  elsif p_to = 'emitida' then
+  elsif p_to = 'issued' then
     if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
     if (select count(distinct f.kind) from public.factura_files f
         where f.request_id = p_request and f.restaurant_id = p_restaurant) < 2 then
@@ -21402,14 +21402,14 @@ begin
         where q.restaurant_id = p_restaurant and q.cfdi_uuid = v_uuid and q.id <> p_request) then
       return 'uuid_taken';
     end if;
-    update public.factura_requests set status = 'emitida', cfdi_uuid = v_uuid, issued_at = now(),
+    update public.factura_requests set status = 'issued', cfdi_uuid = v_uuid, issued_at = now(),
         resolved_at = now(), updated_at = now()
       where id = p_request;
   else
-    update public.factura_requests set status = 'en_proceso', updated_at = now() where id = p_request;
+    update public.factura_requests set status = 'in_progress', updated_at = now() where id = p_request;
   end if;
 
-  if p_to in ('emitida', 'rechazada') then
+  if p_to in ('issued', 'rejected') then
     update public.factura_request_private set purge_after = now() + interval '90 days'
       where request_id = p_request and restaurant_id = p_restaurant;
   end if;
