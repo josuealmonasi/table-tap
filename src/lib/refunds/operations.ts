@@ -5,6 +5,7 @@ import { refundProgress } from "./progress";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { SupportLimitRefusal } from "@/lib/support-queue";
 import { everyRow, everyRowByCreation, everyRowIn } from "@/lib/paged";
 import {
   checkReviewedReturn, discoverReturn, flagReturnForReview, recheckChargeRefunds,
@@ -71,7 +72,10 @@ export async function orderRefunds(restaurantId: string, adjustmentId?: string):
  * the durable attempt's exact request, account and idempotency key. */
 export async function executeOrderRefund(
   restaurantId: string, operationId: string, actor: string, client: Stripe = stripe,
-  { allowReview = true, retried = false }: { allowReview?: boolean; retried?: boolean } = {},
+  { allowReview = true, retried = false, supportUser, feeOnly = false }:
+    { allowReview?: boolean; retried?: boolean; supportUser?: string;
+      /** Fee recovery: never prepares or sends a customer refund (review845b finding 4). */
+      feeOnly?: boolean } = {},
 ): Promise<boolean> {
   const db = createAdminClient();
   const operation = await returnCharge(restaurantId, operationId);
@@ -87,14 +91,18 @@ export async function executeOrderRefund(
       .catch(error => console.error("Order refund fee reconciliation remains pending", operationId, error));
     return true;
   }
+  // Reopened since the fee worker listed it: the customer refund waits for a person.
+  if (feeOnly) return false;
   let discovered: Awaited<ReturnType<typeof discoverReturn>>;
   try { discovered = await discoverReturn(client, restaurantId, operation, actor); }
   catch (error) { console.error("Order refund discovery remains pending", operationId, error); return false; }
   if (discovered.blocked) return false;
-  const { data: attempt, error } = await db.rpc("start_refund_attempt", {
-    p_restaurant: restaurantId, p_operation: operationId,
-  });
+  // Support's attempt is capped by the database on the whole return (sweep-support 2, 4).
+  const { data: attempt, error } = supportUser
+    ? await db.rpc("start_refund_attempt_support_v1", { p_restaurant: restaurantId, p_operation: operationId, p_actor_user: supportUser })
+    : await db.rpc("start_refund_attempt", { p_restaurant: restaurantId, p_operation: operationId });
   if (error) throw new Error(`Could not prepare the refund: ${error.message}`);
+  if (attempt?.outcome === "over_limit") throw new SupportLimitRefusal();
   if (!attempt) return false;
   // A manager can finish with manual refunds before start takes its lock.
   // That completion has no app attempt; its charge still needs fee recovery.
@@ -131,7 +139,7 @@ export async function executeOrderRefund(
         console.error("Order refund remains pending", operationId, error);
         return false;
       }
-      return retired ? executeOrderRefund(restaurantId, operationId, actor, client, { allowReview, retried: true }) : false;
+      return retired ? executeOrderRefund(restaurantId, operationId, actor, client, { allowReview, retried: true, supportUser }) : false;
     }
     if (!Number.isFinite(age) || age >= 23 * 3600000
       || !Number.isSafeInteger(attempt.outstanding_cents) || attempt.outstanding_cents <= 0
@@ -177,5 +185,5 @@ export async function recoverOrderRefundFees(restaurantId: string, actor: string
     .eq("restaurant_id", restaurantId).eq("source", "stripe").eq("status", "succeeded")
     .is("fee_reconciled_at", null).order("id").range(a, b), "the returned fees awaiting verification");
   await recoverQueuedFees(db, stripe, restaurantId);
-  for (const operation of pending) await executeOrderRefund(restaurantId, operation.id, actor);
+  for (const operation of pending) await executeOrderRefund(restaurantId, operation.id, actor, stripe, { feeOnly: true, allowReview: false });
 }

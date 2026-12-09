@@ -32,6 +32,6 @@ export async function recoverRefundDues(restaurantId: string, db: Db = createAdm
       await verifyDueCurrency(db, restaurantId, row.id, attempt, client)
         .catch(error => console.error("Refund due currency remains unverified", error));
     }
-    if (row.refunded_at && !row.fee_reconciled_at) await refundDue(db, restaurantId, row.id, "fee recovery", client);
+    if (row.refunded_at && !row.fee_reconciled_at) await refundDue(db, restaurantId, row.id, "fee recovery", client, undefined, true);
   }
 }

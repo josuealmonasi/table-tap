@@ -18,6 +18,11 @@ export type SupportItem =
 /** What Support may do with one request. */
 export type SupportDecision = "decide" | "overLimit" | "manager";
 
+/** The database refused Support's write: over the limit, another currency, or the whole bill or return is above it. */
+export class SupportLimitRefusal extends Error {
+  constructor() { super("Support limit"); this.name = "SupportLimitRefusal"; }
+}
+
 /** Managers have no Support cap. Support is checked against the original amount. */
 export function withinDecisionLimit(decider: { limit: number | null }, amount: number): boolean {
   return decider.limit === null || (Number.isFinite(amount) && amount <= decider.limit);

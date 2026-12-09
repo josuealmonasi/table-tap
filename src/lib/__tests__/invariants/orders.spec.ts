@@ -192,9 +192,9 @@ describe("a sale is handed back once", () => {
     // succeed, both log, and the sale leaves the drawer twice — while the
     // stock it held goes back on the shelf twice.
     const src = read("src/app/api/orders/cancel/route.ts");
-    expect(src).toContain('checkoutPageRpc("prepare_order_refund_v2"');
-    expect(src.indexOf('data?.outcome !== "cancelled"')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund_v2"'));
-    expect(src.indexOf('await executeOrderRefund')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund_v2"'));
+    expect(src).toContain('checkoutPageRpc("prepare_order_refund_manager_v1"');
+    expect(src.indexOf('data?.outcome !== "cancelled"')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund_manager_v1"'));
+    expect(src.indexOf('await executeOrderRefund')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund_manager_v1"'));
     expect(src).not.toContain('action: "refunded"');
     const executor = read("src/lib/refunds/operations.ts");
     expect(executor).toContain('rpc("start_refund_attempt"');

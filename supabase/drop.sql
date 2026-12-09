@@ -67,6 +67,7 @@ drop function if exists public.accept_terms_v1(uuid, uuid, text, text, text, tex
 drop function if exists public.signup_restaurant_with_terms_v1(text, uuid, text, text, text, text, timestamptz);
 drop function if exists public.signup_restaurant_with_terms_v1(text, uuid, text, text, text, text, text, text, timestamptz);
 -- Cash shift fixes (bl39 2, 3, 5): wrappers before the functions they call.
+drop function if exists public.open_cash_shift_v3(uuid, text, numeric, uuid, text);
 drop function if exists public.open_cash_shift_v2(uuid, text, numeric, uuid);
 drop function if exists public.record_offline_sale_v3(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid);
 drop function if exists public.record_offline_sale_v2(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text);
@@ -641,3 +642,9 @@ drop function if exists public.close_session_if_clear_v3(uuid, text);
 drop function if exists public.abandon_pay_now_order_v1(uuid, uuid, text);
 drop function if exists public.create_pay_now_order_v1(uuid, jsonb, uuid, jsonb, jsonb, jsonb, boolean, int, text);
 drop function if exists public.create_online_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text);
+drop function if exists public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid);
+drop function if exists public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid);
+drop function if exists public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid);
+drop function if exists public.start_refund_attempt_support_v1(uuid, uuid, uuid);
+drop function if exists public.approve_discount_request_support_v1(uuid, uuid, text, numeric, uuid);
+drop function if exists public.support_may_decide_v1(uuid, uuid, numeric, text);

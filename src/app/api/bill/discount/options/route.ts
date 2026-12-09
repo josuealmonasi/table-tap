@@ -7,7 +7,7 @@ import { couponInPlan, couponProblem, type CouponRow } from "@/lib/coupon-servic
 import { getPlan } from "@/lib/plan-server";
 import { applyCoupon } from "@/lib/pricing";
 import { couponBase } from "@/lib/coupon-base";
-import { readDiscountableBill } from "@/lib/discount-bill";
+import { mixesCurrencies, readDiscountableBill } from "@/lib/discount-bill";
 
 export const runtime = "nodejs";
 
@@ -50,6 +50,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   ]);
   // A failed read is not an empty bill.
   if (!orders) return await apiError("apiErr.generic", 503);
+  // Nothing is offered for a bill in two currencies: the apply route refuses it.
+  if (mixesCurrencies(orders)) return await apiError("apiErr.discountTwoCurrencies", 409);
   const total = couponBase(orders);
 
   const options = ((data ?? []) as CouponRow[])
