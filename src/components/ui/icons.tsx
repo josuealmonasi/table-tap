@@ -18,6 +18,7 @@
  */
 import { AddressBook } from "@phosphor-icons/react/dist/ssr/AddressBook";
 import { QrCode } from "@phosphor-icons/react/dist/ssr/QrCode";
+import { DotsThree } from "@phosphor-icons/react/dist/ssr/DotsThree";
 import { Headset } from "@phosphor-icons/react/dist/ssr/Headset";
 import { Pause } from "@phosphor-icons/react/dist/ssr/Pause";
 import { Play } from "@phosphor-icons/react/dist/ssr/Play";
@@ -85,6 +86,8 @@ export const FiltersIcon = SlidersHorizontal;
 export const BackIcon = ArrowLeft;
 /** The diner's scan button: a code, not a photo. */
 export const QrIcon = QrCode;
+/** A row's menu of less frequent actions. */
+export const MoreIcon = DotsThree;
 /** Suspend / reactivate a restaurant (platform admin). */
 export const SuspendIcon = Pause;
 export const ResumeIcon = Play;

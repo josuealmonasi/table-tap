@@ -13,6 +13,7 @@ import type { PlatformHealth } from "@/lib/admin-health-rules";
 import AdminPrices from "./AdminPrices";
 import type { AdminPlanPrice } from "@/lib/admin-prices";
 import AdminUsersTable from "./AdminUsersTable";
+import AdminTabs, { type AdminTab } from "./AdminTabs";
 import { teamsByRestaurant, usersWithoutRestaurant } from "@/lib/admin-teams";
 import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import type { Role } from "@/lib/membership";
@@ -71,6 +72,7 @@ export default function AdminPanel({
   const { busy, deleteUser, deleteRestaurant, movePlan, schedulePrice, suspend, liftSuspension, changeTrial } = useAdminActions();
   const confirm = useConfirm();
   const [editing, setEditing] = useState<AdminUserRow | null>(null);
+  const [tab, setTab] = useState<AdminTab>("restaurants");
   const teams = teamsByRestaurant(users);
   const unaffiliated = usersWithoutRestaurant(users, new Set(restaurants.map(r => r.id)));
 
@@ -89,12 +91,24 @@ export default function AdminPanel({
   return (
     <div className="tt-dash">
       <div className="container">
-        <header className="tt-dash-head">
+        <header className="tt-dash-head tt-admin-head">
           <Breadcrumb trail={[{ labelKey: "admin.title" }]} />
+          <span className="tt-muted">{t("admin.summary", { restaurants: restaurants.length, logins: users.length })}</span>
         </header>
 
         <AdminHealth health={health} />
 
+        <AdminTabs
+          tabs={[
+            { id: "restaurants", label: t("admin.tabRestaurants"), count: restaurants.length },
+            { id: "logins", label: t("admin.tabLogins"), count: unaffiliated.length },
+            { id: "prices", label: t("admin.tabPrices") },
+          ]}
+          active={tab}
+          onChange={setTab}
+        />
+
+        <div role="tabpanel" id="admin-panel-restaurants" aria-labelledby="admin-tab-restaurants" hidden={tab !== "restaurants"}>
         <AdminRestaurants
           restaurants={restaurants}
           plans={plans}
@@ -107,8 +121,13 @@ export default function AdminPanel({
           team={id => <AdminUsersTable users={teams.get(id) ?? []} showRestaurant={false} {...userActions} />}
         />
 
-        <AdminPrices prices={prices} busy={busy} onSchedule={schedulePrice} />
+        </div>
 
+        <div role="tabpanel" id="admin-panel-prices" aria-labelledby="admin-tab-prices" hidden={tab !== "prices"}>
+        <AdminPrices prices={prices} busy={busy} onSchedule={schedulePrice} />
+        </div>
+
+        <div role="tabpanel" id="admin-panel-logins" aria-labelledby="admin-tab-logins" hidden={tab !== "logins"}>
         <div className="tt-section">
           <div className="tt-section-head">
             <h3 className="tt-serif" style={{ margin: 0 }}>
@@ -122,6 +141,7 @@ export default function AdminPanel({
         </div>
 
         <AdminCreateUser restaurantOptions={restaurantOptions} />
+        </div>
 
         {editing && (
           <AdminEditUser

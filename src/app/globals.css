@@ -4327,7 +4327,20 @@ a.tt-btn {
    every rule in this file, which is what stopped the phone layout below from
    applying. */
 .tt-admin-tr--rest {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) 132px 56px 90px 104px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 56px 72px auto;
+}
+/* Tablet band: the row's three actions take a line of their own under it,
+   rather than squeezing the name and owner to a word each. */
+@media (min-width: 701px) and (max-width: 1024px) {
+  .tt-admin-tr--rest {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 48px 72px;
+  }
+  .tt-admin-tr--rest > .tt-admin-row-actions {
+    grid-column: 1 / -1;
+  }
+  .tt-admin-tr--rest.tt-staff-thead > :last-child {
+    display: none;
+  }
 }
 /* A login inside a restaurant's own row: no Restaurante column. */
 .tt-admin-tr--team {
@@ -4371,20 +4384,87 @@ a.tt-btn {
   border-left: 2px solid var(--tt-cream);
   overflow-x: auto;
 }
-/* The row's actions (suspend, delete) side by side in the last column. */
+/* The row's actions: its plan, the owner's view, and a menu for the rest. */
 .tt-admin-row-actions {
   display: flex;
-  gap: var(--tt-space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tt-space-2);
   justify-content: flex-end;
 }
-
-/* The plan a platform admin moves a restaurant to: a field, sized to its cell. */
-.tt-admin-plan {
-  width: 100%;
-  min-width: 0;
-  padding: var(--tt-space-1) var(--tt-space-2);
+.tt-admin-row-menu {
+  min-width: 200px;
+}
+.tt-admin-row-menu .tt-admin-row-menu--danger {
+  color: var(--tt-danger);
+}
+/* The console's title line: where you are, and how big the platform is. */
+.tt-admin-head {
+  align-items: baseline;
+}
+/* The console's sections: restaurants, logins, prices. */
+.tt-admin-tabs {
+  display: flex;
+  gap: var(--tt-space-1);
+  border-bottom: 1px solid var(--tt-line);
+  overflow-x: auto;
+}
+.tt-admin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3) var(--tt-space-4);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--tt-muted);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tt-admin-tab[aria-selected="true"] {
+  color: var(--tt-ink);
+  border-bottom-color: var(--tt-accent);
+}
+.tt-admin-tab-count {
+  padding: 0 var(--tt-space-2);
+  border-radius: 999px;
+  background: var(--tt-cream);
+  font-size: 12px;
+  font-weight: 600;
+}
+/* Health: the count of what needs a look, beside the title. */
+.tt-admin-health-count {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tt-success);
+}
+.tt-admin-health-count--bad {
+  color: var(--tt-danger);
+}
+.tt-admin-health-fine {
+  margin-top: var(--tt-space-3);
+}
+.tt-admin-health-fine summary {
+  cursor: pointer;
+  color: var(--tt-muted);
   font-size: 13px;
 }
+.tt-admin-health-fine > ul {
+  margin-top: var(--tt-space-3);
+}
+/* Two-step: the ask, and whether it is required, in one banner. */
+.tt-admin-mfa-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-1);
+}
+.tt-admin-mfa-policy {
+  font-size: 12px;
+}
+
 /* How a restaurant pays, under its name in the admin list. It wraps instead of
    being cut like the name above it: it carries the date a trial or a pay link
    runs out, and "hasta e…" hid exactly that (layout gate, 820px, 2026-11-19).
@@ -4529,8 +4609,9 @@ a.tt-btn {
     justify-self: auto;
   }
   .tt-admin-tr--rest > *:nth-child(6) {
+    grid-column: 1 / -1;
     margin-top: var(--tt-space-2);
-    justify-self: end;
+    justify-content: flex-start;
   }
   /* A team login's last line is its role and its actions. */
   .tt-admin-tr.tt-admin-tr--team {

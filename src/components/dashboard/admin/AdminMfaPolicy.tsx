@@ -7,12 +7,16 @@ interface AdminMfaPolicyProps {
   required: boolean;
 }
 
-/** Whether two-step verification is required of every platform admin, or optional. */
+/**
+ * Whether two-step verification is required of every platform admin, or
+ * optional: one line inside the two-step banner. It was a banner of its own,
+ * stacked on the one that asks the admin to turn it on.
+ */
 export default function AdminMfaPolicy({ required }: AdminMfaPolicyProps) {
   const t = useT();
   return (
-    <div className="tt-frozen-banner tt-trial-banner" role="status" data-admin-mfa={required ? "required" : "optional"}>
-      <span className="tt-frozen-text">{t(required ? "adminMfa.policyRequired" : "adminMfa.policyOptional")}</span>
-    </div>
+    <span className="tt-muted tt-admin-mfa-policy" data-admin-mfa={required ? "required" : "optional"}>
+      {t(required ? "adminMfa.policyRequired" : "adminMfa.policyOptional")}
+    </span>
   );
 }
