@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { dateLocale } from "@/lib/format";
 import { schedulerStale, webhookBad, type PlatformHealth } from "@/lib/admin-health-rules";
@@ -13,6 +14,7 @@ interface AdminHealthProps {
 export default function AdminHealth({ health }: AdminHealthProps) {
   const t = useT();
   const { locale } = useLocale();
+  const [fineOpen, setFineOpen] = useState(false);
   if (!health) return <div className="tt-section"><div className="tt-section-head"><h3 className="tt-serif" style={{ margin: 0 }}>{t("adminHealth.title")}</h3></div><p className="tt-muted" role="status">{t("adminHealth.unavailable")}</p></div>;
   const stale = schedulerStale(health.schedulerLastRun);
   const when = (iso: string | null) => iso
@@ -57,9 +59,12 @@ export default function AdminHealth({ health }: AdminHealthProps) {
       </div>
       {bad.length > 0 && list(bad)}
       {fine.length > 0 && (
-        <details className="tt-admin-health-fine">
+        // Rendered only while open: a closed <details> still lays its
+        // content out in Chrome, so the hidden cards reported boxes on top of
+        // the tabs below (layout gate, 820px).
+        <details className="tt-admin-health-fine" onToggle={e => setFineOpen(e.currentTarget.open)}>
           <summary>{t("adminHealth.okCount", { n: fine.length })}</summary>
-          {list(fine)}
+          {fineOpen && list(fine)}
         </details>
       )}
     </div>
