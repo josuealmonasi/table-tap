@@ -13,6 +13,7 @@ interface CashMovementDialogProps {
   /** A shift opened with its cash, or cash taken out; null when shut. */
   kind: "opening" | "withdrawal" | null;
   currency: string;
+  shiftCurrency?: string;
   shiftId?: string;
   onClose: () => void;
   onSaved: () => void;
@@ -39,11 +40,11 @@ function withdrawalOutcome(data: { pending?: boolean; removed?: boolean; rejecte
   return data.pending ? "corte.withdrawalPendingSaved" : "corte.withdrawalSaved";
 }
 
-export default function CashMovementDialog({ kind, currency, shiftId, onClose, onSaved }: CashMovementDialogProps) {
+export default function CashMovementDialog({ kind, currency, shiftCurrency = currency, shiftId, onClose, onSaved }: CashMovementDialogProps) {
   const t = useT();
   const attempt = useRetryIntent();
   const inFlight = useRef(false);
-  const reviewedCurrency = useRef(currency);
+  const reviewedCurrency = useRef(shiftCurrency);
   // One opening, one reference: a send whose reply was lost is sent again with
   // it, even after the dialog was closed and opened again, and the server
   // answers with the shift it already opened (bl39 finding 5).
@@ -67,12 +68,14 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
   // The shift the cashier was looking at when the form opened. A live refresh
   // can swap the props for a newer shift while the amount is being typed; the
   // withdrawal must not quietly go to that one (sweep-live finding 2).
-  const [reviewedShift, setReviewedShift] = useState<{ shiftId?: string; currency: string }>({ shiftId, currency });
+  const [reviewedShift, setReviewedShift] = useState<{ shiftId?: string; currency: string }>({ shiftId, currency: shiftCurrency });
 
   const frozen = attempt.frozen<{ amount: string; note: string; purpose: "tips" | "other" }>();
   const pending = attempt.pending();
+  const menuCurrency = confirmedCurrency ?? currency;
+  if (confirmedCurrency === currency) setConfirmedCurrency(null);
   const shownCurrency = pending ? reviewedCurrency.current
-    : kind === "opening" ? openDraft.current?.currency ?? reviewedShift.currency : currency;
+    : kind === "opening" ? openDraft.current?.currency ?? reviewedShift.currency : shiftCurrency;
   // Each time it opens it starts afresh, unless the withdrawal still needs an answer.
   if (kind !== shownFor) {
     setShownFor(kind);
@@ -80,16 +83,14 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
     setNote(frozen?.note ?? "");
     setPurpose(frozen?.purpose ?? "other");
     setError(null);
-    setReviewedShift({ shiftId, currency });
-    setConfirmedCurrency(null);
+    setReviewedShift({ shiftId, currency: kind === "opening" ? menuCurrency : shiftCurrency });
     if (kind === "opening" && openDraft.current) setAmount(openDraft.current.amount);
   }
   const shiftChanged = kind === "withdrawal" && !pending
-    && (reviewedShift.shiftId !== shiftId || reviewedShift.currency !== currency);
+    && (reviewedShift.shiftId !== shiftId || reviewedShift.currency !== shiftCurrency);
 
   // An opening counted in one currency is never sent as another: a switch
   // while it was typed clears the count, unless a send is still unanswered.
-  const menuCurrency = confirmedCurrency ?? currency;
   const openingCurrencyChanged = kind === "opening" && !openDraft.current && reviewedShift.currency !== menuCurrency;
 
   async function submit(e: React.FormEvent): Promise<void> {
@@ -103,11 +104,11 @@ export default function CashMovementDialog({ kind, currency, shiftId, onClose, o
     }
     if (shiftChanged) {
       // Kept as typed; sent only once the cashier has seen the shift it goes to.
-      setReviewedShift({ shiftId, currency });
-      setError(t("corte.shiftChangedReview", { currency }));
+      setReviewedShift({ shiftId, currency: shiftCurrency });
+      setError(t("corte.shiftChangedReview", { currency: shiftCurrency }));
       return;
     }
-    if (!attempt.pending()) reviewedCurrency.current = currency;
+    if (!attempt.pending()) reviewedCurrency.current = shiftCurrency;
     inFlight.current = true;
     setBusy(true);
     setError(null);
