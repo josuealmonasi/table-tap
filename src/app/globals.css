@@ -4327,7 +4327,10 @@ a.tt-btn {
    every rule in this file, which is what stopped the phone layout below from
    applying. */
 .tt-admin-tr--rest {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 56px 72px auto;
+  /* Every row is its own grid, so no column may be sized by its content:
+     an `auto` actions column put each row's columns somewhere else and the
+     header lined up with none of them. */
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 56px 72px 288px;
 }
 /* Tablet band: the row's three actions take a line of their own under it,
    rather than squeezing the name and owner to a word each. */
@@ -4459,6 +4462,7 @@ a.tt-btn {
 .tt-admin-mfa-text {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: var(--tt-space-1);
 }
 .tt-admin-mfa-policy {
