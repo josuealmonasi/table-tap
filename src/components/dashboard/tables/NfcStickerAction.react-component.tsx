@@ -50,7 +50,7 @@ export default function NfcStickerAction({ tableTitle, url }: NfcStickerActionPr
             {t("dash.nfcCopy")}
           </button>
           <button className="tt-btn tt-btn-ghost tt-btn-sm" type="button" onClick={closeGuide}>
-            {t("common.close")}
+            {t("menu.close")}
           </button>
         </div>
       </Modal>
