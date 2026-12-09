@@ -5,6 +5,7 @@ import { closeSessionsFor, openSession } from "@/lib/table-session";
 import { type Outstanding } from "@/lib/table-outstanding";
 import { shareOut } from "@/lib/table-balance";
 import { round2 } from "@/lib/money";
+import { everyRow } from "@/lib/paged";
 
 /**
  * Write the collection down, against the sittings it actually pays for.
@@ -188,6 +189,7 @@ export async function closeBill(
   method: "cash" | "card",
   currency?: string,
   skipTicketEmail?: boolean,
+  reviewedIds?: readonly string[],
 ): Promise<boolean> {
   const db = createAdminClient();
   let query = db
@@ -201,13 +203,22 @@ export async function closeBill(
     .neq("status", "pending_payment")
     .neq("status", "cancelled");
   if (currency) query = query.eq("currency", currency);
-  const { data: owed, error: readError } = await query;
-  if (readError) {
-    console.error("closing a bill paid in parts: could not read it:", readError.message);
-    return false;
-  }
+  const ordered = query.order("id");
+  const owed = await everyRow((from, to) => ordered.range(from, to), "orders to close")
+    .catch((error: unknown) => {
+      console.error("closing a bill paid in parts:", error);
+      return null;
+    });
+  if (!owed) return false;
   // Nothing left unpaid: somebody closed it a moment ago, and it is settled.
-  if (!owed?.length) return true;
+  if (!owed.length) return true;
+
+  // The RPC checks coverage under lock for these exact rows. Reject an
+  // unreviewed round even if it has no balance left to collect.
+  if (reviewedIds) {
+    const reviewed = new Set(reviewedIds);
+    if (owed.some(order => !reviewed.has(order.id))) return false;
+  }
 
   const { error } = await checkoutPageRpc("settle_orders_v2", {
     p_restaurant: actor.restaurantId,
