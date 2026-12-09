@@ -4615,10 +4615,11 @@ a.tt-btn {
   .tt-admin-tr--rest > *:nth-child(5) {
     justify-self: auto;
   }
+  /* Its own line, kept to the right: the menu opens leftward from the ⋯
+     button, and from the left edge it ran 128px off a 360px screen. */
   .tt-admin-tr--rest > *:nth-child(6) {
     grid-column: 1 / -1;
     margin-top: var(--tt-space-2);
-    justify-content: flex-start;
   }
   /* A team login's last line is its role and its actions. */
   .tt-admin-tr.tt-admin-tr--team {
