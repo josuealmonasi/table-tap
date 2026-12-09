@@ -14,13 +14,14 @@ const state = vi.hoisted(() => ({
   prior: null as { url: string; metadata: { settle_tip: string }; amount_total: number } | null,
   priorIds: ["o1"],
   reserve: vi.fn(async () => ({ id: null, cents: 0 })),
+  couponLimited: vi.fn(async () => false),
   record: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   create: vi.fn(async () => ({ id: "cs_test", url: "https://stripe.test" })),
 }));
 vi.mock("@/lib/table-membership", () => ({ tableMember: async () => ({ id: "d1", sessionId: "t1", restaurantId: "r1", tableId: "t1", closed: false }) }));
 vi.mock("stripe", () => ({ default: class { checkout = { sessions: { create: state.create } }; } }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status = 400) => Response.json({ error }, { status }) }));
-vi.mock("@/lib/rate-limit", () => ({ isRoomLimited: async () => false, isTableLimited: async () => false, isRateLimited: async () => false, clientKey: () => "test" }));
+vi.mock("@/lib/rate-limit", () => ({ isCouponGuessLimited: state.couponLimited, isRoomLimited: async () => false, isTableLimited: async () => false, isRateLimited: async () => false, clientKey: () => "test" }));
 vi.mock("@/lib/table-session", () => ({ staffOpenedBill: async () => false }));
 vi.mock("@/lib/split-service", () => ({ splitInProgress: async () => false }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => ({ limits: { order_fee: state.orderFee } }) }));
@@ -88,6 +89,14 @@ const request = (overrides: Record<string, unknown> = {}) => new NextRequest("ht
   c: "account-code", expected: 100, restaurantId: "r1", tableId: "t1", orderIds: state.orders.map(o => o.id), splitId: "s1", sessionId: "t1", diner: "d1", ownOrderIds: ["o1", "o2"],
   ...overrides,
 }) });
+it("blocks a coupon lookup when its counter refuses and still opens a bill payment without a coupon", async () => {
+  state.couponLimited.mockClear().mockResolvedValueOnce(true);
+  expect((await bill.POST(request({ couponCode: "ABC-123" }))).status).toBe(429);
+  expect(state.create).not.toHaveBeenCalled();
+  expect((await bill.POST(request())).status).toBe(200);
+  expect(state.couponLimited).toHaveBeenCalledOnce();
+});
+
 it.each([["bill", bill.POST], ["split", split.POST], ["account", account.POST]] as const)("%s charges original MXN after settings switch to USD", async (_name, post) => {
   expect((await post(request())).status).toBe(200);
   expect(state.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ currency: "MXN", stripeAccount: "acct_1", orderIds: ["o1"] }), expect.any(Function));

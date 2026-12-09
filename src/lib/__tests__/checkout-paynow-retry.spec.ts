@@ -71,7 +71,7 @@ vi.mock("@/lib/diner-checkout", () => ({
   },
 }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
-vi.mock("@/lib/rate-limit", () => ({ isRoomLimited: async () => false, isTableLimited: async () => false }));
+vi.mock("@/lib/rate-limit", () => ({ isCouponGuessLimited: async () => false, isRoomLimited: async () => false, isTableLimited: async () => false }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => ({ limits: {} }) }));
 vi.mock("@/lib/plan", () => ({ can: () => true }));
 vi.mock("@/lib/table-member-cookie", () => ({ memberHash: () => null }));

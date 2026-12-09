@@ -37,7 +37,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function POST(req: NextRequest) {
   // The room, not one phone: a restaurant's Wi-Fi is one address, and the old
   // five a minute refused the sixth diner who paid in the same minute.
-  if (await isRateLimited(`loyalty-card:${clientKey(req)}`, PHONES_PER_ADDRESS, 600)) {
+  if (await isRateLimited(`loyalty-card:${clientKey(req)}`, PHONES_PER_ADDRESS, 600, "refuse")) {
     return await apiError("apiErr.tooManyWait", 429);
   }
 
@@ -72,11 +72,11 @@ export async function POST(req: NextRequest) {
 
   // Spent before the place is counted, so sending one pass again is refused
   // without using up its table's cards.
-  if (await isRateLimited(`loyalty-pass:${pass.nonce}`, 1, PASS_SECONDS)) {
+  if (await isRateLimited(`loyalty-pass:${pass.nonce}`, 1, PASS_SECONDS, "refuse")) {
     return await apiError("apiErr.loyaltyCardMade", 409);
   }
   const place = placeLimit(restaurantId, pass.place);
-  if (await isRateLimited(place.bucket, place.limit, place.windowSeconds)) {
+  if (await isRateLimited(place.bucket, place.limit, place.windowSeconds, "refuse")) {
     return await apiError("apiErr.loyaltyTooManyHere", 429);
   }
 

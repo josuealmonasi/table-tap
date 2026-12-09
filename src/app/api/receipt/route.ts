@@ -46,10 +46,6 @@ const RESENDS_PER_ORDER = 4;
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // Confirmation reads have their own allowance for phones on shared Wi-Fi.
   const statusOnly = req.nextUrl.searchParams.get("status") === "1";
-  if (await isRoomLimited(req, statusOnly ? "receipt-status" : "receipt", statusOnly ? 50 : 5)) {
-    return await apiError("apiErr.tooManyRequests", 429);
-  }
-
   const body = await jsonBody<{
     orderId?: string;
     orderIds?: string[];
@@ -60,9 +56,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     paymentId?: string;
     version?: ReceiptVersion;
   }>(req);
+  const printing = body?.delivery === "print";
+  const onLimiterError = statusOnly || printing ? "allow" : "refuse";
+  if (await isRoomLimited(req, statusOnly ? "receipt-status" : "receipt", statusOnly ? 50 : 5, 60, onLimiterError)) {
+    return await apiError("apiErr.tooManyRequests", 429);
+  }
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { orderId, orderIds, email } = body;
-  const printing = body.delivery === "print";
   const paymentId = canonicalReceiptId(body.paymentId);
   if ((body.paymentId !== undefined && (!paymentId || statusOnly))
     || (orderIds !== undefined && !Array.isArray(orderIds))
@@ -99,13 +99,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return await apiError(status === 403 ? "apiErr.forbidden" : status === 404 ? "apiErr.notFound" : "apiErr.generic", status);
   }
   if (statusOnly) return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
-  // The table is known only now; the room was counted before anything was read.
-  if (await isTableLimited(req, "receipt", source.tableId, 5)) {
+  // The room was counted before reading the receipt to discover its table.
+  if (await isTableLimited(req, "receipt", source.tableId, 5, 60, onLimiterError)) {
     return await apiError("apiErr.tooManyRequests", 429);
   }
   // Charge each authorized order or slot payment once per request, by its canonical ID.
   for (const id of paymentId ? [paymentId] : ids) {
-    if (await isRateLimited(`${printing ? "receipt-print" : "receipt-order"}:${id}`, printing ? 20 : RESENDS_PER_ORDER, 86_400)) {
+    if (await isRateLimited(`${printing ? "receipt-print" : "receipt-order"}:${id}`, printing ? 20 : RESENDS_PER_ORDER, 86_400, onLimiterError)) {
       return await apiError("apiErr.tooManyRequests", 429);
     }
   }

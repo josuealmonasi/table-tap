@@ -75,7 +75,9 @@ it("caps mail per canonical inbox with the same answer, and limits each network 
   expect(await again.json()).toEqual({ ok: true });
   await runAfter();
   expect(mock.reset).toHaveBeenCalledTimes(1);
-  expect(limiter.counts.has(`password-reset-10m:${inboxMailKey("password-reset", "owner@gmail.com")}`)).toBe(true);
+  const key = inboxMailKey("password-reset", "owner@gmail.com");
+  expect(mock.isRateLimited).toHaveBeenCalledWith(`password-reset-10m:${key}`, 1, 600, "refuse");
+  expect(mock.isRateLimited).toHaveBeenCalledWith(`password-reset-day:${key}`, 3, 86_400, "refuse");
 
   mock.isRateLimited.mockResolvedValueOnce(true);
   expect((await ask("someone@example.com")).status).toBe(429);

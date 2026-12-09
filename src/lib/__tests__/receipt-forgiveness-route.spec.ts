@@ -107,13 +107,14 @@ describe("a receipt for the parts actually paid", () => {
     const html = delivery === "print" ? (await response.json()).html : state.mail.mock.calls[0][0].html;
     expect(html).toContain("Parts 1, 3"); expect(html).toContain("$50.00"); expect(html).toContain("$8.00"); expect(html).toContain("$58.00");
     expect(html).not.toContain("Dinner"); expect(html).not.toContain("MX$"); expect(state.reads).not.toContain("orders");
+    if (delivery === "email") expect(state.limit).toHaveBeenCalledExactlyOnceWith(`receipt-order:${paymentId}`, 4, 86_400, "refuse");
   });
 
   it("allows only the recorded split payer or the restaurant's staff", async () => {
     expect((await request({ paymentId, delivery: "print" }, otherToken)).status).toBe(403);
     expect(state.limit).not.toHaveBeenCalled();
     expect((await request({ paymentId: `{${paymentId.toUpperCase()}}`, delivery: "print" })).status).toBe(200);
-    expect(state.limit).toHaveBeenCalledWith(`receipt-print:${paymentId}`, 20, 86_400);
+    expect(state.limit).toHaveBeenCalledWith(`receipt-print:${paymentId}`, 20, 86_400, "allow");
     state.staff.mockResolvedValue({ restaurantId: "r" });
     expect((await request({ paymentId, delivery: "print" }, null)).status).toBe(200);
   });

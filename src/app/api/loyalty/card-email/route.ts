@@ -36,11 +36,13 @@ export async function GET(req: NextRequest) {
  * can make the request. A new address activates only after inbox confirmation.
  */
 export async function POST(req: NextRequest) {
-  if (await isRoomLimited(req, "card-email", 20, 60, "refuse")) return await apiError("apiErr.tooManyRequests", 429);
   const body = await jsonBody<{ code?: unknown; email?: unknown; consent?: unknown }>(req);
+  const removing = body?.email === null || body?.email === "";
+  if (await isRoomLimited(req, "card-email", 20, 60, removing ? "allow" : "refuse")) {
+    return await apiError("apiErr.tooManyRequests", 429);
+  }
   const code = normalizeCode(typeof body?.code === "string" ? body.code : "");
   if (!body || !code) return await apiError("rewards.invalid", 400);
-  const removing = body.email === null || body.email === "";
   const email = removing ? null : normalizeEmail(body.email);
   if (!removing && !email) return await apiError("cardEmail.invalid", 400);
   if (email && body.consent !== true) return await apiError("cardEmail.consentNeeded", 400);
