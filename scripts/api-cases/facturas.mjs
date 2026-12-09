@@ -24,7 +24,7 @@ async function arrange(fx) {
     if (error) throw error;
   };
   try {
-    const { error } = await fx.admin.from("restaurants").insert({ id: restaurantId, name, timezone: "UTC" });
+    const { error } = await fx.admin.from("restaurants").insert({ id: restaurantId, name, timezone: "UTC", plan: "carta", plan_status: "active" });
     if (error) throw error;
     const order = await fx.admin.from("orders").insert({
       id: orderId, restaurant_id: restaurantId, items: [], subtotal: 12.34, total: 12.34,

@@ -21,7 +21,13 @@ export async function POST(req: NextRequest): Promise<Response> {
       return cfdiError("apiErr.tooManyRequests", 429);
     }
 
-    const { data, error } = await createAdminClient().rpc("cfdi_submit_v1", args);
+    const { data, error } = await createAdminClient().rpc("cfdi_submit_v1", {
+      p_restaurant: args.p_restaurant, p_source: args.p_source, p_order_ids: args.p_order_ids,
+      p_folio: args.p_folio, p_purchase_date: args.p_purchase_date, p_amount: args.p_amount,
+      p_currency: args.p_currency, p_rfc: args.p_rfc, p_legal_name: args.p_legal_name,
+      p_fiscal_cp: args.p_fiscal_cp, p_regimen: args.p_regimen, p_uso: args.p_uso,
+      p_email: args.p_email, p_locale: args.p_locale, p_actor: args.p_actor,
+    });
     if (error) return cfdiError("apiErr.generic", 503);
     switch (data?.status) {
       case "created":
