@@ -85,11 +85,16 @@ export async function isRateLimited(
       p_bucket: bucket,
       p_window_seconds: windowSeconds,
     });
-    if (error || typeof data !== "number") return onError === "refuse";
+    if (error || typeof data !== "number" || !Number.isInteger(data) || data < 0) return onError === "refuse";
     return data > limit;
   } catch {
     return onError === "refuse";
   }
+}
+
+/** One coupon lookup budget per address, shared by validation and payment. */
+export function isCouponGuessLimited(req: NextRequest): Promise<boolean> {
+  return isRateLimited(`coupon:${clientKey(req)}`, 10, 60, "refuse");
 }
 
 /**
@@ -142,6 +147,7 @@ export async function isTableLimited(
   tableId: string | null | undefined,
   perTable: number,
   windowSeconds = 60,
+  onError: OnLimiterError = "allow",
 ): Promise<boolean> {
-  return isRateLimited(`${name}:${tableKey(clientKey(req), tableId)}`, perTable, windowSeconds);
+  return isRateLimited(`${name}:${tableKey(clientKey(req), tableId)}`, perTable, windowSeconds, onError);
 }

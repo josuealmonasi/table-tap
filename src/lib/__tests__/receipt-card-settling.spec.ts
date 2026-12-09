@@ -8,7 +8,8 @@ import { requestReceipt } from "@/lib/receipt-request";
 const id = "00000000-0000-4000-8000-000000000001";
 const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], staff: true as boolean, mail: vi.fn(),
   roomLimit: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false),
-  tableLimit: vi.fn(async () => false), resendLimit: vi.fn(async () => false) }));
+  tableLimit: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false),
+  resendLimit: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false) }));
 vi.mock("@/lib/api-guard", () => ({ actingStaff: async () => state.staff ? { restaurantId: "r" } : null }));
 vi.mock("@/lib/table-membership", () => ({ tableMember: async () => null }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
@@ -38,6 +39,15 @@ it("emails and prints the receipt of an order paid online", async () => {
   expect(typeof (await printed.json()).html).toBe("string");
 });
 
+it.each(["roomLimit", "tableLimit", "resendLimit"] as const)("refuses email only if %s cannot count", async counter => {
+  const onError = async (...args: unknown[]) => args.at(-1) === "refuse";
+  state[counter].mockImplementationOnce(onError);
+  expect((await post({ orderIds: [id], email: "diner@example.com" })).status).toBe(429);
+  state[counter].mockImplementationOnce(onError);
+  expect((await post({ orderIds: [id], delivery: "print" })).status).toBe(200);
+  expect(state.mail).not.toHaveBeenCalled();
+});
+
 it("answers a card payment Stripe has not confirmed yet as 'confirming', never 'not found'", async () => {
   state.rows = [order({ paid: false, status: "pending_payment" })];
   for (const body of [{ orderIds: [id], email: "diner@example.com" }, { orderIds: [id], delivery: "print" }]) {
@@ -65,7 +75,7 @@ it("uses a separate room limit for authorized status reads, without building or 
   expect(await ready.json()).toEqual({ ok: true });
   state.staff = false;
   expect((await post({ orderIds: [id] }, "?status=1")).status).toBe(403);
-  expect(state.roomLimit.mock.calls.map(call => call[1])).toEqual(Array(3).fill("receipt-status"));
+  expect(state.roomLimit.mock.calls.map(call => call.slice(1))).toEqual(Array(3).fill(["receipt-status", 50, 60, "allow"]));
   expect(state.tableLimit).not.toHaveBeenCalled();
   expect(state.resendLimit).not.toHaveBeenCalled();
   expect(state.mail).not.toHaveBeenCalled();

@@ -14,7 +14,7 @@ import { MAX_BILL_ORDERS } from "@/lib/table-bill";
 import { packOrderIds, stripeProductName } from "@/lib/stripe-limits";
 import { staffOpenedBill } from "@/lib/table-session";
 import { splitInProgress } from "@/lib/split-service";
-import { isRoomLimited, isTableLimited } from "@/lib/rate-limit";
+import { isCouponGuessLimited, isRoomLimited, isTableLimited } from "@/lib/rate-limit";
 import { PaymentAttributionRequired } from "@/lib/payment-coverage";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPlan } from "@/lib/plan-server";
@@ -158,6 +158,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (orders.some(o => o.coupon_code)) {
       return await apiError("apiErr.couponAlreadyUsed", 409);
     }
+    if (await isCouponGuessLimited(req)) return await apiError("apiErr.tooManyRequests", 429);
     const found = await findCoupon(restaurantId, couponCode).catch(() => undefined);
     if (found === undefined) return await apiError("apiErr.couponLookupFailed", 503);
     coupon = found;

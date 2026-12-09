@@ -9,12 +9,12 @@ const code = "K7QM3XW9K7P2";
 // restaurant, five times an hour for every card the caller held.
 const f = vi.hoisted(() => ({ actor: null as null | { restaurantId: string; email: string; role: string },
   outcome: { outcome: "saved", email: "ana@example.invalid" } as Record<string, unknown>, limited: new Set<string>(),
-  buckets: [] as string[], hash: null as string | null, write: vi.fn(), send: vi.fn() }));
+  buckets: [] as string[], hash: null as string | null, roomLimit: vi.fn(), write: vi.fn(), send: vi.fn() }));
 vi.mock("@/lib/api-guard", () => ({ actingFrontOfHouse: async () => f.actor }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status = 400) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/rate-limit", () => ({
   clientKey: () => "ip-key",
-  isRoomLimited: async () => false,
+  isRoomLimited: f.roomLimit,
   isRateLimited: async (bucket: string) => { f.buckets.push(bucket); return [...f.limited].some(b => bucket.startsWith(b)); },
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => {
@@ -36,6 +36,7 @@ const post = (ownerSecret: string | null = secret, email: string | null = "Ana@E
 beforeEach(() => {
   f.actor = null; f.limited.clear(); f.buckets = [];
   f.hash = hashOwnerSecret(secret); f.write.mockReset(); f.send.mockReset();
+  f.roomLimit.mockReset().mockResolvedValue(false);
   f.outcome = { outcome: "pending" };
 });
 
@@ -79,6 +80,16 @@ it("lets front-of-house staff remove an email without the owner cookie", async (
   f.outcome = { outcome: "removed" };
   expect(await (await post(null, null)).json()).toEqual({ outcome: "removed" });
   expect(f.write).toHaveBeenCalledWith(code, null, { restaurantId: "r1", actor: "staff@test" });
+});
+
+it("lets an authorized diner remove an email when the room counter fails", async () => {
+  f.roomLimit.mockImplementation(async (...args: unknown[]) => args.at(-1) === "refuse");
+  f.outcome = { outcome: "removed" };
+  expect((await post()).status).toBe(429);
+  expect(f.write).not.toHaveBeenCalled();
+  expect(await (await post(secret, null)).json()).toEqual({ outcome: "removed" });
+  expect(f.write).toHaveBeenCalledExactlyOnceWith(code, null, { ownerHash: f.hash });
+  expect(f.send).not.toHaveBeenCalled();
 });
 
 it("limits a diner per card and per network address", async () => {

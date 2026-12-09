@@ -7,7 +7,7 @@ vi.mock("@/lib/api-guard", () => ({ actingStaff: async () => ({ restaurantId: "r
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/plan-guard", () => ({ frozenBlocks: async () => null, planBlocks: async () => null }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => ({ limits: { allows_deferred_payment: true, allows_inventory: true } }), tierIncludes: async () => true }));
-vi.mock("@/lib/rate-limit", () => ({ isRoomLimited: async () => false, isTableLimited: async () => false }));
+vi.mock("@/lib/rate-limit", () => ({ isCouponGuessLimited: async () => false, isRoomLimited: async () => false, isTableLimited: async () => false }));
 vi.mock("@/lib/checkout/orderable-now", () => ({ orderableNow: async () => ({ closedNow: false, onOpenMenu: () => true }) }));
 vi.mock("@/lib/open-menus", () => ({ DEFAULT_TIME_ZONE: "UTC", openMenuIds: () => ({ ids: [], closedNow: false }) }));
 vi.mock("@/lib/promotions-on-sale", () => ({ promotionsOnSale: async () => [] }));

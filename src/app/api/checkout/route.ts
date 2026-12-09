@@ -14,7 +14,7 @@ import { can } from "@/lib/plan";
 import { priceCart, type AppliedCoupon } from "@/lib/pricing";
 import { guardOrder } from "@/lib/order-guard";
 import { COUPON_CHANGED_SQLSTATE, couponQuote, toAppliedCoupon } from "@/lib/coupon-service";
-import { isRoomLimited, isTableLimited } from "@/lib/rate-limit";
+import { isCouponGuessLimited, isRoomLimited, isTableLimited } from "@/lib/rate-limit";
 import { toCartPromos } from "@/lib/promotions";
 import { raiseStockNotifications } from "@/lib/stock-service";
 import { claimCheckoutCoupon } from "@/lib/checkout/claim-coupon";
@@ -163,6 +163,9 @@ export async function POST(req: NextRequest) {
     // rule is judged against.
     const base = priceWith(null);
 
+    if (typeof couponCode === "string" && couponCode.trim() && await isCouponGuessLimited(req)) {
+      return await apiError("apiErr.tooManyRequests", 429);
+    }
     // Check the code from the DB. Its use is redeemed in the transaction that
     // saves the order: the pay-later ticket, or the pending card order with its
     // frozen Stripe request (create_pay_now_order_v1).

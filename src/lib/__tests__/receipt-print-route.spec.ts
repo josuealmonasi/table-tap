@@ -52,7 +52,8 @@ it("does not print a partial or empty read", async () => {
 it("rate limits printing independently from the email resend allowance", async () => {
   state.limited.mockResolvedValue(true);
   expect((await request({ orderIds: [orderId(1)], delivery: "print" })).status).toBe(429);
-  expect(state.limited.mock.calls[0][0]).toBe(`receipt-print:${orderId(1)}`); expect(state.mail).not.toHaveBeenCalled();
+  expect(state.limited).toHaveBeenCalledExactlyOnceWith(`receipt-print:${orderId(1)}`, 20, 86_400, "allow");
+  expect(state.mail).not.toHaveBeenCalled();
 });
 it("paths #8: never emails pesos and dollars added up as one total", async () => {
   state.rows[1] = order(orderId(2), { currency: "MXN" });
@@ -89,7 +90,7 @@ it("counts equivalent UUID spellings once against the canonical email quota", as
   const aliases = [id, `{${id.toUpperCase()}}`, id.replaceAll("-", "")];
   const response = await request({ orderIds: aliases, email: "diner@example.com" });
   expect(response.status).toBe(200);
-  expect(state.limited.mock.calls).toEqual([[`receipt-order:${id}`, 4, 86_400]]);
+  expect(state.limited.mock.calls).toEqual([[`receipt-order:${id}`, 4, 86_400, "refuse"]]);
   expect(state.mail).toHaveBeenCalledOnce();
   expect(state.writes).toHaveBeenCalledOnce();
 });

@@ -39,8 +39,8 @@ export function signupMailKey(email: string): string {
  */
 export async function isInboxMailCapped(kind: InboxMailKind, email: string): Promise<boolean> {
   const key = inboxMailKey(kind, email);
-  if (await isRateLimited(`${kind}-10m:${key}`, 1, SIGNUP_MAIL_COOLDOWN_SECONDS)) return true;
-  return isRateLimited(`${kind}-day:${key}`, SIGNUP_MAILS_PER_DAY, DAY_SECONDS);
+  if (await isRateLimited(`${kind}-10m:${key}`, 1, SIGNUP_MAIL_COOLDOWN_SECONDS, "refuse")) return true;
+  return isRateLimited(`${kind}-day:${key}`, SIGNUP_MAILS_PER_DAY, DAY_SECONDS, "refuse");
 }
 
 /** Shared by /api/signup and /api/signup/resend. */

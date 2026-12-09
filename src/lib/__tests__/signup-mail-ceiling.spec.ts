@@ -69,8 +69,8 @@ it("keys the ceiling on a hash of the normalized address, never the address itse
     `signup-mail-day:${signupMailKey("owner@example.com")}`,
   ]);
   for (const bucket of buckets) expect(bucket.toLowerCase()).not.toContain("owner");
-  expect(mock.isRateLimited).toHaveBeenCalledWith(expect.stringMatching(/^signup-mail-10m:/), 1, 600);
-  expect(mock.isRateLimited).toHaveBeenCalledWith(expect.stringMatching(/^signup-mail-day:/), 3, 86_400);
+  expect(mock.isRateLimited).toHaveBeenCalledWith(expect.stringMatching(/^signup-mail-10m:/), 1, 600, "refuse");
+  expect(mock.isRateLimited).toHaveBeenCalledWith(expect.stringMatching(/^signup-mail-day:/), 3, 86_400, "refuse");
 });
 
 it("sends one mail per address per 10 minutes across signup and resend, with the same 200 body", async () => {

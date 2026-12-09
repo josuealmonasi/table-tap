@@ -62,7 +62,9 @@ vi.mock("@/lib/api-error", () => ({
   apiError: async (key: string, status: number, _vars?: unknown, extra?: Record<string, unknown>) =>
     NextResponse.json({ ...extra, error: key }, { status }),
 }));
+const couponLimited = vi.fn(async () => false);
 vi.mock("@/lib/rate-limit", () => ({
+  isCouponGuessLimited: couponLimited,
   isRoomLimited: async () => false,
   isTableLimited: async () => false,
 }));
@@ -76,7 +78,7 @@ vi.mock("@/lib/promotions-on-sale", () => ({ promotionsOnSale: async () => [] })
 vi.mock("@/lib/checkout/verified-lines", () => ({
   verifiedLines: async () => ({ ok: true, lines: [taco] }),
 }));
-const claimCoupon = vi.fn(async (_restaurant: string, _code: unknown, _subtotal: number, reserve: boolean) => ({ coupon, reserve }));
+const claimCoupon = vi.fn(async (_restaurant: string, code: unknown, _subtotal: number, reserve: boolean) => ({ coupon: code ? coupon : null, reserve }));
 vi.mock("@/lib/checkout/claim-coupon", () => ({
   claimCheckoutCoupon: claimCoupon,
   logCheckoutCoupon: () => step.logCoupon(),
@@ -183,6 +185,14 @@ beforeEach(() => {
   step.logCoupon.mockImplementation(async () => undefined);
   step.retirement.mockResolvedValue({ data: null, error: null });
   step.dinerInsert.mockImplementation(dinerInsertDefault);
+});
+
+it("checks the coupon budget before looking up a code and skips it without a coupon", async () => {
+  couponLimited.mockResolvedValueOnce(true);
+  expect((await checkout()).status).toBe(429);
+  expect(claimCoupon).not.toHaveBeenCalled();
+  expect((await checkout({ couponCode: undefined })).status).toBe(200);
+  expect(couponLimited).toHaveBeenCalledOnce();
 });
 
 describe("a suspended restaurant", () => {
