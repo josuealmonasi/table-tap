@@ -7,7 +7,7 @@ import { dateLocale } from "@/lib/format";
 import { planLabel } from "@/lib/plan";
 import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
-import { DeleteIcon, ExpandIcon, ResumeIcon, ScheduleIcon, SuspendIcon } from "@/components/ui/icons";
+import { ExpandIcon } from "@/components/ui/icons";
 import { toggledRow } from "@/lib/admin-teams";
 import type { AdminRestaurantRow } from "./AdminPanel";
 import BillingLine from "./AdminBillingLine";
@@ -15,6 +15,7 @@ import AdminUsageDialog from "./AdminUsageDialog";
 import AdminTierDialog, { type TierAssignment } from "./AdminTierDialog";
 import AdminSuspendDialog, { type SuspendReason } from "./AdminSuspendDialog";
 import AdminTrialDialog from "./AdminTrialDialog";
+import AdminRowMenu from "./AdminRowMenu";
 
 interface AdminRestaurantsProps {
   restaurants: AdminRestaurantRow[];
@@ -90,16 +91,18 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
     setPicking(null);
   }
 
+  async function askDelete(r: AdminRestaurantRow): Promise<void> {
+    const sure = await confirm({
+      title: t("admin.deleteRestaurantConfirm", { name: r.name }),
+      message: t("admin.deleteRestaurantMsg"),
+      confirmLabel: t("admin.deleteRestaurant"),
+      danger: true,
+    });
+    if (sure) onDelete(r.id);
+  }
+
   return (
     <div className="tt-section">
-      <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
-          {t("admin.restaurants")}
-        </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
-          {t("admin.total", { n: restaurants.length })}
-        </span>
-      </div>
       <div className="tt-admin-table">
         <div className="tt-admin-tr tt-admin-tr--rest tt-staff-thead" aria-hidden="true">
           <span>{t("admin.restaurant")}</span>
@@ -120,19 +123,11 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
                 <strong>{r.name}</strong>
               </button>
               <BillingLine billing={billingFor(r)} />
-              <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setUsage(r)}>{t("admin.usage")}</button>
-              <Link className="tt-btn tt-btn-ghost tt-btn-sm" href={`/dashboard/admin/restaurants/${r.id}`}>{t("adminView.open")}</Link>
             </span>
             <span className="tt-staff-cell tt-muted" title={r.owner_email}>
               {r.owner_email}
             </span>
-            <div>
-              <div>{planLabel(billingFor(r).plan)}</div>
-              <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm tt-admin-plan"
-                aria-label={t("admin.managePlanTitle", { name: r.name })} onClick={() => setPicking(r)}>
-                {t("admin.managePlan")}
-              </button>
-            </div>
+            <span><span className="tt-plan-chip">{planLabel(billingFor(r).plan)}</span></span>
             <span>{r.team_count}</span>
             <span className="tt-muted" style={{ fontSize: 12 }}>
               {new Date(r.created_at).toLocaleDateString(dateLocale(locale), {
@@ -141,41 +136,18 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
               })}
             </span>
             <span className="tt-admin-row-actions">
-            {billingFor(r).plan_status === "trialing" && !billingFor(r).stripe_subscription_id && (
-              <button type="button" className="tt-iconbtn" title={t("adminTrial.button")} aria-label={t("adminTrial.button")}
-                disabled={busy} onClick={() => setTrialRow(r)}>
-                <ScheduleIcon size={16} />
+              <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm"
+                aria-label={t("admin.managePlanTitle", { name: r.name })} disabled={busy} onClick={() => setPicking(r)}>
+                {t("admin.managePlan")}
               </button>
-            )}
-            <button
-              type="button"
-              className="tt-iconbtn"
-              title={r.billing.suspended_at ? t("adminSuspend.lift") : t("adminSuspend.suspend")}
-              aria-label={r.billing.suspended_at ? t("adminSuspend.lift") : t("adminSuspend.suspend")}
-              disabled={busy}
-              onClick={() => setSuspending(r)}
-            >
-              {r.billing.suspended_at ? <ResumeIcon size={16} /> : <SuspendIcon size={16} />}
-            </button>
-            <button
-              className="tt-iconbtn"
-              title={t("admin.deleteRestaurant")}
-              disabled={busy}
-              onClick={async () => {
-                if (
-                  await confirm({
-                    title: t("admin.deleteRestaurantConfirm", { name: r.name }),
-                    message: t("admin.deleteRestaurantMsg"),
-                    confirmLabel: t("admin.deleteRestaurant"),
-                    danger: true,
-                  })
-                ) {
-                  onDelete(r.id);
-                }
-              }}
-            >
-              <DeleteIcon size={16} />
-            </button>
+              <Link className="tt-btn tt-btn-ghost tt-btn-sm" href={`/dashboard/admin/restaurants/${r.id}`}>{t("adminView.open")}</Link>
+              <AdminRowMenu label={t("admin.moreActions", { name: r.name })} items={[
+                { label: t("admin.usage"), onSelect: () => setUsage(r) },
+                ...(billingFor(r).plan_status === "trialing" && !billingFor(r).stripe_subscription_id
+                  ? [{ label: t("adminTrial.button"), disabled: busy, onSelect: () => setTrialRow(r) }] : []),
+                { label: t(r.billing.suspended_at ? "adminSuspend.lift" : "adminSuspend.suspend"), disabled: busy, onSelect: () => setSuspending(r) },
+                { label: t("admin.deleteRestaurant"), danger: true, disabled: busy, onSelect: () => void askDelete(r) },
+              ]} />
             </span>
           </div>
           {openId === r.id && (

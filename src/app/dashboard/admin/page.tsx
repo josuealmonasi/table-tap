@@ -4,7 +4,6 @@ import { everyLogin } from "@/lib/logins";
 import { redirect } from "next/navigation";
 import { adminMfaRequired, getPlatformAdmin, pendingPlatformAdmin, platformAdminMfa } from "@/lib/admin";
 import AdminMfaNudge from "@/components/dashboard/admin/AdminMfaNudge";
-import AdminMfaPolicy from "@/components/dashboard/admin/AdminMfaPolicy";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allPlans } from "@/lib/plan-server";
 import { readPlatformHealth } from "@/lib/admin-health";
@@ -110,8 +109,7 @@ export default async function AdminPage() {
 
   return (
     <ConfirmProvider>
-      <AdminMfaPolicy required={adminMfaRequired()} />
-      {!mfaOn && <AdminMfaNudge />}
+      {!mfaOn && <AdminMfaNudge required={adminMfaRequired()} />}
       <AdminPanel
         adminUserId={admin.userId}
         restaurants={restaurantRows}

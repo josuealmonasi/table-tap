@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { dateLocale } from "@/lib/format";
 import { schedulerStale, webhookBad, type PlatformHealth } from "@/lib/admin-health-rules";
@@ -13,12 +14,8 @@ interface AdminHealthProps {
 export default function AdminHealth({ health }: AdminHealthProps) {
   const t = useT();
   const { locale } = useLocale();
-  const head = (
-    <div className="tt-section-head">
-      <h3 className="tt-serif" style={{ margin: 0 }}>{t("adminHealth.title")}</h3>
-    </div>
-  );
-  if (!health) return <div className="tt-section">{head}<p className="tt-muted" role="status">{t("adminHealth.unavailable")}</p></div>;
+  const [fineOpen, setFineOpen] = useState(false);
+  if (!health) return <div className="tt-section"><div className="tt-section-head"><h3 className="tt-serif" style={{ margin: 0 }}>{t("adminHealth.title")}</h3></div><p className="tt-muted" role="status">{t("adminHealth.unavailable")}</p></div>;
   const stale = schedulerStale(health.schedulerLastRun);
   const when = (iso: string | null) => iso
     ? new Date(iso).toLocaleString(dateLocale(locale), { timeZone: "America/Mexico_City" })
@@ -36,18 +33,40 @@ export default function AdminHealth({ health }: AdminHealthProps) {
         : undefined,
     })),
   ];
+  // What needs a look comes first and stays open; what is fine folds into one
+  // line. Seven equal boxes with the three red ones scattered among them read
+  // as noise (admin redesign, 2026-12-08).
+  const bad = items.filter(i => i.bad);
+  const fine = items.filter(i => !i.bad);
+  const list = (shown: typeof items) => (
+    <ul className="tt-admin-health">
+      {shown.map(i => (
+        <li key={i.label} className={i.bad ? "tt-admin-health--bad" : undefined}>
+          <span className="tt-muted">{i.label}</span>
+          <strong>{i.value}</strong>
+          {i.note ? <span className="tt-muted">{i.note}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <div className="tt-section">
-      {head}
-      <ul className="tt-admin-health">
-        {items.map(i => (
-          <li key={i.label} className={i.bad ? "tt-admin-health--bad" : undefined}>
-            <span className="tt-muted">{i.label}</span>
-            <strong>{i.value}</strong>
-            {i.note ? <span className="tt-muted">{i.note}</span> : null}
-          </li>
-        ))}
-      </ul>
+      <div className="tt-section-head">
+        <h3 className="tt-serif" style={{ margin: 0 }}>{t("adminHealth.title")}</h3>
+        <span className={bad.length ? "tt-admin-health-count tt-admin-health-count--bad" : "tt-admin-health-count"} role="status">
+          {bad.length ? t("adminHealth.needsLook", { n: bad.length }) : t("adminHealth.allGood")}
+        </span>
+      </div>
+      {bad.length > 0 && list(bad)}
+      {fine.length > 0 && (
+        // Rendered only while open: a closed <details> still lays its
+        // content out in Chrome, so the hidden cards reported boxes on top of
+        // the tabs below (layout gate, 820px).
+        <details className="tt-admin-health-fine" onToggle={e => setFineOpen(e.currentTarget.open)}>
+          <summary>{t("adminHealth.okCount", { n: fine.length })}</summary>
+          {fineOpen && list(fine)}
+        </details>
+      )}
     </div>
   );
 }
