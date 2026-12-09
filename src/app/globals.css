@@ -843,6 +843,15 @@ a.tt-btn {
 }
 
 /* The owner's setup checklist on the dashboard home. */
+/* A numbered how-to inside a dialog: each step reads on its own (the NFC
+   sticker guide's steps ran together, #857 dialogs gate). */
+.tt-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .tt-setup-list {
   list-style: none;
   margin: 0;

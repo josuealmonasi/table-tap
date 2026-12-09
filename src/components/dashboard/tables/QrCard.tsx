@@ -2,6 +2,7 @@
 
 import { useT } from "@/lib/i18n/context";
 import { escapeHtml } from "@/lib/html";
+import NfcStickerAction from "./NfcStickerAction.react-component";
 
 /** A QR target: the URL it points to and its pre-rendered inline SVG. */
 export interface QrTarget {
@@ -15,10 +16,11 @@ interface QrCardProps {
   qr: QrTarget;
   /** Filename (without extension) used when downloading the SVG. */
   downloadName: string;
+  showNfc?: boolean;
 }
 
 /** Shows a QR code with its target URL and Download / Print actions. */
-export default function QrCard({ title, subtitle, qr, downloadName }: QrCardProps) {
+export default function QrCard({ title, subtitle, qr, downloadName, showNfc = false }: QrCardProps) {
   const t = useT();
   function downloadSvg(): void {
     const blob = new Blob([qr.svg], { type: "image/svg+xml" });
@@ -76,6 +78,7 @@ export default function QrCard({ title, subtitle, qr, downloadName }: QrCardProp
           <button className="tt-btn tt-btn-ghost tt-btn-sm" onClick={printQr}>
             {t("dash.print")}
           </button>
+          {showNfc && <NfcStickerAction tableTitle={title} url={qr.url} />}
         </div>
       </div>
     </div>
