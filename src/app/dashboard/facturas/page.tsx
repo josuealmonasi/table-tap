@@ -4,7 +4,7 @@ import InvoiceDetail from "@/components/dashboard/facturas/InvoiceDetail.react-c
 import { currentUser } from "@/lib/current-user";
 import { FACTURAS_PATH } from "@/lib/facturas-access";
 import { findInvoiceOrders, readInvoiceDetail, readInvoiceInbox, STATUSES } from "@/lib/facturas/reads";
-import { actingFacturasStaff } from "@/lib/facturas/staff";
+import { actingFacturasStaff, facturasStaffLimited } from "@/lib/facturas/staff";
 import { dateLocale } from "@/lib/format";
 import { messagesFor, translate } from "@/lib/i18n";
 import { getLocale } from "@/lib/i18n/server";
@@ -33,9 +33,10 @@ export default async function FacturasPage({ searchParams }: Props) {
   const date = new Intl.DateTimeFormat(dateLocale(locale), { timeZone: zone, dateStyle: "medium", timeStyle: "short" });
   const inboxUrl = `${FACTURAS_PATH}?status=${status}`;
   const pageUrl = `${inboxUrl}&page=${page}`;
+  const limited = requestId !== null && await facturasStaffLimited(staff, "detail");
   const inbox = requestId ? null : await readInvoiceInbox(staff, status, page);
-  const detail = requestId ? await readInvoiceDetail(staff, requestId) : null;
-  if (params.request !== undefined && !detail) notFound();
+  const detail = requestId && !limited ? await readInvoiceDetail(staff, requestId) : null;
+  if (params.request !== undefined && !detail && !limited) notFound();
 
   const canSearch = detail && detail.orders.length === 0
     && (detail.request.status === "new" || detail.request.status === "in_progress");
@@ -52,7 +53,10 @@ export default async function FacturasPage({ searchParams }: Props) {
           {t("facturasStaff.export")}
         </a>
       </header>
-      {detail ? <>
+      {limited ? <>
+        <Link className="tt-btn tt-btn-outline" href={pageUrl} prefetch={false}>{t("facturasStaff.back")}</Link>
+        <p role="alert">{t("apiErr.tooManyRequests")}</p>
+      </> : detail ? <>
         <Link className="tt-btn tt-btn-outline" href={pageUrl} prefetch={false}>{t("facturasStaff.back")}</Link>
         <InvoiceDetail detail={detail} candidates={candidates} query={query} zone={zone} locale={locale} page={page} />
       </> : inbox && <>

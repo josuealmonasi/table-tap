@@ -1269,6 +1269,8 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
       claimed: "Uno o más pedidos seleccionados ya pertenecen a una solicitud de factura.",
       fileConflict: "Ya hay un archivo diferente de este tipo guardado para la solicitud.",
       fileTooLarge: "El servidor rechazó el archivo por su tamaño.",
+      invalidFile: "Elige un PDF completo o una factura XML timbrada.",
+      stampMismatch: "El folio fiscal debe coincidir con el timbre del XML cargado.",
     },
   },
   factura: {

@@ -1,11 +1,31 @@
 import { randomUUID } from "node:crypto";
 
 const API = "/api/facturas/staff";
-const PDF = "%PDF-1.7\n%%EOF\n";
-const XML = '<?xml version="1.0"?><cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4"></cfdi:Comprobante>';
 const BUCKET = "cfdi-files";
 const requestId = randomUUID();
 const orderId = randomUUID();
+
+function invoicePdf() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>",
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, "0")} 00000 n \n`;
+  });
+  const xref = pdf.length;
+  return pdf + `xref\n0 4\n0000000000 65535 f \n${offsets.join("")}`
+    + `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+}
+
+const stampedXml = uuid => `<?xml version="1.0"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4">
+  <cfdi:Complemento><tfd:TimbreFiscalDigital xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" UUID="${uuid}" /></cfdi:Complemento>
+</cfdi:Comprobante>`;
 
 async function arrange(f, { status = "new", claim = false, documents = false } = {}) {
   const { admin, restaurant } = f;
@@ -17,8 +37,15 @@ async function arrange(f, { status = "new", claim = false, documents = false } =
     const orders = await admin.from("orders").delete().eq("restaurant_id", restaurant.id).eq("id", orderId);
     if (orders.error) throw orders.error;
     if (documents) {
-      const objects = await storage.remove([key("pdf"), key("xml")]);
-      if (objects.error) throw objects.error;
+      for (const kind of ["pdf", "xml"]) {
+        const folder = key(kind);
+        const { data, error } = await storage.list(folder);
+        if (error) throw error;
+        if (data.length) {
+          const objects = await storage.remove(data.map(object => `${folder}/${object.name}`));
+          if (objects.error) throw objects.error;
+        }
+      }
     }
   };
   try {
@@ -108,14 +135,17 @@ export function facturasStaffCases() {
       } },
     { name: "Invoice: owner uploads both files and issues", as: "owner", method: "POST", path: files,
       arrange: f => arrange(f, { status: "in_progress", claim: true, documents: true }),
-      rawBody: true, headers: { "Content-Type": "application/octet-stream" }, body: PDF, expect: [200],
+      rawBody: true, headers: { "Content-Type": "application/octet-stream" }, body: invoicePdf, expect: [200],
       check: async (d, f) => {
-        const xml = await write(f, `/files?request=${requestId}&kind=xml`, XML, "application/octet-stream");
+        const xml = await write(f, `/files?request=${requestId}&kind=xml`, stampedXml(uuid), "application/octet-stream");
+        const mismatch = await write(f, "/transition", { ...issue, cfdiUuid: randomUUID() });
+        if (mismatch.status !== 409) return "issuance did not refuse the mismatched UUID";
         const issued = await write(f, "/transition", issue);
         const { data, error } = await f.admin.from("cfdi_files").select("kind, object_key, sha256")
           .eq("restaurant_id", f.restaurant.id).eq("request_id", requestId);
         return d.ok === true && xml.ok && issued.ok && !error && data.length === 2
-          && data.every(row => row.object_key === `${f.restaurant.id}/${requestId}/${row.kind}` && row.sha256.length === 64)
+          && data.every(row => row.object_key.startsWith(`${f.restaurant.id}/${requestId}/${row.kind}/`)
+            && /^[a-f0-9-]{36}$/.test(row.object_key.split("/").at(-1)) && row.sha256.length === 64)
           && await statusIs("issued")(await issued.json(), f) === true || "files were not recorded or issue failed";
       } },
     { name: "Invoice: manager downloads the month CSV", as: "manager", method: "GET", path: exportPath,

@@ -4175,8 +4175,8 @@ stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
 uploads the PDF and XML, and the records support delivery to the customer.
 Available on every plan. PR 1 added the schema and RPCs. PR 2 added the
 public intake, ticket links and form. PR 3 adds staff processing, document
-uploads and monthly CSV. Customer email delivery and scheduled storage
-deletion are separate integration work.
+uploads, monthly CSV and scheduled storage deletion. Customer email delivery
+is separate integration work.
 
 `POST /api/facturas/requests` accepts a restaurant id, fiscal details,
 locale, and either a signed `ticketToken` or a typed purchase reference.
@@ -4247,9 +4247,9 @@ typed request sent after the real sale's month closed answers `closed`. A
 request with no claimed orders cannot be issued (`unmatched`).
 
 `cfdi_transition_v1` locks the request and rechecks inside that lock that
-the caller is the owner or a staff `owner`/`manager`, holding their staff row
-for share (`cfdi_may_manage_v1`; the planned contador role is one more name
-in its list). Issuing locks the claimed orders and checks them again: a sale
+the caller is the owner or a staff `owner`, `manager` or `contador`, holding
+their staff row for share (`cfdi_may_manage_v1`). Issuing locks the claimed
+orders and checks them again. A sale
 cancelled, written off or returned to zero since the request answers
 `sale_changed` and flags the request for review. A folio fiscal already on
 another request answers `uuid_taken`, decided by the unique index so two
@@ -4257,26 +4257,23 @@ concurrent issues cannot both pass. Every function locks the restaurant row
 first, then the request, the staff row and the orders, the order
 `admin_delete_restaurant` uses.
 
-`cfdi_files` keys are derived, `<restaurant>/<request>/<kind>`, enforced by a
-CHECK, so a row can only point at its own tenant's object. Resolving a request
-sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
+`cfdi_files` keys are derived from the restaurant, request, kind and upload ID.
+A CHECK binds each row to its own tenant's object and also accepts legacy keys.
+Resolving a request sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
 whose time is up, marks the request's files `purged_at`, and queues their
 storage keys in `cfdi_purge_queue` (no foreign keys, so a pending deletion
 outlives the request) for the server to delete from the bucket; the request,
 its claims and its history stay, with a `purged` event. `cfdi_events` is
-append-only through the functions: the server key may only read it. The
-scheduled purge call and the queue worker come with PR 3.
-
+append-only through the functions: the server key may only read it.
 
 **Contador role and stored documents (PR 3 schema).** `contador` is a staff
-role that handles invoices only: `cfdi_may_manage_v1` admits it, `works_at`
-excludes it so RLS gives it no menu, order or table reads, and the app's
-membership guard refuses it on every other route and page. Issued PDF and XML
-files live in the private `cfdi-files` bucket (5 MB, PDF/XML only, no storage
-policy: server key only) at `<restaurant>/<request>/<pdf|xml>`. The 90-day
-purge and restaurant deletion both queue both derived keys in
-`cfdi_purge_queue` for the server to delete, registered or not.
-scheduled job must call the purge RPC and drain the storage queue.
+role that the staff dashboard limits to invoices. `cfdi_may_manage_v1` admits
+it and `works_at` excludes it. Issued PDF and XML files live in the private
+`cfdi-files` bucket, accessible by the server key. The 90-day purge and
+restaurant deletion queue registered files and both legacy keys; expired
+upload reservations also enter the queue. The daily Vercel cron calls
+`cfdi_purge_v1` and deletes queued objects through the Storage API before
+marking their entries complete.
 
 ### Staff dashboard
 
@@ -4287,7 +4284,8 @@ operational page and API guards exclude it. The staff picker continues to
 offer the roles supported by the current database. Staff reads and writes
 take the restaurant and user from the verified session. They require
 `cfdi_may_manage_v1` and scope every query by that restaurant. Staff API
-requests are rate limited.
+requests are rate limited per restaurant and user. Invoice detail and order
+search share a separate allowance. Refused API callers have an IP quota.
 
 The inbox filters requests by status and flags those requiring review. The
 detail shows fiscal identity while retained, the submitted reference,
@@ -4295,20 +4293,23 @@ matched orders and the latest request events first. A staff member can search
 for settled orders using printed order or payment codes and select which
 orders to match. The match RPC checks the real purchase and the cutoff.
 Start, issue and reject use the transition RPC. Rejections require a reason.
-Issuing requires both uploaded documents, matched orders and a fiscal UUID.
+Issuing requires both validated documents, matched orders and a fiscal UUID
+that matches the stamp in the uploaded XML.
 
 Staff upload each file separately during processing. The private
-`cfdi-files` bucket stores objects at the derived restaurant/request/kind
-path. The server enforces the size limits, checks the PDF header and XML root
-and records SHA-256 and byte count. An identical retry can finish
-registration after a storage success. Different bytes cannot replace a stored
-object or its registered hash. Storage and metadata writes happen separately,
-so the retention worker needs both derived keys when cleaning up a request.
-A host that caps request bodies below 5 MiB needs a larger request allowance
-for the full PDF limit.
+`cfdi-files` bucket stores each upload under its own derived key. The server
+checks the PDF header, trailer and cross-reference section, parses the CFDI
+XML with document types disabled, and records SHA-256 and byte count. Each
+upload reserves cleanup before sending bytes. Finalization locks the request
+and rechecks staff authority and processing status. Identical retries succeed
+for a registered upload. Different bytes require a new request after a validated
+upload is registered. In-progress legacy uploads require revalidation. The
+file route returns 413 above 5 MiB for PDFs or 1 MiB for XML. On Vercel, the
+full PDF limit requires the larger project request allowance.
 
 The CSV lists requests received in the restaurant's current calendar month,
 across all statuses. It includes the shopper's reported sale reference,
 workflow status, fiscal UUID and the retained RFC and legal name. Purged
 identity fields are blank. Responses are private and non-cacheable. Free
-text is escaped for spreadsheet use.
+text that starts with a spreadsheet formula prefix after Unicode normalization
+receives a visible `_ ` prefix in the CSV.

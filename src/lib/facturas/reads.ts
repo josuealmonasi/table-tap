@@ -66,8 +66,8 @@ export async function readInvoiceDetail({ db, restaurant }: FacturasStaff, reque
     db.from("cfdi_request_private").select(IDENTITY_FIELDS).eq("restaurant_id", restaurant.id)
       .eq("request_id", requestId).maybeSingle<InvoiceIdentity>(),
     db.from("cfdi_claims").select("order_id").eq("restaurant_id", restaurant.id).eq("request_id", requestId),
-    db.from("cfdi_files").select("kind").eq("restaurant_id", restaurant.id)
-      .eq("request_id", requestId).is("purged_at", null).returns<{ kind: CfdiFileKind }[]>(),
+    db.from("cfdi_files").select("kind, object_key").eq("restaurant_id", restaurant.id)
+      .eq("request_id", requestId).is("purged_at", null).returns<{ kind: CfdiFileKind; object_key: string }[]>(),
     everyRow<InvoiceEvent>((from, to) => db.from("cfdi_events").select("id, action, actor, at")
       .eq("restaurant_id", restaurant.id).eq("request_id", requestId)
       .order("id", { ascending: false }).range(from, to), "invoice events"),
@@ -75,7 +75,9 @@ export async function readInvoiceDetail({ db, restaurant }: FacturasStaff, reque
   if (identity.error || claims.error || files.error) throw new Error("Could not read the invoice details");
   const ids = (claims.data ?? []).map(row => row.order_id);
   const orders = ids.length === 0 ? [] : await readOrdersById(db, restaurant.id, ids);
-  return { request, identity: identity.data, orders, files: (files.data ?? []).map(file => file.kind), events };
+  // Open requests with a legacy upload need a new validation before issuance.
+  const documents = (files.data ?? []).filter(file => request.status !== "in_progress" || file.object_key.split("/").length === 4);
+  return { request, identity: identity.data, orders, files: documents.map(file => file.kind), events };
 }
 
 async function readOrdersById(db: FacturasStaff["db"], restaurantId: string, ids: string[]): Promise<InvoiceOrder[]> {

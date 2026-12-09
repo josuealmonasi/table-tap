@@ -1,22 +1,26 @@
-import { createHash } from "node:crypto";
-import { mayManageFacturas, type FacturasStaff } from "./staff";
+import { createHash, randomUUID } from "node:crypto";
+import { hasPdfStructure, readStampUuid } from "./document-validation";
+import type { FacturasStaff } from "./staff";
 
-const BUCKET = "cfdi-files";
+export const CFDI_FILE_BUCKET = "cfdi-files";
 const fileRules = {
   pdf: { max: 5 * 1024 * 1024, type: "application/pdf" },
   xml: { max: 1024 * 1024, type: "application/xml" },
 };
 
 export type CfdiFileKind = keyof typeof fileRules;
+type CfdiFileRead =
+  | { outcome: "ok"; body: Buffer; stampUuid: string | null }
+  | { outcome: "invalid" | "invalid_file" | "file_too_large" };
 
 export function isCfdiFileKind(kind: string | null): kind is CfdiFileKind {
   return kind === "pdf" || kind === "xml";
 }
 
-export async function readCfdiFile(req: Request, kind: CfdiFileKind): Promise<Buffer | null> {
+export async function readCfdiFile(req: Request, kind: CfdiFileKind): Promise<CfdiFileRead> {
   const max = fileRules[kind].max;
-  if (!req.body || req.headers.get("content-type") !== "application/octet-stream"
-    || Number(req.headers.get("content-length")) > max) return null;
+  if (Number(req.headers.get("content-length")) > max) return { outcome: "file_too_large" };
+  if (!req.body || req.headers.get("content-type") !== "application/octet-stream") return { outcome: "invalid" };
 
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -27,8 +31,8 @@ export async function readCfdiFile(req: Request, kind: CfdiFileKind): Promise<Bu
       if (chunk.done) break;
       bytes += chunk.value.length;
       if (bytes > max) {
-        await reader.cancel();
-        return null;
+        await reader.cancel().catch(() => undefined);
+        return { outcome: "file_too_large" };
       }
       chunks.push(chunk.value);
     }
@@ -36,52 +40,34 @@ export async function readCfdiFile(req: Request, kind: CfdiFileKind): Promise<Bu
     reader.releaseLock();
   }
   const body = Buffer.concat(chunks, bytes);
-  if (kind === "pdf") return /^%PDF-\d\.\d/.test(body.subarray(0, 8).toString("ascii")) ? body : null;
-  // Accept a CFDI XML document without parsing or resolving any XML entities.
-  const text = body.toString("utf8");
-  return /^\s*(?:<\?xml\s[^?]*\?>\s*)?<(?:[\w.-]+:)?Comprobante[\s>]/.test(text)
-    && !/<!DOCTYPE|<!ENTITY/i.test(text) ? body : null;
+  const stampUuid = kind === "xml" ? readStampUuid(body) : null;
+  return (kind === "pdf" ? hasPdfStructure(body) : stampUuid !== null)
+    ? { outcome: "ok", body, stampUuid }
+    : { outcome: "invalid_file" };
 }
 
-const hash = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
-
 export async function recordCfdiFile(
-  staff: FacturasStaff, requestId: string, kind: CfdiFileKind, body: Buffer,
-): Promise<string | null> {
-  const { db, restaurant } = staff;
-  const restaurantId = restaurant.id;
-  const { data: request, error: readError } = await db.from("cfdi_requests").select("status")
-    .eq("restaurant_id", restaurantId).eq("id", requestId).maybeSingle();
-  if (readError) return null;
-  if (!request) return "not_found";
-  if (request.status !== "in_progress") return "illegal";
+  { db, restaurant, userId }: FacturasStaff, requestId: string, kind: CfdiFileKind,
+  file: Extract<CfdiFileRead, { outcome: "ok" }>,
+): Promise<unknown> {
+  const uploadId = randomUUID();
+  const key = `${restaurant.id}/${requestId}/${kind}/${uploadId}`;
+  const args = {
+    p_request: requestId, p_restaurant: restaurant.id, p_actor_user: userId, p_kind: kind,
+    p_upload: uploadId, p_bytes: file.body.length, p_sha256: createHash("sha256").update(file.body).digest("hex"),
+    p_stamp_uuid: file.stampUuid,
+  };
+  // Reserve cleanup before touching Storage. Each attempt uses a fresh key,
+  // so deleting an abandoned attempt cannot race the next upload.
+  const { data: reservation, error: reserveError } = await db.rpc("cfdi_record_file_v1", { ...args, p_stored: false });
+  if (reserveError) return null;
+  if (reservation === "stored") return "ok";
+  if (reservation !== "ok") return reservation;
 
-  const sha256 = hash(body);
-  const { data: registered, error: registrationError } = await db.from("cfdi_files")
-    .select("bytes, sha256, purged_at").eq("restaurant_id", restaurantId)
-    .eq("request_id", requestId).eq("kind", kind).maybeSingle();
-  if (registrationError) return null;
-  if (registered?.purged_at) return "illegal";
-  if (registered && (registered.bytes !== body.length || registered.sha256 !== sha256)) {
-    return "file_conflict";
-  }
-  if (!await mayManageFacturas(staff)) return "forbidden";
+  const { error: writeError } = await db.storage.from(CFDI_FILE_BUCKET)
+    .upload(key, file.body, { contentType: fileRules[kind].type, upsert: false });
+  if (writeError) return null;
 
-  const storage = db.storage.from(BUCKET);
-  const key = `${restaurantId}/${requestId}/${kind}`;
-  const { error: writeError } = await storage.upload(key, body, { contentType: fileRules[kind].type, upsert: false });
-  if (writeError) {
-    // An identical retry can finish registration after a dropped response.
-    // Never delete or overwrite the object: another request may have registered it.
-    const { data: existing, error } = await storage.download(key);
-    if (error || !existing) return null;
-    if (existing.size !== body.length || hash(new Uint8Array(await existing.arrayBuffer())) !== sha256) {
-      return "file_conflict";
-    }
-  }
-  const { error } = await db.from("cfdi_files").upsert({
-    request_id: requestId, restaurant_id: restaurantId, kind, object_key: key,
-    bytes: body.length, sha256,
-  }, { onConflict: "request_id,kind", ignoreDuplicates: true });
-  return error ? null : "ok";
+  const { data, error } = await db.rpc("cfdi_record_file_v1", { ...args, p_stored: true });
+  return error ? null : data;
 }

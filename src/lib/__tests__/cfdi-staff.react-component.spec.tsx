@@ -1,11 +1,14 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as transition } from "@/app/api/facturas/staff/transition/route";
 import { POST as match } from "@/app/api/facturas/staff/match/route";
 import { GET as exportCsv } from "@/app/api/facturas/staff/export/route";
+import FacturasPage from "@/app/dashboard/facturas/page";
 import { actingDecider, actingFrontOfHouse, actingStaff } from "@/lib/api-guard";
 import { findInvoiceOrders } from "@/lib/facturas/reads";
-import type { FacturasStaff } from "@/lib/facturas/staff";
+import { facturasStaffLimited, type FacturasStaff } from "@/lib/facturas/staff";
 import { navItemsFor } from "@/lib/nav";
 import { messagesFor, translate } from "@/lib/i18n";
 
@@ -14,6 +17,7 @@ const { rpc, getLocale, getMember } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc }) }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale }));
+vi.mock("@/lib/current-user", () => ({ currentUser: async () => ({}) }));
 vi.mock("@/lib/membership", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/membership")>(), getMember,
 }));
@@ -44,6 +48,7 @@ describe("staff invoice authority and outcomes", () => {
       error: null,
     }));
   });
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   it("uses the tenant and actor from the session for both mutations", async () => {
     const body = { requestId, restaurantId: orderId, actor: orderId };
@@ -72,6 +77,33 @@ describe("staff invoice authority and outcomes", () => {
     expect(rpc.mock.calls.map(([name]) => name)).not.toContain("cfdi_match_v1");
   });
 
+  it("keeps the denied IP quota separate from the API and detail allowances", async () => {
+    const bucketHits = new Map<string, number>();
+    rpc.mockImplementation(async (name, args) => ({
+      data: name === "rate_limit_hit" ? bucketHits.get(args.p_bucket) ?? 181 : name === "cfdi_may_manage_v1" ? authorized : outcome,
+      error: null,
+    }));
+    bucketHits.set(`cfdi-staff-api:${restaurantId}:${userId}`, 1);
+    const request = post({ requestId, to: "in_progress" });
+    getMember.mockResolvedValueOnce({ user: null, membership: null });
+    expect((await transition(request)).status).toBe(429);
+    expect((await transition(request)).status).toBe(200);
+    const staff = { restaurant: { id: restaurantId }, userId } as FacturasStaff;
+    expect(await facturasStaffLimited(staff, "detail")).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("rate_limit_hit", expect.objectContaining({ p_bucket: `cfdi-staff-detail:${restaurantId}:${userId}` }));
+  });
+
+  it("checks the detail quota before reading the request or searching orders", async () => {
+    vi.stubGlobal("React", React);
+    hits = 46;
+    // The mock client only implements rpc, so a detail or order read would throw.
+    const page = await FacturasPage({ searchParams: Promise.resolve({ request: requestId, codes: "PAY-1A2B3C4D" }) });
+    expect(renderToStaticMarkup(page)).toContain("Too many requests");
+    expect(rpc).toHaveBeenCalledWith("rate_limit_hit", expect.objectContaining({
+      p_bucket: `cfdi-staff-detail:${restaurantId}:${userId}`,
+    }));
+  });
+
   it("rejects malformed, null or form content before a mutation", async () => {
     expect((await transition(post(null))).status).toBe(400);
     expect((await transition(post({ requestId, to: "rejected", reason: "  " }))).status).toBe(400);
@@ -87,6 +119,7 @@ describe("staff invoice authority and outcomes", () => {
     ["files_missing", "filesMissing", 409], ["uuid_taken", "uuidTaken", 409],
     ["unmatched", "unmatched", 409], ["sale_changed", "saleChanged", 409], ["closed", "closed", 409],
     ["not_settled", "notSettled", 409], ["claimed", "claimed", 409], ["not_found", "notFound", 404],
+    ["stamp_mismatch", "stampMismatch", 409],
   ])("localizes %s and prevents caching in both languages", async (code, key, status) => {
     outcome = code;
     for (const locale of ["en", "es"] as const) {

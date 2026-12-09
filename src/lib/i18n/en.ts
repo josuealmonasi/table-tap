@@ -1269,6 +1269,8 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
       claimed: "One or more selected orders already belong to an invoice request.",
       fileConflict: "A different file of this type is already saved for this request.",
       fileTooLarge: "The server refused this file because of its upload size.",
+      invalidFile: "Choose a complete PDF or an XML invoice with a fiscal stamp.",
+      stampMismatch: "The fiscal UUID must match the stamp in the uploaded XML.",
     },
   },
   factura: {

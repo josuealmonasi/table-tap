@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { cfdiError, cfdiJson } from "@/lib/cfdi-response";
-import { getMember, type Membership } from "@/lib/membership";
+import { isFacturasOnlyRole } from "@/lib/facturas-access";
+import { getMember, MANAGES, type Membership } from "@/lib/membership";
 import { clientKey, isRateLimited } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -20,7 +21,7 @@ export async function mayManageFacturas({ db, restaurant, userId }: FacturasStaf
 
 export async function actingFacturasStaff(): Promise<FacturasStaff | null> {
   const { user, membership } = await getMember();
-  if (!user || !membership) return null;
+  if (!user || !membership || (!MANAGES(membership.role) && !isFacturasOnlyRole(membership.role))) return null;
   const staff = { db: createAdminClient(), restaurant: membership.restaurant, userId: user.id };
   return await mayManageFacturas(staff) ? staff : null;
 }
@@ -38,6 +39,9 @@ const refusals = {
   not_settled: ["notSettled", 409],
   claimed: ["claimed", 409],
   file_conflict: ["fileConflict", 409],
+  file_too_large: ["fileTooLarge", 413],
+  invalid_file: ["invalidFile", 400],
+  stamp_mismatch: ["stampMismatch", 409],
 } as const;
 
 export function facturasOutcome(outcome: unknown): Response | Promise<Response> {
@@ -54,16 +58,22 @@ export async function withFacturasStaff(
   action: (staff: FacturasStaff) => Promise<Response>,
 ): Promise<Response> {
   try {
-    if (await isRateLimited(`cfdi-staff-room:${clientKey(req)}`, 180, 60, "refuse")) {
-      return cfdiError("apiErr.tooManyRequests", 429);
-    }
     const staff = await actingFacturasStaff();
-    if (!staff) return facturasOutcome("forbidden");
-    if (await isRateLimited(`cfdi-staff:${staff.restaurant.id}:${staff.userId}`, 45, 60, "refuse")) {
+    if (!staff) {
+      if (await isRateLimited(`cfdi-staff-denied:${clientKey(req)}`, 180, 60, "refuse")) {
+        return cfdiError("apiErr.tooManyRequests", 429);
+      }
+      return facturasOutcome("forbidden");
+    }
+    if (await facturasStaffLimited(staff, "api")) {
       return cfdiError("apiErr.tooManyRequests", 429);
     }
     return await action(staff);
   } catch {
     return cfdiError("apiErr.generic", 503);
   }
+}
+
+export function facturasStaffLimited({ restaurant, userId }: FacturasStaff, scope: "api" | "detail"): Promise<boolean> {
+  return isRateLimited(`cfdi-staff-${scope}:${restaurant.id}:${userId}`, 45, 60, "refuse");
 }

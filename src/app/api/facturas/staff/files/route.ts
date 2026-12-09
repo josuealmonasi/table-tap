@@ -10,8 +10,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     const requestId = canonicalUuid(req.nextUrl.searchParams.get("request"));
     const kind = req.nextUrl.searchParams.get("kind");
     if (!requestId || !isCfdiFileKind(kind)) return facturasOutcome("invalid");
-    const body = await readCfdiFile(req, kind);
-    if (!body) return facturasOutcome("invalid");
-    return facturasOutcome(await recordCfdiFile(staff, requestId, kind, body));
+    const file = await readCfdiFile(req, kind);
+    if (file.outcome !== "ok") return facturasOutcome(file.outcome);
+    return facturasOutcome(await recordCfdiFile(staff, requestId, kind, file));
   });
 }

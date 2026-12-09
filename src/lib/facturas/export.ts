@@ -13,7 +13,8 @@ export function invoiceMonth(now: Date, zone: string) {
 /** Keep free text inert when the accounting CSV is opened in a spreadsheet. */
 export function invoiceCsvCell(value: string | number | boolean | null | undefined): string {
   let cell = String(value ?? "");
-  if (/^[\s\uFEFF]*[=+@\-]|^[\t\r\n]/u.test(cell)) cell = "'" + cell;
+  // A visible text prefix survives saving the sheet back to CSV.
+  if (/^[\s\uFEFF]*[=+@\-]|^[ \t]*[\t\r\n]/u.test(cell.normalize("NFKC"))) cell = "_ " + cell;
   return '"' + cell.replaceAll('"', '""') + '"';
 }
 
