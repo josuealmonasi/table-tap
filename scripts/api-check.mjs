@@ -118,7 +118,7 @@ try {
           body:
             c.body === undefined
               ? undefined
-              : JSON.stringify(body),
+              : c.rawBody ? body : JSON.stringify(body),
         },
         BASE,
       );
@@ -180,7 +180,7 @@ try {
       // The fixture goes with it, so a case can check what the route DID and
       // not only what it said: a write-off answers `{ ok: true }` either way,
       // and what matters is the state it left the orders in.
-      const verdict = await c.check(data, caseFx);
+      const verdict = await c.check(data, caseFx, { response: res, text });
       if (verdict !== true) {
         bad(`${c.name} — answered 200 but ${verdict}`);
         continue;

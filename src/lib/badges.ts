@@ -1,3 +1,4 @@
+import { isFacturasOnlyRole } from "@/lib/facturas-access";
 import type { DashboardRole } from "@/lib/nav";
 
 /**
@@ -51,7 +52,7 @@ export function badgesFor(
 ): Record<string, number> {
   const out: Record<string, number> = {};
   // Support's queue badge comes with its dashboard (backlog 114).
-  if (role === "support") return out;
+  if (role === "support" || isFacturasOnlyRole(role)) return out;
 
   // Everybody who works a service sees their own half of the board. The
   // platform admin does not work one.

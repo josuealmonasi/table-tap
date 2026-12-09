@@ -57,6 +57,7 @@ import { House } from "@phosphor-icons/react/dist/ssr/House";
 import { LockSimple } from "@phosphor-icons/react/dist/ssr/LockSimple";
 import { MagnifyingGlass } from "@phosphor-icons/react/dist/ssr/MagnifyingGlass";
 import { PencilSimple } from "@phosphor-icons/react/dist/ssr/PencilSimple";
+import { FileText } from "@phosphor-icons/react/dist/ssr/FileText";
 import { Receipt } from "@phosphor-icons/react/dist/ssr/Receipt";
 import { SignOut } from "@phosphor-icons/react/dist/ssr/SignOut";
 import { SlidersHorizontal } from "@phosphor-icons/react/dist/ssr/SlidersHorizontal";
@@ -174,6 +175,7 @@ export const NAV_ICONS = {
   Till: TillIcon,
   HeldSales: HeldSalesIcon,
   Bills: BillIcon,
+  Invoices: FileText,
   Accounts: CustomerAccountIcon,
   Staff: StaffIcon,
   Settings: SettingsIcon,

@@ -1,3 +1,4 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { getMembership, MANAGES } from "@/lib/membership";
 import { getPlatformAdmin, pendingPlatformAdmin } from "@/lib/admin";
@@ -24,6 +25,7 @@ export default async function DashboardPage() {
   if (await pendingPlatformAdmin()) redirect("/dashboard/admin/mfa");
 
   const membership = await getMembership();
+  if (isFacturasOnlyRole(membership?.role)) redirect(FACTURAS_PATH);
   if (membership && !MANAGES(membership.role)) redirect("/dashboard/orders");
 
   if (!membership) {

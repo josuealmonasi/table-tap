@@ -1,0 +1,131 @@
+import { NextRequest } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as transition } from "@/app/api/facturas/staff/transition/route";
+import { POST as match } from "@/app/api/facturas/staff/match/route";
+import { GET as exportCsv } from "@/app/api/facturas/staff/export/route";
+import { actingDecider, actingFrontOfHouse, actingStaff } from "@/lib/api-guard";
+import { findInvoiceOrders } from "@/lib/facturas/reads";
+import type { FacturasStaff } from "@/lib/facturas/staff";
+import { navItemsFor } from "@/lib/nav";
+import { messagesFor, translate } from "@/lib/i18n";
+
+const { rpc, getLocale, getMember } = vi.hoisted(() => ({
+  rpc: vi.fn(), getLocale: vi.fn(), getMember: vi.fn(),
+}));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc }) }));
+vi.mock("@/lib/i18n/server", () => ({ getLocale }));
+vi.mock("@/lib/membership", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/membership")>(), getMember,
+}));
+
+const restaurantId = "aaaa0000-0000-4000-8000-000000000000";
+const userId = "bbbb0000-0000-4000-8000-000000000000";
+const requestId = "cccc0000-0000-4000-8000-000000000000";
+const orderId = "dddd0000-0000-4000-8000-000000000000";
+const post = (body: unknown, contentType = "application/json") =>
+  new NextRequest("https://test/api/facturas/staff", {
+    method: "POST", body: JSON.stringify(body), headers: { "Content-Type": contentType },
+  });
+
+describe("staff invoice authority and outcomes", () => {
+  let authorized: boolean;
+  let outcome: string;
+  let hits: number;
+  beforeEach(() => {
+    authorized = true;
+    outcome = "ok";
+    hits = 1;
+    getLocale.mockReset().mockResolvedValue("en");
+    getMember.mockReset().mockResolvedValue({
+      user: { id: userId, email: "staff@example.test" }, membership: { restaurant: { id: restaurantId }, role: "manager" },
+    });
+    rpc.mockReset().mockImplementation(async name => ({
+      data: name === "rate_limit_hit" ? hits : name === "cfdi_may_manage_v1" ? authorized : outcome,
+      error: null,
+    }));
+  });
+
+  it("uses the tenant and actor from the session for both mutations", async () => {
+    const body = { requestId, restaurantId: orderId, actor: orderId };
+    expect((await transition(post({ ...body, to: "in_progress" }))).status).toBe(200);
+    expect((await match(post({ ...body, orderIds: [orderId] }))).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith("cfdi_may_manage_v1", { p_restaurant: restaurantId, p_user: userId });
+    expect(rpc).toHaveBeenCalledWith("cfdi_transition_v1", {
+      p_request: requestId, p_restaurant: restaurantId, p_actor_user: userId,
+      p_to: "in_progress", p_reason: null, p_cfdi_uuid: null,
+    });
+    expect(rpc).toHaveBeenCalledWith("cfdi_match_v1", {
+      p_request: requestId, p_restaurant: restaurantId, p_actor_user: userId, p_order_ids: [orderId],
+    });
+  });
+
+  it("denies an unsigned session, a refused role and an over-limit caller before writing", async () => {
+    getMember.mockResolvedValueOnce({ user: null, membership: null });
+    expect((await transition(post({ requestId, to: "in_progress" }))).status).toBe(403);
+    authorized = false;
+    expect((await match(post({ requestId, orderIds: [orderId] }))).status).toBe(403);
+    expect((await exportCsv(new NextRequest("https://test/api/facturas/staff/export"))).status).toBe(403);
+    authorized = true;
+    hits = 46;
+    expect((await transition(post({ requestId, to: "in_progress" }))).status).toBe(429);
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("cfdi_transition_v1");
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("cfdi_match_v1");
+  });
+
+  it("rejects malformed, null or form content before a mutation", async () => {
+    expect((await transition(post(null))).status).toBe(400);
+    expect((await transition(post({ requestId, to: "rejected", reason: "  " }))).status).toBe(400);
+    expect((await transition(post({ requestId, to: "issued", cfdiUuid: "bad" }))).status).toBe(400);
+    expect((await match(post({ requestId, orderIds: [null] }))).status).toBe(400);
+    expect((await match(post({ requestId, orderIds: [orderId] }, "text/plain"))).status).toBe(400);
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("cfdi_transition_v1");
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("cfdi_match_v1");
+  });
+
+  it.each([
+    ["forbidden", "forbidden", 403], ["illegal", "illegal", 409], ["invalid", "invalid", 400],
+    ["files_missing", "filesMissing", 409], ["uuid_taken", "uuidTaken", 409],
+    ["unmatched", "unmatched", 409], ["sale_changed", "saleChanged", 409], ["closed", "closed", 409],
+    ["not_settled", "notSettled", 409], ["claimed", "claimed", 409], ["not_found", "notFound", 404],
+  ])("localizes %s and prevents caching in both languages", async (code, key, status) => {
+    outcome = code;
+    for (const locale of ["en", "es"] as const) {
+      getLocale.mockResolvedValue(locale);
+      const res = await transition(post({ requestId, to: "issued", cfdiUuid: orderId }));
+      expect(res.status).toBe(status);
+      const copy = translate(messagesFor(locale), `facturasStaff.errors.${key}`);
+      expect(copy).not.toBe(`facturasStaff.errors.${key}`);
+      expect(await res.json()).toEqual({ error: copy });
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    }
+  });
+
+  it("limits the accountant to invoices and leaves authorization to SQL", async () => {
+    getMember.mockResolvedValue({
+      user: { id: userId }, membership: { restaurant: { id: restaurantId }, role: "contador" },
+    });
+    expect(navItemsFor("contador", () => false).map(item => item.href)).toEqual(["/dashboard/facturas"]);
+    expect(await actingStaff()).toBeNull();
+    expect(await actingFrontOfHouse()).toBeNull();
+    expect(await actingDecider()).toBeNull();
+    authorized = false;
+    expect((await transition(post({ requestId, to: "in_progress" }))).status).toBe(403);
+    authorized = true;
+    expect((await transition(post({ requestId, to: "in_progress" }))).status).toBe(200);
+  });
+
+  it("keeps a spaced payment code scoped to the ledger search", async () => {
+    const query = {
+      select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      gte: vi.fn().mockReturnThis(), lte: vi.fn().mockReturnThis(),
+      order: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    const from = vi.fn().mockReturnValue(query);
+    const staff = { db: { from }, restaurant: { id: restaurantId } } as unknown as FacturasStaff;
+
+    expect(await findInvoiceOrders(staff, "PAY 1A2B3C4D")).toEqual([]);
+    expect(from.mock.calls).toEqual([["payments"]]);
+    expect(query.eq).toHaveBeenCalledWith("restaurant_id", restaurantId);
+    expect(query.gte).toHaveBeenCalledWith("id", "1a2b3c4d-0000-0000-0000-000000000000");
+  });
+});

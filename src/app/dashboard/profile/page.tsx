@@ -1,3 +1,4 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { unwrap } from "@/lib/ordering-data";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -16,6 +17,7 @@ export default async function ProfilePage() {
   const { user, membership } = await getMember();
   if (!user) redirect("/login");
 
+  if (isFacturasOnlyRole(membership?.role)) redirect(FACTURAS_PATH);
   // No row is an answer (a login with no name yet); a failed read is not.
   const profile = unwrap<{ full_name: string | null }>(
     await supabase

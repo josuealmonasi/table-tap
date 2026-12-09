@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import { isFacturasOnlyRole } from "@/lib/facturas-access";
 import { getMembership } from "@/lib/membership";
 import { getPlatformAdmin } from "@/lib/admin";
 import Navbar from "@/components/layout/Navbar";
@@ -66,7 +67,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   // Which areas this tier includes at all. Read once here so the drawer, the
   // section bar and the home tiles cannot disagree about what exists.
-  const plan = membership ? await getPlan(membership.restaurant.id) : null;
+  const facturasOnly = isFacturasOnlyRole(membership?.role);
+  const plan = membership && !facturasOnly ? await getPlan(membership.restaurant.id) : null;
   // Derived, not listed. This named "pos" and nothing else, so the next tiered
   // area added to the nav was filtered out of it by a line that had no idea the
   // area existed — the link simply never appeared, on a plan that includes it.
@@ -96,7 +98,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                     features={features}
                   />
                 )}
-                {membership && (
+                {membership && !facturasOnly && (
                   <SectionNav role={membership.role} features={features} />
                 )}
                 {admin && <SectionNav role="admin" />}

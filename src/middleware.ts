@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { contentSecurityPolicy, loopbackDatabase } from "@/lib/csp";
+import { FACTURAS_PATH } from "@/lib/facturas-access";
 import { authConfirmRedirect } from "@/lib/auth-confirm-redirect";
 
 type CookiesToSet = { name: string; value: string; options: CookieOptions }[];
@@ -54,7 +55,7 @@ export async function middleware(request: NextRequest) {
       response = NextResponse.next({ request: { headers } });
     }
     response.headers.set("content-security-policy", csp);
-    if (/^\/r\/[^/]+\/factura\/?$/.test(request.nextUrl.pathname)) {
+    if (request.nextUrl.pathname === FACTURAS_PATH || /^\/r\/[^/]+\/factura\/?$/.test(request.nextUrl.pathname)) {
       response.headers.set("Referrer-Policy", "no-referrer");
     }
     return response;

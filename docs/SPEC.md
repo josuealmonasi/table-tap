@@ -4172,10 +4172,11 @@ a POST. Each message also carries a one-click unsubscribe for its own address.
 
 TableTap collects factura requests and hands the documents back; it does not
 stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
-uploads the PDF and XML, and TableTap emails them to the customer. Available
-on every plan. The schema and its functions came in PR 1, the public intake
-API in PR 2a, and the ticket links and public form follow in PR 2b. The
-dashboard, uploads, CSV and email delivery follow in PR 3.
+uploads the PDF and XML, and the records support delivery to the customer.
+Available on every plan. PR 1 added the schema and RPCs. PR 2 added the
+public intake, ticket links and form. PR 3 adds staff processing, document
+uploads and monthly CSV. Customer email delivery and scheduled storage
+deletion are separate integration work.
 
 `POST /api/facturas/requests` accepts a restaurant id, fiscal details,
 locale, and either a signed `ticketToken` or a typed purchase reference.
@@ -4275,3 +4276,39 @@ files live in the private `cfdi-files` bucket (5 MB, PDF/XML only, no storage
 policy: server key only) at `<restaurant>/<request>/<pdf|xml>`. The 90-day
 purge and restaurant deletion both queue both derived keys in
 `cfdi_purge_queue` for the server to delete, registered or not.
+scheduled job must call the purge RPC and drain the storage queue.
+
+### Staff dashboard
+
+Owners and managers open Facturas from the dashboard on every plan. The
+planned accountant login (`contador`) opens the same screen and can export
+its CSV. Its drawer and dashboard home lead to Facturas, and the ordinary
+operational page and API guards exclude it. The staff picker continues to
+offer the roles supported by the current database. Staff reads and writes
+take the restaurant and user from the verified session. They require
+`cfdi_may_manage_v1` and scope every query by that restaurant. Staff API
+requests are rate limited.
+
+The inbox filters requests by status and flags those requiring review. The
+detail shows fiscal identity while retained, the submitted reference,
+matched orders and the latest request events first. A staff member can search
+for settled orders using printed order or payment codes and select which
+orders to match. The match RPC checks the real purchase and the cutoff.
+Start, issue and reject use the transition RPC. Rejections require a reason.
+Issuing requires both uploaded documents, matched orders and a fiscal UUID.
+
+Staff upload each file separately during processing. The private
+`cfdi-files` bucket stores objects at the derived restaurant/request/kind
+path. The server enforces the size limits, checks the PDF header and XML root
+and records SHA-256 and byte count. An identical retry can finish
+registration after a storage success. Different bytes cannot replace a stored
+object or its registered hash. Storage and metadata writes happen separately,
+so the retention worker needs both derived keys when cleaning up a request.
+A host that caps request bodies below 5 MiB needs a larger request allowance
+for the full PDF limit.
+
+The CSV lists requests received in the restaurant's current calendar month,
+across all statuses. It includes the shopper's reported sale reference,
+workflow status, fiscal UUID and the retained RFC and legal name. Purged
+identity fields are blank. Responses are private and non-cacheable. Free
+text is escaped for spreadsheet use.

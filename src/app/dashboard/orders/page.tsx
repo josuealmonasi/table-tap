@@ -1,3 +1,4 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { serviceRequestCutoff } from "@/lib/service-requests";
 import { createClient } from "@/lib/supabase/server";
@@ -29,6 +30,7 @@ export default async function OrdersPage() {
   const membership = await getMembership();
   if (!membership) redirect("/dashboard");
   // Everything that sends staff "home" sends them here; Support's home is its queue.
+  if (isFacturasOnlyRole(membership.role)) redirect(FACTURAS_PATH);
   if (membership.role === "support") redirect("/dashboard/support");
   const r = membership.restaurant;
   const kitchen = membership.role === "kitchen";
