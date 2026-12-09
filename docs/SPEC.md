@@ -2414,11 +2414,34 @@ visit is a card, a day and the member of staff who scanned it, and a reward is
 the step it was, the visits it used and what it said at the time. No name,
 email or phone.
 
-- **The code** is twelve Crockford base32 characters — 60 random bits, no I, L,
-  O or U — printed as `K7QM-3XW9-TB4R` and carried by the card's QR as a link to
-  `/rewards?c=…`, so a diner can point their own camera at their card.
-  `loyalty_cards.code` holds the rule as a check constraint and
-  `src/lib/loyalty/code.ts` makes codes by it; a test compares the two.
+- **The code** of a card issued now is 32 hex digits — 128 random bits —
+  generated inside Postgres by `loyalty_issue_card` (the route never sends
+  one). Cards printed before keep their twelve Crockford base32 characters
+  (60 bits, no I, L, O or U, printed as `K7QM-3XW9-TB4R`); both shapes are the
+  `loyalty_cards_code_check` constraint and `src/lib/loyalty/code.ts` parses
+  them. The QR is a link to `/rewards#c=…`, so a diner can point their own
+  camera at their card; old `?c=` links still redirect.
+- **Lookup is by digest, writes by id.** `loyalty_cards.credential_digest` is
+  HMAC-SHA256 of `loyalty-code|<code>`, keyed with the Vault secret
+  `loyalty_credential_key`, which must hold the same text as the app's
+  `LOYALTY_CREDENTIAL_KEY` (at least 32 characters); the `loyalty_card_digest`
+  trigger fills it on every insert and code change, and a card cannot be
+  inserted without the secret. Routes filter by the digest and call the
+  `*_by_card` functions (`loyalty_stamp_by_card`, `loyalty_redeem_once_by_card`,
+  `loyalty_adjust_by_card`, `attach_loyalty_card_by_card`,
+  `set_card_email_by_card`, `loyalty_delete_card_by_card`,
+  `loyalty_owner_write_by_card`), each scoped to the restaurant. The by-code
+  functions stay in the schema for rollout only; an invariant fails if the app
+  calls one. `loyalty_reissue_card(card, restaurant)` gives a card a new code;
+  no API role can call it — it is run by hand from the SQL editor after the
+  holder is verified.
+- **Retained copies are redacted.** `queue_offline_sale` turns a legacy
+  `loyaltyCode` into the card's id before storing; `redact_accounting_loyalty`
+  strips loyalty fields from accounting copies of held receipts and replaces a
+  `card=XXXX` code fragment in activity lines with `redacted=true`. The
+  schema's one-time rewrites (digest backfill, held-receipt scrub, log and
+  accounting redaction, plaintext `card-email:` limiter buckets) each match
+  only rows still holding a credential, so a re-run is a no-op.
   Treat the complete code and its QR as a bearer credential. A loyalty
   attachment, card row ID or last four characters grants no Saldo spending
   authority. This change hardens existing loyalty cards before Saldo funding.

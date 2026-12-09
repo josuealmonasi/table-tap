@@ -134,6 +134,18 @@ for (const [fn, args] of [
   ["prepare_order_refund_manager_v1", { p_restaurant: crypto.randomUUID(), p_order: crypto.randomUUID(), p_actor: "anon", p_legacy_demand: [], p_expected_paid: false, p_expected_account: null, p_expected_hold: null, p_expected_checkout: null, p_actor_user: crypto.randomUUID() }],
   ["loyalty_redeem_once", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon", p_step: 2, p_round: 0, p_request_key: crypto.randomUUID() }],
   ["loyalty_progress", { p_card: crypto.randomUUID() }],
+  // Loyalty QR credential (2026-12-09): the by-card writers, issuance and the
+  // manual reissue. Reissue and the inner redeem answer no API role at all.
+  ["loyalty_issue_card", { p_restaurant: crypto.randomUUID(), p_goal: 8, p_steps: null, p_owner_hash: null }],
+  ["loyalty_reissue_card", { p_card: crypto.randomUUID(), p_restaurant: crypto.randomUUID() }],
+  ["loyalty_stamp_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_order: null }],
+  ["loyalty_redeem_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_step: 2 }],
+  ["loyalty_redeem_once_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_step: 2, p_round: 0, p_request_key: crypto.randomUUID() }],
+  ["loyalty_adjust_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_delta: 1, p_reason: "probe" }],
+  ["set_card_email_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_email: null, p_actor: "anon", p_notice: "v", p_owner_hash: null, p_token_hash: null }],
+  ["attach_loyalty_card_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_order: crypto.randomUUID(), p_session: null, p_actor: "anon", p_staff: true, p_current_card: null }],
+  ["loyalty_delete_card_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon" }],
+  ["loyalty_owner_write_by_card", { p_card: crypto.randomUUID(), p_owner_hash: "x", p_remove: false }],
 ]) {
   const { error } = await anon.rpc(fn, args);
   if (error) ok(`anon cannot call ${fn}()`);

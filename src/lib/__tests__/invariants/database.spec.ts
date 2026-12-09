@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { walk, walkAll, schema, sources, read } from "./helpers";
 
-const contractSchema = schema + "\n" + read("loop/codex/qrfix-migration.sql");
-
 describe("a new table decides whether the world can read it", () => {
   it("locks down or explicitly grants every table created after the blanket revoke", () => {
     // `revoke all on all tables in schema public from anon` runs once, partway
@@ -227,7 +225,7 @@ describe("a database call names the arguments its function takes", () => {
   // So every `.rpc()` with a literal argument object must fit one overload in
   // schema.sql: no unknown names, and every argument without a default given.
   const signatures = new Map<string, { name: string; optional: boolean }[][]>();
-  for (const m of contractSchema.matchAll(/create or replace function public\.(\w+)\s*\(([\s\S]*?)\)\s*returns/gi)) {
+  for (const m of schema.matchAll(/create or replace function public\.(\w+)\s*\(([\s\S]*?)\)\s*returns/gi)) {
     const args = m[2].replace(/--[^\n]*/g, "").split(",").map(a => a.trim()).filter(Boolean)
       .map(a => ({ name: a.split(/\s+/)[0], optional: /\bdefault\b|=/.test(a) }));
     signatures.set(m[1], [...(signatures.get(m[1]) ?? []), args]);
@@ -315,7 +313,7 @@ describe("a query names only columns its table has", () => {
       if (c && !/^(primary|foreign|unique|check|constraint)$/i.test(c[1])) add(m[1], c[1]);
     }
   }
-  for (const m of contractSchema.matchAll(/alter table\s+(?:public\.)?(\w+)\s+add column if not exists\s+(\w+)/g)) add(m[1], m[2]);
+  for (const m of schema.matchAll(/alter table\s+(?:public\.)?(\w+)\s+add column if not exists\s+(\w+)/g)) add(m[1], m[2]);
   for (const m of schema.matchAll(/alter table\s+(?:public\.)?(\w+)\s+rename column \w+ to (\w+)/g)) add(m[1], m[2]);
   const files = [...walk("src"), ...walkAll("scripts").filter(f => /\.mjs$/.test(f))];
 
@@ -340,5 +338,27 @@ describe("a query names only columns its table has", () => {
     }
     expect(checked, "the parser stopped finding queries").toBeGreaterThan(2000);
     expect([...new Set(missing)]).toEqual([]);
+  });
+});
+
+describe("the printed loyalty code is a credential", () => {
+  // Loyalty QR credential (2026-12-09): a PostgREST filter or RPC argument
+  // carrying the plaintext code ends up in request logs. The app looks a card
+  // up by its keyed digest and writes through the *_by_card functions.
+  const byCode = ["loyalty_stamp", "loyalty_stamp_v2", "loyalty_redeem", "loyalty_redeem_once", "loyalty_adjust_v1",
+    "attach_loyalty_card_v1", "attach_loyalty_card_v2", "set_card_email", "set_card_email_v2", "loyalty_delete_card"];
+
+  it("calls no loyalty function that takes the printed code", () => {
+    const calls = sources.flatMap(file => [...read(file).matchAll(/\.rpc\(\s*"(\w+)"/g)]
+      .filter(m => byCode.includes(m[1])).map(m => `${file}: ${m[1]}`));
+    expect(calls).toEqual([]);
+  });
+
+  it("never filters loyalty_cards by its code column", () => {
+    const hits = sources.filter(file => {
+      const src = read(file);
+      return /\.from\("loyalty_cards"\)/.test(src) && /\.(eq|in|ilike|like|match)\(\s*"code"/.test(src);
+    });
+    expect(hits).toEqual([]);
   });
 });

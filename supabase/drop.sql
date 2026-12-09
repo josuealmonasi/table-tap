@@ -112,6 +112,7 @@ drop function if exists public.check_account_journal_v1() cascade;
 drop function if exists public.forget_account_journal_check_v1() cascade;
 drop function if exists public.recover_accounting_v1(timestamptz);
 drop function if exists public.purge_expired_accounting_records();
+drop trigger if exists redact_accounting_loyalty on public.restaurant_accounting_records;
 drop table if exists restaurant_accounting_records cascade;
 drop table if exists platform_admin_audit cascade;
 drop table if exists trial_rfcs cascade;
@@ -243,6 +244,8 @@ drop function if exists public.add_digest_recipient_v2(uuid, text, text, text, t
 drop function if exists public.add_digest_recipient_v1(uuid, text, text, text, text);
 drop table if exists ticket_email_outbox cascade;
 drop function if exists public.loyalty_delete_card(uuid, text, text);
+drop function if exists public.loyalty_delete_card_by_card(uuid, uuid, text);
+drop trigger if exists loyalty_card_digest on public.loyalty_cards;
 -- Dropping the cards also drops their per-card stop-token index.
 drop table if exists loyalty_cards       cascade;
 drop table if exists loyalty_programs    cascade;
@@ -321,6 +324,18 @@ drop function if exists public.loyalty_unstamp(uuid, uuid, date);
 drop function if exists public.loyalty_adjust_v1(uuid, text, text, int, text);
 drop function if exists public.loyalty_progress(uuid);
 drop function if exists public.loyalty_steps_ok(jsonb);
+-- Loyalty QR credential (2026-12-09).
+drop function if exists public.redact_accounting_loyalty();
+drop function if exists public.loyalty_owner_write_by_card(uuid, text, boolean);
+drop function if exists public.attach_loyalty_card_by_card(uuid, uuid, uuid, uuid, text, boolean, uuid);
+drop function if exists public.set_card_email_by_card(uuid, uuid, text, text, text, text, text);
+drop function if exists public.loyalty_adjust_by_card(uuid, uuid, text, int, text);
+drop function if exists public.loyalty_stamp_by_card(uuid, uuid, text, uuid);
+drop function if exists public.loyalty_redeem_once_by_card(uuid, uuid, text, int, int, uuid);
+drop function if exists public.loyalty_redeem_by_card(uuid, uuid, text, int);
+drop function if exists public.loyalty_reissue_card(uuid, uuid);
+drop function if exists public.loyalty_issue_card(uuid, int, jsonb, text);
+drop function if exists public.loyalty_set_digest();
 drop function if exists public.claim_founding_price(uuid, int);
 drop function if exists public.close_session_if_clear(uuid, text);
 drop function if exists public.close_session_if_clear_v2(uuid, text);
