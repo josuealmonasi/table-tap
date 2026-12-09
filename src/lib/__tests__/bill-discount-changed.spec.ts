@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { translate } from "@/lib/i18n";
 import { en } from "@/lib/i18n/en";
 import { es } from "@/lib/i18n/es";
 
@@ -28,6 +29,6 @@ it("F1 explains a locked discount refusal in both languages without logging succ
   expect(response.status).toBe(409);
   const { error } = await response.json();
   expect(error, "changed is a stale quote, so the manager must be told to review the bill").toBe("apiErr.discountChanged");
-  for (const language of [en, es]) expect((language.apiErr as Record<string, string>)[error.split(".")[1]]).toBeTruthy();
+  for (const language of [en, es]) expect(translate(language, error)).not.toBe(error);
   expect(logEvent).not.toHaveBeenCalled();
 });

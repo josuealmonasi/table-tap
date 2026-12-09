@@ -33,7 +33,7 @@ it("refuses a table discount over orders in two currencies, in both languages, b
   expect(res.status).toBe(409);
   const { error } = await res.json();
   expect(error).toBe("apiErr.discountTwoCurrencies");
-  for (const language of [en, es]) expect((language.apiErr as Record<string, string>).discountTwoCurrencies).toBeTruthy();
+  for (const language of [en, es]) expect(language.apiErr.discountTwoCurrencies).toBeTruthy();
   expect(rpc).not.toHaveBeenCalled();
 });
 

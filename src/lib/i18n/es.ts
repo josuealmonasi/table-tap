@@ -1792,6 +1792,13 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     requestsFailed: "No pudimos revisar si hay otros teléfonos esperando entrar. Lo intentaremos de nuevo en unos segundos.",
   },
   apiErr: {
+    facturas: {
+      invalid: "Revisa los datos de la solicitud de factura o vuelve a escanear el ticket.",
+      closed: "La solicitud en línea para esta compra cerró. Contacta al restaurante para solicitar tu factura.",
+      claimed: "Ya se recibió una solicitud de factura para este ticket.",
+      notSettled: "La compra debe estar liquidada antes de solicitar una factura.",
+      notFound: "No se encontró este ticket para facturación.",
+    },
     supportOverLimit: "Supera tu límite como Soporte; lo decide un gerente.",
     supportCashRefund: "Una devolución en efectivo la confirma quien entrega el dinero.",
     supportRefundReview: "Un gerente debe revisar esta devolución.",

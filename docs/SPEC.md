@@ -4168,14 +4168,23 @@ same provider key for each outstanding mailbox. Low-stock-only reports with
 nothing to report are suppressed. Both the confirmation and stop pages require
 a POST. Each message also carries a one-click unsubscribe for its own address.
 
-## Facturas (CFDI requests), PR 1 of 3: data and authorization
+## Facturas (CFDI requests)
 
 TableTap collects factura requests and hands the documents back; it does not
 stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
 uploads the PDF and XML, and TableTap emails them to the customer. Available
-on every plan. This PR adds only the schema and its functions; the intake
-routes, ticket links and public form come in PR 2, and the dashboard, uploads,
-CSV and email delivery in PR 3.
+on every plan. The schema and its functions came in PR 1, the public intake
+API in PR 2a, and the ticket links and public form follow in PR 2b. The
+dashboard, uploads, CSV and email delivery follow in PR 3.
+
+`POST /api/facturas/requests` accepts a restaurant id, fiscal details,
+locale, and either a signed `ticketToken` or a typed purchase reference.
+Manual submissions and ticket replays receive the same acknowledgment as a
+new request. `POST /api/facturas/resolve` accepts the signed ticket token and
+returns the restaurant name, printed folio, local settlement date, order
+total, currency, and whether the online window is open. Only the server
+signs tokens, which bind one restaurant and the receipt's ordered order ids.
+Both routes are rate limited and send private, non-cacheable responses.
 
 Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
 is server-only: RLS on, revoked from `anon` and `authenticated`, every child
