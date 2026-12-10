@@ -14,7 +14,7 @@ vi.mock("@/lib/coupon-service", () => ({
   toAppliedCoupon: (c: unknown) => c,
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => {
-  const q = { select: () => q, is: () => q, eq: () => q,
+  const q = { select: () => q, is: () => q, eq: () => q, neq: () => q,
     then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [{ id: "order", total: 220 }], error: null }).then(resolve) };
   return q;
 } }) }));

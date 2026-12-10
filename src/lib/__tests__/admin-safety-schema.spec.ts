@@ -169,6 +169,9 @@ const NOT_BOOKS: Record<string, string> = {
   cfdi_request_private: "a customer's fiscal identity, purged 90 days after resolution anyway",
   cfdi_files: "metadata of uploaded factura documents, not money",
   cfdi_events: "a factura request's history, deleted with the request",
+  order_pickups: "a pickup's progress; its money is on the order and its payments",
+  order_pickup_private: "who collects a pickup, purged 30 days after it is resolved anyway",
+  restaurant_pickup_settings: "the order-ahead switch and preparation time, not money",
 };
 
 it("bg8: archives every cascading table that is not named as outside the books", () => {

@@ -347,3 +347,22 @@ describe("a link the app sends is built on its own address", () => {
     expect(sources.filter(f => /siteOrigin\(req\)/.test(read(f))).length).toBeGreaterThanOrEqual(9);
   });
 });
+
+describe("who collects a pickup is read by the people who hand it over", () => {
+  const schema = read("supabase/schema.sql");
+  const contact = schema.split("create or replace function public.pickup_contact_v1(")[1].split("$$;")[0];
+
+  it("answers only the owner, a manager or a cashier of the order's own restaurant", () => {
+    expect(contact).toContain("r.id = p_restaurant and r.owner_id = p_user for share");
+    expect(contact).toContain("st.restaurant_id = p_restaurant and st.user_id = p_user");
+    expect(contact).toContain("st.role in ('owner', 'manager', 'cashier') for share");
+    expect(contact).toContain("p.restaurant_id = p_restaurant and p.order_id = p_order");
+    // Row locks are refused in a stable function.
+    expect(contact).toContain("language plpgsql volatile security definer");
+  });
+
+  it("never reaches a browser key", () => {
+    expect(schema).not.toMatch(/grant [^;]*on function public\.pickup_contact_v1[^;]* to (anon|authenticated)/);
+    expect(read("scripts/rls-check.mjs")).toContain('["order_pickup_private", "customer_name"]');
+  });
+});

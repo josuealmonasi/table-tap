@@ -65,6 +65,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     .from("orders")
     .select("id, total, paid, written_off, status, table_id, table_label, session_id, currency")
     .is("account_id", null)
+    // A pickup is prepaid: nothing on it can be written off (orders_pickup_prepaid).
+    .neq("fulfilment", "pickup")
     .eq("restaurant_id", actor.restaurantId);
   const { data: rows, error: readError } = await (tableId ? scoped.eq("table_id", tableId) : scoped.in("id", ids));
   // A failed read is not a bill with nothing on it.

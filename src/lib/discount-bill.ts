@@ -26,6 +26,8 @@ export async function readDiscountableBill(
     .from("orders")
     .select("id, total, tip, service_fee, paid, written_off, status, coupon_code, table_id, table_label, currency")
     .is("account_id", null)
+    // A pickup is prepaid: a bill discount has nothing left to take off.
+    .neq("fulfilment", "pickup")
     .eq("restaurant_id", restaurantId);
   query = scope.orderId ? query.eq("id", scope.orderId) : query.eq("table_id", scope.tableId!);
   if (scope.currency) query = query.eq("currency", scope.currency);

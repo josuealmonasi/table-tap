@@ -1,4 +1,16 @@
 drop table if exists cfdi_upload_reservations cascade;
+drop table if exists order_pickup_private cascade;
+drop table if exists order_pickups cascade;
+drop table if exists restaurant_pickup_settings cascade;
+drop function if exists public.pickup_contact_v1(uuid, uuid, uuid);
+drop function if exists public.pickup_available_v1(uuid);
+drop trigger if exists keep_order_fulfilment on orders;
+drop function if exists public.keep_order_fulfilment_v1();
+drop index if exists orders_restaurant_fulfilment;
+alter table if exists orders drop constraint if exists orders_pickup_prepaid;
+alter table if exists orders drop constraint if exists orders_pickup_shape;
+alter table if exists orders drop column if exists fulfilment;
+alter table if exists plan_limits drop column if exists allows_pickup;
 drop table if exists cfdi_purge_queue cascade;
 drop table if exists cfdi_events cascade;
 drop table if exists cfdi_files cascade;

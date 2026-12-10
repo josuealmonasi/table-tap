@@ -263,6 +263,9 @@ export function lineUnitPrice(item: { price: number; extras?: OrderExtra[] }): n
   return item.price + (item.extras?.reduce((sum, e) => sum + e.price, 0) ?? 0);
 }
 
+/** How the food leaves; a pickup has no table, sitting or account (schema.sql). */
+export type OrderFulfilment = "standard" | "pickup";
+
 export type Order = {
   /** The server-verified member that placed a table order. */
   diner?: string | null;
@@ -296,6 +299,8 @@ export type Order = {
   written_off?: boolean;
   /** On a customer's account: delivered, owed by the account, not the table. */
   account_id?: string | null;
+  /** 'pickup' is ordered ahead and prepaid online: never a debt (orders.fulfilment). */
+  fulfilment?: OrderFulfilment;
   /** The coupon this order was priced with, if any — it can't take another. */
   coupon_code?: string | null;
   /** What came off this order, whether at checkout or from the floor later. */

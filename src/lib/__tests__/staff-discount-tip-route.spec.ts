@@ -18,7 +18,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   },
   from: (table: string) => {
     let columns = "*";
-    const q = { select: (v: string) => { columns = v; return q; }, eq: () => q, is: () => q, in: () => q,
+    const q = { select: (v: string) => { columns = v; return q; }, eq: () => q, neq: () => q, is: () => q, in: () => q,
       insert: async (args: Record<string, unknown>) => { f.calls.push({ name: "request", args }); return { error: null }; },
       maybeSingle: async () => ({ data: { id: "request", order_ids: ["order"], status: "pending", code: "FREE", amount: f.requestAmount }, error: null }),
       then: (done: (v: unknown) => unknown) => {

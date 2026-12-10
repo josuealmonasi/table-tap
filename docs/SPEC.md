@@ -603,7 +603,8 @@ dishes on a bill the restaurant has just cancelled.
   `grupo`. Each row carries the ceilings (tables, staff, menus, items) and the
   feature flags: dine-in, menu schedules, deferred payment, promotions,
   coupons, staff discounts, inventory, the counter till, waiter service, the
-  visit card, ordering from the diner's phone, and the kitchen board.
+  visit card, ordering from the diner's phone, the kitchen board, and order
+  ahead (`allows_pickup`: Servicio, Casa and Grupo; not Carta or Caja).
   `can(limits, feature)` is the only way to ask; the last two read as on unless
   a row says otherwise, because every tier before Caja had them.
 - **Caja is the register on its own.** Cash or the restaurant's own card
@@ -1178,6 +1179,8 @@ Every table has RLS enabled, in groups:
   `dietary_tags`, `icon_groups`, `icon_group_items`
 - **Selling** — `orders`, `payments`, `table_sessions`, `table_session_members`, `restaurant_tables`,
   `service_requests`, `dish_ratings`, `bill_splits`, `bill_split_claims`
+- **Order ahead** — `order_pickups`, `order_pickup_private`,
+  `restaurant_pickup_settings` (server-only; see "Order ahead (pickup)")
 - **The pass** — `kitchen_tickets`, `kitchen_requests` (safe live projections)
 - **Paper** — `print_jobs`
 - **Offers** — `promotions`, `promotion_items`, `coupons`, `coupon_redemptions`
@@ -4374,3 +4377,53 @@ workflow status, fiscal UUID and the retained RFC and legal name. Purged
 identity fields are blank. Responses are private and non-cacheable. Free
 text that starts with a spreadsheet formula prefix after Unicode normalization
 receives a visible `_ ` prefix in the CSV.
+
+## Order ahead (pickup)
+
+A customer orders from the restaurant's link, pays online, and collects at
+the counter as soon as the food is ready. Owner decisions (2026-12-09):
+Servicio, Casa and Grupo only (`plan_limits.allows_pickup`, `can(limits,
+"pickup")`); prepaid online only; ASAP only, 20 minutes' preparation by
+default; the ready notice is the tracker page plus an optional email (no
+SMS); after a 30-minute grace a manager decides any no-show refund. It ships
+in six PRs. PR 1 (data, entitlement, compatibility) adds nothing a customer
+can reach: public intake stays off through PR 5, and every restaurant starts
+switched off.
+
+Data model (`supabase/schema.sql`, section "Order ahead (pickup), PR 1 of 6").
+Every new table is server-only: RLS on, revoked from `anon` and
+`authenticated`, granted to `service_role`.
+
+- `orders.fulfilment`: `standard` (default, every existing row) or `pickup`.
+  It never changes (`keep_order_fulfilment` trigger). A pickup has no table,
+  table label, sitting or account (`orders_pickup_shape`), and is prepaid:
+  never written off, and paid whenever it is live, i.e. not `pending_payment`
+  or `cancelled` (`orders_pickup_prepaid`).
+- `order_pickups`: the pickup's progress, no personal data — status
+  (`awaiting_payment → confirmed → ready → picked_up`, or `no_show`,
+  `cancelled`), the frozen `prep_minutes` and `promised_at`, and when each
+  step happened. Its key `(restaurant_id, order_id, fulfilment)` references
+  `orders`, so it can only hang from a pickup order of its own restaurant.
+- `order_pickup_private`: the customer's name, optional email and optional
+  phone, in its own row to be purged 30 days after resolution
+  (`purge_after`). Read through `pickup_contact_v1(restaurant, user, order)`,
+  which answers only the owner, a manager or a cashier of that restaurant.
+- `restaurant_pickup_settings`: `enabled` (false) and `prep_minutes` (20,
+  5–120). No row means off. `pickup_available_v1(restaurant)` is the tier
+  flag (an expired trial counts as Carta) and the switch together; the
+  checkout PR adds pause, hours, a serving menu and Connect at write time.
+
+Compatibility. A pickup has no table, so it looks like a counter order to
+every reader that asks only for `table_id is null`. Because it is prepaid,
+every reader of debt — open bills, counter and table collection, bill
+discounts, write-offs, account debt, the pay-later quota
+(`counter_pay_later_full`) — already leaves it out by asking for unpaid,
+live orders, and the database refuses a pickup that would be anything else.
+The counter readers also exclude it by name (`fulfilment <> 'pickup'` in
+`fetchCounterBill`, `readDiscountableBill`, `/api/table-payment`,
+`/api/bill/write-off`, the open-bills screen and `unpaidOrders`), and the
+till's settlement (`settle_orders_v2`) refuses it with `not_owed`. Its
+payment is a card payment like any other: revenue, the ledger
+reconciliation and receipts count it. Walk-ins and orders whose table was
+deleted are `standard` and behave as before.
+

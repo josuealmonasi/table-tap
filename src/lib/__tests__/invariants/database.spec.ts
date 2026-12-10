@@ -362,3 +362,55 @@ describe("the printed loyalty code is a credential", () => {
     expect(hits).toEqual([]);
   });
 });
+
+describe("order ahead keeps its data on the server and its rules in the database", () => {
+  const section = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 1 of 6"));
+  const PICKUP_TABLES = ["restaurant_pickup_settings", "order_pickups", "order_pickup_private"];
+
+  it("enables RLS on every pickup table and grants it to the server key only", () => {
+    expect(section.length).toBeGreaterThan(1000);
+    for (const t of PICKUP_TABLES) {
+      expect(section).toContain(`alter table public.${t} enable row level security;`);
+      expect(section).toContain(`revoke all on ${t} from anon, authenticated, public;`);
+      expect(section).toContain(`grant select, insert, update, delete on public.${t} to service_role;`);
+      expect(schema).not.toMatch(new RegExp(`grant [^;]* on (public\\.)?${t} to (anon|authenticated)`));
+    }
+  });
+
+  it("ties every pickup row to an order of its own restaurant that is a pickup", () => {
+    expect(section).toContain("create unique index if not exists orders_restaurant_fulfilment on orders(restaurant_id, id, fulfilment);");
+    expect(section).toContain("references orders(restaurant_id, id, fulfilment) on delete cascade");
+    expect(section).toContain("fulfilment    text not null default 'pickup' check (fulfilment = 'pickup')");
+    expect(section).toContain("references order_pickups(restaurant_id, order_id) on delete cascade");
+  });
+
+  it("gives a pickup no table, label, sitting or account, and never lets it be owed", () => {
+    expect(section).toContain("(table_id is null and table_label is null and session_id is null and account_id is null)");
+    expect(section).toContain("(not written_off and (paid or status in ('pending_payment', 'cancelled')))");
+    expect(section).toContain("create or replace trigger keep_order_fulfilment before update of fulfilment on orders");
+  });
+
+  it("adds fulfilment before the first function that names it, defaulting every old row to standard", () => {
+    const column = schema.indexOf("alter table orders add column if not exists fulfilment text not null default 'standard'");
+    expect(column).toBeGreaterThan(0);
+    const firstUse = schema.search(/fulfilment = 'standard'/);
+    expect(column).toBeLessThan(firstUse);
+  });
+
+  it("starts every restaurant switched off with a 20-minute preparation time, on Servicio, Casa and Grupo", () => {
+    expect(section).toContain("enabled       boolean not null default false");
+    expect(section).toContain("prep_minutes  int not null default 20");
+    expect(section).toContain("update plan_limits set allows_pickup = (plan in ('servicio', 'casa', 'grupo'))");
+    const available = section.split("create or replace function public.pickup_available_v1(")[1].split("$$;")[0];
+    expect(available).toContain("public.effective_restaurant_plan(p_restaurant)");
+    expect(available).toContain("coalesce(");
+  });
+
+  it("makes every pickup function a definer with an empty search path, for the server only", () => {
+    for (const [name, args] of [["pickup_available_v1", "uuid"], ["pickup_contact_v1", "uuid, uuid, uuid"]]) {
+      expect(section.split(`create or replace function public.${name}(`)[1].split("$$;")[0]).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+    }
+  });
+});
