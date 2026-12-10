@@ -53,7 +53,7 @@ export default function SplitSlotsCard({ split, outstanding, diner, busy, cardsE
     {split.frozen ? <p className="tt-muted">{t("slots.frozen")}</p> : split.proposedBy === diner && <>
       {resize && <SplitPeopleField choices={shareChoices(Math.round(split.amount * 100))}
         people={split.shares} busy={busy} onChange={resize} />}
-      <button type="button" className="tt-btn tt-btn-ghost" disabled={busy} onClick={cancel}>{t("slots.cancel")}</button>
+      <button type="button" className={`tt-btn tt-btn-ghost${resize ? " tt-split-start" : ""}`} disabled={busy} onClick={cancel}>{t("slots.cancel")}</button>
     </>}
   </div>;
 }
