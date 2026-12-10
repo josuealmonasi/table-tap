@@ -124,7 +124,7 @@ export default async function OrdersPage() {
   return (
     <ConfirmProvider>
       <OrdersBoard
-        restaurant={{ id: r.id, currency: r.currency, ticket_warn_minutes: r.ticket_warn_minutes, ticket_late_minutes: r.ticket_late_minutes }}
+        restaurant={{ id: r.id, currency: r.currency, ticket_warn_minutes: r.ticket_warn_minutes, ticket_late_minutes: r.ticket_late_minutes, timezone: r.timezone ?? DEFAULT_TIME_ZONE }}
         initialOrders={(orders as BoardOrder[]) ?? []}
         ordersReadFailed={Boolean(ordersRes.error)}
         requestsReadFailed={Boolean(requestsRes.error)}

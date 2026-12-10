@@ -80,7 +80,9 @@ export default function CartOverlay({
   const { pricing, soldOut, orderableItems, tipPct, tipCustom, coupon, setCoupon } = totals;
   return (
     <DetailOverlay wide label={t("cart.title")} onClose={onClose}>
-      {admissionNotice}
+      {/* Padded like the rest of the dialog: bare, the notice and the waiter
+          code field ran edge to edge above the cart's own header. */}
+      {admissionNotice && <div className="tt-p-4">{admissionNotice}</div>}
       <CartScreen
         {...rest}
         restaurant={restaurant}

@@ -1025,6 +1025,7 @@ myBill: "Ver mi cuenta",
   },
   tip: {
     tooLarge: "La propina puede ser de hasta {max}. Cambia el importe para continuar.",
+    negative: "La propina no puede ser negativa. Cambia el importe para continuar.",
     prompt: "¿Agregar propina?",
     none: "Sin propina",
     other: "Otro",
