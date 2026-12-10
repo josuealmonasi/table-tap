@@ -165,6 +165,15 @@ export async function layoutAuditSelftest(browser) {
     await check('controls across dialog layer', 'controls-touching', `<div role="dialog">${control('Dialog')}</div><div style="margin-top:2px">${control('Page')}</div>`, false);
     await check('controls inside fixed dialog', 'controls-touching', `<div role="dialog" style="position:fixed">${controls(2)}</div>`);
     await check('input and select borders', 'controls-touching', '<div style="display:flex;gap:2px"><input style="width:100px"><select><option>Choice</option></select></div>');
+    // A field meeting a button: 8px side by side, 12px stacked.
+    const fieldButton = (gap, direction) => `<div style="display:flex;flex-direction:${direction};align-items:flex-start;gap:${gap}px"><input style="width:120px;border:1px solid #888"><button style="border:1px solid #888;font:inherit">Scan</button></div>`;
+    await check('field stacked 8px over a button', 'controls-touching', fieldButton(8, 'column'));
+    await check('field stacked 12px over a button', 'controls-touching', fieldButton(12, 'column'), false);
+    await check('field 6px beside a button', 'controls-touching', fieldButton(6, 'row'));
+    await check('field 8px beside a button', 'controls-touching', fieldButton(8, 'row'), false);
+    await check('select 4px beside a button', 'controls-touching', fieldButton(4, 'row').replace('<input style="width:120px;border:1px solid #888">', '<select style="border:1px solid #888"><option>Kitchen</option></select>'));
+    await check('buttons stacked 8px apart', 'controls-touching', `<div style="display:flex;flex-direction:column;align-items:flex-start;gap:8px">${control('First')}${control('Second')}</div>`, false);
+    await check('checkbox 6px beside a button', 'controls-touching', fieldButton(6, 'row').replace('<input style="width:120px;border:1px solid #888">', '<input type="checkbox" style="border:1px solid #888">'), false);
     await check('chip pill and radio borders', 'controls-touching', '<div style="display:flex;gap:2px"><span class="tt-chip" style="border:1px solid">Chip</span><span class="tt-pill" style="border:1px solid">Pill</span><span role="radio" style="border:1px solid">Radio</span></div>');
     await check('list with dividers', 'entries-run-together', entries(18, 'border-bottom:1px solid #888'), false);
     await check('list with painted backgrounds', 'entries-run-together', entries(18, 'background:#eee'), false);
