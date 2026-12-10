@@ -9066,6 +9066,41 @@ a.tt-user-plan:hover {
   gap: var(--tt-space-1);
 }
 
+/* ── Component rules moved out of inline styles (batch 3) ──────────────── */
+/* Sign-up, sign-up confirmation, admin two-step and rewards lookup cards. */
+.tt-signup-mark { font-size: 32px; }
+.tt-auth-foot { margin-top: var(--tt-space-5); }
+.tt-admin-mfa-qr {
+  display: grid;
+  justify-items: center;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0;
+}
+.tt-admin-mfa-secret { overflow-wrap: anywhere; }
+/* Admin user dialogs. The transfer row beats `.tt-modal .tt-prodform-actions`,
+   which the inline style used to override. */
+.tt-admin-create-restaurant-field { flex: 1.4; }
+.tt-admin-edit-role-field { width: 150px; }
+.tt-modal .tt-admin-edit-transfer {
+  justify-content: flex-start;
+  margin-top: var(--tt-space-3);
+}
+/* Settings cards. */
+.tt-tax-rate-field { width: 150px; }
+.tt-ticket-times-field { max-width: 200px; }
+.tt-ticket-font-options { display: grid; gap: var(--tt-space-3); }
+.tt-digest-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--tt-space-3);
+  display: grid;
+  gap: var(--tt-space-2);
+}
+.tt-digest-email { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+/* Staff and tables. */
+.tt-staff-role-field { max-width: 220px; }
+.tt-tables-empty-hint { max-width: 360px; }
+
 /* ── Utilities for local layout and typography overrides ──────────────── */
 /* Spacing */
 .tt-gap-2 { gap: var(--tt-space-2); }

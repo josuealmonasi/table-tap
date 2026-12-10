@@ -29,16 +29,16 @@ export default function TaxCard({ restaurant, saving, save }: TaxCardProps) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("dash.taxTitle")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("dash.taxHint")}
         </span>
       </div>
 
       <form className="tt-prodform" onSubmit={saveTax}>
-        <label className="tt-field" style={{ width: 150 }}>
+        <label className="tt-field tt-tax-rate-field">
           <span className="tt-mod-label">{t("dash.ivaPct")}</span>
           <input
             className="tt-input"
@@ -52,7 +52,7 @@ export default function TaxCard({ restaurant, saving, save }: TaxCardProps) {
           />
         </label>
         {/* The same rate, snapshotted on each order, prints "IVA 16% incluido" under the ticket's total. */}
-        <p id="iva-on-ticket" className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("dash.ivaOnTicket")}</p>
+        <p id="iva-on-ticket" className="tt-muted tt-text-12 tt-m-0">{t("dash.ivaOnTicket")}</p>
 
         <SettingsToggle
           title={t("dash.showBreakdown")}

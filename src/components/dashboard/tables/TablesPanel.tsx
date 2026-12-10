@@ -129,14 +129,14 @@ export default function TablesPanel({
         {/* Fast-food: one QR for the whole restaurant. */}
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("dash.fastFoodQr")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {t("dash.fastFoodHint")}
             </span>
           </div>
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+          <p className="tt-muted tt-text-13 tt-mt-0">
             {t("dash.fastFoodDesc")}
           </p>
           <QrCard
@@ -150,10 +150,10 @@ export default function TablesPanel({
         {/* Table service: one QR per table. */}
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("dash.tableQrs")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {t("dash.tableQrsHint")}
             </span>
           </div>
@@ -163,8 +163,7 @@ export default function TablesPanel({
               <TableIcon size={40} className="tt-empty-icon" />
               <strong>{t("dash.addFirstTable")}</strong>
               <p
-                className="tt-muted"
-                style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)", maxWidth: 360 }}
+                className="tt-muted tt-text-13 tt-m-0 tt-mt-1 tt-mb-4 tt-tables-empty-hint"
               >
                 {t("dash.addFirstTableDesc")}
               </p>
@@ -179,7 +178,7 @@ export default function TablesPanel({
               {/* Always here, not only past some number of tables: a control
                   that appears when the data does is a control the skeleton
                   can't reserve room for, and the list jumps when it arrives. */}
-              <div className="tt-bill-search" style={{ marginBottom: "var(--tt-space-4)" }}>
+              <div className="tt-bill-search tt-mb-4">
                   <SearchIcon size={16} weight="bold" />
                   <input
                     className="tt-input"
@@ -191,7 +190,7 @@ export default function TablesPanel({
               </div>
 
               {shownTables.length === 0 ? (
-                <p className="tt-muted" style={{ margin: "var(--tt-space-1) 0" }}>
+                <p className="tt-muted tt-m-1-0">
                   {t("dash.tableSearchEmpty", { query: query.trim() })}
                 </p>
               ) : (

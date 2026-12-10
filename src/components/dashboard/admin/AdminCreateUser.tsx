@@ -47,10 +47,10 @@ export default function AdminCreateUser({ restaurantOptions }: AdminCreateUserPr
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("admin.createUser")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("admin.createHint")}
         </span>
       </div>
@@ -69,8 +69,7 @@ export default function AdminCreateUser({ restaurantOptions }: AdminCreateUserPr
           >
             <div className="tt-prodform-row">
               <input
-                className="tt-input"
-                style={{ flex: 1 }}
+                className="tt-input tt-flex-1"
                 type="email"
                 placeholder={t("admin.emailPlaceholder")}
                 value={email}
@@ -78,8 +77,7 @@ export default function AdminCreateUser({ restaurantOptions }: AdminCreateUserPr
                 required
               />
               <input
-                className="tt-input"
-                style={{ flex: 1 }}
+                className="tt-input tt-flex-1"
                 type="password"
                 placeholder={t("admin.passwordPlaceholder")}
                 minLength={8}
@@ -90,7 +88,7 @@ export default function AdminCreateUser({ restaurantOptions }: AdminCreateUserPr
             </div>
 
             <div className="tt-prodform-row">
-              <label className="tt-field" style={{ flex: 1 }}>
+              <label className="tt-field tt-flex-1">
                 <span className="tt-mod-label">{t("dash.role")}</span>
                 <select
                   className="tt-input"
@@ -107,7 +105,7 @@ export default function AdminCreateUser({ restaurantOptions }: AdminCreateUserPr
               </label>
 
               {needsRestaurant && (
-                <label className="tt-field" style={{ flex: 1.4 }}>
+                <label className="tt-field tt-admin-create-restaurant-field">
                   <span className="tt-mod-label">{t("admin.restaurant")}</span>
                   <select
                     className="tt-input"

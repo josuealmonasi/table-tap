@@ -40,7 +40,7 @@ export default function TicketTimesCard({
   }
 
   const field = (label: string, value: string, set: (v: string) => void) => (
-    <label className="tt-field" style={{ maxWidth: 200 }}>
+    <label className="tt-field tt-ticket-times-field">
       <span className="tt-mod-label">{label}</span>
       <input
         className="tt-input"
@@ -58,10 +58,10 @@ export default function TicketTimesCard({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("ticketTimes.title")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("ticketTimes.title")}</h3>
       </div>
-      <p className="tt-muted" style={{ fontSize: 12, marginTop: 0 }}>{t("ticketTimes.hint")}</p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-3)" }}>
+      <p className="tt-muted tt-text-12 tt-mt-0">{t("ticketTimes.hint")}</p>
+      <div className="tt-flex tt-flex-wrap tt-gap-3">
         {field(t("ticketTimes.warn"), warnText, setWarnText)}
         {field(t("ticketTimes.late"), lateText, setLateText)}
       </div>

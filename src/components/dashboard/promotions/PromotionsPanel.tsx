@@ -128,11 +128,11 @@ export default function PromotionsPanel({
         <div className="tt-cols">
           <div className="tt-section">
             <div className="tt-section-head">
-              <h3 className="tt-serif" style={{ margin: 0 }}>
+              <h3 className="tt-serif tt-m-0">
                 {t("promos.title")}
               </h3>
             </div>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+            <p className="tt-muted tt-text-13 tt-mt-0">
               {t("promos.hint")}
             </p>
 
@@ -144,7 +144,7 @@ export default function PromotionsPanel({
                 opened, and only on save did /api/promotions answer 403 — after
                 the owner had picked the dishes and set a price. */}
             {promosAllowed ? (
-              <div className="tt-promo-add" style={{ marginBottom: "var(--tt-space-4)" }}>
+              <div className="tt-promo-add tt-mb-4">
                 <button
                   className="tt-btn tt-btn-primary tt-btn-sm"
                   onClick={() => setCreating("combo")}
@@ -159,7 +159,7 @@ export default function PromotionsPanel({
                 </button>
               </div>
             ) : (
-              <div style={{ marginBottom: "var(--tt-space-4)" }}>
+              <div className="tt-mb-4">
                 <PlanLock
                   feature="promotions"
                   unlocksWith={promosUnlockWith}
@@ -168,7 +168,7 @@ export default function PromotionsPanel({
                 {/* The saved ones are still listed, with their switches, so
                     say plainly that none of them reaches a diner right now. */}
                 {!loading && promotions.length > 0 && (
-                  <p className="tt-muted" style={{ fontSize: 13, marginBottom: 0 }}>
+                  <p className="tt-muted tt-text-13 tt-mb-0">
                     {t("promos.lockedSaved")}
                   </p>
                 )}
