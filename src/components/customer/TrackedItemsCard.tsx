@@ -28,12 +28,12 @@ export default function TrackedItemsCard({
 }) {
   const t = useT();
   return (
-    <div className="tt-card" style={{ padding: "var(--tt-space-4)", marginTop: "var(--tt-space-4)" }}>
+    <div className="tt-card tt-p-4 tt-mt-4">
       <strong>{t("tracker.yourItems")}</strong>
-      <div style={{ marginTop: "var(--tt-space-3)" }}>
+      <div className="tt-mt-3">
         {items.map((item, i) => (
-          <div key={i} style={{ marginBottom: "var(--tt-space-2)" }}>
-            <div className="tt-row" style={{ fontSize: 14 }}>
+          <div key={i} className="tt-mb-2">
+            <div className="tt-row tt-text-14">
               <span>
                 {item.qty}× {item.emoji || "🍽️"} {item.name}
               </span>
@@ -42,7 +42,7 @@ export default function TrackedItemsCard({
               </span>
             </div>
             {item.extras && item.extras.length > 0 && (
-              <div className="tt-muted tt-subline" style={{ fontSize: 12, paddingLeft: "var(--tt-space-4)" }}>
+              <div className="tt-muted tt-subline tt-text-12 tt-pl-4">
                 + {item.extras.map(e => e.name).join(", ")}
               </div>
             )}

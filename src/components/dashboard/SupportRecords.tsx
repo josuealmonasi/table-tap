@@ -32,8 +32,8 @@ export default function SupportRecords({ records, currency }: SupportRecordsProp
 
   const list = (key: string, rows: ReactNode[]): ReactNode => (
     <div data-support-records={key}>
-      <h3 className="tt-serif" style={{ margin: "var(--tt-space-4) 0 var(--tt-space-1)", fontSize: 16 }}>{t(`support.records.${key}`)}</h3>
-      {rows.length ? <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>{rows}</ol>
+      <h3 className="tt-serif tt-m-0 tt-mt-4 tt-mb-1 tt-text-16">{t(`support.records.${key}`)}</h3>
+      {rows.length ? <ol className="tt-list-reset">{rows}</ol>
         : <p className="tt-muted">{t("support.records.none")}</p>}
     </div>
   );
@@ -43,7 +43,7 @@ export default function SupportRecords({ records, currency }: SupportRecordsProp
         <span className="tt-bill-name">{main}</span>
         <span className="tt-muted tt-bill-sub">{sub}</span>
       </div>
-      <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{amount}</strong>
+      <strong className="tt-support-record-amount">{amount}</strong>
     </li>
   );
   const table = (label: string | null): string | null => label ? t("refunds.table", { label }) : null;
@@ -51,7 +51,7 @@ export default function SupportRecords({ records, currency }: SupportRecordsProp
 
   return <>
     <section className="tt-section" data-support-section="records">
-      <div className="tt-section-head"><h2 className="tt-serif" style={{ margin: 0 }}>{t("support.records.title")}</h2></div>
+      <div className="tt-section-head"><h2 className="tt-serif tt-m-0">{t("support.records.title")}</h2></div>
       <p className="tt-muted">{t("support.records.intro")}</p>
       {list("orders", records.orders.map(o => row(o.id,
         joined(orderCode(o.id), table(o.table_label)),
@@ -70,9 +70,9 @@ export default function SupportRecords({ records, currency }: SupportRecordsProp
         when(d.provider_created_at), formatMoney(minorUnits(d.amount_minor, d.currency), d.currency))))}
     </section>
     <section className="tt-section" data-support-section="activity">
-      <div className="tt-section-head"><h2 className="tt-serif" style={{ margin: 0 }}>{t("support.records.activity")}</h2></div>
+      <div className="tt-section-head"><h2 className="tt-serif tt-m-0">{t("support.records.activity")}</h2></div>
       <p className="tt-muted">{t("support.records.activityIntro")}</p>
-      {records.activity.length ? <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      {records.activity.length ? <ol className="tt-list-reset">
         {records.activity.map(l => row(l.id, `${t(`log.entity.${l.entity}`)}${SEP}${describe(l)}`, joined(specifics(l) || null, when(l.created_at)), ""))}
       </ol> : <p className="tt-muted">{t("support.records.none")}</p>}
     </section>

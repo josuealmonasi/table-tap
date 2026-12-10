@@ -62,7 +62,7 @@ export default function AddonRow({
         <div className="tt-prod-thumb">
           <span>{addon.emoji || addon.name.charAt(0).toUpperCase()}</span>
         </div>
-        <div style={{ flex: 1 }}>
+        <div className="tt-flex-1">
           {/* The name opens the editor, the same as on a product: the
                 pencil is still there, but nobody hunts for it when the
                 thing they want to change is what they are reading. Same
@@ -77,7 +77,7 @@ export default function AddonRow({
             {addon.name}
           </button>
           {!addon.available && (
-            <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
+            <span className="tt-badge tt-ml-2">
               {t("menu.unavailable")}
             </span>
           )}

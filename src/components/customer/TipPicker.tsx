@@ -58,7 +58,7 @@ export default function TipPicker({
   }
 
   return (
-    <div style={{ marginBottom: "var(--tt-space-5)" }}>
+    <div className="tt-mb-5">
       <div className="tt-mod-label">{t("tip.prompt")}</div>
       <div className="tt-tip-row">
         {(exactOnly ? [0] : [0, 10, 15, 20]).map(pct => (
@@ -102,13 +102,13 @@ export default function TipPicker({
         maxWidth={360}
         label={t("tip.amountTitle")}
       >
-        <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-2)" }}>
+        <h3 className="tt-serif tt-mt-0 tt-mb-2">
           {t("tip.amountTitle")}
         </h3>
-        <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+        <p className="tt-muted tt-mt-0 tt-text-13">
           {t("tip.amountPrompt")}
         </p>
-        <p className="tt-muted" style={{ marginTop: 0, fontSize: 12 }}>
+        <p className="tt-muted tt-mt-0 tt-text-12">
           {t("tip.max", { max: formatMoney(maxTip, currency) })}
         </p>
         <form onSubmit={confirmCustom}>
@@ -126,7 +126,7 @@ export default function TipPicker({
           />
           {Number(draft) > maxTip && <p className="tt-field-error" role="alert">{t("tip.tooLarge", { max: formatMoney(maxTip, currency) })}</p>}
           <div
-            style={{ display: "flex", justifyContent: "flex-end", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-4)" }}
+            className="tt-flex tt-justify-end tt-gap-2 tt-mt-4"
           >
             <button
               type="button"

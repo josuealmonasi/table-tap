@@ -41,7 +41,7 @@ export default function OrderTotals({
 
   const saved = discount > 0;
   return (
-    <div className="tt-card" style={{ padding: "var(--tt-space-4)" }}>
+    <div className="tt-card tt-p-4">
       {/* With a discount, lead with what the items cost and show the saving as
           its own line, so the customer can see where the money came off. */}
       {saved && (
@@ -50,7 +50,7 @@ export default function OrderTotals({
             <span className="tt-muted">{t("totals.subtotal")}</span>
             <span>{formatMoney(grossSubtotal ?? subtotal, currency)}</span>
           </div>
-          <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
+          <div className="tt-row tt-mt-2">
             <span className="tt-save">{t("totals.discount")}</span>
             <span className="tt-save">−{formatMoney(discount, currency)}</span>
           </div>
@@ -59,7 +59,7 @@ export default function OrderTotals({
       {/* Skip this when a discount already showed the plain subtotal above and
           there's no tax split to add — otherwise "Subtotal" appears twice. */}
       {(!saved || showTax) && (
-        <div className="tt-row" style={{ marginTop: saved ? 8 : 0 }}>
+        <div className={`tt-row ${saved ? "tt-mt-2" : "tt-mt-0"}`}>
           <span className="tt-muted">
             {t(showTax ? "totals.subtotalExclIva" : "totals.subtotal")}
           </span>
@@ -67,7 +67,7 @@ export default function OrderTotals({
         </div>
       )}
       {showTax && (
-        <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
+        <div className="tt-row tt-mt-2">
           <span className="tt-muted">{t("totals.iva", { pct: taxPct })}</span>
           <span>{formatMoney(iva, currency)}</span>
         </div>
@@ -75,7 +75,7 @@ export default function OrderTotals({
       {/* Whenever there is one — including a charge on orders placed before
           the restaurant switched it off, which is still in the total. */}
       {(servicePct > 0 || serviceFee > 0) && (
-        <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
+        <div className="tt-row tt-mt-2">
           <span className="tt-muted">
             {servicePct > 0 ? t("totals.service", { pct: servicePct }) : t("totals.serviceFlat")}
           </span>
@@ -83,7 +83,7 @@ export default function OrderTotals({
         </div>
       )}
       {tip > 0 && (
-        <div className="tt-row" style={{ marginTop: "var(--tt-space-2)" }}>
+        <div className="tt-row tt-mt-2">
           <span className="tt-muted">
             {tipPct > 0 ? t("totals.tipPct", { pct: tipPct }) : t("totals.tip")}
           </span>

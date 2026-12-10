@@ -236,14 +236,14 @@ export default function BillsPanel({
 
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("dash.bills")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {balancesLabel(owed)}
             </span>
           </div>
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+          <p className="tt-muted tt-text-13 tt-mt-0">
             {t("dash.billsDesc")}
           </p>
 
@@ -274,7 +274,7 @@ export default function BillsPanel({
           />
 
           {shown.length === 0 ? (
-            <p className="tt-muted" style={{ marginTop: "var(--tt-space-4)", marginBottom: "var(--tt-space-1)" }}>
+            <p className="tt-muted tt-mt-4 tt-mb-1">
               {t(emptyKey(byPayment))}
             </p>
           ) : (

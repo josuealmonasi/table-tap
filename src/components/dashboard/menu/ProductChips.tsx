@@ -30,9 +30,9 @@ export default function ProductChips({
   return (
     <>
       <div>
-        <div className="tt-mod-label" style={{ marginTop: "var(--tt-space-2)" }}>
+        <div className="tt-mod-label tt-mt-2">
           {t("menu.dietaryAllergens")}{" "}
-          <span className="tt-muted" style={{ fontWeight: 400 }}>
+          <span className="tt-muted tt-weight-400">
             {t("menu.shownToCustomers")}
           </span>
         </div>
@@ -52,7 +52,7 @@ export default function ProductChips({
 
       {addons.length > 0 && (
         <div>
-          <div className="tt-mod-label" style={{ marginTop: "var(--tt-space-2)" }}>
+          <div className="tt-mod-label tt-mt-2">
             {t("menu.extrasOffered")}
           </div>
           <div className="tt-chips">

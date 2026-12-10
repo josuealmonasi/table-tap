@@ -175,7 +175,7 @@ export default function MenuSwitcher({
             >
               {m.name}
               {!m.active && (
-                <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
+                <span className="tt-badge tt-ml-2">
                   {t("menu.hidden")}
                 </span>
               )}

@@ -122,7 +122,7 @@ export default function ImportMenuDialog({
   return (
     <Modal open={open} onClose={onClose} maxWidth={620} title={t("menuImport.title")}>
       <div className="tt-prodform">
-        <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>{t("menuImport.hint")}</p>
+        <p className="tt-muted tt-mt-0 tt-text-13">{t("menuImport.hint")}</p>
         <div className="tt-import-source">
           <label className="tt-field">
             <span className="tt-mod-label">{t("menuImport.file")}</span>

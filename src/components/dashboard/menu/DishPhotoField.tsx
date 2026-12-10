@@ -90,10 +90,10 @@ export default function DishPhotoField({
       </div>
       <div className="tt-field tt-dish-photo-actions">
         <span className="tt-mod-label">{t("img.dishTitle")}</span>
-        <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>
+        <p className="tt-muted tt-text-12 tt-m-0">
           {t("img.dishHint", { w: String(DISH.width) })}
         </p>
-        <div style={{ display: "flex", gap: "var(--tt-space-2)", flexWrap: "wrap" }}>
+        <div className="tt-flex tt-gap-2 tt-flex-wrap">
           <button
             type="button"
             className="tt-btn tt-btn-ghost tt-btn-sm"
@@ -118,7 +118,7 @@ export default function DishPhotoField({
         ref={fileRef}
         type="file"
         accept="image/jpeg,image/png,image/webp"
-        style={{ display: "none" }}
+        className="tt-hidden"
         onChange={e => {
           const file = e.target.files?.[0];
           if (file) choose(file);

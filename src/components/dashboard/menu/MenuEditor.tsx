@@ -110,7 +110,7 @@ export default function MenuEditor({
           <div className="container">
             {recoveryNotice}
             <ModalRecoveryContext.Provider value={{ blocked: editor.loadFailed, notice: recoveryNotice }}>
-            <fieldset disabled={editor.loadFailed} style={{ border: 0, padding: 0, marginInline: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: "var(--tt-space-4)" }}>
+            <fieldset disabled={editor.loadFailed} className="tt-fieldset-reset tt-flex tt-flex-col tt-gap-4">
             {costsAllowed && recipe && (
               <MenuRecipeDialog key={recipe.id} productId={recipe.id} productName={recipe.name}
                 ask={recipe.ask} onClose={() => setRecipe(null)} />
@@ -151,15 +151,14 @@ export default function MenuEditor({
                   <OrdersIcon size={40} className="tt-empty-icon" />
                   <strong>{t("menu.addFirstSection")}</strong>
                   <p
-                    className="tt-muted"
-                    style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)", maxWidth: 360 }}
+                    className="tt-muted tt-text-13 tt-m-0 tt-mt-1 tt-mb-4 tt-menu-hint-width"
                   >
                     {t("menu.addFirstSectionHint", { name: liveName })}
                   </p>
                   <AddSectionForm onAdd={addSection} autoFocus />
                   {/* Or the whole menu at once: a café switching over brings
                       the spreadsheet it already keeps, or starts from ours. */}
-                  <div className="tt-import-links" style={{ marginTop: "var(--tt-space-3)", justifyContent: "center" }}>
+                  <div className="tt-import-links tt-mt-3 tt-justify-center">
                     <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setImporting("file")}>
                       {t("menuImport.open")}
                     </button>
@@ -175,14 +174,14 @@ export default function MenuEditor({
                   {/* Step 1 — sections within this menu. */}
                   <div className="tt-section">
                     <div className="tt-section-head">
-                      <h3 className="tt-serif" style={{ margin: 0 }}>
+                      <h3 className="tt-serif tt-m-0">
                         {t("menu.sections")}
                       </h3>
                       <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setImporting("file")}>
                         {t("menuImport.open")}
                       </button>
                     </div>
-                    <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+                    <p className="tt-muted tt-text-13 tt-mt-0">
                       {t("menu.sectionsHint")}
                     </p>
                     <AddSectionForm onAdd={addSection} />
@@ -190,7 +189,7 @@ export default function MenuEditor({
 
                   {nothingMatches && (
                     <div className="tt-section">
-                      <p className="tt-muted" style={{ fontSize: 13, margin: 0 }}>
+                      <p className="tt-muted tt-text-13 tt-m-0">
                         {t("menu.nothingMatches", { q: search.trim() })}
                       </p>
                     </div>
@@ -262,12 +261,11 @@ export default function MenuEditor({
                 {/* Step 3 — optional add-ons, attached to products in this menu.
                 Sits beside the sections on desktop, below them on mobile. */}
                 <aside className="tt-menu-side">
-                  <div className="tt-section-head" style={{ marginTop: "var(--tt-space-2)" }}>
-                    <h3 className="tt-serif" style={{ margin: 0 }}>
+                  <div className="tt-section-head tt-mt-2">
+                    <h3 className="tt-serif tt-m-0">
                       {t("menu.extras")}{" "}
                       <span
-                        className="tt-muted"
-                        style={{ fontWeight: 400, fontSize: 14 }}
+                        className="tt-muted tt-weight-400 tt-text-14"
                       >
                         {t("menu.extrasOptional")}
                       </span>

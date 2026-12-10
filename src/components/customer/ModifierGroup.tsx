@@ -21,7 +21,7 @@ export default function ModifierGroup({
       : ((value as string[]) ?? []).includes(option);
 
   return (
-    <div style={{ marginBottom: "var(--tt-space-5)" }}>
+    <div className="tt-mb-5">
       <div className="tt-mod-label">
         {modifier.label}
         {/* The label says required up front; the red state only appears once

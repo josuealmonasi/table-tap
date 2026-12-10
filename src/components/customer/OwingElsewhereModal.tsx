@@ -32,16 +32,16 @@ export default function OwingElsewhereModal({
       maxWidth={400}
       label={t("sitting.title")}
     >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-2)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-2">
         {t("sitting.title")}
       </h3>
-      <p className="tt-muted" style={{ marginTop: 0 }}>
+      <p className="tt-muted tt-mt-0">
         {t("sitting.body", {
           table: owing?.tableLabel ?? "",
           amount: formatMoney(owing?.owed ?? 0, currency),
         })}
       </p>
-      <p className="tt-muted tt-subline" style={{ fontSize: 13 }}>
+      <p className="tt-muted tt-subline tt-text-13">
         {t("sitting.hint")}
       </p>
       {owing && (

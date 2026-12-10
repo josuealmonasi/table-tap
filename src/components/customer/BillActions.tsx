@@ -37,7 +37,7 @@ export default function BillActions({
     return (
       <div className="tt-bill-called" role="status">
         <strong>{t("bill.called")}</strong>
-        <p className="tt-muted tt-subline" style={{ fontSize: 13, margin: 0 }}>
+        <p className="tt-muted tt-subline tt-text-13 tt-m-0">
           {t("bill.calledBody")}
         </p>
       </div>
@@ -53,13 +53,12 @@ export default function BillActions({
           to do different things: pay their share, wait for the waiter already
           coming, or call one. */}
       {alone ? (
-        <p className="tt-muted tt-subline" style={{ fontSize: 13, marginTop: 0 }}>
+        <p className="tt-muted tt-subline tt-text-13 tt-mt-0">
           {reasonKey ? t(reasonKey) : null}
         </p>
       ) : (
         <button
-          className="tt-btn tt-btn-primary tt-btn-lg"
-          style={{ width: "100%" }}
+          className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
           disabled={busy}
           onClick={onPayOnline}
         >
@@ -71,8 +70,7 @@ export default function BillActions({
         </button>
       )}
       <button
-        className={`tt-btn tt-btn-lg ${alone ? "tt-btn-primary" : "tt-btn-ghost"}`}
-        style={{ width: "100%", marginTop: alone ? 0 : 8 }}
+        className={`tt-btn tt-btn-lg ${alone ? "tt-btn-primary" : "tt-btn-ghost"} tt-w-full ${alone ? "tt-mt-0" : "tt-mt-2"}`}
         disabled={busy}
         onClick={onPayAtTable}
       >

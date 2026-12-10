@@ -94,17 +94,16 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
     <Modal open={open} onClose={close} maxWidth={400} label={t("receipt.askTitle")}>
       {!canEmail ? (
         <>
-          <h3 className="tt-serif" style={{ marginTop: 0 }}>
+          <h3 className="tt-serif tt-mt-0">
             {t("receipt.askTitle")}
           </h3>
-          <p className="tt-muted" style={{ fontSize: 14, marginTop: 0 }}>
+          <p className="tt-muted tt-text-14 tt-mt-0">
             {t("receipt.askBodyPrint")}
           </p>
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={false} />
           <button
             type="button"
-            className="tt-btn tt-btn-ghost"
-            style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+            className="tt-btn tt-btn-ghost tt-w-full tt-mt-2"
             onClick={close}
           >
             {t("receipt.noThanks")}
@@ -112,16 +111,15 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
         </>
       ) : sent ? (
         <>
-          <h3 className="tt-serif" style={{ marginTop: 0 }}>
+          <h3 className="tt-serif tt-mt-0">
             {t("receipt.sentTitle")}
           </h3>
-          <p className="tt-muted" style={{ fontSize: 14 }}>
+          <p className="tt-muted tt-text-14">
             {t("receipt.sentBody", { email })}
           </p>
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={false} />
           <button
-            className="tt-btn tt-btn-primary"
-            style={{ width: "100%", marginTop: "var(--tt-space-4)" }}
+            className="tt-btn tt-btn-primary tt-w-full tt-mt-4"
             onClick={close}
           >
             {t("receipt.done")}
@@ -129,16 +127,15 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
         </>
       ) : (
         <form onSubmit={send}>
-          <h3 className="tt-serif" style={{ marginTop: 0 }}>
+          <h3 className="tt-serif tt-mt-0">
             {t("receipt.askTitle")}
           </h3>
-          <p className="tt-muted" style={{ fontSize: 14, marginTop: 0 }}>
+          <p className="tt-muted tt-text-14 tt-mt-0">
             {t("receipt.askBody")}
           </p>
 
           <input
-            className="tt-input"
-            style={{ width: "100%", marginTop: "var(--tt-space-3)" }}
+            className="tt-input tt-w-full tt-mt-3"
             type="email"
             inputMode="email"
             autoComplete="email"
@@ -161,7 +158,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
           <p className="tt-receipt-promise">{t("receipt.promise")}</p>
 
           {confirming && (
-            <p className="tt-muted" role="status" style={{ fontSize: 13 }}>
+            <p className="tt-muted tt-text-13" role="status">
               {t("receipt.confirmingHint")}
             </p>
           )}
@@ -172,8 +169,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
           )}
 
           <button
-            className="tt-btn tt-btn-primary"
-            style={{ width: "100%", marginTop: "var(--tt-space-4)" }}
+            className="tt-btn tt-btn-primary tt-w-full tt-mt-4"
             type="submit"
             disabled={busy || !valid}
           >
@@ -182,8 +178,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={busy} />
           <button
             type="button"
-            className="tt-btn tt-btn-ghost"
-            style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+            className="tt-btn tt-btn-ghost tt-w-full tt-mt-2"
             onClick={close}
           >
             {t("receipt.noThanks")}

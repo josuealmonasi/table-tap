@@ -119,8 +119,7 @@ export default function MenuRow({
           }}
         >
           <input
-            className="tt-input"
-            style={{ flex: 1 }}
+            className="tt-input tt-flex-1"
             value={value}
             onChange={e => {
               setValue(e.target.value);
@@ -171,7 +170,7 @@ export default function MenuRow({
         <button className="tt-menu-name" onClick={() => onOpen(menu)}>
           <span>{menu.name}</span>
           {!menu.active && (
-            <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
+            <span className="tt-badge tt-ml-2">
               {t("menu.hidden")}
             </span>
           )}

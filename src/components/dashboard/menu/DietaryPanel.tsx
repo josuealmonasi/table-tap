@@ -30,16 +30,16 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("menu.dietaryAllergens")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("menu.shownToCustomers")}
         </span>
       </div>
 
       {tags.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0 0" }}>
+        <p className="tt-muted tt-text-13 tt-m-0 tt-mt-2">
           {t("menu.dietaryEmpty")}
         </p>
       )}
@@ -50,7 +50,7 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
             <div className="tt-prod-thumb">
               <span>{tag.emoji}</span>
             </div>
-            <div style={{ flex: 1 }}>
+            <div className="tt-flex-1">
               <button
                 type="button"
                 className="tt-prod-name"
@@ -63,7 +63,7 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
                   translated, and repeating it here would say the same thing
                   twice. */}
               {!isBuiltIn(tag.key) && tag.label_en && (
-                <div className="tt-muted" style={{ fontSize: 13, marginTop: 2 }}>
+                <div className="tt-muted tt-text-13 tt-mt-1">
                   {tag.label_en}
                 </div>
               )}
@@ -96,7 +96,7 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
         </div>
       ))}
 
-      <button className="tt-add-more" style={{ marginTop: "var(--tt-space-3)" }} onClick={() => setAdding(true)}>
+      <button className="tt-add-more tt-mt-3" onClick={() => setAdding(true)}>
         {t("menu.addDietary")}
       </button>
 

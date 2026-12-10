@@ -17,10 +17,10 @@ export default function BulkBar({ count, onCancel, onDelete }: BulkBarProps) {
 
   return (
     <div className="tt-bulk-bar" role="toolbar" aria-label={t("menu.bulkActions")}>
-      <span style={{ fontSize: 14 }}>
+      <span className="tt-text-14">
         <strong>{count}</strong> {t("menu.selected")}
       </span>
-      <div style={{ display: "flex", gap: "var(--tt-space-2)" }}>
+      <div className="tt-flex tt-gap-2">
         <button className="tt-btn tt-btn-ghost tt-btn-sm" onClick={onCancel}>
           {t("menu.cancel")}
         </button>

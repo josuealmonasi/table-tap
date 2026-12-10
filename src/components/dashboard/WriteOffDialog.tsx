@@ -53,10 +53,10 @@ export default function WriteOffDialog({
 
   return (
     <Modal open={open} onClose={onClose} maxWidth={440} label={t(divided ? "writeOff.rest" : "writeOff.title")}>
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-1)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-1">
         {canApprove ? t(divided ? "writeOff.rest" : "writeOff.title") : t("writeOff.askTitle")}
       </h3>
-      <p className="tt-muted tt-subline" style={{ fontSize: 13, marginTop: 0 }}>
+      <p className="tt-muted tt-subline tt-text-13 tt-mt-0">
         {canApprove ? t(divided ? "writeOff.restBody" : "writeOff.body") : t("writeOff.askBody")}
       </p>
 
@@ -66,7 +66,7 @@ export default function WriteOffDialog({
       </p>}
       <div className="tt-writeoff-amount tt-row">
         <span className="tt-muted">{t("writeOff.amount")}</span>
-        <strong style={{ fontSize: 18 }}>{formatMoney(amount, currency)}</strong>
+        <strong className="tt-text-18">{formatMoney(amount, currency)}</strong>
       </div>
 
       <div className="tt-writeoff-fields">
@@ -74,7 +74,7 @@ export default function WriteOffDialog({
           <div className="tt-mod-label" id="tt-writeoff-reason">
             {t("writeOff.reason")}
           </div>
-          <div className="tt-tip-row" style={{ flexWrap: "wrap" }}>
+          <div className="tt-tip-row tt-flex-wrap">
             {WRITE_OFF_REASONS.map(key => (
               <button
                 key={key}
@@ -95,8 +95,7 @@ export default function WriteOffDialog({
           </label>
           <textarea
             id="tt-writeoff-note"
-            className="tt-input"
-            style={{ width: "100%", minHeight: 72, resize: "vertical" }}
+            className="tt-input tt-w-full tt-write-off-note-height tt-resize-y"
             maxLength={NOTE_MAX}
             placeholder={t("writeOff.notePlaceholder")}
             value={note}
@@ -109,8 +108,7 @@ export default function WriteOffDialog({
       {error && <p className="tt-field-error" role="alert">{error}</p>}
       <div className="tt-bill-actions">
         <button
-          className="tt-btn tt-btn-danger tt-btn-lg"
-          style={{ width: "100%" }}
+          className="tt-btn tt-btn-danger tt-btn-lg tt-w-full"
           disabled={busy || missingNote}
           onClick={() => onSubmit(reason, note.trim())}
         >
@@ -121,8 +119,7 @@ export default function WriteOffDialog({
               : t("writeOff.request")}
         </button>
         <button
-          className="tt-btn tt-btn-ghost"
-          style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+          className="tt-btn tt-btn-ghost tt-w-full tt-mt-2"
           disabled={busy}
           onClick={onClose}
         >

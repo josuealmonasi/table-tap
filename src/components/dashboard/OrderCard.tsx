@@ -130,7 +130,7 @@ export default function OrderCard({
           the other half of the identity. */}
       <div className="tt-order-head">
         <div className="tt-row">
-          <strong style={{ fontSize: 16 }}>
+          <strong className="tt-text-16">
             {/* A general-QR order has no table: it used to read a bare "Mesa"
                 with a gap where the number goes. The thing worth knowing about
                 it is precisely that there is no table to carry it to. */}
@@ -166,11 +166,11 @@ export default function OrderCard({
 
       <div className="tt-order-items">
         {lines.map((item, i) => (
-          <div key={i} style={{ fontSize: 13, marginBottom: "var(--tt-space-1)" }}>
+          <div key={i} className="tt-text-13 tt-mb-1">
             <span className="tt-muted">{item.qty}× </span>
             {item.emoji} {item.name}
             {modsOf(item) && (
-              <span className="tt-muted" style={{ fontSize: 11 }}>
+              <span className="tt-muted tt-text-11">
                 {" "}
                 (
                 {modsOf(item)}
@@ -179,7 +179,7 @@ export default function OrderCard({
             )}
             <OrderLineAdditions item={item} />
             {item.notes && (
-              <div className="tt-accent tt-subline" style={{ fontSize: 11, fontStyle: "italic" }}>
+              <div className="tt-accent tt-subline tt-text-11 tt-italic">
                 ↳ {item.notes}
               </div>
             )}
@@ -187,8 +187,7 @@ export default function OrderCard({
         ))}
         {order.note && (
           <div
-            className="tt-accent"
-            style={{ fontSize: 12, fontStyle: "italic", marginTop: "var(--tt-space-2)" }}
+            className="tt-accent tt-text-12 tt-italic tt-mt-2"
           >
             📝 {order.note}
           </div>
@@ -261,7 +260,7 @@ export default function OrderCard({
           )}
           {stationTurn ? (
             stationDone(order, station!) ? (
-              <span className="tt-muted" style={{ fontSize: 13, fontWeight: 600 }}>
+              <span className="tt-muted tt-text-13 tt-weight-600">
                 {t("stations.waiting")}
               </span>
             ) : (
@@ -286,13 +285,13 @@ export default function OrderCard({
               {t(action.labelKey)}
             </button>
           ) : order.status === "cancelled" ? (
-            <span className="tt-muted" style={{ fontSize: 13, fontWeight: 700 }}>
+            <span className="tt-muted tt-text-13 tt-weight-700">
               {t("orders.cancelledLabel")}
               {money?.stripe_refund_id ? t("orders.refunded") : ""}
             </span>
           ) : (
             // No stage button does not mean ready: a waiter cannot advance food still cooking.
-            <span style={{ color: meta.color, fontSize: 13, fontWeight: 700 }}>
+            <span className="tt-text-13 tt-weight-700" style={{ color: meta.color }}>
               {t(meta.labelKey)}
             </span>
           )}

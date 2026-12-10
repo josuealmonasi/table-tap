@@ -183,11 +183,11 @@ export default function MenusPanel({
   return (
     <div className="tt-section" id="menus">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("menu.title")}
         </h3>
         {!empty && (
-          <span className="tt-muted" style={{ fontSize: 12 }}>
+          <span className="tt-muted tt-text-12">
             {t("menu.hint")}
           </span>
         )}
@@ -198,8 +198,7 @@ export default function MenusPanel({
           <OrdersIcon size={40} className="tt-empty-icon" />
           <strong>{t("menu.createFirst")}</strong>
           <p
-            className="tt-muted"
-            style={{ fontSize: 13, margin: "var(--tt-space-1) 0 var(--tt-space-4)", maxWidth: 360 }}
+            className="tt-muted tt-text-13 tt-m-0 tt-mt-1 tt-mb-4 tt-menu-hint-width"
           >
             {t("menu.createFirstDesc")}
           </p>

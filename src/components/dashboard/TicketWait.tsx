@@ -33,7 +33,7 @@ export default function TicketWait({ createdAt, placedAt, warnMinutes, lateMinut
     return () => clearInterval(tick);
   }, []);
 
-  if (now === null) return <span className="tt-muted" style={{ fontSize: 12 }}>{placedAt}</span>;
+  if (now === null) return <span className="tt-muted tt-text-12">{placedAt}</span>;
   // The colour still counts minutes against the thresholds; only the words
   // change unit.
   const minutes = minutesWaiting(createdAt, now);

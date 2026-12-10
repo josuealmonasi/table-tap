@@ -50,8 +50,7 @@ export default function CartCheckoutActions({
           tap it. Where another way to pay exists, that one leads. */}
           {pay.payNow && (
             <button
-              className="tt-btn tt-btn-primary tt-btn-lg"
-              style={{ width: "100%" }}
+              className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
               disabled={!canCheckout || loading}
               onClick={() => onCheckout(false)}
             >
@@ -66,8 +65,7 @@ export default function CartCheckoutActions({
           the diner no way to pay at all. */}
           {(pay.payLater || pay.payCounter) && (
             <button
-              className={`tt-btn tt-btn-lg ${pay.payNow ? "tt-btn-outline" : "tt-btn-primary"}`}
-              style={{ width: "100%", marginTop: pay.payNow ? 10 : 0 }}
+              className={`tt-btn tt-btn-lg ${pay.payNow ? "tt-btn-outline" : "tt-btn-primary"} tt-w-full ${pay.payNow ? "tt-mt-3" : "tt-mt-0"}`}
               disabled={!canCheckout || loading}
               onClick={() => onCheckout(true)}
             >
@@ -89,8 +87,7 @@ export default function CartCheckoutActions({
           diner who is about to hand over a card, and says nothing to
           the one whose bill stays open on the table. */}
           <p
-            className="tt-muted"
-            style={{ textAlign: "center", fontSize: 12, marginTop: "var(--tt-space-3)" }}
+            className="tt-muted tt-text-center tt-text-12 tt-mt-3"
           >
             {/* What this line says names ONLY the buttons above it. It used to
             be chosen from `payLaterAllowed` alone, so a table with no
@@ -104,7 +101,7 @@ export default function CartCheckoutActions({
                 pay.payNow && !pay.payLater && !pay.payCounter ? SecureIcon : BillIcon;
               return (
                 <>
-                  <Icon size={12} weight="bold" style={{ verticalAlign: "-1px" }} />{" "}
+                  <Icon size={12} weight="bold" className="tt-checkout-hint-icon" />{" "}
                   {t(key)}
                 </>
               );

@@ -88,8 +88,7 @@ export default function CartLineRow({
     : null;
   return (
     <div
-      className={`tt-card ${soldOut ? "tt-cart-soldout" : ""}`}
-      style={{ padding: "var(--tt-space-4)" }}
+      className={`tt-card tt-p-4 ${soldOut ? "tt-cart-soldout" : ""}`}
     >
       {/* Centred, so the price and the controls sit on the dish's own line
           instead of stepping down it. */}
@@ -101,7 +100,7 @@ export default function CartLineRow({
           <strong>
             {item.qty}× {item.name}
             {soldOut && (
-              <span className="tt-badge" style={{ marginLeft: "var(--tt-space-2)" }}>
+              <span className="tt-badge tt-ml-2">
                 {t("cart.soldOut")}
               </span>
             )}
@@ -119,7 +118,7 @@ export default function CartLineRow({
             <div className="tt-tag-row">
               <span className="tt-deal">{dealName}</span>
               {promoSaving && (
-                <span className="tt-save" style={{ fontSize: 12, fontWeight: 700 }}>
+                <span className="tt-save tt-text-12 tt-weight-700">
                   −{formatMoney(promoSaving.saved, currency)}
                 </span>
               )}
@@ -139,17 +138,17 @@ export default function CartLineRow({
             </div>
           )}
           {Object.entries(item.mods ?? {}).map(([k, v]) => (
-            <div key={k} className="tt-muted tt-subline" style={{ fontSize: 12 }}>
+            <div key={k} className="tt-muted tt-subline tt-text-12">
               {k}: {Array.isArray(v) ? v.join(", ") : v}
             </div>
           ))}
           {item.extras && item.extras.length > 0 && (
-            <div className="tt-muted tt-subline" style={{ fontSize: 12 }}>
+            <div className="tt-muted tt-subline tt-text-12">
               + {item.extras.map(e => e.name).join(", ")}
             </div>
           )}
           {item.notes && (
-            <div className="tt-muted tt-subline" style={{ fontSize: 12, fontStyle: "italic" }}>
+            <div className="tt-muted tt-subline tt-text-12 tt-italic">
               &ldquo;{item.notes}&rdquo;
             </div>
           )}

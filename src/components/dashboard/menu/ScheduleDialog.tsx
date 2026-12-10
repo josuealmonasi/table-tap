@@ -116,7 +116,7 @@ export default function ScheduleDialog({
     return (
       <Modal open={open} onClose={onClose} maxWidth={520} title={t("sched.title", { name: menuName })}>
         <PlanLock feature="menuSchedules" unlocksWith={locked.unlocksWith} isOwner={locked.isOwner} />
-        {schedule && <p className="tt-muted" style={{ fontSize: 13 }}>{t("sched.notApplied")}</p>}
+        {schedule && <p className="tt-muted tt-text-13">{t("sched.notApplied")}</p>}
         {error && <p className="tt-field-error" role="alert">{error}</p>}
         <div className="tt-prodform-actions">
           {schedule && (
@@ -144,14 +144,14 @@ export default function ScheduleDialog({
       maxWidth={640}
       title={t("sched.title", { name: menuName })}
     >
-      <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+      <p className="tt-muted tt-mt-0 tt-text-13">
         {t("sched.hint")}
       </p>
 
       <label className="tt-settings-toggle">
         <span>
           <strong>{t("sched.enabled")}</strong>
-          <span className="tt-muted" style={{ display: "block", fontSize: 12 }}>
+          <span className="tt-muted tt-block tt-text-12">
             {t("sched.enabledHint")}
           </span>
         </span>

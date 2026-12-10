@@ -8917,3 +8917,89 @@ a.tt-user-plan:hover {
 .tt-facturas-event {
   gap: var(--tt-space-1);
 }
+
+/* ── Utilities for local layout and typography overrides ──────────────── */
+/* Spacing */
+.tt-gap-2 { gap: var(--tt-space-2); }
+.tt-gap-3 { gap: var(--tt-space-3); }
+.tt-gap-4 { gap: var(--tt-space-4); }
+.tt-m-0 { margin: 0; }
+.tt-m-1-0 { margin: var(--tt-space-1) 0; }
+.tt-m-center { margin: 0 auto; }
+.tt-mb-0 { margin-bottom: 0; }
+.tt-mb-1 { margin-bottom: var(--tt-space-1); }
+.tt-mb-2 { margin-bottom: var(--tt-space-2); }
+.tt-mb-3 { margin-bottom: var(--tt-space-3); }
+.tt-mb-4 { margin-bottom: var(--tt-space-4); }
+.tt-mb-5 { margin-bottom: var(--tt-space-5); }
+.tt-ml-2 { margin-left: var(--tt-space-2); }
+.tt-ml-auto { margin-left: auto; }
+/* Match the specificity of the dashboard, add button and dialog defaults. */
+.tt-mt-0,
+.tt-dash > .container > .tt-mt-0 { margin-top: 0; }
+.tt-mt-1 { margin-top: var(--tt-space-1); }
+.tt-mt-2 { margin-top: var(--tt-space-2); }
+.tt-mt-3,
+.tt-section > .tt-add-more.tt-mt-3 { margin-top: var(--tt-space-3); }
+.tt-mt-4,
+.tt-modal .tt-prodform-actions.tt-mt-4 { margin-top: var(--tt-space-4); }
+.tt-p-2-0 { padding: var(--tt-space-2) 0; }
+.tt-p-2-3 { padding: var(--tt-space-2) var(--tt-space-3); }
+.tt-p-4 { padding: var(--tt-space-4); }
+.tt-p-4-3 { padding: var(--tt-space-4) var(--tt-space-3); }
+.tt-p-5 { padding: var(--tt-space-5); }
+.tt-pl-4 { padding-left: var(--tt-space-4); }
+.tt-product-field-hint-margin { margin: calc(-1 * var(--tt-space-1)) 0 0 var(--tt-space-5); }
+
+/* Layout */
+.tt-block { display: block; }
+.tt-contents { display: contents; }
+.tt-diet-icon-width { width: 74px; }
+.tt-fieldset-reset { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
+.tt-flex { display: flex; }
+.tt-flex-1 { flex: 1; }
+.tt-flex-auto-size { flex: 0 0 auto; }
+.tt-flex-col { flex-direction: column; }
+.tt-flex-none { flex: none; }
+.tt-flex-wrap { flex-wrap: wrap; }
+.tt-hidden { display: none; }
+.tt-items-baseline { align-items: baseline; }
+.tt-items-center { align-items: center; }
+.tt-items-start { align-items: flex-start; }
+.tt-justify-between { justify-content: space-between; }
+.tt-justify-center { justify-content: center; }
+.tt-justify-end { justify-content: flex-end; }
+.tt-list-reset { list-style: none; margin: 0; padding: 0; }
+.tt-menu-hint-width { max-width: 360px; }
+.tt-menu-number-width { width: 110px; }
+.tt-menu-skeleton-subtitle-height { height: 18px; }
+.tt-min-w-0 { min-width: 0; }
+.tt-modifier-kind-width { width: 130px; }
+.tt-object-cover { object-fit: cover; }
+.tt-resize-y { resize: vertical; }
+.tt-self-center { align-self: center; }
+.tt-self-start { align-self: flex-start; }
+.tt-tracker-skeleton-back { position: absolute; top: var(--tt-space-4); left: var(--tt-space-4); }
+.tt-w-full { width: 100%; }
+.tt-write-off-note-height { min-height: 72px; }
+
+/* Typography */
+.tt-checkout-hint-icon { vertical-align: -1px; }
+.tt-dish-description-leading { line-height: 1.6; }
+.tt-italic { font-style: italic; }
+.tt-support-record-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tt-text-11 { font-size: 11px; }
+.tt-text-12 { font-size: 12px; }
+.tt-text-13 { font-size: 13px; }
+.tt-text-14 { font-size: 14px; }
+.tt-text-15 { font-size: 15px; }
+.tt-text-16 { font-size: 16px; }
+.tt-text-18 { font-size: 18px; }
+.tt-text-20 { font-size: 20px; }
+.tt-text-22 { font-size: 22px; }
+.tt-text-24 { font-size: 24px; }
+.tt-text-center { text-align: center; }
+.tt-text-success { color: var(--tt-success); }
+.tt-weight-400 { font-weight: 400; }
+.tt-weight-600 { font-weight: 600; }
+.tt-weight-700 { font-weight: 700; }

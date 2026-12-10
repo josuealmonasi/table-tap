@@ -58,10 +58,10 @@ export default function OrderHistory({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("orders.history")}
         </h3>
-        {(!error || orders.length > 0) && <span className="tt-muted" style={{ fontSize: 12 }}>
+        {(!error || orders.length > 0) && <span className="tt-muted tt-text-12">
           {/* "1 pedidos" is the kind of thing that makes an app feel unfinished. */}
           {total === 1 ? t("orders.historyCountOne") : t("orders.historyCount", { total })}
         </span>}
@@ -90,7 +90,7 @@ export default function OrderHistory({
       {!loading && disputes.error && <p role="alert" className="tt-field-error">{t("disputes.unavailable")}</p>}
 
       {!loading && !error && orders.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-3) 0 0" }}>
+        <p className="tt-muted tt-text-13 tt-m-0 tt-mt-3">
           {query ? t("orders.historyNoMatch", { query }) : t("orders.noPast")}
         </p>
       )}
@@ -135,7 +135,7 @@ export default function OrderHistory({
               {/* A promotion that was applied stays visible in the list, so a
                   discounted night can be found without opening every ticket. */}
               {Number(order.discount ?? 0) > 0 && (
-                <span className="tt-save" style={{ fontSize: 12 }}>
+                <span className="tt-save tt-text-12">
                   −{formatMoney(Number(order.discount), order.currency ?? currency)}
                 </span>
               )}
@@ -163,7 +163,7 @@ export default function OrderHistory({
           >
             {t("dash.newer")}
           </button>
-          <span className="tt-muted" style={{ fontSize: 13 }}>
+          <span className="tt-muted tt-text-13">
             {t("dash.pageOf", { page, pages })}
           </span>
           <button

@@ -63,10 +63,10 @@ export default function OrderRefunds({ refunds }: Props) {
         {identity(row) && <span className="tt-bill-sub">{identity(row)}</span>}
         <span className="tt-muted tt-bill-sub">{t(`returns.${row.source}`)}&nbsp;·&nbsp;{t(`returns.${row.status}`)}</span>
       </div>
-      <div className="tt-bill-actions-row" style={{ flexWrap: "wrap" }}>
-        {row.source !== "stripe" && row.source !== "review" && <label className="tt-field" style={{ width: "100%" }}>
+      <div className="tt-bill-actions-row tt-flex-wrap">
+        {row.source !== "stripe" && row.source !== "review" && <label className="tt-field tt-w-full">
           {t("returns.payoutDrawer")}
-          <select className="tt-input" style={{ width: "100%" }} value={drawers[row.id] ?? (row.original_collector ? "original" : "me")}
+          <select className="tt-input tt-w-full" value={drawers[row.id] ?? (row.original_collector ? "original" : "me")}
             onChange={e => setDrawers(s => ({ ...s, [row.id]: e.target.value as "original" | "me" }))}>
             {row.original_collector && <option value="original">{row.original_collector}</option>}
             <option value="me">{t("returns.myDrawer")}</option>

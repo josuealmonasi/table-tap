@@ -43,8 +43,7 @@ export default function AddonForm({
     >
       <div className="tt-prodform-row">
         <input
-          className="tt-input"
-          style={{ flex: 1 }}
+          className="tt-input tt-flex-1"
           placeholder={t("menu.extraNamePlaceholder")}
           value={name}
           onChange={e => setName(e.target.value)}
@@ -52,8 +51,7 @@ export default function AddonForm({
           required
         />
         <input
-          className="tt-input"
-          style={{ width: 110 }}
+          className="tt-input tt-menu-number-width"
           type="number"
           step="0.01"
           min="0"

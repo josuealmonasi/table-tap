@@ -72,10 +72,10 @@ export default function TrackerBody({
           <BackIcon size={18} weight="bold" />
         </button>
         <hero.Glyph size={46} weight="duotone" />
-        <h2 className="tt-serif" style={{ margin: 0, fontSize: 22 }}>
+        <h2 className="tt-serif tt-m-0 tt-text-22">
           {t(hero.headlineKey)}
         </h2>
-        <div className="tt-sage" style={{ fontSize: 13, marginTop: "var(--tt-space-1)" }}>
+        <div className="tt-sage tt-text-13 tt-mt-1">
           {orderCode(order.id)}
           {/* A name would help check what the cashier will call out, but a
               shared link cannot prove whose phone this is. The device keeps

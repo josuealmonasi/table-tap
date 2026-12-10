@@ -17,16 +17,16 @@ export default function TillCard({ till, currency }: { till: Till; currency: str
   return (
     <div className="tt-section tt-till">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("till.title")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("till.hint")}
         </span>
       </div>
 
       {till.count === 0 ? (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0 0" }}>
+        <p className="tt-muted tt-text-13 tt-m-0 tt-mt-2">
           {t("till.empty")}
         </p>
       ) : (

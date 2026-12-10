@@ -35,7 +35,7 @@ export default function TrackerPayState({ order, state, onTicket }: TrackerPaySt
         <strong>{t("tracker.paid")}</strong>
         <p className="tt-muted">{t("tracker.paidHint")}</p>
         {onTicket && (
-          <button type="button" className="tt-btn tt-btn-secondary" style={{ width: "100%" }} onClick={onTicket}>
+          <button type="button" className="tt-btn tt-btn-secondary tt-w-full" onClick={onTicket}>
             {t("tracker.viewTicket")}
           </button>
         )}

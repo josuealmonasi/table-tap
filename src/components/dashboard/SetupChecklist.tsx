@@ -45,10 +45,10 @@ export default function SetupChecklist({ steps }: SetupChecklistProps) {
   return (
     <div className="tt-section tt-setup">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("setup.title")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("setup.title")}</h3>
         <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={hide}>{t("setup.hide")}</button>
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>{t("setup.hint")}</p>
+      <p className="tt-muted tt-text-13 tt-mt-0">{t("setup.hint")}</p>
       <ol className="tt-setup-list">
         {steps.map(step => (
           <li key={step.key} className={`tt-setup-step${step.done ? " tt-setup-done" : ""}`}>

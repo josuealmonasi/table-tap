@@ -97,7 +97,7 @@ export default function SectionEditor({
         <div className="tt-section-head">
           {section && renaming ? (
             <form
-              style={{ display: "flex", gap: "var(--tt-space-2)", flex: 1 }}
+              className="tt-flex tt-gap-2 tt-flex-1"
               // Escape and clicking away both abandon the edit, which is what
               // every other text field on the page does. Without it the only
               // way out was to save something.
@@ -149,7 +149,7 @@ export default function SectionEditor({
                   onMoveDown={() => onMoveSection(section.id, "down")}
                 />
               )}
-              <h3 className="tt-serif" style={{ margin: 0 }}>
+              <h3 className="tt-serif tt-m-0">
                 {section ? section.name : t("menu.uncategorized")}
               </h3>
               {section && (
@@ -242,7 +242,7 @@ export default function SectionEditor({
           })()}
 
         {products.length === 0 && (
-          <p className="tt-muted" style={{ fontSize: 13 }}>
+          <p className="tt-muted tt-text-13">
             {t("menu.noProducts")}
           </p>
         )}

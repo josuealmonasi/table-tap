@@ -59,9 +59,9 @@ export default function ReceiptPrint({ orderIds = [], paymentId, disabled, issue
   }
 
   return <>
-    <button type="button" className="tt-btn tt-btn-secondary" style={{ width: "100%", marginTop: "var(--tt-space-2)" }}
+    <button type="button" className="tt-btn tt-btn-secondary tt-w-full tt-mt-2"
       disabled={disabled || busy} onClick={() => void print()}>{t(confirming ? "receipt.confirming" : busy ? "receiptPrint.loading" : "receiptPrint.action")}</button>
-    <p className="tt-muted" style={{ fontSize: 13 }}>{t("receiptPrint.hint")}</p>
+    <p className="tt-muted tt-text-13">{t("receiptPrint.hint")}</p>
     {error && <p className="tt-receipt-error" role="alert">{error}</p>}
   </>;
 }

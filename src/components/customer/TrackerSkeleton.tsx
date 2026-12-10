@@ -25,17 +25,17 @@ export default function TrackerSkeleton() {
           width={36}
           height={36}
           radius={999}
-          style={{ position: "absolute", top: 16, left: 16 }}
+          className="tt-tracker-skeleton-back"
         />
-        <Skeleton width={46} height={46} radius={10} style={{ margin: "0 auto" }} />
-        <Skeleton width={190} height={24} style={{ margin: "var(--tt-space-1) auto 0" }} />
-        <Skeleton width={84} height={14} style={{ margin: "var(--tt-space-1) auto 0" }} />
+        <Skeleton width={46} height={46} radius={10} className="tt-m-center" />
+        <Skeleton width={190} height={24} className="tt-m-center tt-mt-1" />
+        <Skeleton width={84} height={14} className="tt-m-center tt-mt-1" />
       </div>
 
       <div className="tt-track-body">
         {/* Same card, padding and step geometry as OrderStatusTimeline: a 44px
             dot with its 12px label 6px under it, joined by the 2px rule. */}
-        <div className="tt-card" style={{ padding: "var(--tt-space-5)" }}>
+        <div className="tt-card tt-p-5">
           <div className="tt-tracker">
             {[0, 1, 2].map(i => (
               <div key={i} className="tt-step-wrap">
@@ -47,7 +47,7 @@ export default function TrackerSkeleton() {
               </div>
             ))}
           </div>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: "var(--tt-space-4)" }}>
+          <div className="tt-flex tt-justify-center tt-mt-4">
             <Skeleton width={186} height={16} />
           </div>
         </div>
@@ -56,10 +56,10 @@ export default function TrackerSkeleton() {
             drift: the heading, then dish lines, then the total row with its
             rule above it. Two lines because the shimmer cannot know how many
             were ordered, and two is the order most tables place. */}
-        <div className="tt-card" style={{ padding: "var(--tt-space-4)", marginTop: "var(--tt-space-4)" }}>
+        <div className="tt-card tt-p-4 tt-mt-4">
           <Skeleton width={104} height={18} />
-          <div style={{ marginTop: "var(--tt-space-3)" }}>
-            <Skeleton width="100%" height={19} style={{ marginBottom: "var(--tt-space-2)" }} />
+          <div className="tt-mt-3">
+            <Skeleton width="100%" height={19} className="tt-mb-2" />
             <Skeleton width="100%" height={19} />
           </div>
           <div className="tt-row tt-total">
