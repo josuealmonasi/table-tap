@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickupContact, pickupScope } from "@/lib/checkout/pickup";
+import { PICKUP_SCOPE, pickupContact, samePickupContact } from "@/lib/checkout/pickup";
 
 describe("who collects a pickup", () => {
   it("keeps a name to call, and a normalized email and phone when they are given", () => {
@@ -17,12 +17,12 @@ describe("who collects a pickup", () => {
     }
   });
 
-  it("names the same pickup the same way and any other detail differently", () => {
-    const ana = pickupContact({ name: "Ana", email: "ana@example.com" })!;
-    expect(pickupScope(ana)).toBe(pickupScope({ ...ana }));
-    expect(pickupScope(ana)).not.toBe(pickupScope({ ...ana, name: "Beto" }));
-    expect(pickupScope(ana)).not.toBe(pickupScope({ ...ana, email: null }));
-    expect(pickupScope(ana)).not.toBe(pickupScope({ ...ana, phone: "5512345678" }));
-    expect(pickupScope(ana)).toMatch(/^pickup:[0-9a-f]{64}$/);
+  it("names a retry by mode and timing only, and compares who collects it field by field", () => {
+    const ana = pickupContact({ name: "Ana", email: "ana@example.com", phone: "5512345678" })!;
+    expect(PICKUP_SCOPE).toBe("pickup:asap");
+    expect(samePickupContact(ana, { ...ana })).toBe(true);
+    expect(samePickupContact(ana, { ...ana, name: "Beto" })).toBe(false);
+    expect(samePickupContact(ana, { ...ana, email: null })).toBe(false);
+    expect(samePickupContact(ana, { ...ana, phone: "5512345679" })).toBe(false);
   });
 });

@@ -22663,7 +22663,7 @@ create trigger wallet_pass_touch after update of code, goal, steps, round_no on 
 -- ============================================================================
 -- Order ahead (pickup), PR 2 of 6: prepaid ASAP checkout and settlement
 -- (owner 2026-12-09). The checkout route writes a pickup through
--- create_pickup_order_v1: the pending order, its pickup and private rows, its
+-- create_pickup_order_v2: the pending order, its pickup and private rows, its
 -- stock, its coupon and the frozen Stripe request commit together, after the
 -- intake is checked again under the restaurant's money lock. Payment confirms
 -- the pickup in the same transaction that marks the order paid
@@ -22684,10 +22684,18 @@ alter table restaurant_pickup_settings add constraint restaurant_pickup_settings
   or coalesce(hours->'enabled' = 'true'::jsonb and jsonb_typeof(hours->'rules') = 'array'
     and jsonb_array_length(hours->'rules') > 0, false)) not valid;
 
+-- Who asked for a pickup, as the pickup limiter knows them: a keyed hash of
+-- the address and the restaurant (`pickupClientKey`), naming neither. It caps
+-- each client's unpaid pickups; nothing reads it otherwise.
+alter table order_pickups add column if not exists client_key text
+  check (client_key is null or client_key ~ '^[0-9a-f]{20}$');
+create index if not exists order_pickups_client_awaiting on order_pickups (restaurant_id, client_key)
+  where status = 'awaiting_payment';
+
 -- Whether a pickup can be taken right now, and if not why: null when open,
 -- 'off' (tier, switch, hours or card payments missing), 'paused' (orders
 -- paused, suspended or closing) or 'closed' (outside the pickup hours). The
--- route asks it before reserving anything, and create_pickup_order_v1 asks it
+-- route asks it before reserving anything, and create_pickup_order_v2 asks it
 -- again under the money lock, so both answer from one evaluator.
 create or replace function public.pickup_intake_v1(p_restaurant uuid)
 returns text language plpgsql stable security definer set search_path = '' as $$
@@ -22718,14 +22726,17 @@ grant execute on function public.pickup_intake_v1(uuid) to service_role;
 -- The pending pickup and everything it holds, in one transaction before
 -- Stripe can see the cart (create_pay_now_order_v1's contract, for a pickup):
 -- the intake again under the money lock, a positive total on the restaurant's
--- own connected account, at most 20 pickups awaiting payment per restaurant,
--- then the stock, the coupon redemption, the order (fulfilment 'pickup', no
+-- own connected account, at most 2 pickups awaiting payment per client
+-- (`p_client`, the pickup limiter's keyed hash of address and restaurant) and
+-- 20 per restaurant, then the stock, the coupon redemption, the order (fulfilment 'pickup', no
 -- table, sitting or account), the frozen request, the pickup's progress with
 -- its preparation time and promise, and who collects it. Answers
--- {"pickupRefused": 'off'|'paused'|'closed'|'full'} when it takes nothing.
-create or replace function public.create_pickup_order_v1(
+-- {"pickupRefused": 'off'|'paused'|'closed'|'full'|'client'} when it takes
+-- nothing. (create_pickup_order_v1, which had no client cap, never shipped and
+-- refuses to run: see below.)
+create or replace function public.create_pickup_order_v2(
   p_restaurant uuid, p_order jsonb, p_attempt jsonb, p_coupon jsonb, p_demand jsonb,
-  p_inventory boolean, p_threshold int, p_revision text, p_pickup jsonb
+  p_inventory boolean, p_threshold int, p_revision text, p_pickup jsonb, p_client text
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_order public.orders := jsonb_populate_record(null::public.orders, p_order);
@@ -22750,6 +22761,13 @@ begin
    where s.restaurant_id = p_restaurant for share;
   v_refusal := public.pickup_intake_v1(p_restaurant);
   if v_refusal is not null then return jsonb_build_object('pickupRefused', v_refusal); end if;
+  -- One client cannot hold the restaurant's unpaid pickups: two each, and
+  -- twenty in all as the backstop. Counted under the money lock.
+  if p_client is null or p_client !~ '^[0-9a-f]{20}$' then raise exception 'pickup_client_missing'; end if;
+  if (select count(*) from public.order_pickups p where p.restaurant_id = p_restaurant
+       and p.status = 'awaiting_payment' and p.client_key = p_client) >= 2 then
+    return '{"pickupRefused":"client"}'::jsonb;
+  end if;
   if (select count(*) from public.order_pickups p
        where p.restaurant_id = p_restaurant and p.status = 'awaiting_payment') >= 20 then
     return '{"pickupRefused":"full"}'::jsonb;
@@ -22803,8 +22821,8 @@ begin
 
     -- ASAP: promised a preparation time from now. Payment moves the promise
     -- later if the diner took longer to pay (confirm_pickup_payment).
-    insert into public.order_pickups (order_id, restaurant_id, prep_minutes, promised_at)
-    values (v_order.id, p_restaurant, v_prep, now() + make_interval(mins => v_prep));
+    insert into public.order_pickups (order_id, restaurant_id, prep_minutes, promised_at, client_key)
+    values (v_order.id, p_restaurant, v_prep, now() + make_interval(mins => v_prep), p_client);
     insert into public.order_pickup_private (order_id, restaurant_id, customer_name, email, phone)
     values (v_order.id, p_restaurant, p_pickup->>'name', nullif(p_pickup->>'email', ''), nullif(p_pickup->>'phone', ''));
   exception when sqlstate 'PT020' then return '{"couponUnavailable":true}'::jsonb;
@@ -22813,8 +22831,19 @@ begin
   return jsonb_build_object('orderId', v_order.id, 'low', coalesce(v_stock->'low', '[]'::jsonb),
     'prepMinutes', v_prep);
 end; $$;
-revoke all on function public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb) from public, anon, authenticated;
-grant execute on function public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb) to service_role;
+revoke all on function public.create_pickup_order_v2(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb, text) from public, anon, authenticated;
+grant execute on function public.create_pickup_order_v2(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb, text) to service_role;
+
+-- The first pickup writer, kept by signature (it reached the dev database
+-- before review) but retired: it had no per-client cap, so it takes nothing.
+create or replace function public.create_pickup_order_v1(
+  p_restaurant uuid, p_order jsonb, p_attempt jsonb, p_coupon jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_revision text, p_pickup jsonb
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  raise exception 'pickup_writer_retired';
+end; $$;
+revoke all on function public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb) from public, anon, authenticated, service_role;
 
 -- A pickup's payment and its confirmation are one fact: whatever marks the
 -- order paid (settle_single_card_order_v1, through settle_card_orders_v2)

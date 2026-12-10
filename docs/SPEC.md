@@ -4539,16 +4539,24 @@ Still nothing offers it: the customer, settings and tracker screens are PR 3.
 - Checkout. `POST /api/checkout` with `fulfilment: "pickup"` and `pickup:
   { name, email?, phone? }`. Refused with a table, with pay later, without a
   name or with an email or phone that is not real (`src/lib/checkout/pickup.ts`),
-  and at ten attempts per address per restaurant in ten minutes (fails
+  and with a restaurant id that is not a hyphenated UUID; the canonical
+  lower-case id is used from then on, so another spelling never opens another
+  allowance. Ten attempts per address per restaurant in ten minutes (fails
   closed). It prices like any card order and refuses a total of zero;
   Stripe's cancel URL adds `&pickup=1`. Settlement tells a pickup by its
-  order's `fulfilment`, never by Stripe metadata. A retry resumes only the same pickup: its details are part of
-  the request's identity. `create_pickup_order_v1` writes, under the money
-  lock, the pending order (fulfilment `pickup`, no table, sitting or account,
-  `customer_name` = the pickup name), its stock and coupon, the frozen Stripe
-  request on the restaurant's own connected account, the `order_pickups` row
-  (`awaiting_payment`, the preparation time, promised now + that time) and
-  the contact. At most 20 pickups per restaurant await payment at once.
+  order's `fulfilment`, never by Stripe metadata. The retry scope adds only
+  `pickup:asap`, never who collects it (`orders.request_scope` is readable by
+  staff and outlives the purge); a retry naming somebody else is refused
+  against `order_pickup_private`. `create_pickup_order_v2` writes, under the
+  money lock, the pending order (fulfilment `pickup`, no table, sitting or
+  account, `customer_name` = the pickup name, as counter orders keep it), its
+  stock and coupon, the frozen Stripe request on the restaurant's own
+  connected account, the `order_pickups` row (`awaiting_payment`, the
+  preparation time, promised now + that time, and `client_key`, the pickup
+  limiter's keyed hash of address and restaurant) and the contact. At most 2
+  pickups per client and 20 per restaurant await payment at once (owner
+  2026-12-10). `create_pickup_order_v1`, which had no client cap, reached dev
+  before review and now refuses to run.
 - Settlement. The payment is the single-order card payment every counter card
   order uses (`settle_single_card_order_v1`): one card payment against the
   order, `paid = true`, status `received`. Marking it paid confirms the pickup
@@ -4565,4 +4573,13 @@ Still nothing offers it: the customer, settings and tracker screens are PR 3.
   ledger count it, and no bill, split, account or collection path reaches it.
   Until PR 4, a paid pickup shows on the board and the till's ready strip as
   a counter order.
+
+Notes for later PRs.
+
+- PR 4: cancelling or refunding a paid pickup must move `order_pickups.status`
+  with it, under the same lock (today only payment moves it, through
+  `confirm_pickup_payment`). A cancelled order whose pickup still says
+  `confirmed` is the drift `pnpm money` reports.
+- PR 5: the 30-day purge of `order_pickup_private` also clears the pickup's
+  `orders.customer_name` (it holds the same name), and the privacy text says so.
 

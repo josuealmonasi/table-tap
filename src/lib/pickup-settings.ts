@@ -37,6 +37,19 @@ export function takePickupFields(update: Record<string, unknown>): Record<string
   return taken;
 }
 
+/**
+ * A schedule as the menu-schedule helpers expect it: an object whose rules
+ * are objects with `days` an array of whole weekdays 0–6. Checked before
+ * `scheduleError`, which trusts the shape and would throw on anything else.
+ */
+function isScheduleShape(value: unknown): value is MenuSchedule {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { rules } = value as { rules?: unknown };
+  return Array.isArray(rules) && rules.every(rule => rule !== null && typeof rule === "object" && !Array.isArray(rule)
+    && Array.isArray((rule as { days?: unknown }).days)
+    && (rule as { days: unknown[] }).days.every(d => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6));
+}
+
 /** The row to write, or the refusal for a value that cannot be saved. */
 function pickupRow(fields: Record<string, unknown>): PickupRow | { error: string } {
   const row: PickupRow = {};
@@ -54,7 +67,7 @@ function pickupRow(fields: Record<string, unknown>): PickupRow | { error: string
   if ("pickup_hours" in fields) {
     const hours = fields.pickup_hours;
     if (hours === null) row.hours = null;
-    else if (!hours || typeof hours !== "object" || !Array.isArray((hours as MenuSchedule).rules)) {
+    else if (!isScheduleShape(hours)) {
       return { error: "apiErr.invalidRequest" };
     } else {
       const error = scheduleError(hours as MenuSchedule);

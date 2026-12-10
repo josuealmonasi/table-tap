@@ -2106,6 +2106,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     pickupUnavailable: "This restaurant isn't taking pickup orders.",
     pickupClosed: "Pickup orders are closed right now. Please try again during pickup hours.",
     pickupBusy: "The restaurant has too many pickup orders waiting for payment. Please try again in a few minutes.",
+    pickupPending: "You already have pickup orders waiting for payment. Finish paying them or wait a few minutes.",
     pickupNeedsPayment: "A pickup order is paid online, and this one has nothing to charge.",
     pickupNeedsHours: "Set your pickup hours before switching pickup orders on.",
     pickupNeedsCard: "Connect your card payments account before switching pickup orders on.",

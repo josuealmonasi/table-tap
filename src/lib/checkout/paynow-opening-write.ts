@@ -16,13 +16,14 @@ interface CardOpeningStock {
 /**
  * The pending card order, its stock, its coupon redemption and the frozen
  * Stripe request, in one transaction (`create_pay_now_order_v1`). A pickup
- * goes through `create_pickup_order_v1`, which also checks the intake again
- * under the money lock and writes the pickup and who collects it.
+ * goes through `create_pickup_order_v2`, which also checks the intake and the
+ * unpaid-pickup caps again under the money lock and writes the pickup and who
+ * collects it.
  */
 export async function writeCardOpening(
   order: object, member: string | null, attempt: CardOpening,
   coupon: (CouponQuote & { amount: number }) | null, stock: CardOpeningStock,
-  pickup: PickupContact | null = null,
+  pickup: { contact: PickupContact; client: string } | null = null,
 ) {
   const shared = {
     p_restaurant: attempt.restaurant_id, p_order: { ...order, id: attempt.id },
@@ -31,7 +32,7 @@ export async function writeCardOpening(
     p_threshold: stock.threshold, p_revision: stock.catalogRevision,
   };
   const { data, error } = pickup
-    ? await createAdminClient().rpc("create_pickup_order_v1", { ...shared, p_pickup: pickup })
+    ? await createAdminClient().rpc("create_pickup_order_v2", { ...shared, p_pickup: pickup.contact, p_client: pickup.client })
     : await createAdminClient().rpc("create_pay_now_order_v1", { ...shared, p_member: member });
   const result = data as {
     orderId?: string; short?: unknown; couponUnavailable?: boolean; retry?: boolean; pickupRefused?: PickupRefusal;

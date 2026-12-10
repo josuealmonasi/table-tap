@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
@@ -11,8 +10,11 @@ import type { createAdminClient } from "@/lib/supabase/admin";
  * a sitting or an account (schema.sql, "Order ahead (pickup)").
  */
 
-/** Why no pickup can be taken now, as `pickup_intake_v1` and `create_pickup_order_v1` answer it. */
-export type PickupRefusal = "off" | "paused" | "closed" | "full";
+/**
+ * Why no pickup can be taken now, as `pickup_intake_v1` and `create_pickup_order_v2` answer it:
+ * the intake, the restaurant's 20 unpaid pickups, or this client's 2.
+ */
+export type PickupRefusal = "off" | "paused" | "closed" | "full" | "client";
 
 /** Who collects it, normalized: the name to call, and optional contact for this order only. */
 export interface PickupContact {
@@ -49,13 +51,17 @@ export function pickupContact(raw: unknown): PickupContact | null {
 }
 
 /**
- * The part of a retry's identity that only a pickup has: the mode, the timing
- * and who collects it. A retry with other details is another request, and a
- * table or counter request can never resume a pickup (nor the reverse).
+ * The part of a retry's identity that only a pickup has: the mode and the
+ * timing. Never who collects it: `orders.request_scope` is readable by staff
+ * and outlives the contact's purge, and an unkeyed hash of a phone number is
+ * the phone number. A retry with other details is refused by comparing them
+ * with the pickup's private row (`samePickupContact`).
  */
-export function pickupScope(contact: PickupContact): string {
-  const details = JSON.stringify(["pickup", "asap", contact.name, contact.email, contact.phone]);
-  return `pickup:${createHash("sha256").update(details).digest("hex")}`;
+export const PICKUP_SCOPE = "pickup:asap";
+
+/** Whether a retry names the same person the first request did. */
+export function samePickupContact(saved: PickupContact, asked: PickupContact): boolean {
+  return saved.name === asked.name && saved.email === asked.email && saved.phone === asked.phone;
 }
 
 /** Whether the restaurant takes a pickup now (`pickup_intake_v1`), or why not. */
@@ -74,6 +80,7 @@ export async function refusePickup(refusal: PickupRefusal): Promise<NextResponse
     case "paused": return await apiError("apiErr.notAccepting", 409);
     case "closed": return await apiError("apiErr.pickupClosed", 409);
     case "full": return await apiError("apiErr.pickupBusy", 429);
+    case "client": return await apiError("apiErr.pickupPending", 429);
     default: return await apiError("apiErr.pickupUnavailable", 409);
   }
 }

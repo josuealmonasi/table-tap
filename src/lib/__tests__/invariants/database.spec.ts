@@ -421,7 +421,7 @@ describe("order ahead's checkout asks one evaluator twice and confirms with the 
   const drop = read("supabase/drop.sql");
   const FUNCTIONS = [
     ["pickup_intake_v1", "uuid"],
-    ["create_pickup_order_v1", "uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb"],
+    ["create_pickup_order_v2", "uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb, text"],
   ];
 
   it("makes every new function a server-only definer with an empty search path, dropped by drop.sql", () => {
@@ -442,18 +442,33 @@ describe("order ahead's checkout asks one evaluator twice and confirms with the 
     const route = read("src/app/api/checkout/route.ts");
     expect(route).toMatch(/await pickupIntake\(supabase, restaurantId\)/);
     expect(read("src/lib/checkout/pickup.ts")).toContain('rpc("pickup_intake_v1"');
-    const writer = body("create_pickup_order_v1");
+    const writer = body("create_pickup_order_v2");
     expect(writer.indexOf("public.lock_restaurant_money(p_restaurant)"))
       .toBeLessThan(writer.indexOf("public.pickup_intake_v1(p_restaurant)"));
     expect(writer).toContain("p.status = 'awaiting_payment') >= 20");
+    // And one client's share of them, on the limiter's own key.
+    expect(writer).toContain("p.status = 'awaiting_payment' and p.client_key = p_client) >= 2");
+    expect(read("src/app/api/checkout/route.ts")).toContain("pickupClientKey(req, restaurantId)");
+    expect(read("src/lib/rate-limit.ts")).toMatch(/isRateLimited\(`pickup:\$\{pickupClientKey\(req, restaurantId\)\}`/);
+  });
+
+  it("retires the first pickup writer, which had no client cap, and keeps contacts out of the retry scope", () => {
+    expect(body("create_pickup_order_v1")).toContain("raise exception 'pickup_writer_retired'");
+    expect(body("create_pickup_order_v1")).not.toContain("insert into");
+    expect(drop).toContain("drop function if exists public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb);");
+    // request_scope is readable by staff and outlives the contact's purge.
+    const route = read("src/app/api/checkout/route.ts");
+    const scope = route.slice(route.indexOf("const cardMode"), route.indexOf("const cardScope"));
+    expect(scope).toContain("PICKUP_SCOPE");
+    expect(scope).not.toMatch(/pickup\.(name|email|phone)|pickupContact|body\.pickup/);
   });
 
   it("writes a pickup with no table, sitting or account, paid online on the restaurant's own account", () => {
-    const writer = body("create_pickup_order_v1");
+    const writer = body("create_pickup_order_v2");
     expect(writer).toContain("'pickup', null, null,\n      null, null,");
     expect(writer).toContain("v_order.total <= 0");
     expect(writer).toContain("v_attempt.stripe_account_id is distinct from v_account");
-    expect(read("src/lib/checkout/paynow-opening-write.ts")).toContain('rpc("create_pickup_order_v1"');
+    expect(read("src/lib/checkout/paynow-opening-write.ts")).toContain('rpc("create_pickup_order_v2"');
   });
 
   it("confirms the pickup in the transaction that marks its order paid", () => {

@@ -2103,6 +2103,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     pickupUnavailable: "Este restaurante no está recibiendo pedidos para recoger.",
     pickupClosed: "Los pedidos para recoger están cerrados en este momento. Inténtalo en el horario para recoger.",
     pickupBusy: "El restaurante tiene muchos pedidos para recoger esperando pago. Inténtalo en unos minutos.",
+    pickupPending: "Ya tienes pedidos para recoger esperando pago. Termina de pagarlos o espera unos minutos.",
     pickupNeedsPayment: "Un pedido para recoger se paga en línea, y este no tiene nada que cobrar.",
     pickupNeedsHours: "Configura el horario para recoger antes de activar los pedidos para recoger.",
     pickupNeedsCard: "Conecta tu cuenta de pagos con tarjeta antes de activar los pedidos para recoger.",

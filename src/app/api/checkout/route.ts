@@ -14,8 +14,8 @@ import { can } from "@/lib/plan";
 import { priceCart, type AppliedCoupon } from "@/lib/pricing";
 import { guardOrder } from "@/lib/order-guard";
 import { COUPON_CHANGED_SQLSTATE, couponQuote, toAppliedCoupon } from "@/lib/coupon-service";
-import { isCouponGuessLimited, isPickupLimited, isRoomLimited, isTableLimited } from "@/lib/rate-limit";
-import { pickupContact, pickupIntake, pickupScope, refusePickup } from "@/lib/checkout/pickup";
+import { isCouponGuessLimited, isPickupLimited, isRoomLimited, isTableLimited, pickupClientKey } from "@/lib/rate-limit";
+import { PICKUP_SCOPE, pickupContact, pickupIntake, refusePickup } from "@/lib/checkout/pickup";
 import { toCartPromos } from "@/lib/promotions";
 import { raiseStockNotifications } from "@/lib/stock-service";
 import { claimCheckoutCoupon } from "@/lib/checkout/claim-coupon";
@@ -42,7 +42,7 @@ export const runtime = "nodejs";
 // Creates a pending order, then a Stripe Checkout Session, and returns its URL.
 // A pay-later order goes straight to the kitchen and returns no URL. A pickup
 // (`fulfilment: "pickup"`) is always paid here by card, has no table, and is
-// written with who collects it (`create_pickup_order_v1`).
+// written with who collects it (`create_pickup_order_v2`).
 export async function POST(req: NextRequest) {
   const held = checkoutHold();
   try {
@@ -55,7 +55,12 @@ export async function POST(req: NextRequest) {
 
     const body = await jsonBody<CheckoutBody>(req);
     if (!body) return await apiError("apiErr.invalidRequest", 400);
-    const { restaurantId, tableId, items, couponCode, payLater } = body;
+    const { tableId, items, couponCode, payLater } = body;
+    // A pickup's restaurant is a canonical UUID: the per-restaurant limiter and
+    // the per-client cap key on it, and another spelling of the same id
+    // (no hyphens, braces, upper case) would open a second allowance.
+    const isPickup = body.fulfilment === "pickup";
+    const restaurantId = isPickup ? uuidOf(body.restaurantId)?.toLowerCase() ?? "" : body.restaurantId;
     if (await isTableLimited(req, "checkout", typeof tableId === "string" ? tableId : null, 10)) {
       return await apiError("apiErr.tooManyAttempts", 429);
     }
@@ -74,8 +79,9 @@ export async function POST(req: NextRequest) {
     if (body.fulfilment !== undefined && body.fulfilment !== "standard" && body.fulfilment !== "pickup") {
       return await apiError("apiErr.orderData", 400);
     }
-    const pickup = body.fulfilment === "pickup" ? pickupContact(body.pickup) : null;
-    if (body.fulfilment === "pickup") {
+    const pickup = isPickup ? pickupContact(body.pickup) : null;
+    const pickupClient = isPickup ? pickupClientKey(req, restaurantId) : null;
+    if (isPickup) {
       if (!pickup) return await apiError("apiErr.pickupDetails", 400);
       if (tableId != null || payLater) return await apiError("apiErr.orderData", 400);
       if (await isPickupLimited(req, restaurantId)) return await apiError("apiErr.tooManyAttempts", 429);
@@ -88,8 +94,10 @@ export async function POST(req: NextRequest) {
     const intent = payLater && ref ? { restaurantId, ref, scope: orderRequestScope(surface, body), legacyScope: surface } : null;
     // Keep deferred scopes unchanged: saved intents must still match. Only a
     // pay-now scope adds the mode, so it cannot resume a deferred order; a
-    // pickup adds its details, so it resumes only the same pickup.
-    const cardMode = `${surface}:payLater:false${pickup ? `:${pickupScope(pickup)}` : ""}`;
+    // pickup adds its mode and timing, never who collects it (a waiter can
+    // read the scope). A retry with other contact details is refused against
+    // the pickup's private row instead (`resumePayNowCheckout`).
+    const cardMode = `${surface}:payLater:false${pickup ? `:${PICKUP_SCOPE}` : ""}`;
     const cardScope = !payLater && ref ? orderRequestScope(cardMode, body) : null;
     if (intent) {
       const previous = await readOrderIntent(intent);
@@ -112,7 +120,7 @@ export async function POST(req: NextRequest) {
     }
 
     const cardRetry = cardScope && ref ? {
-      restaurantId, ref, scope: cardScope, stripeAccount: restaurant.stripe_account_id,
+      restaurantId, ref, scope: cardScope, stripeAccount: restaurant.stripe_account_id, pickup,
     } : null;
     if (cardRetry) {
       const previous = await resumePayNowCheckout(cardRetry);
@@ -300,7 +308,8 @@ export async function POST(req: NextRequest) {
     held.hold(async () => { if (!keepHolds) await undoClaim(); });
     const written = await writeCardOpening(
       { ...orderRow, ...(cardRetry ? { request_ref: ref, request_scope: cardScope } : {}) }, member, attempt,
-      coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null, stock, pickup);
+      coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null, stock,
+      pickup && pickupClient ? { contact: pickup, client: pickupClient } : null);
     if (!written.id || written.error) {
       keepHolds = !written.refusal && !written.short && !written.couponUnavailable && !written.retry
         && !written.pickupRefused && !cardOpeningRolledBack(written.error?.code);

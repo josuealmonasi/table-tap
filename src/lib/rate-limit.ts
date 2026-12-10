@@ -162,9 +162,18 @@ export async function isTableLimited(
  * through. The key names neither the address nor the restaurant.
  */
 export function isPickupLimited(req: NextRequest, restaurantId: string): Promise<boolean> {
-  const key = createHmac("sha256", process.env.SUPABASE_SECRET_KEY ?? "")
-    .update(`${clientKey(req)}|pickup|${restaurantId.toLowerCase()}`)
+  return isRateLimited(`pickup:${pickupClientKey(req, restaurantId)}`, 10, 600, "refuse");
+}
+
+/**
+ * This address at this restaurant, as the pickup limiter counts it: a keyed
+ * hash of the two, so it names neither. `create_pickup_order_v2` stores it on
+ * the pickup to allow each client two unpaid pickups at once. The restaurant
+ * id must already be the canonical lower-case UUID.
+ */
+export function pickupClientKey(req: NextRequest, restaurantId: string): string {
+  return createHmac("sha256", process.env.SUPABASE_SECRET_KEY ?? "")
+    .update(`${clientKey(req)}|pickup|${restaurantId}`)
     .digest("hex")
     .slice(0, 20);
-  return isRateLimited(`pickup:${key}`, 10, 600, "refuse");
 }

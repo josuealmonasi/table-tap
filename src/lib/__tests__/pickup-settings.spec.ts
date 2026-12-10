@@ -83,7 +83,13 @@ describe("pickup settings", () => {
     expect(await savePickupSettings("r1", null, { pickup_prep_minutes: 500 })).toBeNull();
     expect(upserts[0].row.prep_minutes).toBe(120);
     for (const bad of [{ pickup_prep_minutes: "" }, { pickup_enabled: "yes" }, { pickup_hours: "always" },
-      { pickup_hours: { enabled: true, rules: [] } }]) {
+      { pickup_hours: { enabled: true, rules: [] } }, { pickup_hours: [] },
+      { pickup_hours: { enabled: true, rules: [null] } }, { pickup_hours: { enabled: true, rules: ["mon"] } },
+      { pickup_hours: { enabled: true, rules: [{ allDay: true }] } },
+      { pickup_hours: { enabled: true, rules: [{ days: "1,2", allDay: true }] } },
+      { pickup_hours: { enabled: true, rules: [{ days: [7], allDay: true }] } },
+      { pickup_hours: { enabled: true, rules: [{ days: [1.5], allDay: true }] } },
+      { pickup_hours: { enabled: true, rules: [{ days: ["1"], allDay: true }] } }]) {
       expect((await savePickupSettings("r1", null, bad))?.status, JSON.stringify(bad)).toBe(400);
     }
   });

@@ -64,7 +64,8 @@ export const cases = [
   ["pickup availability and contact access", async db => {
     const { id: tenant } = await restaurant(db); // casa
     assert.equal(await value(db, "select public.pickup_available_v1($1) as value", [tenant]), false);
-    await db.query("insert into restaurant_pickup_settings (restaurant_id, enabled) values ($1, true)", [tenant]);
+    // On needs live hours (restaurant_pickup_settings_hours_live).
+    await openPickup(db, tenant);
     assert.equal(await value(db, "select public.pickup_available_v1($1) as value", [tenant]), true);
     await db.query("update restaurants set plan = 'caja' where id = $1", [tenant]);
     assert.equal(await value(db, "select public.pickup_available_v1($1) as value", [tenant]), false);
@@ -140,6 +141,26 @@ export const cases = [
     assert.deepEqual((await writePickup(db, tenant, account)).result, { pickupRefused: "full" });
     assert.equal(await value(db, "select count(*)::int as value from orders where restaurant_id = $1", [tenant]), 20);
   }],
+  ["pickup writer: two unpaid pickups per client, and the first writer is retired", async db => {
+    const { id: tenant, account } = await restaurant(db);
+    await openPickup(db, tenant);
+    const client = clientKey();
+    const first = await writePickup(db, tenant, account, { client });
+    await writePickup(db, tenant, account, { client });
+    assert.deepEqual((await writePickup(db, tenant, account, { client })).result, { pickupRefused: "client" });
+    // Another client is not held up by this one.
+    assert.ok((await writePickup(db, tenant, account)).result.orderId);
+    assert.equal(await value(db, "select client_key as value from order_pickups where order_id = $1", [first.id]), client);
+    // A pickup no longer awaiting payment frees its slot.
+    await db.query("update order_pickups set status = 'cancelled', cancelled_at = now() where order_id = $1", [first.id]);
+    assert.ok((await writePickup(db, tenant, account, { client })).result.orderId);
+    // A key that is not the limiter's is refused outright, never counted as nobody's.
+    await refused(db, "pickup_client_missing", () => writePickup(db, tenant, account, { client: null }));
+    await refused(db, "pickup_client_missing", () => writePickup(db, tenant, account, { client: "203.0.113.30" }));
+    // create_pickup_order_v1 had no client cap: it reached dev before review and now takes nothing.
+    await refused(db, "pickup_writer_retired", () => db.query(
+      "select public.create_pickup_order_v1($1, '{}', '{}', null, '[]', false, 0, 'initial', '{}')", [tenant]));
+  }],
   ["pickup payment confirms it once; expiry takes the pickup and its contact", async db => {
     const { id: tenant, account } = await restaurant(db);
     await openPickup(db, tenant);
@@ -178,8 +199,8 @@ async function openPickup(db, tenant, { charges = true } = {}) {
     '{"enabled": true, "rules": [{"days": [0, 1, 2, 3, 4, 5, 6], "allDay": true}]}')`, [tenant]);
 }
 
-/** The route's call to create_pickup_order_v1, for a MX$100 pickup. */
-async function writePickup(db, tenant, account, { otherOrder = false, total = 100 } = {}) {
+/** The route's call to create_pickup_order_v2, for a MX$100 pickup. */
+async function writePickup(db, tenant, account, { otherOrder = false, total = 100, client = clientKey() } = {}) {
   const id = randomUUID();
   const revision = await value(db, `select coalesce((select revision::text from order_catalog_revisions
     where restaurant_id = $1), 'initial') as value`, [tenant]);
@@ -187,7 +208,12 @@ async function writePickup(db, tenant, account, { otherOrder = false, total = 10
   const metadata = { restaurant_id: tenant, order_id: otherOrder ? randomUUID() : id };
   const attempt = { id, restaurant_id: tenant, stripe_account_id: account, livemode: false, currency: "MXN",
     amount_cents: Math.round(total * 100), metadata, order_ids: [id], idempotency_key: `checkout-${id}`, stripe_params: {} };
-  const result = await value(db, `select public.create_pickup_order_v1($1, $2, $3, null, '[]'::jsonb, false, 0, $4, $5)
-    as value`, [tenant, order, attempt, revision, { name: "Ana", email: "ana@example.invalid", phone: null }]);
+  const result = await value(db, `select public.create_pickup_order_v2($1, $2, $3, null, '[]'::jsonb, false, 0, $4, $5, $6)
+    as value`, [tenant, order, attempt, revision, { name: "Ana", email: "ana@example.invalid", phone: null }, client]);
   return { id, result };
+}
+
+/** A client as the pickup limiter keys one: 20 hex characters naming nobody. */
+function clientKey() {
+  return randomUUID().replaceAll("-", "").slice(0, 20);
 }

@@ -1,4 +1,15 @@
+import { createHmac, randomUUID } from "node:crypto";
 import { MARK } from "../api-fixtures.mjs";
+
+/** A documentation address (TEST-NET-3) of its own, so its pickup allowance is nobody else's. */
+const PICKUP_ADDRESS = "203.0.113.47";
+
+/** The server's `pickupClientKey` for an address and a restaurant (rate-limit.ts). */
+function pickupClientKey(address, restaurantId) {
+  const secret = process.env.SUPABASE_SECRET_KEY ?? "";
+  const client = createHmac("sha256", secret).update(address).digest("hex").slice(0, 20);
+  return createHmac("sha256", secret).update(`${client}|pickup|${restaurantId}`).digest("hex").slice(0, 20);
+}
 
 // Order ahead (PR 2): a pickup through the diner's checkout, and the owner's
 // switch for it. The demo restaurant is on Casa, which carries pickup, and
@@ -60,6 +71,43 @@ export function checkoutPickupCases(fx) {
       },
       body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
       expect: [409], expectError: /horario para recoger|pickup hours/i },
+    // Another spelling of the same restaurant id would open another allowance.
+    { name: "POST /api/checkout (pickup, a restaurant id without hyphens)", as: "diner", method: "POST",
+      path: "/api/checkout",
+      body: { restaurantId: r.replaceAll("-", ""), tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
+      expect: [400] },
+    { name: "POST /api/checkout (pickup, a restaurant id in upper case)", as: "diner", method: "POST",
+      path: "/api/checkout",
+      body: { restaurantId: r.toUpperCase(), tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
+      // Read as this restaurant, which has pickup switched off.
+      expect: [409], expectError: /para recoger|pickup orders/i },
+    // One client holds at most two unpaid pickups at a restaurant. Two are
+    // waiting under this address's key; the third is refused before Stripe.
+    { name: "POST /api/checkout (pickup, a third unpaid pickup from one client)", as: "diner", method: "POST",
+      path: "/api/checkout", headers: { "x-forwarded-for": PICKUP_ADDRESS },
+      arrange: async f => {
+        const key = pickupClientKey(PICKUP_ADDRESS, r);
+        const putReaderBack = await f.withCardReader();
+        const putPickupBack = await withPickup(f);
+        const ids = [randomUUID(), randomUUID()];
+        for (const id of ids) {
+          const { error } = await f.admin.from("orders").insert({ id, restaurant_id: r, fulfilment: "pickup",
+            status: "pending_payment", paid: false, note: MARK, items: [], subtotal: 10, service_fee: 0, tip: 0,
+            tax_pct: 0, discount: 0, total: 10, currency: "MXN" });
+          if (error) throw new Error(`could not create an unpaid pickup: ${error.message}`);
+          const { error: rowError } = await f.admin.from("order_pickups").insert({ order_id: id, restaurant_id: r,
+            prep_minutes: 20, promised_at: new Date(Date.now() + 20 * 60_000).toISOString(), client_key: key });
+          if (rowError) throw new Error(`could not create its pickup row: ${rowError.message}`);
+        }
+        return async () => {
+          await f.admin.from("orders").delete().in("id", ids).eq("restaurant_id", r);
+          await f.admin.from("rate_limits").delete().eq("bucket", `pickup:${key}`);
+          await putPickupBack();
+          await putReaderBack();
+        };
+      },
+      body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
+      expect: [429], expectError: /esperando pago|waiting for payment/i },
     // The whole pickup path as far as Stripe, which refuses the fake account:
     // the intake, the pickup writer and its frozen request all ran. Stripe
     // made no page, so the pending pickup, its contact and the fee go back.

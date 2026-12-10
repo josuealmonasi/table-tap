@@ -5,8 +5,10 @@
 // is paid in the transaction that confirms its `order_pickups` row
 // (confirm_pickup_payment), and the money is one card payment against that
 // order. So: every pickup order has its progress row; a pickup still awaiting
-// payment is an unpaid pending order; a confirmed, ready, collected or no-show
-// pickup is a paid order with a card payment of its own covering it.
+// payment is an unpaid pending order; a confirmed, ready or collected pickup
+// is a paid order with a card payment of its own covering it; and a cancelled
+// order is a cancelled or no-show pickup, and a cancelled pickup a cancelled
+// order.
 // ============================================================================
 
 const CENT = 0.011;
@@ -41,7 +43,11 @@ export async function checkPickups(db, { ok, bad }) {
     const missing = orders.filter(o => !progress.has(o.id) || progress.get(o.id).restaurant_id !== o.restaurant_id);
     const disagree = orders.filter(o => {
       const p = progress.get(o.id);
-      if (!p || p.status === "cancelled") return false;
+      if (!p) return false;
+      // A cancelled order is a cancelled (or no-show) pickup, and a cancelled pickup a cancelled order.
+      if (o.status === "cancelled" && p.status !== "cancelled" && p.status !== "no_show") return true;
+      if (p.status === "cancelled" && o.status !== "cancelled") return true;
+      if (p.status === "cancelled" || p.status === "no_show") return false;
       return p.status === "awaiting_payment" ? (o.paid || o.status !== "pending_payment") : !o.paid;
     });
     const unbacked = orders.filter(o => o.paid && Number(o.total) > 0
