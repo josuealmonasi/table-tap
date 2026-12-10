@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
-import { DeleteIcon } from "@/components/ui/icons";
+import { DeleteIcon, AddIcon } from "@/components/ui/icons";
 import { useT } from "@/lib/i18n/context";
 import PlanLock from "@/components/dashboard/plan/PlanLock";
 import {
@@ -229,10 +229,10 @@ export default function ScheduleDialog({
 
       <button
         type="button"
-        className="tt-btn tt-btn-ghost tt-btn-sm"
+        className="tt-btn tt-btn-outline tt-btn-sm"
         onClick={() => setRules(rs => [...rs, EMPTY_RULE])}
       >
-        {t("sched.addRule")}
+        <AddIcon size={16} aria-hidden="true" />{t("sched.addRule")}
       </button>
 
       {error && <p className="tt-field-error">{error}</p>}

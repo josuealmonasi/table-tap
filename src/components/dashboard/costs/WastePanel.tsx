@@ -11,7 +11,7 @@ import { WASTE_REASONS } from "@/lib/costs/usage";
 import type { StockView } from "@/lib/costs/stock-server";
 import { useCostsSend } from "@/hooks/useCostsSend";
 import { useWhen } from "@/hooks/useWhen";
-import { DeleteIcon } from "@/components/ui/icons";
+import { DeleteIcon, AddIcon } from "@/components/ui/icons";
 import { SEP } from "@/lib/separator";
 
 interface WastePanelProps {
@@ -55,7 +55,7 @@ export default function WastePanel({ stock, currency, timeZone }: WastePanelProp
       <section className="tt-costs-period" aria-label={t("costs.wasteTitle")}>
         <div className="tt-section-head">
           <h2 className="tt-costs-heading">{t("costs.wasteTitle")}</h2>
-          <Link href="/dashboard/waste" className="tt-btn tt-btn-primary tt-btn-sm">+ {t("costs.wasteRecord")}</Link>
+          <Link href="/dashboard/waste" className="tt-btn tt-btn-primary tt-btn-sm"><AddIcon size={16} aria-hidden="true" />{t("costs.wasteRecord")}</Link>
         </div>
         <div className="tt-analytics-tiles">
           {WASTE_REASONS.map(r => (

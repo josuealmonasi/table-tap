@@ -34,7 +34,7 @@ export default function NfcStickerAction({ tableTitle, url }: NfcStickerActionPr
 
   return (
     <>
-      <button className="tt-btn tt-btn-ghost tt-btn-sm" type="button" onClick={openGuide}>
+      <button className="tt-btn tt-btn-outline tt-btn-sm" type="button" onClick={openGuide}>
         {t("dash.nfcAction")}
       </button>
       <Modal open={open} onClose={closeGuide} title={t("dash.nfcTitle", { table: tableTitle })} maxWidth={460}>

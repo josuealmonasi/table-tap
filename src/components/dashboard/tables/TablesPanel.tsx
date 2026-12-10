@@ -97,7 +97,7 @@ export default function TablesPanel({
   // The QR codes above it still work — the fast-food code is the whole point of
   // the free plan — so only the "add a table" half is replaced.
   const addTableDialog = tablesAllowed ? (
-    <AddInDialog label={t("dash.addTable")} title={t("dash.addTable")} maxWidth={520}>
+    <AddInDialog label={t("dash.addTable")} addIcon title={t("dash.addTable")} maxWidth={520}>
       {addForm}
     </AddInDialog>
   ) : (

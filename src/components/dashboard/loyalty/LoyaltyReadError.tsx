@@ -11,7 +11,7 @@ export default function LoyaltyReadError() {
   const [pending, startTransition] = useTransition();
   return <div className="tt-card" style={{ padding: "var(--tt-space-5)" }} role="alert">
     <p>{t("loyalty.readFailed")}</p>
-    <button type="button" className="tt-btn" disabled={pending}
+    <button type="button" className="tt-btn tt-btn-outline" disabled={pending}
       onClick={() => startTransition(() => router.refresh())}>
       {t("fallback.retry")}
     </button>

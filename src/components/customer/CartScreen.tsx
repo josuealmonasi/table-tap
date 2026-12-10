@@ -13,7 +13,7 @@ import CouponBox from "./CouponBox";
 import SuggestionStrip from "./SuggestionStrip";
 import OrderTotals from "./OrderTotals";
 import TipPicker from "./TipPicker";
-import { BackIcon } from "@/components/ui/icons";
+import { BackIcon, AddIcon } from "@/components/ui/icons";
 import CartCheckoutActions from "./CartCheckoutActions";
 import PlaceIdentity from "./PlaceIdentity";
 import PrivacyHint from "./PrivacyHint";
@@ -194,7 +194,7 @@ export default function CartScreen({
             ))}
 
             <button className="tt-add-more" onClick={onAddMore}>
-              {t("cart.addMore")}
+              <AddIcon size={16} aria-hidden="true" />{t("cart.addMore")}
             </button>
 
             {/* Not on Caja: the list is shown at the register, so a name, a note

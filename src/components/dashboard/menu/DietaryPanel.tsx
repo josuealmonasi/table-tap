@@ -6,7 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useT } from "@/lib/i18n/context";
 import { useDietaryTagEditor } from "@/hooks/useDietaryTagEditor";
 import { isBuiltIn, tagLabel, type StoredDietaryTag } from "@/lib/dietary";
-import { DeleteIcon, EditIcon } from "@/components/ui/icons";
+import { DeleteIcon, EditIcon, AddIcon } from "@/components/ui/icons";
 import DietaryTagForm from "./DietaryTagForm";
 
 /**
@@ -97,7 +97,7 @@ export default function DietaryPanel({ tags }: { tags: StoredDietaryTag[] }) {
       ))}
 
       <button className="tt-add-more tt-mt-3" onClick={() => setAdding(true)}>
-        {t("menu.addDietary")}
+        <AddIcon size={16} aria-hidden="true" />{t("menu.addDietary")}
       </button>
 
       <Modal

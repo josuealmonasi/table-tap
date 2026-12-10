@@ -13,6 +13,7 @@ import { useCostsSend } from "@/hooks/useCostsSend";
 import { useWhen } from "@/hooks/useWhen";
 import PurchaseDialog from "./PurchaseDialog";
 import { SEP } from "@/lib/separator";
+import { AddIcon } from "@/components/ui/icons";
 
 interface BuyPanelProps {
   stock: StockView;
@@ -74,7 +75,7 @@ export default function BuyPanel({ stock, currency, timeZone, retryScope }: BuyP
           <h2 className="tt-costs-heading">{t("costs.buyTitle")}</h2>
           <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" onClick={() => setRecording(true)}
             disabled={stock.ingredients.length === 0}>
-            + {t("costs.purchaseRecord")}
+            <AddIcon size={16} aria-hidden="true" />{t("costs.purchaseRecord")}
           </button>
         </div>
         <p className="tt-muted tt-costs-hint">{t("costs.buyHint", { days: stock.coverDays })}</p>

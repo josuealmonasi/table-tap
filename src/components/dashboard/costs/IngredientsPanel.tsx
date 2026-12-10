@@ -13,6 +13,7 @@ import type { Ingredient, RecipeLine } from "@/lib/costs/recipe-cost";
 import { useCostsSend } from "@/hooks/useCostsSend";
 import IngredientDialog from "./IngredientDialog";
 import { SEP } from "@/lib/separator";
+import { AddIcon } from "@/components/ui/icons";
 
 interface IngredientsPanelProps {
   ingredients: Ingredient[];
@@ -71,7 +72,7 @@ export default function IngredientsPanel({ ingredients, recipes, currency }: Ing
       <div className="tt-section-head">
         <h2 className="tt-costs-heading">{t("costs.ingredientsTitle")}</h2>
         <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" onClick={() => setOpen("new")}>
-          + {t("costs.addIngredient")}
+          <AddIcon size={16} aria-hidden="true" />{t("costs.addIngredient")}
         </button>
       </div>
       <p className="tt-muted tt-costs-hint">{t("costs.ingredientsHint")}</p>

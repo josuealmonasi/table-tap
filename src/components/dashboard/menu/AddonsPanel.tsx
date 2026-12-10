@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n/context";
 import { Modal } from "@/components/ui/Modal";
 import AddonForm from "./AddonForm";
 import AddonRow from "./AddonRow";
+import { AddIcon } from "@/components/ui/icons";
 
 interface AddonsPanelProps {
   addons: MenuItem[];
@@ -84,7 +85,7 @@ export default function AddonsPanel({
         return (
           <>
             <button className="tt-add-more" onClick={() => setAdding(true)}>
-              {t("menu.addExtra")}
+              <AddIcon size={16} aria-hidden="true" />{t("menu.addExtra")}
             </button>
             <Modal
               open={adding}

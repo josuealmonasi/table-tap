@@ -72,10 +72,10 @@ export default function QrCard({ title, subtitle, qr, downloadName, showNfc = fa
           {qr.url}
         </a>
         <div className="tt-qr-actions">
-          <button className="tt-btn tt-btn-ghost tt-btn-sm" onClick={downloadSvg}>
+          <button className="tt-btn tt-btn-outline tt-btn-sm" onClick={downloadSvg}>
             {t("dash.download")}
           </button>
-          <button className="tt-btn tt-btn-ghost tt-btn-sm" onClick={printQr}>
+          <button className="tt-btn tt-btn-outline tt-btn-sm" onClick={printQr}>
             {t("dash.print")}
           </button>
           {showNfc && <NfcStickerAction tableTitle={title} url={qr.url} />}

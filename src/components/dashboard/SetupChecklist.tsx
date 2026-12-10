@@ -44,7 +44,7 @@ export default function SetupChecklist({ steps }: SetupChecklistProps) {
 
   return (
     <div className="tt-section tt-setup">
-      <div className="tt-section-head">
+      <div className="tt-section-head tt-setup-head">
         <h3 className="tt-serif tt-m-0">{t("setup.title")}</h3>
         <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={hide}>{t("setup.hide")}</button>
       </div>
@@ -66,7 +66,7 @@ export default function SetupChecklist({ steps }: SetupChecklistProps) {
             {step.done ? (
               <span className="tt-muted tt-setup-state">{t("setup.done")}</span>
             ) : (
-              <Link className="tt-btn tt-btn-ghost tt-btn-sm" href={step.href}>{t("setup.go")}</Link>
+              <Link className="tt-btn tt-btn-outline tt-btn-sm tt-setup-go" href={step.href}>{t("setup.go")}</Link>
             )}
           </li>
         ))}
