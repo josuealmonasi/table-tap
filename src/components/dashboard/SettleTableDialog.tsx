@@ -326,7 +326,7 @@ export default function SettleTableDialog({
                 the board, which already asks for a reason, rather than through
                 a path here that assumes a table. */}
             {tableId && <button
-              className="tt-btn tt-btn-outline tt-btn-sm tt-w-full tt-mt-3"
+              className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
               disabled={busy}
               onClick={() => setAsking(true)}
             >

@@ -4905,10 +4905,13 @@ a.tt-btn {
 
 /* Cash: "Recibido" and the change to hand back (CashChange). It reuses the
    tip chips, so the amounts read as the same kind of option. */
+/* 12px above: in the settle dialog "Recibido" sat 4px under the "Total a
+   cobrar" row. The dialogs that hold it are plain blocks whose children each
+   carry their own margin, so the space is set here, once, for all five. */
 .tt-cash-change {
   display: grid;
   gap: var(--tt-space-2);
-  margin: var(--tt-space-1) 0 var(--tt-space-3);
+  margin: var(--tt-space-3) 0;
 }
 .tt-cash-change-result {
   margin: 0;
