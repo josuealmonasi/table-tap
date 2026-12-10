@@ -89,7 +89,7 @@ for (const size of SIZES) {
     skip: !fixtures.card && prod ? "no card to show yet" : undefined,
     run: async ({ tab, log, phase }) => {
       if (!fixtures.card) throw new Error("the seed has no card with a reward spent");
-      await navigate(tab, `${BASE}/rewards?c=${fixtures.card.code}`, phase, trackData(tab));
+      await navigate(tab, `${BASE}/rewards#c=${fixtures.card.code}`, phase, trackData(tab));
       await tab.waitForSelector(".tt-rewards", { timeout: 30000 });
       return { failures: await look(tab, "signed out · /rewards (a card)", phase, log), audits: 1 };
     },

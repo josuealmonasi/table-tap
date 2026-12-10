@@ -15,7 +15,11 @@ export function loyaltyAttachCases() {
       check: async (d, f) => {
         const { data, error } = await f.admin.from("orders").select("loyalty_card_id").eq("id", f.attachCase.ids[0]).single();
         if (error || data?.loyalty_card_id !== f.attachCase.cardId) return "the card was not attached to the order";
-        return d.card?.suffix === f.attachCase.code.slice(-4) && (await f.attachCase.visits()).length === 0
+        // Staff see a label drawn from the card's id (credential.ts cardLabel),
+        // never a fragment of the printed code: the code spends money.
+        const label = f.attachCase.cardId.replaceAll("-", "").slice(0, 8).toUpperCase();
+        const leaked = JSON.stringify(d).includes(f.attachCase.code.slice(-4));
+        return d.card?.suffix === label && !leaked && (await f.attachCase.visits()).length === 0
           || "attachment exposed the code or stamped before payment";
       } })),
     { ...base, name: "POST /api/loyalty/attach (kitchen refused)", as: "kitchen", body, expect: [403] },
