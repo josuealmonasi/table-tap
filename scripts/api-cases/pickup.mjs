@@ -4,6 +4,15 @@ import { MARK } from "../api-fixtures.mjs";
 /** A documentation address (TEST-NET-3) of its own, so its pickup allowance is nobody else's. */
 const PICKUP_ADDRESS = "203.0.113.47";
 
+/**
+ * Every other pickup checkout case gets an address of its own too, from
+ * 203.0.113.51 up (nothing else in the gate uses that range). A counter
+ * checkout is limited to ten a minute per address (`isTableLimited`, the
+ * "counter" table), and these cases sent from the gate's own address used up
+ * that allowance: the next counter cases, pickup or not, answered 429.
+ */
+const ownAddress = (c, i) => c.headers ? c : { ...c, headers: { "x-forwarded-for": `203.0.113.${51 + i}` } };
+
 /** The server's `pickupClientKey` for an address and a restaurant (rate-limit.ts). */
 function pickupClientKey(address, restaurantId) {
   const secret = process.env.SUPABASE_SECRET_KEY ?? "";
@@ -43,7 +52,7 @@ export function checkoutPickupCases(fx) {
   const r = restaurant.id;
   const cart = [{ itemId: dish.id, name: dish.name, price: Number(dish.price), qty: 3, emoji: "🍽️", mods: {} }];
   const pickup = { name: `${MARK} Ana`, email: "nobody@tabletap.shop" };
-  return [
+  const cases = [
     { name: "POST /api/checkout (pickup, switched off)", as: "diner", method: "POST", path: "/api/checkout",
       arrange: f => f.withCardReader(),
       body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
@@ -99,8 +108,14 @@ export function checkoutPickupCases(fx) {
             prep_minutes: 20, promised_at: new Date(Date.now() + 20 * 60_000).toISOString(), client_key: key });
           if (rowError) throw new Error(`could not create its pickup row: ${rowError.message}`);
         }
+        // Deleted before the next case: two unpaid pickups left behind would
+        // hold slots, and the money gate would find orders nobody paid.
         return async () => {
-          await f.admin.from("orders").delete().in("id", ids).eq("restaurant_id", r);
+          const { error: gone } = await f.admin.from("orders").delete().in("id", ids).eq("restaurant_id", r);
+          if (gone) throw new Error(`could not delete the unpaid pickups: ${gone.message}`);
+          const { count } = await f.admin.from("order_pickups").select("order_id", { count: "exact", head: true })
+            .in("order_id", ids);
+          if (count) throw new Error(`${count} unpaid pickup row(s) were left behind`);
           await f.admin.from("rate_limits").delete().eq("bucket", `pickup:${key}`);
           await putPickupBack();
           await putReaderBack();
@@ -131,6 +146,7 @@ export function checkoutPickupCases(fx) {
         return !rows.some(x => x.status === "open") || `the fee it reserved was left ${JSON.stringify(rows.map(x => x.status))}`;
       } },
   ];
+  return cases.map(ownAddress);
 }
 
 export function pickupSettingsCases(fx) {
