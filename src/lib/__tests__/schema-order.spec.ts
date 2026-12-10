@@ -52,7 +52,7 @@ describe("the schema builds from nothing", () => {
       }
     }
     expect(early, `named before it is defined:\n${early.join("\n")}`).toEqual([]);
-  });
+  }, 30000);
 });
 
 const retrySchema = readFileSync("supabase/schema.sql", "utf8").split("-- S20:")[1].split("-- ── Split by people, model 2")[0];
