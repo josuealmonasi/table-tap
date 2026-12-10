@@ -1046,12 +1046,14 @@ async function seedDemo(pg, production) {
   // Cuentas abiertas has a refund to list and the bell its notice — without
   // one, every gate measures that screen with the list missing. The payment
   // intent is made up and the demo has no Stripe account, so the screen says
-  // to connect one rather than offering a refund Stripe would refuse.
+  // to connect one rather than offering a refund Stripe would refuse. Its
+  // currency is set here so the background check never asks Stripe about a
+  // charge that does not exist, even after the demo connects an account.
   await bulkInsert(
     pg,
     "refunds_due",
-    ["restaurant_id", "stripe_payment_intent", "amount", "table_label"],
-    [[rid, "pi_demo_paid_twice", 84.5, tables[2]?.label ?? "3"]],
+    ["restaurant_id", "stripe_payment_intent", "amount", "currency", "table_label"],
+    [[rid, "pi_demo_paid_twice", 84.5, "MXN", tables[2]?.label ?? "3"]],
   );
   await bulkInsert(
     pg,
