@@ -48,6 +48,12 @@ interface OrderCardProps {
   /** The restaurant's thresholds for a ticket that has waited too long. */
   warnMinutes?: number;
   lateMinutes?: number;
+  /**
+   * The restaurant's own zone. Without it a ticket showed the time on the
+   * viewer's device, so a manager travelling, or a tablet set to UTC, read
+   * 7:27 p.m. for an order placed at 1:27 p.m. in Mexico City.
+   */
+  timeZone?: string;
 }
 
 /** One board ticket: preparation facts, an advance button, and money for the floor. */
@@ -61,6 +67,7 @@ export default function OrderCard({
   onStationReady,
   warnMinutes = DEFAULT_TICKET_WARN_MINUTES,
   lateMinutes = DEFAULT_TICKET_LATE_MINUTES,
+  timeZone,
 }: OrderCardProps) {
   const t = useT();
   const money = hasOrderMoney(order) ? order : null;
@@ -94,6 +101,7 @@ export default function OrderCard({
   const placedAt = new Date(order.created_at).toLocaleTimeString(dateLocale(locale), {
     hour: "2-digit",
     minute: "2-digit",
+    timeZone,
   });
 
   return (

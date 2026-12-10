@@ -34,7 +34,7 @@ it("seeds the kitchen board with tickets, without order money or diner lookup id
   expect(state.filters.some(filter => filter[1] === "written_off")).toBe(false);
   expect(board.props.initialRequests).toEqual([call]);
   expect(board.props.kitchen).toBe(true);
-  expect(board.props.restaurant).toEqual({ id: "r1", currency: "MXN" });
+  expect(board.props.restaurant).toEqual({ id: "r1", currency: "MXN", timezone: "America/Mexico_City" });
 });
 it.each(["owner", "manager", "waiter", "cashier"])("keeps full orders for %s", async role => {
   state.role = role;

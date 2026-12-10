@@ -1027,6 +1027,7 @@ myBill: "View my bill",
   },
   tip: {
     tooLarge: "The tip can be up to {max}. Change the amount to continue.",
+    negative: "A tip can’t be negative. Change the amount to continue.",
     prompt: "Add a tip?",
     none: "No tip",
     other: "Other",

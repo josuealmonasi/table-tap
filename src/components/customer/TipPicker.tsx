@@ -51,8 +51,10 @@ export default function TipPicker({
     // browser's own message, which follows the browser's language rather than
     // the one the diner chose here. The limit is stated above the field in
     // our copy instead. A larger tip stays here for the diner to correct.
+    // The same holds for a negative one: `min` showed an English message in
+    // the Spanish checkout, so the form skips the browser's checks entirely.
     const amount = +(Number(draft) || 0).toFixed(2);
-    if (!Number.isFinite(amount) || amount > maxTip) return;
+    if (!Number.isFinite(amount) || amount < 0 || amount > maxTip) return;
     onCustomTip(amount > 0 ? amount : null);
     setAsking(false);
   }
@@ -111,12 +113,11 @@ export default function TipPicker({
         <p className="tt-muted tt-mt-0 tt-text-12">
           {t("tip.max", { max: formatMoney(maxTip, currency) })}
         </p>
-        <form onSubmit={confirmCustom}>
+        <form onSubmit={confirmCustom} noValidate>
           <input
             className="tt-input"
             type="number"
             inputMode="decimal"
-            min="0"
             step="0.01"
             placeholder="0.00"
             value={draft}
@@ -124,6 +125,7 @@ export default function TipPicker({
             autoFocus
             required
           />
+          {Number(draft) < 0 && <p className="tt-field-error" role="alert">{t("tip.negative")}</p>}
           {Number(draft) > maxTip && <p className="tt-field-error" role="alert">{t("tip.tooLarge", { max: formatMoney(maxTip, currency) })}</p>}
           <div
             className="tt-flex tt-justify-end tt-gap-2 tt-mt-4"
