@@ -165,6 +165,7 @@ describe("every new order goes through one guard", () => {
       ["create_online_order_intent_v2", "public.create_diner_order_intent_v2("],
       ["create_diner_card_order_v1", "public.reserve_stock("],
       ["create_pay_now_order_v1", "public.reserve_stock("],
+      ["create_pickup_order_v2", "public.reserve_stock("],
       ["ring_pos_sale_v4", "public.ring_pos_sale_v3("],
       ["ring_pos_account_v4", "public.ring_pos_account_v3("],
     ]) {

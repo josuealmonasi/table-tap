@@ -14,7 +14,8 @@ import { can } from "@/lib/plan";
 import { priceCart, type AppliedCoupon } from "@/lib/pricing";
 import { guardOrder } from "@/lib/order-guard";
 import { COUPON_CHANGED_SQLSTATE, couponQuote, toAppliedCoupon } from "@/lib/coupon-service";
-import { isCouponGuessLimited, isRoomLimited, isTableLimited } from "@/lib/rate-limit";
+import { isCouponGuessLimited, isPickupLimited, isRoomLimited, isTableLimited, pickupClientKey } from "@/lib/rate-limit";
+import { PICKUP_SCOPE, pickupContact, pickupIntake, refusePickup } from "@/lib/checkout/pickup";
 import { toCartPromos } from "@/lib/promotions";
 import { raiseStockNotifications } from "@/lib/stock-service";
 import { claimCheckoutCoupon } from "@/lib/checkout/claim-coupon";
@@ -39,7 +40,9 @@ export const runtime = "nodejs";
 
 // POST /api/checkout — body: `CheckoutBody`.
 // Creates a pending order, then a Stripe Checkout Session, and returns its URL.
-// A pay-later order goes straight to the kitchen and returns no URL.
+// A pay-later order goes straight to the kitchen and returns no URL. A pickup
+// (`fulfilment: "pickup"`) is always paid here by card, has no table, and is
+// written with who collects it (`create_pickup_order_v2`).
 export async function POST(req: NextRequest) {
   const held = checkoutHold();
   try {
@@ -52,7 +55,12 @@ export async function POST(req: NextRequest) {
 
     const body = await jsonBody<CheckoutBody>(req);
     if (!body) return await apiError("apiErr.invalidRequest", 400);
-    const { restaurantId, tableId, items, couponCode, payLater } = body;
+    const { tableId, items, couponCode, payLater } = body;
+    // A pickup's restaurant is a canonical UUID: the per-restaurant limiter and
+    // the per-client cap key on it, and another spelling of the same id
+    // (no hyphens, braces, upper case) would open a second allowance.
+    const isPickup = body.fulfilment === "pickup";
+    const restaurantId = isPickup ? uuidOf(body.restaurantId)?.toLowerCase() ?? "" : body.restaurantId;
     if (await isTableLimited(req, "checkout", typeof tableId === "string" ? tableId : null, 10)) {
       return await apiError("apiErr.tooManyAttempts", 429);
     }
@@ -65,14 +73,32 @@ export async function POST(req: NextRequest) {
     // scope read as a saved order's new one (cross-review of batch 5).
     if (tableId != null && !uuidOf(tableId)) return await apiError("apiErr.orderData", 400);
 
+    // Order ahead: prepaid online, no table, and somebody to call. Asked before
+    // anything is read or reserved; the address is limited per restaurant and
+    // refused when the limiter cannot count.
+    if (body.fulfilment !== undefined && body.fulfilment !== "standard" && body.fulfilment !== "pickup") {
+      return await apiError("apiErr.orderData", 400);
+    }
+    const pickup = isPickup ? pickupContact(body.pickup) : null;
+    const pickupClient = isPickup ? pickupClientKey(req, restaurantId) : null;
+    if (isPickup) {
+      if (!pickup) return await apiError("apiErr.pickupDetails", 400);
+      if (tableId != null || payLater) return await apiError("apiErr.orderData", 400);
+      if (await isPickupLimited(req, restaurantId)) return await apiError("apiErr.tooManyAttempts", 429);
+    }
+
     const ref = uuidOf(body.ref);
     if (body.ref !== undefined && !ref) return await apiError("apiErr.invalidRequest", 400);
     const hash = memberHash(req);
     const surface = `checkout:${tableId ?? ""}:${hash ?? ""}`;
     const intent = payLater && ref ? { restaurantId, ref, scope: orderRequestScope(surface, body), legacyScope: surface } : null;
     // Keep deferred scopes unchanged: saved intents must still match. Only a
-    // pay-now scope adds the mode, so it cannot resume a deferred order.
-    const cardScope = !payLater && ref ? orderRequestScope(`${surface}:payLater:false`, body) : null;
+    // pay-now scope adds the mode, so it cannot resume a deferred order; a
+    // pickup adds its mode and timing, never who collects it (a waiter can
+    // read the scope). A retry with other contact details is refused against
+    // the pickup's private row instead (`resumePayNowCheckout`).
+    const cardMode = `${surface}:payLater:false${pickup ? `:${PICKUP_SCOPE}` : ""}`;
+    const cardScope = !payLater && ref ? orderRequestScope(cardMode, body) : null;
     if (intent) {
       const previous = await readOrderIntent(intent);
       if (previous?.conflict) return await apiError("apiErr.retryConflict", 409);
@@ -94,7 +120,7 @@ export async function POST(req: NextRequest) {
     }
 
     const cardRetry = cardScope && ref ? {
-      restaurantId, ref, scope: cardScope, stripeAccount: restaurant.stripe_account_id,
+      restaurantId, ref, scope: cardScope, stripeAccount: restaurant.stripe_account_id, pickup,
     } : null;
     if (cardRetry) {
       const previous = await resumePayNowCheckout(cardRetry);
@@ -110,6 +136,12 @@ export async function POST(req: NextRequest) {
     const closed = await guard.state(supabase, restaurant, { tableId });
     if (closed) return closed;
     const plan = guard.plan;
+    // The tier, the switch, card payments and the pickup hours, from the same
+    // function the writer asks again under the money lock (`pickup_intake_v1`).
+    if (pickup) {
+      const refusal = await pickupIntake(supabase, restaurantId);
+      if (refusal) return await refusePickup(refusal);
+    }
 
     // The table must belong to this restaurant, or the sitting it opens blocks
     // another venue's diners. Asked before anything is reserved: after the
@@ -181,6 +213,9 @@ export async function POST(req: NextRequest) {
     // show them; nothing is reserved yet but the coupon, which goes back.
     const changed = await guard.reviewedTotal(pricing.total, body.reviewedTotal, async () => {});
     if (changed) return changed;
+    // Prepaid means paid: a pickup with nothing to charge would reach the
+    // kitchen with no payment behind it. Nothing is reserved yet.
+    if (pickup && pricing.total <= 0) return await apiError("apiErr.pickupNeedsPayment", 409);
 
     /** Our fee, reserved under the month's ceiling: given back with the rest. */
     let fee: FeeHold = NO_FEE;
@@ -220,7 +255,7 @@ export async function POST(req: NextRequest) {
       currency: restaurant.currency,
       verified,
       note: body.note,
-      customerName: body.customerName,
+      customerName: pickup ? pickup.name : body.customerName,
     });
     const stock = {
       lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
@@ -262,6 +297,7 @@ export async function POST(req: NextRequest) {
       amountOffCents: Math.round((pricing.couponDiscount + pricing.promoDiscount) * 100),
       couponCode: coupon?.code ?? null,
       currency: cur, origin: siteOrigin(req), orderId: randomUUID(), restaurantId, tableId: tableId ?? null, fee,
+      pickup: Boolean(pickup),
     });
 
     // The pending order, its stock, its coupon redemption and the frozen
@@ -272,11 +308,13 @@ export async function POST(req: NextRequest) {
     held.hold(async () => { if (!keepHolds) await undoClaim(); });
     const written = await writeCardOpening(
       { ...orderRow, ...(cardRetry ? { request_ref: ref, request_scope: cardScope } : {}) }, member, attempt,
-      coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null, stock);
+      coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null, stock,
+      pickup && pickupClient ? { contact: pickup, client: pickupClient } : null);
     if (!written.id || written.error) {
       keepHolds = !written.refusal && !written.short && !written.couponUnavailable && !written.retry
-        && !cardOpeningRolledBack(written.error?.code);
+        && !written.pickupRefused && !cardOpeningRolledBack(written.error?.code);
       await held.giveBack();
+      if (written.pickupRefused) return await refusePickup(written.pickupRefused);
       if (written.refusal) return await refuseDinerOrder(written.refusal);
       if (written.short) return await guard.refuseShortStock(written.short);
       if (written.error?.code === ORDER_CATALOG_CHANGED_CODE) return await guard.refuseCatalogChanged();

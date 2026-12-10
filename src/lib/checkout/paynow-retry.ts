@@ -2,12 +2,15 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readCardSession } from "@/lib/checkout/card-session";
+import { samePickupContact, type PickupContact } from "@/lib/checkout/pickup";
 
 interface PayNowRetry {
   restaurantId: string;
   ref: string;
   scope: string;
   stripeAccount: string | null;
+  /** A pickup's retry must name the same person; the scope deliberately does not. */
+  pickup?: PickupContact | null;
 }
 
 /** Resume before taking stock or a coupon: the first order already owns them. */
@@ -20,6 +23,15 @@ export async function resumePayNowCheckout(p: PayNowRetry): Promise<NextResponse
   if (!order) return null;
   if (order.request_scope !== p.scope || order.status !== "pending_payment" || !p.stripeAccount) {
     return await apiError("apiErr.retryConflict", 409);
+  }
+  // Written with the order in one transaction, so a pickup always has it.
+  if (p.pickup) {
+    const { data: saved, error: contactError } = await db.from("order_pickup_private")
+      .select("customer_name, email, phone").eq("restaurant_id", p.restaurantId).eq("order_id", order.id).maybeSingle();
+    if (contactError) throw new Error(`Could not read pickup retry: ${contactError.message}`);
+    if (!saved || !samePickupContact({ name: saved.customer_name, email: saved.email, phone: saved.phone }, p.pickup)) {
+      return await apiError("apiErr.retryConflict", 409);
+    }
   }
   // The winner may still be opening Stripe. Taking another reservation here
   // would sell the same meal twice while its first page is on the way.

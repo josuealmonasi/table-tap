@@ -151,3 +151,29 @@ export async function isTableLimited(
 ): Promise<boolean> {
   return isRateLimited(`${name}:${tableKey(clientKey(req), tableId)}`, perTable, windowSeconds, onError);
 }
+
+/**
+ * Pickup attempts from one address at one restaurant: ten in ten minutes.
+ *
+ * A pickup is ordered from anywhere, so it gets no room allowance; what it
+ * holds while unpaid (stock, a coupon use, one of the restaurant's twenty
+ * pickup slots) is what an address hammering one restaurant would take from
+ * everybody else. Fails CLOSED: a limiter that cannot count lets nothing
+ * through. The key names neither the address nor the restaurant.
+ */
+export function isPickupLimited(req: NextRequest, restaurantId: string): Promise<boolean> {
+  return isRateLimited(`pickup:${pickupClientKey(req, restaurantId)}`, 10, 600, "refuse");
+}
+
+/**
+ * This address at this restaurant, as the pickup limiter counts it: a keyed
+ * hash of the two, so it names neither. `create_pickup_order_v2` stores it on
+ * the pickup to allow each client two unpaid pickups at once. The restaurant
+ * id must already be the canonical lower-case UUID.
+ */
+export function pickupClientKey(req: NextRequest, restaurantId: string): string {
+  return createHmac("sha256", process.env.SUPABASE_SECRET_KEY ?? "")
+    .update(`${clientKey(req)}|pickup|${restaurantId}`)
+    .digest("hex")
+    .slice(0, 20);
+}

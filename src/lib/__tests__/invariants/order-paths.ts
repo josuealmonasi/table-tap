@@ -125,14 +125,16 @@ export const ORDER_PATHS: OrderPath[] = [
   {
     id: "diner checkout (card, pay-later, counter or table)",
     route: CHECKOUT, channel: "diner", guardedIn: [CHECKOUT], writes: [INTENT, PAY_NOW_WRITE],
-    rpcs: ["create_online_order_intent_v2", "create_pay_now_order_v1"],
+    rpcs: ["create_online_order_intent_v2", "create_pay_now_order_v1", "create_pickup_order_v2"],
     sql: {
       catalogCurrent: [
         has(CHECKOUT, /catalogRevision: result\.catalogRevision/),
         sqlHas("create_online_order_intent_v2", /check_online_order_catalog_v1\(/),
         sqlHas("create_pay_now_order_v1", /check_online_order_catalog_v1\(/),
+        sqlHas("create_pickup_order_v2", /check_online_order_catalog_v1\(/),
       ],
-      stockReserved: [sqlHas("create_pay_now_order_v1", /reserve_stock\(/), sqlHas("create_order_intent", /reserve_stock\(/)],
+      stockReserved: [sqlHas("create_pay_now_order_v1", /reserve_stock\(/), sqlHas("create_order_intent", /reserve_stock\(/),
+        sqlHas("create_pickup_order_v2", /reserve_stock\(/)],
       sittingLocked: [
         has(CHECKOUT, /dinerMember: sessionId && member \? member : undefined/),
         has(PAY_NOW_WRITE, /rpc\("create_pay_now_order_v1"/),
@@ -207,6 +209,7 @@ export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
   create_online_order_intent_v2: "entry",
   create_diner_card_order_v1: "legacy",
   create_pay_now_order_v1: "entry",
+  create_pickup_order_v2: "entry",
   ring_pos_sale_v5: "entry",
   ring_pos_account_v5: "entry",
   record_offline_sale_v5: "entry",

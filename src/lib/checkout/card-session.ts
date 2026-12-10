@@ -14,6 +14,8 @@ export interface CardSessionInput {
   restaurantId: string;
   tableId: string | null;
   fee: FeeHold;
+  /** Order ahead: the way back from Stripe keeps the mode. Settlement reads it from the order. */
+  pickup?: boolean;
 }
 
 export interface CardOpening {
@@ -46,7 +48,7 @@ export function cardOpening(p: CardSessionInput): CardOpening {
         payment_method_types: ["card"],
         line_items: p.lineItems,
         success_url: `${p.origin}/order/${p.orderId}?paid=1`,
-        cancel_url: `${p.origin}/r/${p.restaurantId}${p.tableId ? `/t/${p.tableId}` : ""}?cancelled=1`,
+        cancel_url: `${p.origin}/r/${p.restaurantId}${p.tableId ? `/t/${p.tableId}` : ""}?cancelled=1${p.pickup ? "&pickup=1" : ""}`,
         // Stripe requires at least 30 minutes. Leave time to replay after the
         // webhook grace period, while keeping an absolute end even on retry.
         expires_at: Math.floor(Date.now() / 1000) + 35 * 60,
