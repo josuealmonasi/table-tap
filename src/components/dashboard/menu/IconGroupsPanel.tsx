@@ -6,7 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useT } from "@/lib/i18n/context";
 import { useIconGroups } from "@/hooks/useIconGroups";
 import type { StoredIconGroup } from "@/lib/icon-groups";
-import { DeleteIcon, EditIcon } from "@/components/ui/icons";
+import { DeleteIcon, EditIcon, AddIcon } from "@/components/ui/icons";
 import IconGroupForm from "./IconGroupForm";
 
 /**
@@ -98,7 +98,7 @@ export default function IconGroupsPanel({ groups }: { groups: StoredIconGroup[] 
         className="tt-add-more tt-mt-3"
         onClick={() => setAdding(true)}
       >
-        {t("menu.addIconGroup")}
+        <AddIcon size={16} aria-hidden="true" />{t("menu.addIconGroup")}
       </button>
 
       <Modal

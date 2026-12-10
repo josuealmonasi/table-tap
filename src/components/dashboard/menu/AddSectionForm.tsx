@@ -20,7 +20,7 @@ export default function AddSectionForm({
   const [name, setName] = useState("");
 
   return (
-    <AddInDialog label={t("menu.addSection")} title={t("menu.addSection")} maxWidth={520}>
+    <AddInDialog label={t("menu.addSection")} addIcon title={t("menu.addSection")} maxWidth={520}>
       {close => (
         <form
           className="tt-prodform"

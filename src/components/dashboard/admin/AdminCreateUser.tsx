@@ -56,7 +56,7 @@ export default function AdminCreateUser({ restaurantOptions }: AdminCreateUserPr
       </div>
 
       <AddInDialog
-        label={t("admin.createLogin")}
+        label={t("admin.createLogin")} addIcon
         title={t("admin.createLogin")}
         maxWidth={560}
       >

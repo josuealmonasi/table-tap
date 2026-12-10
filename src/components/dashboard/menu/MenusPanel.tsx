@@ -175,7 +175,7 @@ export default function MenusPanel({
   );
 
   const addMenuDialog = (
-    <AddInDialog label={t("menu.addMenu")} title={t("menu.addMenu")} maxWidth={520}>
+    <AddInDialog label={t("menu.addMenu")} addIcon title={t("menu.addMenu")} maxWidth={520}>
       {addForm}
     </AddInDialog>
   );

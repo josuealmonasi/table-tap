@@ -10,7 +10,7 @@ import type { Category, MenuItem } from "@/lib/types";
 import type { PromotionInput } from "@/hooks/usePromotions";
 import ProductPicker from "./ProductPicker";
 import PickedProducts from "./PickedProducts";
-import { DeleteIcon } from "@/components/ui/icons";
+import { DeleteIcon, AddIcon } from "@/components/ui/icons";
 import type { PromotionWithItems } from "@/lib/promotions";
 import { MAX_TIER_QTY, MAX_TIERS } from "@/lib/promotion-input";
 
@@ -251,12 +251,12 @@ export default function QuantityForm({
           ) : null}
           <button
             type="button"
-            className="tt-btn tt-btn-ghost tt-btn-sm"
+            className="tt-btn tt-btn-outline tt-btn-sm"
             style={{ alignSelf: "flex-start" }}
             disabled={tiers.length >= MAX_TIERS}
             onClick={() => setTiers(prev => prev.length >= MAX_TIERS ? prev : [...prev, { qty: "", price: "" }])}
           >
-            {t("promos.addTier")}
+            <AddIcon size={16} aria-hidden="true" />{t("promos.addTier")}
           </button>
           <p className={tiers.length > MAX_TIERS ? "tt-field-error" : "tt-muted"}>
             {t("promos.tierCountLimit", { max: MAX_TIERS })}

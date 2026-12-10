@@ -260,14 +260,26 @@ a.tt-btn {
 }
 /* A screen's second option, not a link: it looks tappable without competing
    with the main one. `tt-btn-ghost` is loose text — fine for "Cancelar" beside
-   a button, but on its own, full width, it does not read as a button at all. */
-.tt-btn-outline {
+   a button, but on its own, full width, it does not read as a button at all.
+   `tt-btn-secondary` is the same button under an older name: it was never
+   defined, so its ten uses rendered as the browser's grey default. */
+.tt-btn-outline,
+.tt-btn-secondary {
   background: var(--tt-white);
   color: var(--tt-ink);
   border: 1px solid var(--tt-line);
 }
-.tt-btn-outline:hover:not(:disabled) {
+.tt-btn-outline:hover:not(:disabled),
+.tt-btn-secondary:hover:not(:disabled) {
   background: var(--tt-surface);
+}
+/* A toggle that is on (a tab, a filter): the accent wash, so the chosen one
+   reads at a glance without turning into a second primary. */
+.tt-btn-outline[aria-pressed="true"],
+.tt-btn-secondary[aria-pressed="true"] {
+  background: var(--tt-accent-wash);
+  color: var(--tt-accent);
+  border-color: var(--tt-accent);
 }
 .tt-btn-sm {
   font-size: 13px;
@@ -909,6 +921,16 @@ a.tt-btn {
 }
 .tt-setup-step > .tt-btn {
   flex: none;
+}
+/* A step still to do: an accent outline, so the way to it reads as a button
+   and not as one more muted state word like the done steps' "Listo". */
+.tt-setup-go {
+  color: var(--tt-accent);
+  border-color: var(--tt-accent);
+}
+/* "Ocultar" at the far end of the title line, out of the title's way. */
+.tt-setup-head {
+  justify-content: space-between;
 }
 
 .tt-till-figures {
@@ -2761,6 +2783,10 @@ a.tt-btn {
 }
 .tt-add-more {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tt-space-2);
   border: 1.5px dashed var(--tt-cream);
   border-radius: 12px;
   padding: var(--tt-space-4);
@@ -4338,8 +4364,13 @@ a.tt-btn {
   .tt-admin-tr--rest {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 72px 72px;
   }
+  /* The wrapped line starts where the restaurant's name does — past the
+     chevron (its 14px icon and the button's gap) — so it reads as that
+     restaurant's actions rather than floating under the table. */
   .tt-admin-tr--rest > .tt-admin-row-actions {
     grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: calc(14px + var(--tt-space-2));
   }
   .tt-admin-tr--rest.tt-staff-thead > :last-child {
     display: none;
@@ -4386,6 +4417,20 @@ a.tt-btn {
   padding: var(--tt-space-1) var(--tt-space-2) var(--tt-space-2);
   border-left: 2px solid var(--tt-cream);
   overflow-x: auto;
+}
+/* The plan chip is the Plan column's only content, under its header. */
+.tt-admin-plan {
+  justify-self: start;
+}
+/* Counts read down the column: right-aligned, every digit the same width. */
+.tt-admin-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 701px) {
+  .tt-admin-tr--rest > .tt-admin-num {
+    padding-right: var(--tt-space-3);
+  }
 }
 /* The row's actions: its plan, the owner's view, and a menu for the rest. */
 .tt-admin-row-actions {
@@ -4615,11 +4660,13 @@ a.tt-btn {
   .tt-admin-tr--rest > *:nth-child(5) {
     justify-self: auto;
   }
-  /* Its own line, kept to the right: the menu opens leftward from the ⋯
-     button, and from the left edge it ran 128px off a 360px screen. */
+  /* Its own line, from the card's left edge like every other cell. The menu
+     opens leftward from the ⋯ button, which sits after the two buttons, so it
+     stays on screen; a lone ⋯ at the left edge ran 128px off a 360px one. */
   .tt-admin-tr--rest > *:nth-child(6) {
     grid-column: 1 / -1;
     margin-top: var(--tt-space-2);
+    justify-content: flex-start;
   }
   /* A team login's last line is its role and its actions. */
   .tt-admin-tr.tt-admin-tr--team {
@@ -8068,6 +8115,12 @@ a.tt-user-plan:hover {
 .tt-rewards-forget {
   margin-top: var(--tt-space-4);
   color: var(--tt-danger);
+}
+/* Where the diner cannot forget the card themselves: a plain note, not a
+   warning, so it is muted rather than painted the delete button's red. */
+.tt-rewards-note {
+  margin-top: var(--tt-space-4);
+  font-size: 13px;
 }
 /* The way back to the menu the diner came from, above the card. */
 .tt-rewards-back {

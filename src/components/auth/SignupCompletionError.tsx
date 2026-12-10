@@ -12,7 +12,7 @@ export default function SignupCompletionError() {
   const [pending, startTransition] = useTransition();
   return <div className="tt-login"><div className="container"><div className="tt-login-card" role="alert">
     <p>{t("auth.signupFinishFailed")}</p>
-    <button className="tt-btn" disabled={pending} onClick={() => startTransition(() => router.refresh())}>{t("fallback.retry")}</button>
+    <button className="tt-btn tt-btn-outline" disabled={pending} onClick={() => startTransition(() => router.refresh())}>{t("fallback.retry")}</button>
     <p><Link href="/login">{t("auth.backToSignIn")}</Link></p>
   </div></div></div>;
 }

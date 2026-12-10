@@ -206,7 +206,7 @@ export default function OrderDetailDialog({
       <div className="tt-order-print">
         <button
           type="button"
-          className="tt-btn"
+          className="tt-btn tt-btn-outline"
           disabled={busy !== null}
           onClick={() => void print("kitchen")}
         >
@@ -214,7 +214,7 @@ export default function OrderDetailDialog({
         </button>
         {money && <button
           type="button"
-          className="tt-btn"
+          className="tt-btn tt-btn-outline"
           disabled={busy !== null}
           onClick={() => void print("receipt")}
         >

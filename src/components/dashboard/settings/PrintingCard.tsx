@@ -117,7 +117,7 @@ export default function PrintingCard({
           )}
           <button
             type="button"
-            className="tt-btn"
+            className="tt-btn tt-btn-outline tt-btn-sm"
             style={{ marginTop: "var(--tt-space-3)" }}
             disabled={busy || saving}
             onClick={() => void issue()}

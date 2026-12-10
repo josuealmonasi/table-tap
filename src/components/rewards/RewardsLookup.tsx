@@ -53,13 +53,13 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
                 </button>
               </div>
             ) : (
-              <button type="button" className="tt-btn tt-btn-ghost" style={{ marginTop: "var(--tt-space-4)", width: "100%" }} onClick={showSave}>
+              <button type="button" className="tt-btn tt-btn-outline" style={{ marginTop: "var(--tt-space-4)", width: "100%" }} onClick={showSave}>
                 {t("loyaltyOffer.downloadAgain")}
               </button>
             )}
             <button
               type="button"
-              className="tt-btn tt-btn-ghost"
+              className="tt-btn tt-btn-outline"
               style={{ marginTop: "var(--tt-space-2)", width: "100%" }}
               onClick={another}
             >
@@ -70,7 +70,7 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
                 {t("loyaltyOffer.forget")}
               </button>
             ) : (
-              <p className="tt-muted tt-rewards-forget">{t("rewards.askRestaurantToDelete")}</p>
+              <p className="tt-muted tt-rewards-note">{t("rewards.askRestaurantToDelete")}</p>
             )}
           </div>
         ) : (

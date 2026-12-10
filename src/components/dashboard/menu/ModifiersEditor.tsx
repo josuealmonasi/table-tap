@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Modifier } from "@/lib/types";
 import { reindexAfterRemoval } from "@/lib/reindex";
 import { useT } from "@/lib/i18n/context";
-import { CloseIcon, DeleteIcon } from "@/components/ui/icons";
+import { CloseIcon, DeleteIcon, AddIcon } from "@/components/ui/icons";
 
 interface ModifiersEditorProps {
   value: Modifier[];
@@ -126,11 +126,11 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
             />
             <button
               type="button"
-              className="tt-btn tt-btn-ghost tt-btn-sm"
+              className="tt-btn tt-btn-outline tt-btn-sm"
               disabled={!text || duplicate}
               onClick={addOption}
             >
-              {t("menu.addBtn")}
+              <AddIcon size={16} aria-hidden="true" />{t("menu.addBtn")}
             </button>
           </div>
           {duplicate && <p className="tt-field-error" role="alert">{t("menu.optionAlreadyAdded")}</p>}
@@ -142,7 +142,7 @@ export default function ModifiersEditor({ value, onChange }: ModifiersEditorProp
         className="tt-add-more tt-mb-0"
         onClick={() => onChange([...value, { label: "", type: "single", options: [] }])}
       >
-        {t("menu.addOptionGroup")}
+        <AddIcon size={16} aria-hidden="true" />{t("menu.addOptionGroup")}
       </button>
     </div>
   );

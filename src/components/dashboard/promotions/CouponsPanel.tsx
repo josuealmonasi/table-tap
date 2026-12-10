@@ -10,6 +10,7 @@ import { useRowMemory } from "@/hooks/useRowMemory";
 import CouponForm from "./CouponForm";
 import CouponRow from "./CouponRow";
 import { couponStatus, type CouponFilter } from "./coupon-filter";
+import { AddIcon } from "@/components/ui/icons";
 
 /** Coupon codes an owner or manager hands out, with their usage so far. */
 export default function CouponsPanel({
@@ -103,7 +104,7 @@ export default function CouponsPanel({
           className="tt-btn tt-btn-primary tt-btn-sm"
           onClick={() => setAdding(true)}
         >
-          {t("coupons.add")}
+          <AddIcon size={16} aria-hidden="true" />{t("coupons.add")}
         </button>
       </div>
 

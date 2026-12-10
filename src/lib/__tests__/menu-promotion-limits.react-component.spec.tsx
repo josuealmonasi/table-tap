@@ -20,6 +20,14 @@ vi.mock("@/lib/i18n/context", () => ({
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useDirtyClose", () => ({ useDirtyClose: (_dirty: boolean, close: () => void) => close }));
 
+// An add button leads with its icon, so its label is one of several children.
+function labelled(root: React.ReactNode, label: string) {
+  const found = nodes(root).find(p => p.children === label
+    || (Array.isArray(p.children) && p.children.includes(label)));
+  if (!found) throw new Error(`Missing button labelled ${label}`);
+  return found;
+}
+
 beforeEach(() => {
   vi.stubGlobal("React", React);
   state.values = [];
@@ -37,15 +45,15 @@ it("explains a duplicate modifier draft and blocks both Add and Enter", () => {
   const draft = () => field(render(), "placeholder", "menu.addOptionPlaceholder");
   draft().onChange({ target: { value: " Mild " } });
   expect(field(render(), "role", "alert").children).toBe("menu.optionAlreadyAdded");
-  const add = field(render(), "children", "menu.addBtn");
+  const add = labelled(render(), "menu.addBtn");
   expect(add.disabled).toBe(true);
   add.onClick();
   (draft().onKeyDown as React.KeyboardEventHandler)({ ...event, key: "Enter" } as React.KeyboardEvent);
   expect(onChange).not.toHaveBeenCalled();
 
   draft().onChange({ target: { value: "Hot" } });
-  expect(field(render(), "children", "menu.addBtn").disabled).toBe(false);
-  field(render(), "children", "menu.addBtn").onClick();
+  expect(labelled(render(), "menu.addBtn").disabled).toBe(false);
+  labelled(render(), "menu.addBtn").onClick();
   expect(onChange).toHaveBeenCalledWith([{ ...value[0], options: ["Mild", "Hot"] }]);
 });
 
@@ -103,7 +111,7 @@ it("enforces the tier quantity and row caps, and saves at both limits", async ()
     resetHooks();
     return QuantityForm(props);
   };
-  const addTier = () => field(render(), "children", "promos.addTier");
+  const addTier = () => labelled(render(), "promos.addTier");
   const tierFields = (label: string) => nodes(render()).filter(p => p["aria-label"] === label);
   expect(addTier().disabled).toBe(false);
   addTier().onClick();

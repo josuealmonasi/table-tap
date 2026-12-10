@@ -2,10 +2,13 @@
 
 import { useState, type ReactNode } from "react";
 import { Modal } from "./Modal";
+import { AddIcon } from "./icons";
 
 interface AddInDialogProps {
-  /** Trigger button text, e.g. "+ Add table". */
+  /** Trigger button text, e.g. "Add table". */
   label: string;
+  /** Lead the trigger with the "+" icon: the button creates something new. */
+  addIcon?: boolean;
   /** Dialog heading, e.g. "New table". */
   title: string;
   maxWidth?: number;
@@ -24,6 +27,7 @@ interface AddInDialogProps {
  */
 export default function AddInDialog({
   label,
+  addIcon = false,
   title,
   maxWidth = 640,
   children,
@@ -34,6 +38,7 @@ export default function AddInDialog({
     <>
       <div className="tt-promo-add">
         <button className="tt-btn tt-btn-primary tt-btn-sm" onClick={() => setOpen(true)}>
+          {addIcon && <AddIcon size={16} aria-hidden="true" />}
           {label}
         </button>
       </div>
@@ -41,10 +46,7 @@ export default function AddInDialog({
         open={open}
         onClose={() => setOpen(false)}
         maxWidth={maxWidth}
-        // Several trigger strings start with "+" because they label a button.
-        // A heading shouldn't carry it, so it's stripped here rather than
-        // duplicating every string just to drop one character.
-        title={title.replace(/^\+\s*/, "")}
+        title={title}
       >
         {children(() => setOpen(false))}
       </Modal>

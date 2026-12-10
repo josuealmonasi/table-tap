@@ -19,7 +19,7 @@ export default function OrderReturnsPanel({ restaurantId }: { restaurantId: stri
   const { data, error, mutate } = useSWR(["/api/order-refunds", restaurantId], read, { refreshInterval: 15000 });
   if (error) return <div role="alert" className="tt-section">
     <p>{t("returns.readError")}</p>
-    <button type="button" className="tt-btn" onClick={() => void mutate()}>{t("settle.retry")}</button>
+    <button type="button" className="tt-btn tt-btn-outline" onClick={() => void mutate()}>{t("settle.retry")}</button>
   </div>;
   return <OrderRefunds refunds={data ?? []} />;
 }

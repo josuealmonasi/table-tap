@@ -108,7 +108,7 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
           <span>{t("admin.restaurant")}</span>
           <span>{t("admin.foundingOwner")}</span>
           <span>{t("admin.plan")}</span>
-          <span>{t("admin.team")}</span>
+          <span className="tt-admin-num">{t("admin.team")}</span>
           <span>{t("admin.created")}</span>
           <span />
         </div>
@@ -127,20 +127,20 @@ export default function AdminRestaurants({ restaurants, plans, busy, onMovePlan,
             <span className="tt-staff-cell tt-muted" title={r.owner_email}>
               {r.owner_email}
             </span>
-            <span><span className="tt-plan-chip">{planLabel(billingFor(r).plan)}</span></span>
-            <span>{r.team_count}</span>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-admin-plan"><span className="tt-plan-chip">{planLabel(billingFor(r).plan)}</span></span>
+            <span className="tt-admin-num">{r.team_count}</span>
+            <span className="tt-muted tt-text-12">
               {new Date(r.created_at).toLocaleDateString(dateLocale(locale), {
                 day: "2-digit",
                 month: "short",
               })}
             </span>
             <span className="tt-admin-row-actions">
-              <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm"
+              <button type="button" className="tt-btn tt-btn-outline tt-btn-sm"
                 aria-label={t("admin.managePlanTitle", { name: r.name })} disabled={busy} onClick={() => setPicking(r)}>
                 {t("admin.managePlan")}
               </button>
-              <Link className="tt-btn tt-btn-ghost tt-btn-sm" href={`/dashboard/admin/restaurants/${r.id}`}>{t("adminView.open")}</Link>
+              <Link className="tt-btn tt-btn-outline tt-btn-sm" href={`/dashboard/admin/restaurants/${r.id}`}>{t("adminView.open")}</Link>
               <AdminRowMenu label={t("admin.moreActions", { name: r.name })} items={[
                 { label: t("admin.usage"), onSelect: () => setUsage(r) },
                 ...(billingFor(r).plan_status === "trialing" && !billingFor(r).stripe_subscription_id

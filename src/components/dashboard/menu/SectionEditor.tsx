@@ -9,7 +9,7 @@ import { Modal } from "@/components/ui/Modal";
 import ReorderButtons from "@/components/ui/ReorderButtons";
 import ProductRow from "./ProductRow";
 import ProductForm from "./ProductForm";
-import { DeleteIcon, EditIcon } from "@/components/ui/icons";
+import { DeleteIcon, EditIcon, AddIcon } from "@/components/ui/icons";
 
 interface SectionEditorProps {
   restaurantId: string;
@@ -227,7 +227,7 @@ export default function SectionEditor({
             return (
               <>
                 <button className="tt-add-more" onClick={() => setAdding(true)}>
-                  {t("menu.addProduct")}
+                  <AddIcon size={16} aria-hidden="true" />{t("menu.addProduct")}
                 </button>
                 <Modal
                   open={adding}
