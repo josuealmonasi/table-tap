@@ -3538,7 +3538,10 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--tt-space-2);
+  /* On a phone the buttons wrap under the name field: a field over a button
+     keeps 12px (owner rule, 2026-12-10). */
+  row-gap: var(--tt-space-3);
+  column-gap: var(--tt-space-2);
 }
 /* A width, not only a flex basis: the row sizes itself from what its children
    say they need, and `.tt-input` says 100% — which counts as nothing there, so
