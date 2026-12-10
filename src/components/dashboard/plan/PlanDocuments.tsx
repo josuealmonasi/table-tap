@@ -28,10 +28,10 @@ export default function PlanDocuments({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("plan.docsTitle")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("plan.docsHint")}
         </span>
       </div>

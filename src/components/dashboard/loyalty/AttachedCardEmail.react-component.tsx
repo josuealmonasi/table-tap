@@ -44,7 +44,7 @@ export default function AttachedCardEmail({ suffix, target, code, email, disable
   }
   if (known) return <CardEmail key={known} code={known} disabled={disabled} />;
   return <div>
-    <p style={{ overflowWrap: "anywhere" }}>{email === undefined ? t("cardEmail.scanToRead") : email || t("cardEmail.none")}</p>
+    <p className="tt-card-email-address">{email === undefined ? t("cardEmail.scanToRead") : email || t("cardEmail.none")}</p>
     <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={disabled} onClick={() => setScanning(s => !s)}>{t("cardEmail.edit")}</button>
     {scanning && <>
       <label className="tt-field"><span>{t("rewards.codeLabel")}</span><input className="tt-input" value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" /></label>

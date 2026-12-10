@@ -40,7 +40,7 @@ export default function PadOrderPanel(p: PadOrderPanelProps) {
   const toast = useToast();
   return (
     <aside className="tt-pos-cart">
-      <h3 className="tt-serif" style={{ marginTop: 0 }}>
+      <h3 className="tt-serif tt-mt-0">
         {t("waiter.order")}
       </h3>
 
@@ -102,7 +102,7 @@ export default function PadOrderPanel(p: PadOrderPanelProps) {
       {p.lines.length === 0 ? (
         <p className="tt-muted">{t("pos.empty")}</p>
       ) : (
-        <fieldset disabled={p.sending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className="tt-pos-lines">
+        <fieldset disabled={p.sending} className="tt-pos-lines tt-fieldset-reset">
           {p.lines.map(line => (
             <CartLineRow
               key={line.cartId}
@@ -135,7 +135,7 @@ export default function PadOrderPanel(p: PadOrderPanelProps) {
 
       {/* Nothing is charged here. The table settles at the end, which is what
           the bill screen is for. */}
-      <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-3)" }}>
+      <p className="tt-muted tt-pad-order-pays-later">
         {t("waiter.paysLater")}
       </p>
 

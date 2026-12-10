@@ -39,7 +39,7 @@ export default function OfflineSalesCard({ count, days, sales, currency, timeZon
   const money = (n: number) => formatMoney(n, currency);
   return (
     <section className="tt-section">
-      <h3 className="tt-serif" style={{ margin: 0 }}>{t("offlineSales.title")}</h3>
+      <h3 className="tt-serif tt-m-0">{t("offlineSales.title")}</h3>
       <p className="tt-muted tt-costs-hint">
         {t("offlineSales.hint", { n: count, days })}
         {sales.length > 0 && ` ${t("offlineSales.flagged", { n: sales.length })}`}

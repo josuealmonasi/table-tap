@@ -15,7 +15,7 @@ export default function AnalyticsLoading() {
           />
         </header>
 
-        <div style={{ display: "flex", gap: "var(--tt-space-2)", marginBottom: "var(--tt-space-4)" }}>
+        <div className="tt-flex tt-gap-2 tt-mb-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} width={80} height={33} radius={999} />
           ))}
@@ -31,21 +31,21 @@ export default function AnalyticsLoading() {
               {/* A div, not the Skeleton's span: `.tt-analytics-tile span`
                   sets 13px on every span in a tile, and would shrink this
                   to the label's size. */}
-              <strong><div className="tt-skeleton" style={{ width: "70%", height: "1.1em" }} /></strong>
+              <strong><div className="tt-skeleton tt-analytics-skeleton-figure" /></strong>
               <span><Skeleton width="45%" height={14} /></span>
             </div>
           ))}
         </div>
 
         <div className="tt-section">
-          <Skeleton width={140} height={18} style={{ marginBottom: "var(--tt-space-4)" }} />
+          <Skeleton width={140} height={18} className="tt-mb-4" />
           <Skeleton width="100%" height={140} radius={12} />
         </div>
 
         <div className="tt-section">
-          <Skeleton width={160} height={18} style={{ marginBottom: "var(--tt-space-4)" }} />
+          <Skeleton width={160} height={18} className="tt-mb-4" />
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "var(--tt-space-2) var(--tt-space-1)" }}>
+            <div key={i} className="tt-analytics-skeleton-row">
               <Skeleton width="40%" height={14} />
               <Skeleton width={60} height={14} />
             </div>

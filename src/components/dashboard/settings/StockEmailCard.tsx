@@ -105,7 +105,7 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
 
   return (
     <section className="tt-section" id="stock-email">
-      <div className="tt-section-head"><h3 className="tt-serif" style={{ margin: 0 }}>{t("stockEmail.title")}</h3></div>
+      <div className="tt-section-head"><h3 className="tt-serif tt-m-0">{t("stockEmail.title")}</h3></div>
       {failed && <p className="tt-field-error" role="alert">{t("stockEmail.loadFailed")}</p>}
       {!settings && !failed && <p role="status" className="tt-muted">{t("common.loading")}</p>}
       {settings && <>
@@ -166,13 +166,13 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
           </div>
         </form>
         <p className="tt-muted">{t("stockEmail.recipients", { max })}</p>
-        {recipients.length > 0 && <ul style={{ listStyle: "none", padding: 0 }}>
+        {recipients.length > 0 && <ul className="tt-stock-email-recipients">
           {recipients.map(recipient => {
             const stopped = recipient.status === "stopped";
             const pending = recipient.status === "pending";
             const expired = pending && Date.parse(recipient.confirm_sent_at) < Date.parse(inviteCutoff);
-            return <li key={recipient.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--tt-space-2)" }}>
-              <span style={{ flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>{recipient.email}</span>
+            return <li key={recipient.id} className="tt-flex tt-flex-wrap tt-items-center tt-gap-2">
+              <span className="tt-stock-email-address">{recipient.email}</span>
               {(stopped || pending) && <span className="tt-badge">
                 {t(stopped ? "stockEmail.stopped" : expired ? "stockEmail.expired" : "stockEmail.pending")}
               </span>}

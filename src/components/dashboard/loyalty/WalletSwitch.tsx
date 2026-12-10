@@ -58,7 +58,7 @@ export default function WalletSwitch({ enabled }: WalletSwitchProps) {
           <span className="tt-switch-track" />
         </span>
       </label>
-      <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("wallet.switchHint")}</p>
+      <p className="tt-muted tt-text-12 tt-m-0">{t("wallet.switchHint")}</p>
     </section>
   );
 }

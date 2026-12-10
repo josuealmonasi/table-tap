@@ -90,7 +90,7 @@ export default function RecipeLineRow({ line, ingredients, choices, error, onCha
       <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm tt-recipe-remove" aria-label={t("costs.recipeRemove")} onClick={onRemove}>
         <CloseIcon size={16} weight="bold" aria-hidden="true" />
       </button>
-      {error && <p id={`recipe-line-error-${line.key}`} className="tt-field-error" style={{ gridColumn: "1 / -1" }}>{error}</p>}
+      {error && <p id={`recipe-line-error-${line.key}`} className="tt-field-error tt-recipe-line-error">{error}</p>}
     </li>
   );
 }

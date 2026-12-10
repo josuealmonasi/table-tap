@@ -25,7 +25,7 @@ export default function HeldShiftPicker({ shifts, currency, at, value, onChange 
   if (!taken && !open) return <p className="tt-field-error" role="alert">{t("recovery.shiftNone")}</p>;
   const option = (shift: HeldShiftOption, label: string) => {
     const misfit = heldShiftMisfit(shift, currency, at);
-    return <label style={{ display: "block" }}>
+    return <label className="tt-block">
       <input type="radio" name="held-shift" disabled={misfit !== null} checked={misfit === null && value === shift.id} onChange={() => onChange(shift.id)} />{" "}
       {label}{misfit && <span className="tt-muted">{" — "}{t(`recovery.shiftMisfit.${misfit}`, { currency: shift.currency })}</span>}
     </label>;

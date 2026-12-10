@@ -27,7 +27,7 @@ export default function SettingsToggle({
     <label className="tt-settings-toggle" style={style}>
       <span>
         <strong>{title}</strong>
-        <span className="tt-muted" style={{ display: "block", fontSize: 12 }}>
+        <span className="tt-muted tt-block tt-text-12">
           {hint}
         </span>
       </span>

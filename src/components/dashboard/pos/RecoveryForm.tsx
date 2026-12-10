@@ -67,7 +67,7 @@ export default function RecoveryForm({ sale, currentCurrency, busy, onClose, onS
     <label className="tt-field"><span>{t("recovery.reason")}</span>
       <textarea className="tt-input" value={reason} maxLength={500} onChange={e => setReason(e.target.value)} />
     </label>
-    <label className="tt-field" style={{ margin: "var(--tt-space-4) 0" }}>
+    <label className="tt-field tt-mt-4 tt-mb-4">
       <span><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> {t("recovery.confirm")}</span>
     </label>
     <button type="button" className="tt-btn tt-btn-primary" disabled={busy || !ready}

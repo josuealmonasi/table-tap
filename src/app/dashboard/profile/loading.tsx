@@ -18,7 +18,7 @@ export default function ProfileLoading() {
         {[130, 110, 150].map((head, i) => (
           // The real cards are capped at 520px; a full-width shimmer would
           // snap in when the page arrives.
-          <div key={head} style={{ maxWidth: 520, marginTop: i === 0 ? 0 : 16 }}>
+          <div key={head} className={`tt-profile-skeleton-card ${i === 0 ? "tt-mt-0" : "tt-mt-4"}`}>
             <SectionSkeletonCard headWidth={head}>
               <FormSkeleton fields={1} />
             </SectionSkeletonCard>

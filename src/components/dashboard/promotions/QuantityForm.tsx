@@ -245,14 +245,13 @@ export default function QuantityForm({
           </p>
           {/* Save is off until the breaks make sense; say which part does not. */}
           {tierLimitsOk && !tiersComplete ? (
-            <span className="tt-muted" style={{ fontSize: 13 }} aria-live="polite">{t("promos.tierPriceNeeded")}</span>
+            <span className="tt-muted tt-text-13" aria-live="polite">{t("promos.tierPriceNeeded")}</span>
           ) : tierLimitsOk && badTier ? (
-            <span className="tt-warn" style={{ fontSize: 13 }} aria-live="polite">{t("promos.noSaving")}</span>
+            <span className="tt-warn tt-text-13" aria-live="polite">{t("promos.noSaving")}</span>
           ) : null}
           <button
             type="button"
-            className="tt-btn tt-btn-outline tt-btn-sm"
-            style={{ alignSelf: "flex-start" }}
+            className="tt-btn tt-btn-outline tt-btn-sm tt-self-start"
             disabled={tiers.length >= MAX_TIERS}
             onClick={() => setTiers(prev => prev.length >= MAX_TIERS ? prev : [...prev, { qty: "", price: "" }])}
           >

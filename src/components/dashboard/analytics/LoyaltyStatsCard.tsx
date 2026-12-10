@@ -18,9 +18,9 @@ export default function LoyaltyStatsCard({ stats }: LoyaltyStatsCardProps) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("analytics.loyaltyTitle")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("analytics.loyaltyTitle")}</h3>
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>{t("analytics.loyaltyHint")}</p>
+      <p className="tt-muted tt-text-13 tt-mt-0">{t("analytics.loyaltyHint")}</p>
       <div className="tt-analytics-tiles">
         <div className="tt-analytics-tile"><strong>{stats.cardsMade}</strong><span>{t("analytics.loyaltyCards")}</span></div>
         <div className="tt-analytics-tile"><strong>{stats.visits}</strong><span>{t("analytics.loyaltyVisits")}</span></div>
@@ -28,7 +28,7 @@ export default function LoyaltyStatsCard({ stats }: LoyaltyStatsCardProps) {
         <div className="tt-analytics-tile"><strong>{stats.rewards}</strong><span>{t("analytics.loyaltyRewards")}</span></div>
       </div>
       {stats.byStaff.length === 0 ? (
-        <p className="tt-muted" style={{ fontSize: 13 }}>{t("analytics.loyaltyNone")}</p>
+        <p className="tt-muted tt-text-13">{t("analytics.loyaltyNone")}</p>
       ) : (
         <>
           <h4 className="tt-loyalty-subhead">{t("analytics.loyaltyByStaff")}</h4>

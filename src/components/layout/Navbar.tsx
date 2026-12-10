@@ -102,7 +102,7 @@ export default function Navbar({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--tt-space-3)" }}>
+        <div className="tt-flex tt-items-center tt-gap-3">
           <LanguageToggle className="tt-lang-toggle-nav" />
           {/* Owner and manager only, matching the API and the table's policy:
               nobody else can act on a dish running out, so nobody else is

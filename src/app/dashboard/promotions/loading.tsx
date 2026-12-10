@@ -21,8 +21,8 @@ export default function PromotionsLoading() {
             <div className="tt-section-head">
               <Skeleton width={120} height={18} />
             </div>
-            <Skeleton width="85%" height={12} style={{ margin: "var(--tt-space-2) 0 var(--tt-space-3)" }} />
-            <div style={{ display: "flex", gap: "var(--tt-space-3)", marginBottom: "var(--tt-space-4)" }}>
+            <Skeleton width="85%" height={12} className="tt-mt-2 tt-mb-3" />
+            <div className="tt-flex tt-gap-3 tt-mb-4">
               <Skeleton width={140} height={32} radius={999} />
               <Skeleton width={175} height={32} radius={999} />
             </div>
@@ -32,8 +32,8 @@ export default function PromotionsLoading() {
             <div className="tt-section-head">
               <Skeleton width={110} height={18} />
             </div>
-            <Skeleton width="90%" height={12} style={{ margin: "var(--tt-space-2) 0 var(--tt-space-3)" }} />
-            <Skeleton width={150} height={32} radius={999} style={{ marginBottom: "var(--tt-space-4)" }} />
+            <Skeleton width="90%" height={12} className="tt-mt-2 tt-mb-3" />
+            <Skeleton width={150} height={32} radius={999} className="tt-mb-4" />
             <ListSkeleton rows={3} />
           </div>
         </div>

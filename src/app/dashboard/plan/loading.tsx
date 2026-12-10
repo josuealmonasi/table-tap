@@ -44,7 +44,7 @@ export default function PlanLoading() {
           <div className="tt-plan-state">
             <Skeleton width={150} height={16} />
           </div>
-          <Skeleton width={209} height={40} radius={999} style={{ marginTop: "var(--tt-space-3)" }} />
+          <Skeleton width={209} height={40} radius={999} className="tt-mt-3" />
         </div>
 
         <div className="tt-section">
@@ -62,7 +62,7 @@ export default function PlanLoading() {
                     tier bounds tables, staff and menus and leaves dishes
                     unlimited, which is the shape most will see. */}
                 {i < 3 && (
-                  <Skeleton width="100%" height={6} radius={999} style={{ marginTop: "var(--tt-space-2)" }} />
+                  <Skeleton width="100%" height={6} radius={999} className="tt-mt-2" />
                 )}
               </div>
             ))}

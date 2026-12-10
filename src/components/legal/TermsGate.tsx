@@ -49,10 +49,10 @@ export default function TermsGate() {
 
   return (
     <Modal open onClose={() => {}} maxWidth={460} label={t("auth.termsChanged")}>
-      <h3 className="tt-serif" style={{ marginTop: 0 }}>
+      <h3 className="tt-serif tt-mt-0">
         {t("auth.termsChanged")}
       </h3>
-      <p className="tt-muted" style={{ fontSize: 14 }}>
+      <p className="tt-muted tt-text-14">
         {t("auth.termsChangedBody")}
       </p>
 
@@ -66,8 +66,7 @@ export default function TermsGate() {
       </div>
 
       <button
-        className="tt-btn tt-btn-primary"
-        style={{ width: "100%", marginTop: "var(--tt-space-4)" }}
+        className="tt-btn tt-btn-primary tt-w-full tt-mt-4"
         disabled={busy}
         onClick={accept}
       >

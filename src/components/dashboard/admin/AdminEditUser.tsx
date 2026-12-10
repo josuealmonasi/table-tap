@@ -57,10 +57,10 @@ export default function AdminEditUser({ user, onClose }: AdminEditUserProps) {
       maxWidth={460}
       title={t("common.editingNamed", { name: user.full_name || user.email })}
     >
-      <h3 className="tt-serif" style={{ marginTop: 0, marginBottom: "var(--tt-space-1)" }}>
+      <h3 className="tt-serif tt-mt-0 tt-mb-1">
         {t("admin.editUserTitle", { email: user.email })}
       </h3>
-      <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+      <p className="tt-muted tt-mt-0 tt-text-13">
         {t("admin.keepPassword")}
       </p>
 
@@ -87,7 +87,7 @@ export default function AdminEditUser({ user, onClose }: AdminEditUserProps) {
         </label>
 
         <div className="tt-prodform-row">
-          <label className="tt-field" style={{ flex: 1 }}>
+          <label className="tt-field tt-flex-1">
             <span className="tt-mod-label">{t("admin.resetPassword")}</span>
             <input
               className="tt-input"
@@ -99,7 +99,7 @@ export default function AdminEditUser({ user, onClose }: AdminEditUserProps) {
             />
           </label>
 
-          <label className="tt-field" style={{ width: 150 }}>
+          <label className="tt-field tt-admin-edit-role-field">
             <span className="tt-mod-label">{t("dash.role")}</span>
             {canEditRole ? (
               <select
@@ -143,10 +143,10 @@ export default function AdminEditUser({ user, onClose }: AdminEditUserProps) {
       </form>
       {/* Only someone already on a team, never the founding owner themself. */}
       {!user.founding && user.restaurant_id && ["owner", "manager", "waiter", "cashier", "kitchen"].includes(user.role) && (
-        <div className="tt-prodform-actions" style={{ justifyContent: "flex-start", marginTop: "var(--tt-space-3)" }}>
+        <div className="tt-prodform-actions tt-admin-edit-transfer">
           {confirmTransfer ? (
             <>
-              <span className="tt-muted" style={{ fontSize: 13 }}>{t("adminOwner.confirm", { email: user.email, name: user.restaurant_name ?? "" })}</span>
+              <span className="tt-muted tt-text-13">{t("adminOwner.confirm", { email: user.email, name: user.restaurant_name ?? "" })}</span>
               <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setConfirmTransfer(false)}>{t("common.cancel")}</button>
               <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy}
                 onClick={async () => {

@@ -57,7 +57,7 @@ export default function TerminalDeposits({ terminal, currency, timeZone }: Termi
 
   return (
     <section className="tt-section tt-terminal">
-      <h3 className="tt-serif" style={{ margin: 0 }}>{t("terminal.title")} · {currency}</h3>
+      <h3 className="tt-serif tt-m-0">{t("terminal.title")} · {currency}</h3>
       <p className="tt-muted tt-costs-hint">
         {t("terminal.hint", { pct: terminal.feePct, days: terminal.settleDays })}
       </p>

@@ -100,10 +100,10 @@ export default function SettleAccountDialog({
       {paymentCheck.action}
       {error && <p className="tt-field-error" role="alert">{error}</p>}
       <div className="tt-bill-actions">
-        <button type="button" className="tt-btn tt-btn-primary tt-btn-lg" style={{ width: "100%" }} disabled={busy || tip > owed || !ref} onClick={() => void collect("cash")}>
+        <button type="button" className="tt-btn tt-btn-primary tt-btn-lg tt-w-full" disabled={busy || tip > owed || !ref} onClick={() => void collect("cash")}>
           {t("settle.cash")}
         </button>
-        <button type="button" className="tt-btn tt-btn-outline tt-btn-lg" style={{ width: "100%", marginTop: "var(--tt-space-2)" }} disabled={busy || tip > owed || !ref} onClick={() => void collect("card")}>
+        <button type="button" className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2" disabled={busy || tip > owed || !ref} onClick={() => void collect("card")}>
           {t("settle.card")}
         </button>
       </div>

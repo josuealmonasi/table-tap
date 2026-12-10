@@ -17,7 +17,7 @@ export default function EarnedRewards() {
   const t = useT();
   return (
     <ConfirmProvider>
-      <p className="tt-muted" style={{ fontSize: 13 }}>{t("loyaltyAdmin.earnedAfterPlan")}</p>
+      <p className="tt-muted tt-text-13">{t("loyaltyAdmin.earnedAfterPlan")}</p>
       <CardLookup active={false} />
     </ConfirmProvider>
   );

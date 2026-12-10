@@ -251,7 +251,7 @@ export default function PosScreen({
       <div className="tt-dash">
         <div className="container">
           <header className="tt-dash-head">
-            <h1 className="tt-serif" style={{ margin: 0 }}>
+            <h1 className="tt-serif tt-m-0">
               {t("pos.title")}
             </h1>
             {/* The queue, not the till's own sale.

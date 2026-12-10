@@ -173,8 +173,8 @@ export default function AccountStatement({ code, paid }: { code: string; paid: b
         {t("rewards.backToMenu")}
       </Link>
       <div className="tt-login-card tt-statement-card">
-        <p className="tt-muted" style={{ margin: 0 }}>{data.restaurant.name}</p>
-        <h1 className="tt-serif" style={{ margin: "var(--tt-space-1) 0 var(--tt-space-2)" }}>{t("account.title", { name: data.name })}</h1>
+        <p className="tt-muted tt-m-0">{data.restaurant.name}</p>
+        <h1 className="tt-serif tt-statement-title">{t("account.title", { name: data.name })}</h1>
 
         {paid && hasDebt && <p className="tt-rewards-notice" role="status">{t("account.confirming")}</p>}
         {paid && !hasDebt && <p className="tt-rewards-notice" role="status">{t("account.paidThanks")}</p>}
@@ -274,13 +274,13 @@ export default function AccountStatement({ code, paid }: { code: string; paid: b
           )}
         </div>
         {mode === "mail" && (
-          <form className="tt-row tt-no-print" style={{ gap: "var(--tt-space-2)", marginTop: "var(--tt-space-2)" }} onSubmit={e => void mail(e)}>
+          <form className="tt-row tt-no-print tt-gap-2 tt-mt-2" onSubmit={e => void mail(e)}>
             <input className="tt-input" type="email" value={email} onChange={e => setEmail(e.target.value)}
               placeholder={t("account.emailPlaceholder")} aria-label={t("account.emailPlaceholder")} required />
             <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy}>{t("account.send")}</button>
           </form>
         )}
-        <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-4)" }}>{t("account.privacy")}</p>
+        <p className="tt-muted tt-text-12 tt-mt-4">{t("account.privacy")}</p>
       </div>
     </>
   );

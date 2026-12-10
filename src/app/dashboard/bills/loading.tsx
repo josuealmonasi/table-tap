@@ -26,7 +26,7 @@ export default function BillsLoading() {
         </header>
 
         <SectionSkeletonCard headWidth={130}>
-          <Skeleton width="55%" height={12} style={{ margin: "0 0 var(--tt-space-3)" }} />
+          <Skeleton width="55%" height={12} className="tt-mt-0 tt-mb-3" />
           <Skeleton width="100%" height={43} radius={999} />
 
           <div className="tt-bill-list">
@@ -34,7 +34,7 @@ export default function BillsLoading() {
               <div key={i} className="tt-bill-row" aria-hidden="true">
                 <div className="tt-bill-open-main">
                   <Skeleton width={34} height={34} radius={999} />
-                  <div className="tt-bill-main" style={{ gap: "var(--tt-space-2)" }}>
+                  <div className="tt-bill-main tt-gap-2">
                     <Skeleton width={110} height={15} />
                     <Skeleton width={150} height={12} />
                   </div>

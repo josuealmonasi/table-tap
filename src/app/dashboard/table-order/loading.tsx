@@ -15,15 +15,15 @@ export default function TableOrderLoading() {
 
         <div className="tt-pos">
           <div className="tt-pos-menu">
-            <Skeleton height={40} radius={10} style={{ marginBottom: "var(--tt-space-3)" }} />
-            <div className="tt-pos-jump" style={{ marginBottom: "var(--tt-space-5)" }}>
+            <Skeleton height={40} radius={10} className="tt-mb-3" />
+            <div className="tt-pos-jump tt-mb-5">
               {[92, 74, 108].map(w => (
                 <Skeleton key={w} width={w} height={32} radius={999} />
               ))}
             </div>
             {[0, 1].map(section => (
-              <div key={section} style={{ marginTop: section === 0 ? 0 : 32 }}>
-                <Skeleton width={96} height={14} style={{ marginBottom: "var(--tt-space-3)" }} />
+              <div key={section} className="tt-pos-skeleton-section">
+                <Skeleton width={96} height={14} className="tt-mb-3" />
                 <div className="tt-pos-grid">
                   {Array.from({ length: 8 }).map((_, i) => (
                     <Skeleton key={i} height={76} radius={12} />
@@ -34,9 +34,9 @@ export default function TableOrderLoading() {
           </div>
 
           <aside className="tt-pos-cart">
-            <Skeleton width={78} height={22} style={{ marginBottom: "var(--tt-space-3)" }} />
-            <Skeleton width={44} height={13} style={{ marginBottom: "var(--tt-space-2)" }} />
-            <Skeleton height={38} radius={10} style={{ marginBottom: "var(--tt-space-4)" }} />
+            <Skeleton width={78} height={22} className="tt-mb-3" />
+            <Skeleton width={44} height={13} className="tt-mb-2" />
+            <Skeleton height={38} radius={10} className="tt-mb-4" />
             <Skeleton width={180} height={16} />
             {/* The rule under the total keeps its space and not its ink. */}
             <div className="tt-pos-total tt-pos-total-loading">

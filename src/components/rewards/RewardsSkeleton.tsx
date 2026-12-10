@@ -25,8 +25,8 @@ export default function RewardsSkeleton() {
         <Skeleton width="50%" height={14} />
         <Skeleton width="70%" height={14} />
       </div>
-      <Skeleton width="100%" height={44} radius={12} style={{ marginTop: "var(--tt-space-4)" }} />
-      <Skeleton width="100%" height={44} radius={12} style={{ marginTop: "var(--tt-space-2)" }} />
+      <Skeleton width="100%" height={44} radius={12} className="tt-mt-4" />
+      <Skeleton width="100%" height={44} radius={12} className="tt-mt-2" />
     </div>
   );
 }

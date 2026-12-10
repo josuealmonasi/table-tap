@@ -30,7 +30,7 @@ export default function AdminSuspendDialog({ name, suspended, busy, onClose, onC
   return (
     <Modal open onClose={onClose} maxWidth={460} title={title}>
       <form className="tt-prodform" onSubmit={submit}>
-        <p className="tt-muted" style={{ margin: 0, fontSize: 13 }}>{suspended ? t("adminSuspend.liftBody") : t("adminSuspend.body")}</p>
+        <p className="tt-muted tt-m-0 tt-text-13">{suspended ? t("adminSuspend.liftBody") : t("adminSuspend.body")}</p>
         {!suspended && (
           <label className="tt-field">
             <span className="tt-mod-label">{t("adminSuspend.reason")}</span>

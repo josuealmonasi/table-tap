@@ -32,10 +32,10 @@ export default function TicketFontCard({ font, saving, save }: TicketFontCardPro
   return (
     <div className="tt-section" id="letra-ticket">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("ticketFont.title")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("ticketFont.title")}</h3>
       </div>
-      <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-3)" }}>{t("ticketFont.hint")}</p>
-      <div role="radiogroup" aria-label={t("ticketFont.title")} style={{ display: "grid", gap: "var(--tt-space-3)" }}>
+      <p className="tt-muted tt-text-12 tt-m-0 tt-mb-3">{t("ticketFont.hint")}</p>
+      <div role="radiogroup" aria-label={t("ticketFont.title")} className="tt-ticket-font-options">
         {TICKET_FONTS.map(id => (
           <div key={id} className="tt-ticket-font">
             <label className="tt-ticket-font-pick">
@@ -49,7 +49,7 @@ export default function TicketFontCard({ font, saving, save }: TicketFontCardPro
               />
               <span>
                 <strong>{t(`ticketFont.${id}`)}</strong>
-                <span className="tt-muted" style={{ display: "block", fontSize: 12 }}>{t(`ticketFont.${id}Hint`)}</span>
+                <span className="tt-muted tt-block tt-text-12">{t(`ticketFont.${id}Hint`)}</span>
               </span>
             </label>
             <a

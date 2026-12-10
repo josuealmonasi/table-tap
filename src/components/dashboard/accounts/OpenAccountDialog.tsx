@@ -58,7 +58,7 @@ export default function OpenAccountDialog({ open, onClose, onOpened, currency }:
   return (
     <Modal open={open} onClose={onClose} maxWidth={460} title={t("accounts.openTitle")}>
       <form className="tt-prodform" onSubmit={e => void submit(e)}>
-        <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>{t("accounts.openHint")}</p>
+        <p className="tt-muted tt-mt-0 tt-text-13">{t("accounts.openHint")}</p>
         <label className="tt-field">
           <span className="tt-mod-label">{t("accounts.name")}</span>
           <input className="tt-input" value={name} onChange={e => setName(e.target.value)} maxLength={80} autoFocus required />
@@ -66,12 +66,12 @@ export default function OpenAccountDialog({ open, onClose, onOpened, currency }:
         <label className="tt-field">
           <span className="tt-mod-label">{t("accounts.limitIn", { currency })}</span>
           <input className="tt-input" inputMode="decimal" value={limit} onChange={e => setLimit(e.target.value)} required />
-          <span className="tt-muted" style={{ fontSize: 12 }}>{t("accounts.limitHint")}</span>
+          <span className="tt-muted tt-text-12">{t("accounts.limitHint")}</span>
         </label>
         <label className="tt-field">
           <span className="tt-mod-label">{t("accounts.email")}</span>
           <input className="tt-input" type="email" value={email} onChange={e => setEmail(e.target.value)} />
-          <span className="tt-muted" style={{ fontSize: 12 }}>{t("accounts.emailHint")}</span>
+          <span className="tt-muted tt-text-12">{t("accounts.emailHint")}</span>
         </label>
         {error && <p className="tt-field-error" role="alert">{error}</p>}
         <div className="tt-prodform-actions">

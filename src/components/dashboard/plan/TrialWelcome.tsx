@@ -33,7 +33,7 @@ export default function TrialWelcome({ restaurantId, notice }: Props) {
   const ends = new Date(notice.endsAt).toLocaleDateString(dateLocale(locale), { day: "numeric", month: "long", timeZone: "America/Mexico_City" });
   return (
     <Modal open onClose={close} maxWidth={480} title={t("trial.welcomeTitle", { plan })}>
-      <p style={{ marginTop: 0 }}>{t("trial.welcomeFree", { plan, date: ends })}</p>
+      <p className="tt-mt-0">{t("trial.welcomeFree", { plan, date: ends })}</p>
       <p className="tt-muted">{t("trial.welcomeAfter")}</p>
       <div className="tt-prodform-actions">
         <Link href="/dashboard/plan" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={close}>{t("trial.seePlans")}</Link>

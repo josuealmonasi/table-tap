@@ -73,7 +73,7 @@ export default function HeldSales({ restaurantId, currency }: Props) {
 
   return <>
     <section className="tt-section"><p>{t("recovery.intro")}</p><p className="tt-muted">{t("recovery.deviceOnly")}</p>
-      <div role="group" aria-label={t("heldSalesView.views")} style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)" }}>
+      <div role="group" aria-label={t("heldSalesView.views")} className="tt-flex tt-flex-wrap tt-gap-2">
         <button className="tt-btn tt-btn-secondary" aria-pressed={!history} onClick={() => setHistory(false)}>
           {t("heldSalesView.pending", { count: pendingCount ?? "—" })}
         </button>
@@ -102,13 +102,13 @@ export default function HeldSales({ restaurantId, currency }: Props) {
               })}
             </>}
             <span className="tt-muted tt-bill-sub">{row.collector ?? t("recovery.legacyCollector")}</span></div>
-          {!row.approved_at && !row.resolved_at && <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)" }}>
+          {!row.approved_at && !row.resolved_at && <div className="tt-flex tt-flex-wrap tt-gap-2">
             <button className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy} onClick={() => setSelected(row)}>{t("recovery.review")}</button>
             {sale.method === "cash" && <button className="tt-btn tt-btn-secondary tt-btn-sm" disabled={busy} onClick={() => setResolving(row)}>{t("heldResolve.action")}</button>}
           </div>}
         </div>;
       })}
-      {history && <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--tt-space-2)" }}>
+      {history && <div className="tt-flex tt-flex-wrap tt-items-center tt-gap-2">
         <button className="tt-btn tt-btn-secondary" disabled={loading || page === 0} onClick={() => setPage(p => p - 1)}>{t("heldSalesView.previous")}</button>
         <span>{t("heldSalesView.page", { page: page + 1 })}</span>
         <button className="tt-btn tt-btn-secondary" disabled={loading || error || !hasMore} onClick={() => setPage(p => p + 1)}>{t("heldSalesView.next")}</button>

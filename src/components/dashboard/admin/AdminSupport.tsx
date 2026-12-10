@@ -22,8 +22,6 @@ async function readNotes(url: string): Promise<Note[]> {
   }
 }
 
-const ROW: React.CSSProperties = { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, margin: "6px 0 12px" };
-
 /** Support tools for one restaurant: the team's private notes and the owner's password reset. */
 export default function AdminSupport({ id }: AdminSupportProps) {
   const t = useT();
@@ -65,10 +63,10 @@ export default function AdminSupport({ id }: AdminSupportProps) {
       {/* Plain rows, not .tt-prodform-actions: that bar is sticky, and inside the
           restaurant dialog (which has its own footer) both pinned themselves
           over the notes list and hid it (owner screenshot, 2026-12-04). */}
-      <div style={ROW}>
+      <div className="tt-admin-support-row">
         {confirmReset ? (
           <>
-            <span className="tt-muted" style={{ fontSize: 13 }}>{t("adminSupport.resetConfirm")}</span>
+            <span className="tt-muted tt-text-13">{t("adminSupport.resetConfirm")}</span>
             <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => setConfirmReset(false)}>{t("common.cancel")}</button>
             <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy}
               onClick={async () => { await send("/api/admin/restaurants/owner-reset", { id }, t("adminSupport.resetSent")); setConfirmReset(false); }}>
@@ -84,7 +82,7 @@ export default function AdminSupport({ id }: AdminSupportProps) {
           <span className="tt-mod-label">{t("adminSupport.notes")}</span>
           <textarea className="tt-input" rows={3} maxLength={2000} value={text} placeholder={t("adminSupport.placeholder")} onChange={e => setText(e.target.value)} />
         </label>
-        <div style={{ ...ROW, justifyContent: "flex-end" }}>
+        <div className="tt-admin-support-row tt-justify-end">
           <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy || !text.trim()}>{t("adminSupport.add")}</button>
         </div>
       </form>
@@ -95,8 +93,8 @@ export default function AdminSupport({ id }: AdminSupportProps) {
               <ul className="tt-admin-notes">
                 {notes.map(n => (
                   <li key={n.id}>
-                    <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{n.body}</p>
-                    <span className="tt-muted" style={{ fontSize: 12 }}>
+                    <p className="tt-admin-support-note-body">{n.body}</p>
+                    <span className="tt-muted tt-text-12">
                       {n.author} · {new Date(n.created_at).toLocaleString(dateLocale(locale), { timeZone: "America/Mexico_City" })}
                     </span>
                   </li>

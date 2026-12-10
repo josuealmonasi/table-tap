@@ -33,7 +33,7 @@ export default function AdminPriceDialog({ plan, current, busy, onClose, onConfi
   return (
     <Modal open onClose={onClose} maxWidth={460} title={t("adminPrices.dialogTitle", { plan: planLabel(plan) })}>
       <form className="tt-prodform" onSubmit={submit}>
-        <p className="tt-muted" style={{ margin: 0, fontSize: 13 }}>{t("adminPrices.current", { price: formatMoney(current, "MXN") })}</p>
+        <p className="tt-muted tt-m-0 tt-text-13">{t("adminPrices.current", { price: formatMoney(current, "MXN") })}</p>
         <label className="tt-field">
           <span className="tt-mod-label">{t("adminPrices.newPrice")}</span>
           <input className="tt-input" type="number" inputMode="decimal" min="1" step="0.01" required value={price} onChange={e => setPrice(e.target.value)} />
@@ -42,7 +42,7 @@ export default function AdminPriceDialog({ plan, current, busy, onClose, onConfi
           <span className="tt-mod-label">{t("adminPrices.from")}</span>
           <input className="tt-input" type="date" required value={date} min={dayFromNow(31)} onChange={e => setDate(e.target.value)} />
         </label>
-        <p className="tt-muted" style={{ margin: 0, fontSize: 13 }}>{t("adminPrices.explain")}</p>
+        <p className="tt-muted tt-m-0 tt-text-13">{t("adminPrices.explain")}</p>
         <div className="tt-prodform-actions">
           <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={onClose}>{t("common.cancel")}</button>
           <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy || !valid}>

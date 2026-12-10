@@ -78,15 +78,15 @@ export default function CouponsPanel({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("coupons.title")}
         </h3>
       </div>
-      <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+      <p className="tt-muted tt-mt-0 tt-text-13">
         {t("coupons.hint")}
       </p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--tt-space-2)", marginBottom: "var(--tt-space-3)" }}>
-        <input type="search" className="tt-input" style={{ flex: "1 1 180px", minWidth: 0 }}
+      <div className="tt-flex tt-flex-wrap tt-gap-2 tt-mb-3">
+        <input type="search" className="tt-input tt-coupons-search"
           aria-label={t("couponSearch.search")} placeholder={t("couponSearch.search")}
           value={search} onChange={e => setSearch(e.target.value)} />
         <select className="tt-input" aria-label={t("couponSearch.status")} value={filter}

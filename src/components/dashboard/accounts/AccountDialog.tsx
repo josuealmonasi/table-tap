@@ -120,7 +120,7 @@ export default function AccountDialog({ account, onClose, currency, timeZone, ca
         <p className="tt-account-owed">
           {t("accounts.owesOf", { owed: owedLabel(balances, account.currency ?? currency), limit: limitMoney })}
         </p>
-        {account.email && <p className="tt-muted" style={{ marginTop: 0 }}>
+        {account.email && <p className="tt-muted tt-mt-0">
           {account.email}{" "}
           {canManage && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={async () => {
             const ok = await confirm({ title: t("accounts.removeEmail"), message: t("accounts.removeEmailConfirm"), confirmLabel: t("accounts.removeEmail") });
@@ -159,7 +159,7 @@ export default function AccountDialog({ account, onClose, currency, timeZone, ca
 
         <div className="tt-bill-actions">
           {account.status === "open" && hasDebt && statement && balances.map(b => (
-            <button type="button" className="tt-btn tt-btn-primary tt-btn-lg" style={{ width: "100%" }} key={b.currency} onClick={() => setCollecting(b.currency)}>
+            <button type="button" className="tt-btn tt-btn-primary tt-btn-lg tt-w-full" key={b.currency} onClick={() => setCollecting(b.currency)}>
               {t("accounts.settleOpen", { amount: formatMoney(b.amount,b.currency) })}
             </button>
           ))}
@@ -174,7 +174,7 @@ export default function AccountDialog({ account, onClose, currency, timeZone, ca
           )}
           <div>
             <p className="tt-card-code">{code ? formatCode(code) : "\u2026"}</p>
-            <p className="tt-muted" style={{ fontSize: 13 }}>{t("accounts.qrHint")}</p>
+            <p className="tt-muted tt-text-13">{t("accounts.qrHint")}</p>
             {code && (
               <a className="tt-btn tt-btn-ghost tt-btn-sm" href={`/cuenta/${code}`} target="_blank" rel="noopener">
                 {t("accounts.openStatement")}
@@ -196,8 +196,8 @@ export default function AccountDialog({ account, onClose, currency, timeZone, ca
             <label className="tt-mod-label" htmlFor="account-limit">
               {approveIn ? t("accounts.limitIn", { currency: approveIn }) : t("accounts.limit")}
             </label>
-            {!account.credit_currency && <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>{t("accounts.limitUnconfirmed")}</p>}
-            <div className="tt-row" style={{ gap: "var(--tt-space-2)" }}>
+            {!account.credit_currency && <p className="tt-muted tt-text-13 tt-mt-0">{t("accounts.limitUnconfirmed")}</p>}
+            <div className="tt-row tt-gap-2">
               <input id="account-limit" className="tt-input" inputMode="decimal" value={limit} onChange={e => setLimit(e.target.value)} />
               <button type="submit" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={!approveIn}>{t("accounts.limitSave")}</button>
             </div>

@@ -9,7 +9,7 @@ export default async function Home() {
     <main className="tt-landing">
       <div className="container">
         <div className="tt-landing-inner">
-          <div style={{ fontSize: 48 }}>🌸</div>
+          <div className="tt-landing-emoji">🌸</div>
           <h1 className="tt-serif tt-landing-title">TableTap</h1>
           <p className="tt-landing-sub">{t("landing.tagline")}</p>
           <div className="tt-landing-actions">
@@ -17,7 +17,7 @@ export default async function Home() {
               {t("landing.login")}
             </Link>
           </div>
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+          <p className="tt-muted tt-landing-hint">
             {t("landing.qrHint")}{" "}
             <code>/r/&lt;restaurantId&gt;/t/&lt;tableId&gt;</code>
           </p>

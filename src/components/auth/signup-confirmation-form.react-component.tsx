@@ -51,20 +51,18 @@ export default function SignupConfirmationForm() {
   const usable = token && /^[a-f0-9]{64}$/.test(token);
   return (
     <div className="tt-login"><div className="container"><div className="tt-login-card">
-      <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>{t("auth.verifyTitle")}</h1>
+      <h1 className="tt-serif tt-m-0 tt-mt-2 tt-mb-1">{t("auth.verifyTitle")}</h1>
       {usable ? (
         <form onSubmit={confirm}>
-          <p className="tt-muted" style={{ marginTop: 0 }}>{t("auth.signupConfirmBody")}</p>
+          <p className="tt-muted tt-mt-0">{t("auth.signupConfirmBody")}</p>
           {needsRestaurantName && (
-            <input className="tt-input" aria-label={t("auth.restaurantNamePlaceholder")} name="restaurantName"
-              placeholder={t("auth.restaurantNamePlaceholder")} autoComplete="organization"
-              style={{ marginBottom: "var(--tt-space-3)" }} required />
+            <input className="tt-input tt-mb-3" aria-label={t("auth.restaurantNamePlaceholder")} name="restaurantName"
+              placeholder={t("auth.restaurantNamePlaceholder")} autoComplete="organization" required />
           )}
-          <input className="tt-input" aria-label={t("auth.passwordMinPlaceholder")}
+          <input className="tt-input tt-mb-3" aria-label={t("auth.passwordMinPlaceholder")}
             name="password" type="password" autoComplete="new-password"
-            placeholder={t("auth.passwordMinPlaceholder")} minLength={PASSWORD_MIN}
-            style={{ marginBottom: "var(--tt-space-3)" }} required />
-          <button className="tt-btn tt-btn-primary" style={{ width: "100%" }} disabled={busy}>
+            placeholder={t("auth.passwordMinPlaceholder")} minLength={PASSWORD_MIN} required />
+          <button className="tt-btn tt-btn-primary tt-w-full" disabled={busy}>
             {t(busy ? "auth.creatingAccount" : "auth.createAccount")}
           </button>
         </form>
@@ -72,10 +70,10 @@ export default function SignupConfirmationForm() {
         <p className="tt-field-error" role="alert">{t("auth.signupLinkInvalid")}</p>
       ) : null}
       {error && <p className="tt-field-error" role="alert">{error}</p>}
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+      <p className="tt-muted tt-text-13 tt-auth-foot">
         <Link href="/login" className="tt-accent">{t("auth.backToSignIn")}</Link>
       </p>
-      <p className="tt-muted" style={{ fontSize: 13 }}>
+      <p className="tt-muted tt-text-13">
         <Link href="/signup" className="tt-accent">{t("auth.startSignupAgain")}</Link>
       </p>
     </div></div></div>

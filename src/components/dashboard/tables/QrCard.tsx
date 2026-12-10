@@ -64,7 +64,7 @@ export default function QrCard({ title, subtitle, qr, downloadName, showNfc = fa
       <div className="tt-qr-meta">
         <strong>{title}</strong>
         {subtitle && (
-          <span className="tt-muted" style={{ fontSize: 13 }}>
+          <span className="tt-muted tt-text-13">
             {subtitle}
           </span>
         )}

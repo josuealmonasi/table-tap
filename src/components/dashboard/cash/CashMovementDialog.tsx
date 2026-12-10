@@ -157,7 +157,7 @@ export default function CashMovementDialog({ kind, currency, shiftCurrency = cur
   return (
     <Modal open={kind !== null} onClose={onClose} maxWidth={420} title={title}>
       <form className="tt-prodform" onSubmit={e => void submit(e)}>
-        <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+        <p className="tt-muted tt-mt-0 tt-text-13">
           {shownKind === "opening" ? t("shift.openHint") : t("corte.withdrawalHint")}
         </p>
         {attempt.unconfirmed() && <PendingAttempt message={t("pending.withdrawal", { amount: shownMoney(frozen?.amount, shownCurrency) })} busy={busy} onDiscard={() => { if (!inFlight.current) attempt.clear(); }} />}
