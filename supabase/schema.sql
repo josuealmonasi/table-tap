@@ -22677,13 +22677,12 @@ create trigger wallet_pass_touch after update of code, goal, steps, round_no on 
 -- switch cannot be on without a live schedule.
 alter table restaurant_pickup_settings add column if not exists hours jsonb
   check (hours is null or jsonb_typeof(hours) = 'object');
-do $$ begin
-  if not exists (select 1 from pg_constraint where conname = 'restaurant_pickup_settings_hours_live') then
-    alter table restaurant_pickup_settings add constraint restaurant_pickup_settings_hours_live check (not enabled
-      or (hours->'enabled' = 'true'::jsonb and jsonb_typeof(hours->'rules') = 'array'
-        and jsonb_array_length(hours->'rules') > 0)) not valid;
-  end if;
-end $$;
+-- coalesce: with no hours every test is null, and a CHECK that comes out null
+-- passes, so "on with no hours at all" slipped through (sql contract, 2026-12-10).
+alter table restaurant_pickup_settings drop constraint if exists restaurant_pickup_settings_hours_live;
+alter table restaurant_pickup_settings add constraint restaurant_pickup_settings_hours_live check (not enabled
+  or coalesce(hours->'enabled' = 'true'::jsonb and jsonb_typeof(hours->'rules') = 'array'
+    and jsonb_array_length(hours->'rules') > 0, false)) not valid;
 
 -- Whether a pickup can be taken right now, and if not why: null when open,
 -- 'off' (tier, switch, hours or card payments missing), 'paused' (orders
