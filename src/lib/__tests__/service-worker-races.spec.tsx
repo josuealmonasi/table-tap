@@ -132,3 +132,30 @@ describe("a cleared private cache stays cleared", () => {
     expect(await (await worker.request(navigation("/dashboard/pos")))?.text()).toContain("refreshed till");
   });
 });
+
+
+it.each(["/rewards", "/rewards/"])("leaves the offline till and board intact when a legacy QR navigates to %s", async path => {
+  const worker = loadWorker();
+  vi.stubGlobal("fetch", async () => page("private dashboard"));
+  await worker.request(navigation("/dashboard/pos"));
+  await worker.request(navigation("/dashboard/orders"));
+  expect(worker.request(navigation(`${path}?c=K7QM3XW9K7P2`))).toBeUndefined();
+  offline();
+  for (const dashboard of ["/dashboard/pos", "/dashboard/orders"]) {
+    const response = await worker.request(navigation(dashboard));
+    expect(response?.headers.get("x-tt-offline")).toBe("1");
+    expect(await response?.text()).toContain("private dashboard");
+  }
+});
+
+it("removes stale client credentials before an API request reaches the network", async () => {
+  const worker = loadWorker();
+  const reload = Response.json({ error: "Reload this page" }, { status: 409 });
+  const network = vi.fn(async () => reload);
+  vi.stubGlobal("fetch", network);
+  const request = { url: "https://x.dev/api/rewards?c=K7QM3XW9K7P2", method: "DELETE", mode: "cors" };
+  expect(await worker.request(request)).toBe(reload);
+  expect(network).toHaveBeenCalledExactlyOnceWith(new URL("https://x.dev/api/rewards"), {
+    credentials: "same-origin", cache: "no-store",
+  });
+});

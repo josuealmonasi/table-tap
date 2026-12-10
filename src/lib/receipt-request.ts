@@ -16,6 +16,7 @@ export interface ReceiptAnswer {
 }
 
 interface Options {
+  factura?: boolean;
   signal?: AbortSignal;
   /** Called once, the first time the server says the payment is still being confirmed. */
   onSettling?: () => void;
@@ -64,7 +65,8 @@ export async function requestReceipt(body: Record<string, unknown>, options: Opt
     return { ok: res.ok, status: res.status, data, stillSettling: res.status === 409 && data.settling === true };
   }
 
-  let answer = await post(RECEIPT_URL, body);
+  const url = options.factura ? `${RECEIPT_URL}?factura=1` : RECEIPT_URL;
+  let answer = await post(url, body);
   if (!answer.stillSettling) return answer;
   onSettling?.();
   const target = { orderId: body.orderId, orderIds: body.orderIds };
@@ -74,7 +76,7 @@ export async function requestReceipt(body: Record<string, unknown>, options: Opt
     if (remaining <= 0) break;
     await sleep(Math.min(delay, remaining), signal);
     const status = await post(`${RECEIPT_URL}?status=1`, target);
-    if (status.ok) return await post(RECEIPT_URL, body);
+    if (status.ok) return await post(url, body);
     // A refused status read (429 from the room limit, a 5xx) says nothing about
     // the receipt: keep the last 'confirming' answer and wait until the deadline.
     if (status.stillSettling) answer = status;

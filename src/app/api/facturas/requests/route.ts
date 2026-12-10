@@ -15,7 +15,8 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   try {
-    const args = cfdiSubmitArgs(await jsonBody<Record<string, unknown>>(req));
+    const body = await jsonBody<Record<string, unknown>>(req);
+    const args = cfdiSubmitArgs(body);
     if (!args) return cfdiError("apiErr.facturas.invalid", 400);
     if (await isRateLimited(`cfdi-submit-restaurant:${args.p_restaurant}`, REQUESTS_PER_RESTAURANT, 900, "refuse")) {
       return cfdiError("apiErr.tooManyRequests", 429);
@@ -30,17 +31,20 @@ export async function POST(req: NextRequest): Promise<Response> {
       p_staff_user: null,
     });
     if (error) return cfdiError("apiErr.generic", 503);
+    // Only a verified ticket holder can ask for a distinct replay outcome.
+    const reportStatus = body?.reportStatus === true;
     switch (data?.status) {
       case "created":
-      case "claimed":
       case "needs_review":
         return cfdiJson({ ok: true });
+      case "claimed":
+        return cfdiJson(reportStatus && args.p_source === "ticket" ? { ok: true, status: "claimed" } : { ok: true });
       case "not_found":
         return args.p_source === "manual" ? cfdiJson({ ok: true }) : cfdiError("apiErr.facturas.notFound", 404);
       case "not_settled":
         return args.p_source === "manual" ? cfdiJson({ ok: true }) : cfdiError("apiErr.facturas.notSettled", 409);
       case "closed":
-        return cfdiError("apiErr.facturas.closed", 409);
+        return cfdiError("apiErr.facturas.closed", 409, reportStatus ? "closed" : undefined);
       case "invalid":
         return cfdiError("apiErr.facturas.invalid", 400);
       default:

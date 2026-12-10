@@ -1,7 +1,10 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { contentSecurityPolicy, loopbackDatabase } from "@/lib/csp";
+import { FACTURAS_PATH } from "@/lib/facturas-access";
 import { authConfirmRedirect } from "@/lib/auth-confirm-redirect";
+import { keepLegacyCard } from "@/lib/loyalty/card-handles";
+import { isRewardsPath, normalizeCode, rewardsBackPath } from "@/lib/loyalty/code";
 
 type CookiesToSet = { name: string; value: string; options: CookieOptions }[];
 
@@ -15,6 +18,24 @@ type CookiesToSet = { name: string; value: string; options: CookieOptions }[];
  * setting it on the response is what makes the browser enforce it.
  */
 export async function middleware(request: NextRequest) {
+  if (request.method === "GET" && isRewardsPath(request.nextUrl.pathname) && request.nextUrl.searchParams.has("c")) {
+    // Printed cards still have a query. Bind the redirect to this browser so
+    // the destination and Location carry only a random handle.
+    const url = new URL("/rewards", request.url);
+    const codes = request.nextUrl.searchParams.getAll("c");
+    const back = rewardsBackPath(request.nextUrl.searchParams.get("back"));
+    if (back) url.searchParams.set("back", back);
+    const code = codes.length === 1 ? normalizeCode(codes[0]) : null;
+    const handle = code ? crypto.randomUUID().replaceAll("-", "") : "";
+    url.hash = `legacy=${handle}`;
+    const response = NextResponse.redirect(url, {
+      status: 303,
+      headers: { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" },
+    });
+    if (code) await keepLegacyCard(response, handle, code);
+    return response;
+  }
+
   if (request.method === "GET" && request.nextUrl.pathname === "/auth/confirm") {
     const url = new URL(request.url);
     const tokenHash = url.searchParams.get("token_hash");
@@ -54,6 +75,9 @@ export async function middleware(request: NextRequest) {
       response = NextResponse.next({ request: { headers } });
     }
     response.headers.set("content-security-policy", csp);
+    if (request.nextUrl.pathname === FACTURAS_PATH || /^\/r\/[^/]+\/factura\/?$/.test(request.nextUrl.pathname)) {
+      response.headers.set("Referrer-Policy", "no-referrer");
+    }
     return response;
   };
 

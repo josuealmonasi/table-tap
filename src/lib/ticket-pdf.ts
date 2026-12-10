@@ -111,7 +111,7 @@ export function planColumns(model: ReceiptModel, header: TicketText["header"], m
 }
 
 async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketPlace, text: TicketText,
-  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown, taker: TicketTaker | null): Promise<void> {
+  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown, taker: TicketTaker | null, factura?: { label: string; url: string }): Promise<void> {
   const face = ticketFace(font ?? place.font);
   const fonts = face;
   const printable = (s: string) => printText(s, face.latin1Only);
@@ -244,6 +244,11 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
   gap(6);
   center(text.thanks, 9, true);
   center(text.notFiscal, 6.5);
+  if (factura) {
+    gap(6);
+    setFont(true, SMALL);
+    doc.text(printable(factura.label), MARGIN, doc.y, { width: WIDTH, align: "center", link: factura.url, underline: true });
+  }
   doc.y += MARGIN;
 }
 
@@ -252,16 +257,16 @@ async function draw(doc: PDFKit.PDFDocument, model: ReceiptModel, place: TicketP
  * paper is, then on a page exactly that long, as a thermal roll would cut it.
  */
 export async function ticketPdf(model: ReceiptModel, place: TicketPlace, text: TicketText,
-  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown = undefined, taker: TicketTaker | null = null): Promise<Buffer> {
+  loyalty: TicketLoyalty | null, qrUrl: string, font: unknown = undefined, taker: TicketTaker | null = null, factura?: { label: string; url: string }): Promise<Buffer> {
   const measure = new PDFDocument({ size: [TICKET_WIDTH, 5000], margin: 0 });
-  await draw(measure, model, place, text, loyalty, qrUrl, font, taker);
+  await draw(measure, model, place, text, loyalty, qrUrl, font, taker, factura);
   const height = Math.ceil(measure.y);
   measure.end();
   const doc = new PDFDocument({ size: [TICKET_WIDTH, height], margin: 0, info: { Title: `${place.name} ${model.code}` } });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>(resolve => doc.on("end", () => resolve(Buffer.concat(chunks))));
-  await draw(doc, model, place, text, loyalty, qrUrl, font, taker);
+  await draw(doc, model, place, text, loyalty, qrUrl, font, taker, factura);
   doc.end();
   return done;
 }

@@ -15,7 +15,7 @@ const order: ReceiptOrder = { id: "order", items: [], subtotal: 10, total: 10, c
 it("shows confirmed progress toward the next unredeemed reward on paper and email", () => {
   const receipt = buildReceipt([{ ...order, loyalty: card() }], place, t);
   for (const text of [receipt.text.replaceAll("\n", " "), receipt.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")]) {
-    expect(text).toContain("Tarjeta de visitas ···· K7P2: 5 de 8"); expect(text).toContain("te faltan 3 para Dessert"); expect(text).not.toContain("Coffee");
+    expect(text).toContain("Tarjeta de visitas K7P2: 5 de 8"); expect(text).toContain("te faltan 3 para Dessert"); expect(text).not.toContain("Coffee");
   }
 });
 it("names an earned reward and the next-visit handover", () => {
@@ -25,10 +25,10 @@ it("names an earned reward and the next-visit handover", () => {
 it("prints no loyalty line for a sale without a card", () => {
   const receipt = buildReceipt([order], place, t); expect(receipt.text).not.toContain("Tarjeta"); expect(receipt.html).not.toContain("Tarjeta");
 });
-it("masks even a mistakenly supplied full code and wraps every paper line at 48 columns", () => {
+it("omits a mistakenly supplied credential and wraps a valid display label at 48 columns", () => {
   const lines = loyaltyReceiptLines([{ loyalty: { ...card(), suffix: "K7QM3XW9K7P2" } }], t);
-  expect(lines.join(" ")).not.toContain("K7QM3XW9"); expect(lines.join(" ")).toContain("K7P2");
-  expect(lines.every(line => Array.from(line).length <= 48)).toBe(true);
+  expect(lines).toEqual([]);
+  expect(loyaltyReceiptLines([{ loyalty: card() }], t).every(line => Array.from(line).length <= 48)).toBe(true);
 });
 it("escapes a reward's HTML", () => {
   const loyalty = card(); loyalty.standing.next!.reward = "<script>bad</script>";
@@ -43,7 +43,7 @@ it("split payment receipts carry their sitting's card too", () => {
   expect(receipt.text).toContain("K7P2");
 });
 it("offline paper promises confirmation on reconnection instead of inventing a stamp", () => {
-  const html = offlineReceipt({ posRef: "order", at: order.created_at, lines: [], method: "cash", currency: "MXN", loyaltyCode: "K7QM3XW9K7P2",
+  const html = offlineReceipt({ posRef: "order", at: order.created_at, lines: [], method: "cash", currency: "MXN", loyaltyLabel: "K7P2",
     charge: { subtotal: 10, serviceFee: 0, tip: 0, discount: 0, total: 10 } }, place, t);
   expect(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("tu visita se confirmará"); expect(html).not.toContain("K7QM");
 });

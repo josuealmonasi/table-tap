@@ -3,7 +3,8 @@ import { apiError } from "@/lib/api-error";
 import { actingCardKeeper, actingManager } from "@/lib/api-guard";
 import { frozenBlocks } from "@/lib/plan-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { normalizeCode } from "@/lib/loyalty/code";
+import { cardIdForCode, cardLabel, codeDigest } from "@/lib/loyalty/credential";
+import { readCardCode, staleCardTab } from "@/lib/loyalty/request-code";
 import { standing } from "@/lib/loyalty/standing";
 import { allowedStampAdjustments } from "@/lib/loyalty/adjust-limits";
 import { localToday } from "@/lib/loyalty/day";
@@ -11,15 +12,18 @@ import { CARD_COLUMNS, cardState, programOf, type CardRow } from "@/lib/loyalty/
 
 export const runtime = "nodejs";
 
-// GET /api/loyalty/lookup?c=… — one of this restaurant's cards, with every
+// POST /api/loyalty/lookup { code } — one of this restaurant's cards, with every
 // visit and who stamped it. Owner, manager or Support: this is where a stamp
 // with no sale behind it shows up, so it names the staff the diner's page
 // never does, and where Support adds or takes back stamps (backlog 115).
-export async function GET(req: NextRequest) {
+export const GET = staleCardTab;
+
+export async function POST(req: NextRequest) {
+  if (req.nextUrl.searchParams.has("code") || req.nextUrl.searchParams.has("c")) return staleCardTab();
   const actor = await actingCardKeeper();
   if (!actor) return await apiError("apiErr.forbidden", 403);
 
-  const code = normalizeCode(req.nextUrl.searchParams.get("c") ?? "");
+  const code = await readCardCode(req);
   if (!code) return await apiError("rewards.invalid", 400);
 
   const db = createAdminClient();
@@ -27,7 +31,7 @@ export async function GET(req: NextRequest) {
     .from("loyalty_cards")
     .select(`${CARD_COLUMNS}, created_at`)
     .eq("restaurant_id", actor.restaurantId)
-    .eq("code", code)
+    .eq("credential_digest", codeDigest(code))
     .maybeSingle<CardRow & { created_at: string }>();
   if (!card) return await apiError("apiErr.loyaltyNotHere", 404);
 
@@ -49,7 +53,7 @@ export async function GET(req: NextRequest) {
   const lastSpent = Math.max(-Infinity, ...(spent.data ?? []).map(r => Date.parse(r.created_at)));
 
   return NextResponse.json({
-    code,
+    suffix: cardLabel(card.id),
     round: card.round_no,
     standing: standing(state.progress, state.ladder, state.done),
     allowedAdjustments: allowedStampAdjustments(state.progress, card.goal),
@@ -71,19 +75,23 @@ export async function GET(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (req.nextUrl.searchParams.has("code") || req.nextUrl.searchParams.has("c")) return staleCardTab();
   const actor = await actingManager();
   if (!actor) return await apiError("apiErr.forbidden", 403);
   const frozen = await frozenBlocks(actor.restaurantId);
   if (frozen) return frozen;
 
-  const code = normalizeCode(req.nextUrl.searchParams.get("c") ?? "");
+  const code = await readCardCode(req);
   if (!code) return await apiError("rewards.invalid", 400);
 
-  const { data: deleted, error } = await createAdminClient().rpc("loyalty_delete_card", {
-    p_restaurant: actor.restaurantId, p_code: code, p_actor: actor.email,
+  const cardId = await cardIdForCode(code, actor.restaurantId).catch(() => undefined);
+  if (cardId === undefined) return await apiError("apiErr.generic", 503);
+  if (!cardId) return await apiError("apiErr.loyaltyNotHere", 404);
+  const { data: deleted, error } = await createAdminClient().rpc("loyalty_delete_card_by_card", {
+    p_restaurant: actor.restaurantId, p_card: cardId, p_actor: actor.email,
   });
   if (error) {
-    console.error("loyalty: manager card delete failed:", error.message);
+    console.error("loyalty: manager card delete failed");
     return await apiError("apiErr.generic", 500);
   }
   if (!deleted) return await apiError("apiErr.loyaltyNotHere", 404);

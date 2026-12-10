@@ -54,7 +54,8 @@ it("F2: held cash is rechecked under the queue writer's lock before signing a sh
   expect(close.indexOf("'outcome', 'held_cash'")).toBeLessThan(close.indexOf("update cash_shifts"));
   const queue = body("queue_offline_sale");
   expect(queue).toContain("perform public.lock_restaurant_money(p_restaurant);");
-  expect(queue.indexOf("perform public.lock_restaurant_money(p_restaurant);")).toBeLessThan(queue.indexOf("insert into offline_sale_queue"));
+  expect(queue.indexOf("perform public.lock_restaurant_money(p_restaurant);")).toBeLessThan(queue.search(/insert into (public\.)?offline_sale_queue/));
+  expect(queue.search(/insert into (public\.)?offline_sale_queue/)).toBeGreaterThan(-1);
   const once = body("close_cash_shift_once");
   expect(once.indexOf("return s.close_result")).toBeLessThan(once.indexOf("public.close_cash_shift("));
   // A close refused for pending withdrawals is returned unsigned the same way.

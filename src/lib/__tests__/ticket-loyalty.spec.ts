@@ -14,8 +14,11 @@ it("prints no card when none was presented", () => {
 });
 
 it("prints the sale's card as the payment left it, with the code's last four only", () => {
-  const printed = ticketLoyalty({ orders: [order(), order(card(5))], payment: undefined }, t)!;
+  const code = "K7QM3XW9K7P2";
+  const source = { ...card(5), code };
+  const printed = ticketLoyalty({ orders: [order(), order(source)], payment: undefined }, t)!;
   expect(printed).toMatchObject({ last4: "K7P2", progress: 5, goal: 8 });
+  expect(JSON.stringify(printed)).not.toContain(code);
   expect(printed.message).toContain("rewards.toGo");
   expect(printed.message).toContain("Postre gratis");
 });

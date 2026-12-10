@@ -1,3 +1,4 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { getMember, MANAGES, SETTLES, type Membership } from "@/lib/membership";
 import { safeLoginNext } from "@/lib/login-next";
@@ -32,6 +33,7 @@ export async function requireMembership(next: string | null = null): Promise<Mem
     const back = user ? null : safeLoginNext(next);
     redirect(back ? `/login?next=${encodeURIComponent(back)}` : "/login");
   }
+  if (isFacturasOnlyRole(membership.role)) redirect(FACTURAS_PATH);
   return membership;
 }
 

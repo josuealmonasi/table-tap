@@ -51,6 +51,7 @@ const SERVES = ["owner", "manager", "waiter", "cashier"];
 const ALL = ["owner", "manager", "waiter", "cashier", "kitchen"];
 
 const PAGES = {
+  "/dashboard/facturas": { allow: MANAGES, marker: 'id="invoice-requests"' },
   // Support's one screen; every other page sends it here (backlog 114).
   "/dashboard/support": { allow: ["support"], marker: "En orden de llegada" },
   "/dashboard/held-sales": { allow: MANAGES, marker: "Las ventas recibidas aquí están a salvo" },
@@ -130,6 +131,10 @@ const ROUTES = [
   // Not an address at all, so nothing reaches Supabase. The probe was a real
   // address with an account — refused only because the account existed, and
   // sent to production's invite endpoint on every roles:prod run.
+  { m: "POST", p: "/api/facturas/staff/transition", body: {}, allow: MANAGES, passes: 400 },
+  { m: "POST", p: "/api/facturas/staff/match", body: {}, allow: MANAGES, passes: 400 },
+  { m: "POST", p: "/api/facturas/staff/files", body: {}, allow: MANAGES, passes: 400 },
+  { m: "GET", p: "/api/facturas/staff/export", allow: MANAGES, passes: 200 },
   { m: "POST", p: "/api/staff", body: { email: "not an address", role: "waiter" }, allow: OWNER, passes: 400 },
   // Customer accounts: everyone who takes money, never the kitchen. Every
   // write probe is refused on its shape — no name, no account, no amount — so

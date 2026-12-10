@@ -182,7 +182,7 @@ export async function POST(req: NextRequest) {
       return await apiError("apiErr.offlineCollector", 409, undefined, { held: true });
     }
   }
-  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode);
+  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, false, body.loyaltyAttachment);
   if (loyalty.error) return loyalty.error;
   const common = {
     p_restaurant: actor.restaurantId, p_ref: posRef, p_actor: actor.email, p_status: finalStatus,

@@ -59,7 +59,7 @@ export default function LoyaltyOffer({ offer, asked = false }: LoyaltyOfferProps
         setError(data.error ?? t("apiErr.generic"));
         return;
       }
-      rememberCard(offer.restaurantId, data.code);
+      rememberCard(offer.restaurantId);
       setCard({ face: data.face, qr: data.qr, email: data.email });
     } catch {
       setError(t("done.networkError"));

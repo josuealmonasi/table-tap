@@ -25,6 +25,7 @@ import { createClient } from "@supabase/supabase-js";
 import { populateMenu } from "./menu-catalog.mjs";
 import { FEED_DEMO, PRICE_SCALE, menuPrice } from "./demo-prices.mjs";
 import { TERMS_VERSION } from "./terms-version.mjs";
+import { seedFacturas } from "./mock-facturas.mjs";
 import { seedLoyalty } from "./mock-loyalty.mjs";
 import { seedAccounts } from "./mock-accounts.mjs";
 import { seedCosts } from "./mock-costs.mjs";
@@ -1133,6 +1134,7 @@ async function seedDemo(pg, production) {
   await seedLoyalty(pg, rid);
   // Customer accounts, one owing across two days. Its own file too.
   await seedAccounts(pg, rid);
+  await seedFacturas(pg, rid);
   await pg.query("select set_config('tabletap.allocation_origin', '', false)");
   await seedAllocations(pg, rid);
   await seedOffline(pg, rid);

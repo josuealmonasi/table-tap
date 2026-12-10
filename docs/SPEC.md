@@ -2414,11 +2414,37 @@ visit is a card, a day and the member of staff who scanned it, and a reward is
 the step it was, the visits it used and what it said at the time. No name,
 email or phone.
 
-- **The code** is twelve Crockford base32 characters — 60 random bits, no I, L,
-  O or U — printed as `K7QM-3XW9-TB4R` and carried by the card's QR as a link to
-  `/rewards?c=…`, so a diner can point their own camera at their card.
-  `loyalty_cards.code` holds the rule as a check constraint and
-  `src/lib/loyalty/code.ts` makes codes by it; a test compares the two.
+- **The code** of a card issued now is 32 hex digits — 128 random bits —
+  generated inside Postgres by `loyalty_issue_card` (the route never sends
+  one). Cards printed before keep their twelve Crockford base32 characters
+  (60 bits, no I, L, O or U, printed as `K7QM-3XW9-TB4R`); both shapes are the
+  `loyalty_cards_code_check` constraint and `src/lib/loyalty/code.ts` parses
+  them. The QR is a link to `/rewards#c=…`, so a diner can point their own
+  camera at their card; old `?c=` links still redirect.
+- **Lookup is by digest, writes by id.** `loyalty_cards.credential_digest` is
+  HMAC-SHA256 of `loyalty-code|<code>`, keyed with the Vault secret
+  `loyalty_credential_key`, which must hold the same text as the app's
+  `LOYALTY_CREDENTIAL_KEY` (at least 32 characters); the `loyalty_card_digest`
+  trigger fills it on every insert and code change, and a card cannot be
+  inserted without the secret. Routes filter by the digest and call the
+  `*_by_card` functions (`loyalty_stamp_by_card`, `loyalty_redeem_once_by_card`,
+  `loyalty_adjust_by_card`, `attach_loyalty_card_by_card`,
+  `set_card_email_by_card`, `loyalty_delete_card_by_card`,
+  `loyalty_owner_write_by_card`), each scoped to the restaurant. The by-code
+  functions stay in the schema for rollout only; an invariant fails if the app
+  calls one. `loyalty_reissue_card(card, restaurant)` gives a card a new code;
+  no API role can call it — it is run by hand from the SQL editor after the
+  holder is verified.
+- **Retained copies are redacted.** `queue_offline_sale` turns a legacy
+  `loyaltyCode` into the card's id before storing; `redact_accounting_loyalty`
+  strips loyalty fields from accounting copies of held receipts and replaces a
+  `card=XXXX` code fragment in activity lines with `redacted=true`. The
+  schema's one-time rewrites (digest backfill, held-receipt scrub, log and
+  accounting redaction, plaintext `card-email:` limiter buckets) each match
+  only rows still holding a credential, so a re-run is a no-op.
+  Treat the complete code and its QR as a bearer credential. A loyalty
+  attachment, card row ID or last four characters grants no Saldo spending
+  authority. This change hardens existing loyalty cards before Saldo funding.
 - **Progress is counted, never stored**: visits minus the visits rewards used,
   by `loyalty_progress()`. A counter beside the rows would be a second record.
 - **One visit per card per day**, in the restaurant's time zone — a unique key,
@@ -2523,11 +2549,29 @@ their camera opens the card's QR link with it filled in. It shows the visits,
 what is left and for what, every reward on the ladder and whether it is
 redeemed, ready or how far off (`LadderSteps`, the same list the staff see), the
 last visit and the rewards spent — what the card
-itself would show, never who stamped it or the card's row id. `GET
-/api/rewards` answers it, public and limited to ten looks a minute per address.
-The printed code grants lookup. The page is `noindex`, since a code in its
-address is the card. "What the card needs next" is one function, `nextStep()`,
-so this page and the staff scanner cannot word it differently.
+itself would show, without staff identities or the card's row ID. Lookup has
+a room-sized rate limit. Owner writes have a separate room budget and a per-card
+budget after verifying the owner's cookie; a failed limiter refuses the request.
+A short-lived, HttpOnly view handle lets the browser reopen the same card on
+refresh or Back. The device's “My card” uses a longer-lived HttpOnly handle.
+Browser storage remembers only that a device card was saved. Legacy saved
+codes are exchanged for the handle when the diner next opens them.
+
+New images, replacements and in-app links carry the credential in a fragment.
+Legacy printed links keep working through a browser-bound redirect; their first
+request still carries the old query at the hosting edge. Before lookup the
+browser clears the credential from the current history entry. Rewards and
+loyalty routes use `Cache-Control: private, no-store` and
+`Referrer-Policy: no-referrer`. The rewards page is `noindex`.
+
+Staff card and email lookups send the presented code in a JSON body. The server
+resolves it by keyed digest and sends card IDs to the database writers. The till
+retains a restaurant-scoped attachment that cannot redeem rewards. Recovery
+keeps the same sale reference, and queue responses and accounting copies omit
+the loyalty attachment. Routine screens, receipts and audit events use a label
+derived from the card's independent row ID. Card issuance uses 128 random bits.
+Before funding, verify redaction in the hosting and database logs and drains, and
+reissue any card whose previous exposure cannot be ruled out.
 
 **"Sellar tarjeta"** is the staff side, on Cuentas and at the till, for the
 owner, a manager, a waiter or a cashier — never the kitchen. One dialog: the
@@ -2608,12 +2652,14 @@ menu streams, so the skeleton holds the row and the list does not jump.
 restaurant's mark and name on the accent, a line per reward, the QR (smaller as
 the ladder grows, never under the rewards), the code in groups of four — because the phone has the emoji a restaurant uses as
 its mark and a server has no emoji font. The QR library stays on the server:
-`POST /api/loyalty/card` and `GET /api/rewards` send the QR as a grid of modules
+`POST /api/loyalty/card` and `POST /api/rewards` send the QR as a grid of modules
 (`qrGrid()`) and the canvas paints the squares. `/rewards` can draw the card
 again for a diner who lost the picture. Deleting a card with its visits and
 rewards requires the printed code and the phone's deletion key. Card creation
-sets a per-card HttpOnly cookie and stores its SHA-256 hash on the card. Saving
-the picture again renews that cookie when it matches the card. Guests with an
+sets per-card HttpOnly cookies whose names use a hash of the card code, and
+stores the deletion key's SHA-256 hash on the card. A valid legacy owner
+cookie is migrated on lookup or save. Saving the picture again renews the
+owner cookies when the key matches the card. Guests with an
 older card or without the key can ask the restaurant to delete it. An owner or
 manager can delete a card of their own restaurant from the dashboard card
 lookup, which records the deletion in the activity log in the same transaction.
@@ -4172,19 +4218,26 @@ a POST. Each message also carries a one-click unsubscribe for its own address.
 
 TableTap collects factura requests and hands the documents back; it does not
 stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
-uploads the PDF and XML, and TableTap emails them to the customer. Available
-on every plan. The schema and its functions came in PR 1, the public intake
-API in PR 2a, and the ticket links and public form follow in PR 2b. The
-dashboard, uploads, CSV and email delivery follow in PR 3.
+uploads the PDF and XML, and the records support delivery to the customer.
+Available on every plan. PR 1 added the schema and RPCs. PR 2 added the
+public intake, ticket links and form. PR 3 adds staff processing, document
+uploads, monthly CSV and scheduled storage deletion. Customer email delivery
+is separate integration work.
 
 `POST /api/facturas/requests` accepts a restaurant id, fiscal details,
 locale, and either a signed `ticketToken` or a typed purchase reference.
-Manual submissions and ticket replays receive the same acknowledgment as a
-new request. `POST /api/facturas/resolve` accepts the signed ticket token and
+Manual submissions receive a generic acknowledgment. Ticket replays also
+receive that acknowledgment by default. The intake form opts into the claimed
+status when submitting a verified ticket. `POST /api/facturas/resolve` accepts the signed ticket token and
 returns the restaurant name, printed folio, local settlement date, order
 total, currency, and whether the online window is open. Only the server
 signs tokens, which bind one restaurant and the receipt's ordered order ids.
 Both routes are rate limited and send private, non-cacheable responses.
+
+Paid receipts link to `/r/[restaurantId]/factura` from the diner receipt
+prompt, PDF, and email. The signed link resolves the purchase before showing
+fiscal fields. Split receipts and offline copies use manual intake, which
+accepts the receipt folio, local purchase date, total, and currency.
 
 Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
 is server-only: RLS on, revoked from `anon` and `authenticated`, every child
@@ -4200,13 +4253,18 @@ row tied to its restaurant by a tenant-qualified foreign key.
 - `cfdi_request_private`: the customer's RFC, legal name, fiscal CP,
   régimen, uso CFDI and optional email, in a row of its own so it can be purged.
 - `cfdi_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
-  by derived storage key and SHA-256.
+  by derived storage key, SHA-256, upload ID and, for the XML, the folio
+  fiscal its timbre carries (`stamp_uuid`). The server key may read it; every
+  write goes through `cfdi_record_file_v1`.
 - `cfdi_events`: who did what and when; no personal data.
 - `cfdi_purge_queue`: storage keys of purged documents waiting to be deleted.
+- `cfdi_upload_reservations`: keys handed out for uploads not finalized yet,
+  with an expiry. No foreign keys and no access for any key.
 
 Statuses: `new → in_progress → issued`, and `rejected` from either open
 state with a reason the customer reads. `issued` needs both files uploaded
-and the folio fiscal. A rejection deletes the request's claims, so the
+through the finalizer and the folio fiscal, which must match the XML's timbre
+(`stamp_mismatch` otherwise). A rejection deletes the request's claims, so the
 customer can send a new request for the same purchase. Both resolved states
 are final. The stored values are English; the UI shows them as Nueva / En
 proceso / Emitida / Rechazada (the i18n keys come with PR 2 and 3).
@@ -4240,9 +4298,9 @@ typed request sent after the real sale's month closed answers `closed`. A
 request with no claimed orders cannot be issued (`unmatched`).
 
 `cfdi_transition_v1` locks the request and rechecks inside that lock that
-the caller is the owner or a staff `owner`/`manager`, holding their staff row
-for share (`cfdi_may_manage_v1`; the planned contador role is one more name
-in its list). Issuing locks the claimed orders and checks them again: a sale
+the caller is the owner or a staff `owner`, `manager` or `contador`, holding
+their staff row for share (`cfdi_may_manage_v1`). Issuing locks the claimed
+orders and checks them again. A sale
 cancelled, written off or returned to zero since the request answers
 `sale_changed` and flags the request for review. A folio fiscal already on
 another request answers `uuid_taken`, decided by the unique index so two
@@ -4250,22 +4308,69 @@ concurrent issues cannot both pass. Every function locks the restaurant row
 first, then the request, the staff row and the orders, the order
 `admin_delete_restaurant` uses.
 
-`cfdi_files` keys are derived, `<restaurant>/<request>/<kind>`, enforced by a
-CHECK, so a row can only point at its own tenant's object. Resolving a request
-sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
+`cfdi_files` keys are derived from the restaurant, request, kind and upload ID.
+A CHECK binds each row to its own tenant's object and also accepts legacy keys.
+An upload is two calls to `cfdi_record_file_v1` around the storage write: the
+first reserves a fresh key for 15 minutes (or answers `stored` when the same
+file is already recorded); the second, under the request's lock, checks the
+reservation is live and the object is in the bucket, writes the row and
+releases the reservation. Only an `in_progress` request takes files, a
+recorded file is never swapped for a different one (`file_conflict`), and a
+refusal after the upload expires the reservation so the purge removes the
+object. Legacy rows (no upload ID, written before PDF/XML validation) do not
+count towards issuing; uploading again replaces them once and queues the
+legacy key.
+Resolving a request sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
 whose time is up, marks the request's files `purged_at`, and queues their
 storage keys in `cfdi_purge_queue` (no foreign keys, so a pending deletion
 outlives the request) for the server to delete from the bucket; the request,
 its claims and its history stay, with a `purged` event. `cfdi_events` is
-append-only through the functions: the server key may only read it. The
-scheduled purge call and the queue worker come with PR 3.
-
+append-only through the functions: the server key may only read it.
 
 **Contador role and stored documents (PR 3 schema).** `contador` is a staff
-role that handles invoices only: `cfdi_may_manage_v1` admits it, `works_at`
-excludes it so RLS gives it no menu, order or table reads, and the app's
-membership guard refuses it on every other route and page. Issued PDF and XML
-files live in the private `cfdi-files` bucket (5 MB, PDF/XML only, no storage
-policy: server key only) at `<restaurant>/<request>/<pdf|xml>`. The 90-day
-purge and restaurant deletion both queue both derived keys in
-`cfdi_purge_queue` for the server to delete, registered or not.
+role that the staff dashboard limits to invoices. `cfdi_may_manage_v1` admits
+it and `works_at` excludes it. Issued PDF and XML files live in the private
+`cfdi-files` bucket, accessible by the server key. The 90-day purge and
+restaurant deletion queue registered files and both legacy keys; expired
+upload reservations also enter the queue. The daily Vercel cron calls
+`cfdi_purge_v1` and deletes queued objects through the Storage API before
+marking their entries complete.
+
+### Staff dashboard
+
+Owners and managers open Facturas from the dashboard on every plan. The
+planned accountant login (`contador`) opens the same screen and can export
+its CSV. Its drawer and dashboard home lead to Facturas, and the ordinary
+operational page and API guards exclude it. The staff picker continues to
+offer the roles supported by the current database. Staff reads and writes
+take the restaurant and user from the verified session. They require
+`cfdi_may_manage_v1` and scope every query by that restaurant. Staff API
+requests are rate limited per restaurant and user. Invoice detail and order
+search share a separate allowance. Refused API callers have an IP quota.
+
+The inbox filters requests by status and flags those requiring review. The
+detail shows fiscal identity while retained, the submitted reference,
+matched orders and the latest request events first. A staff member can search
+for settled orders using printed order or payment codes and select which
+orders to match. The match RPC checks the real purchase and the cutoff.
+Start, issue and reject use the transition RPC. Rejections require a reason.
+Issuing requires both validated documents, matched orders and a fiscal UUID
+that matches the stamp in the uploaded XML.
+
+Staff upload each file separately during processing. The private
+`cfdi-files` bucket stores each upload under its own derived key. The server
+checks the PDF header, trailer and cross-reference section, parses the CFDI
+XML with document types disabled, and records SHA-256 and byte count. Each
+upload reserves cleanup before sending bytes. Finalization locks the request
+and rechecks staff authority and processing status. Identical retries succeed
+for a registered upload. Different bytes require a new request after a validated
+upload is registered. In-progress legacy uploads require revalidation. The
+file route returns 413 above 5 MiB for PDFs or 1 MiB for XML. On Vercel, the
+full PDF limit requires the larger project request allowance.
+
+The CSV lists requests received in the restaurant's current calendar month,
+across all statuses. It includes the shopper's reported sale reference,
+workflow status, fiscal UUID and the retained RFC and legal name. Purged
+identity fields are blank. Responses are private and non-cacheable. Free
+text that starts with a spreadsheet formula prefix after Unicode normalization
+receives a visible `_ ` prefix in the CSV.

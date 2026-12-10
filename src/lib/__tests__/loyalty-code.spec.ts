@@ -42,14 +42,25 @@ describe("a loyalty card's code", () => {
   });
 
   it("points its QR at the diner's own progress", () => {
-    expect(rewardsLink("https://tabletap.mx/", "K7QM3XW9TB4R")).toBe("https://tabletap.mx/rewards?c=K7QM3XW9TB4R");
+    expect(rewardsLink("https://tabletap.mx/", "K7QM3XW9TB4R")).toBe("https://tabletap.mx/rewards#c=K7QM3XW9TB4R");
   });
 
   it("finds the code in whatever a camera read", () => {
     expect(codeFromScan("https://tabletap.mx/rewards?c=K7QM3XW9TB4R")).toBe("K7QM3XW9TB4R");
+    expect(codeFromScan("https://tabletap.mx/rewards#c=K7QM3XW9TB4R")).toBe("K7QM3XW9TB4R");
     expect(codeFromScan("K7QM-3XW9-TB4R")).toBe("K7QM3XW9TB4R");
+    expect(codeFromScan("https://restaurant.example/loyalty?c=K7QM3XW9TB4R")).toBe("K7QM3XW9TB4R");
+    expect(normalizeCode("0123-4567-89AB-CDEF-0123-4567-89AB-CDEF")).toBe("0123456789ABCDEF0123456789ABCDEF");
     // Somebody else's QR — a menu, a Wi-Fi code — is not a card.
     expect(codeFromScan("https://tabletap.mx/r/abc")).toBeNull();
     expect(codeFromScan("WIFI:S:Casa;T:WPA;P:secret;;")).toBeNull();
+  });
+
+  it.each([
+    "https://tabletap.mx/rewards?c=K7QM3XW9TB4R#c=K7QM3XW9K7P2",
+    "https://tabletap.mx/rewards?c=K7QM3XW9TB4R&c=K7QM3XW9K7P2",
+    "ftp://tabletap.mx/rewards?c=K7QM3XW9TB4R",
+  ])("rejects unrelated or ambiguous QR payloads (%s)", payload => {
+    expect(codeFromScan(payload)).toBeNull();
   });
 });

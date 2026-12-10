@@ -70,7 +70,7 @@ for (const size of SIZES) {
   // and the cart broke once over a label that did not fit. The dashboard is
   // checked in Spanish only, which is where the team works.
   for (const lang of ["es", "en"]) for (const flow of DINER) {
-    if (!pageInScope(flow.at ?? "/r/_/t/_")) continue;
+    if (!pageInScope(flow.at?.replace(":restaurantId", fixtures.r.id) ?? "/r/_/t/_")) continue;
     jobs.push({ id: `${size.width}px · diner ${lang} · ${flow.name}`, diner: true,
       options: { ...options, locale: lang === "es" ? "es-MX" : "en-US" },
       run: job => dinerVisit(job, { lang, flow, base: BASE, ...fixtures }),
@@ -89,7 +89,7 @@ for (const size of SIZES) {
     skip: !fixtures.card && prod ? "no card to show yet" : undefined,
     run: async ({ tab, log, phase }) => {
       if (!fixtures.card) throw new Error("the seed has no card with a reward spent");
-      await navigate(tab, `${BASE}/rewards?c=${fixtures.card.code}`, phase, trackData(tab));
+      await navigate(tab, `${BASE}/rewards#c=${fixtures.card.code}`, phase, trackData(tab));
       await tab.waitForSelector(".tt-rewards", { timeout: 30000 });
       return { failures: await look(tab, "signed out · /rewards (a card)", phase, log), audits: 1 };
     },

@@ -17,9 +17,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("forgets a deleted card wherever this phone saved it, and nothing else (sweep 3, finding 6)", () => {
-  rememberCard("r1", "ABCD2345EFGH");
-  rememberCard("r2", "ABCD2345EFGH");
-  rememberCard("r3", "ZZZZ2345EFGH");
+  store.set("tt-loyalty:r1", JSON.stringify({ code: "ABCD2345EFGH" }));
+  store.set("tt-loyalty:r2", JSON.stringify({ code: "ABCD2345EFGH" }));
+  store.set("tt-loyalty:r3", JSON.stringify({ code: "ZZZZ2345EFGH" }));
   rememberDeclined("r4");
   store.set("other", "kept");
   forgetDeviceCode("abcd-2345-efgh");
@@ -28,4 +28,10 @@ it("forgets a deleted card wherever this phone saved it, and nothing else (sweep
   expect(readDeviceCard("r3")).toEqual({ code: "ZZZZ2345EFGH" });
   expect(readDeviceCard("r4")).toEqual({ declined: true });
   expect(store.get("other")).toBe("kept");
+});
+
+it("remembers only that a device handle exists", () => {
+  rememberCard("r1");
+  expect(readDeviceCard("r1")).toEqual({ saved: true });
+  expect(store.get("tt-loyalty:r1")).toBe('{"saved":true}');
 });

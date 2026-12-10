@@ -12,7 +12,7 @@
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 import { join } from "node:path";
-import { CREW, SPLIT_SCREENS } from "./layout-paths.mjs";
+import { CREW, FACTURA_PATH, SPLIT_SCREENS } from "./layout-paths.mjs";
 import { changedParts, fingerprint, holdWrites } from "./hold-writes.mjs";
 import { watchDevWorker } from "./preflight.mjs";
 import { DEV_URL } from "./dev-url.mjs";
@@ -65,6 +65,14 @@ const jobs = WIDTHS.flatMap(width => CREW.flatMap(who => who.pages.filter(pageIn
 // The nested cash and tip fields are exercised in each collection door, as every collector.
 const { data: splitRestaurant, error: splitRestaurantError } = await admin.from("restaurants").select("id").eq("name", DEMO).single();
 if (splitRestaurantError) throw new Error(splitRestaurantError.message);
+const facturaPath = FACTURA_PATH.replace(":restaurantId", splitRestaurant.id);
+if (pageInScope(facturaPath)) for (const width of WIDTHS) {
+  jobs.push({
+    id: `${width}px · diner · ${facturaPath}`,
+    options: { viewport: { width, height: 900 } },
+    run: job => probeDialogs(job, { url: BASE + facturaPath, role: "diner", path: facturaPath }),
+  });
+}
 for (const width of WIDTHS) for (const screen of SPLIT_SCREENS) {
   const path = screen.role === "diner" ? "/r/_/t/_" : `/dashboard/${screen.door === "bills" ? "bills" : "orders"}`;
   if (!pageInScope(path)) continue;

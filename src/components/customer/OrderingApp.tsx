@@ -332,7 +332,7 @@ export default function OrderingApp({
           />
         )}
         <OwingElsewhereModal owing={owingElsewhere} currency={restaurant.currency} restaurantId={restaurant.id} />
-        {receiptOpen && <ReceiptPrompt key={receiptOrderIds?.join(",") ?? receiptPaymentId} orderIds={receiptOrderIds ?? undefined} paymentId={receiptOrderIds ? undefined : receiptPaymentId ?? undefined} email={receipts} open onClose={closeReceipt} />}
+        {receiptOpen && <ReceiptPrompt restaurantId={restaurant.id} key={receiptOrderIds?.join(",") ?? receiptPaymentId} orderIds={receiptOrderIds ?? undefined} paymentId={receiptOrderIds ? undefined : receiptPaymentId ?? undefined} email={receipts} open onClose={closeReceipt} />}
         <DishOverlays
           screens={screens}
           currency={restaurant.currency}

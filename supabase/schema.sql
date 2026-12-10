@@ -3624,7 +3624,7 @@ create table if not exists loyalty_programs (
 create table if not exists loyalty_cards (
   id            uuid primary key default gen_random_uuid(),
   restaurant_id uuid not null references restaurants(id) on delete cascade,
-  code          text not null unique check (code ~ '^[0-9A-HJKMNP-TV-Z]{12}$'),
+  code          text not null unique check (code ~ '^[0-9A-HJKMNP-TV-Z]{12}$' or code ~ '^[0-9A-F]{32}$'),
   goal          int not null check (goal between 2 and 50),
   created_at    timestamptz not null default now()
 );
@@ -3673,19 +3673,29 @@ revoke all on loyalty_redemptions from anon, authenticated;
 alter table public.loyalty_cards add column if not exists owner_secret_hash text;
 
 -- Manager deletion and its activity record are one transaction. The server
--- derives the restaurant and actor from the owner/manager's membership.
-create or replace function public.loyalty_delete_card(p_restaurant uuid, p_code text, p_actor text)
-returns boolean language sql security invoker set search_path = '' as $$
+-- derives the restaurant and actor from the owner/manager's membership. The
+-- route resolves the card by its keyed digest and passes its id; the log names
+-- the card by its independent label (the id's first eight hex digits), never
+-- by any part of the printed code (loyalty QR credential, 2026-12-09).
+create or replace function public.loyalty_delete_card_by_card(p_restaurant uuid, p_card uuid, p_actor text)
+returns boolean language sql security definer set search_path = '' as $$
   with removed as (
-    delete from public.loyalty_cards
-    where restaurant_id = p_restaurant and code = p_code
-    returning code
+    delete from public.loyalty_cards where restaurant_id = p_restaurant and id = p_card returning id
   ), logged as (
     insert into public.user_logs (restaurant_id, actor_email, entity, action, detail)
-    select p_restaurant, p_actor, 'loyalty', 'deleted', 'card=' || left(code, 4) from removed
-    returning id
+    select p_restaurant, p_actor, 'loyalty', 'deleted', 'card=' || upper(substr(replace(id::text, '-', ''), 1, 8))
+    from removed returning id
   )
   select exists (select 1 from logged);
+$$;
+revoke all on function public.loyalty_delete_card_by_card(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.loyalty_delete_card_by_card(uuid, uuid, text) to service_role;
+
+-- The old signature stays callable during rollout and logs the same label.
+create or replace function public.loyalty_delete_card(p_restaurant uuid, p_code text, p_actor text)
+returns boolean language sql security definer set search_path = '' as $$
+  select coalesce((select public.loyalty_delete_card_by_card(p_restaurant, c.id, p_actor)
+    from public.loyalty_cards c where c.restaurant_id = p_restaurant and c.code = p_code), false);
 $$;
 revoke all on function public.loyalty_delete_card(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.loyalty_delete_card(uuid, text, text) to service_role;
@@ -3770,6 +3780,89 @@ alter table loyalty_cards drop constraint if exists loyalty_cards_steps_check;
 alter table loyalty_cards add constraint loyalty_cards_steps_check check (
   steps is null
   or (public.loyalty_steps_ok(steps) and jsonb_array_length(steps) > 0 and goal = (steps->-1->>'visits')::int));
+
+-- ============================================================================
+-- The printed code is a bearer credential (loyalty QR credential, 2026-12-09).
+-- Routes never filter by it: they look a card up by `credential_digest`, an
+-- HMAC-SHA256 of 'loyalty-code|' || code keyed with the Vault secret
+-- `loyalty_credential_key` (the same text as the app's LOYALTY_CREDENTIAL_KEY),
+-- and every writer below takes the card's id. New and reissued cards carry 128
+-- random bits as 32 hex digits; the twelve-character Crockford codes already
+-- printed stay valid. Inserting a card without the Vault secret fails loudly.
+-- ============================================================================
+create or replace function public.loyalty_set_digest() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare secret text;
+begin
+  select s.decrypted_secret into strict secret from vault.decrypted_secrets s where s.name = 'loyalty_credential_key';
+  if secret is null or length(secret) < 32 then raise exception 'Invalid loyalty credential key'; end if;
+  new.credential_digest := encode(extensions.hmac('loyalty-code|' || new.code, secret, 'sha256'), 'hex');
+  return new;
+end;
+$$;
+revoke all on function public.loyalty_set_digest() from public, anon, authenticated, service_role;
+
+alter table public.loyalty_cards add column if not exists credential_digest text;
+alter table public.loyalty_cards drop constraint if exists loyalty_cards_code_check;
+alter table public.loyalty_cards add constraint loyalty_cards_code_check
+  check (code ~ '^[0-9A-HJKMNP-TV-Z]{12}$' or code ~ '^[0-9A-F]{32}$');
+drop trigger if exists loyalty_card_digest on public.loyalty_cards;
+create trigger loyalty_card_digest before insert or update of code on public.loyalty_cards
+  for each row execute function public.loyalty_set_digest();
+-- One-time backfill: only cards still without a digest, so a re-run is a no-op.
+update public.loyalty_cards set code = code where credential_digest is null;
+alter table public.loyalty_cards alter column credential_digest set not null;
+create unique index if not exists loyalty_cards_credential_digest_key on public.loyalty_cards (credential_digest);
+
+-- Issuance generates the bearer here, so it never travels in a request.
+create or replace function public.loyalty_issue_card(p_restaurant uuid, p_goal int, p_steps jsonb, p_owner_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare issued uuid; bearer text;
+begin
+  for attempt in 1..3 loop
+    bearer := upper(encode(extensions.gen_random_bytes(16), 'hex'));
+    insert into public.loyalty_cards (restaurant_id, code, goal, steps, owner_secret_hash)
+    values (p_restaurant, bearer, p_goal, p_steps, p_owner_hash)
+    on conflict do nothing returning id into issued;
+    if found then return jsonb_build_object('id', issued, 'code', bearer); end if;
+  end loop;
+  raise exception 'Could not issue loyalty card';
+end;
+$$;
+revoke all on function public.loyalty_issue_card(uuid, int, jsonb, text) from public, anon, authenticated;
+grant execute on function public.loyalty_issue_card(uuid, int, jsonb, text) to service_role;
+
+-- Manual reissue after verifying the recipient and before accepting funds.
+-- Run only from the SQL editor; keep its result out of operator logs and drains.
+create or replace function public.loyalty_reissue_card(p_card uuid, p_restaurant uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare reissued text;
+begin
+  update public.loyalty_cards
+     set code = upper(encode(extensions.gen_random_bytes(16), 'hex'))
+   where id = p_card and restaurant_id = p_restaurant
+  returning code into reissued;
+  return reissued;
+end;
+$$;
+revoke all on function public.loyalty_reissue_card(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- The /rewards phone saves or removes its own card by id plus its secret hash.
+create or replace function public.loyalty_owner_write_by_card(p_card uuid, p_owner_hash text, p_remove boolean)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_remove is true then
+    delete from public.loyalty_cards where id = p_card and owner_secret_hash = p_owner_hash;
+  elsif p_remove is false then
+    update public.loyalty_cards set saved_at = now() where id = p_card and owner_secret_hash = p_owner_hash;
+  else
+    return false;
+  end if;
+  return found;
+end;
+$$;
+revoke all on function public.loyalty_owner_write_by_card(uuid, text, boolean) from public, anon, authenticated;
+grant execute on function public.loyalty_owner_write_by_card(uuid, text, boolean) to service_role;
 
 -- Where a card stands: visits not yet spent on a reward, against its goal.
 create or replace function public.loyalty_progress(p_card uuid)
@@ -3976,6 +4069,50 @@ $$;
 revoke all on function public.attach_loyalty_card_v2(uuid, text, uuid, uuid, text, boolean, text) from public, anon, authenticated;
 grant execute on function public.attach_loyalty_card_v2(uuid, text, uuid, uuid, text, boolean, text) to service_role;
 
+-- attach_loyalty_card_v2 by card id: the route resolves both cards by digest
+-- (the replaced one through the diner's HttpOnly handle) and passes their ids.
+create or replace function public.attach_loyalty_card_by_card(
+  p_restaurant uuid, p_card uuid, p_order uuid, p_session uuid, p_actor text, p_staff boolean, p_current_card uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_card public.loyalty_cards%rowtype; v_paid boolean; v_status text; v_current uuid;
+begin
+  if num_nonnulls(p_order, p_session) <> 1 or nullif(btrim(coalesce(p_actor, '')), '') is null or p_staff is null then
+    raise exception 'invalid loyalty attachment';
+  end if;
+  if not public.loyalty_open(p_restaurant) then return jsonb_build_object('outcome', 'off'); end if;
+  select * into v_card from public.loyalty_cards
+    where restaurant_id = p_restaurant and id = p_card;
+  if not found then return jsonb_build_object('outcome', 'unknown'); end if;
+  if p_order is not null then
+    -- Read under the lock: a cancellation that commits after the route's
+    -- own check must still answer "gone" (Codex review of #620).
+    select paid, status, loyalty_card_id into v_paid, v_status, v_current
+      from public.orders where id = p_order and restaurant_id = p_restaurant for update;
+    if not found or v_status = 'cancelled' then return jsonb_build_object('outcome', 'gone'); end if;
+    if v_paid then return jsonb_build_object('outcome', 'paid'); end if;
+  else
+    select loyalty_card_id into v_current from public.table_sessions
+      where id = p_session and restaurant_id = p_restaurant and closed_at is null for update;
+    if not found then return jsonb_build_object('outcome', 'gone'); end if;
+  end if;
+  if not p_staff and v_current is not null and v_current <> v_card.id and not exists (
+    select 1 from public.loyalty_cards c where c.id = v_current and c.restaurant_id = p_restaurant
+      and c.id = p_current_card) then
+    return jsonb_build_object('outcome', 'taken');
+  end if;
+  if p_order is not null then
+    update public.orders set loyalty_card_id = v_card.id where id = p_order and restaurant_id = p_restaurant;
+  else
+    update public.table_sessions set loyalty_card_id = v_card.id
+      where id = p_session and restaurant_id = p_restaurant and closed_at is null;
+  end if;
+  return jsonb_build_object('outcome', 'attached', 'cardId', v_card.id,
+    'progress', public.loyalty_progress(v_card.id), 'goal', v_card.goal);
+end;
+$$;
+revoke all on function public.attach_loyalty_card_by_card(uuid, uuid, uuid, uuid, text, boolean, uuid) from public, anon, authenticated;
+grant execute on function public.attach_loyalty_card_by_card(uuid, uuid, uuid, uuid, text, boolean, uuid) to service_role;
+
 -- The moment a sale becomes paid it takes its sitting's card, if it has none
 -- of its own, and keeps it: the receipt and every reprint then name the card
 -- this payment stamped, even if the table's bill is given another card or none
@@ -4161,6 +4298,68 @@ end;
 $$;
 revoke all on function public.set_card_email_v2(uuid, text, text, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.set_card_email_v2(uuid, text, text, text, text, text, text) to service_role;
+
+-- set_card_email_v2 by card id (the route resolves the card by digest).
+create or replace function public.set_card_email_by_card(
+  p_restaurant uuid, p_card uuid, p_email text, p_actor text, p_notice text,
+  p_owner_hash text, p_token_hash text
+)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  card public.loyalty_cards%rowtype;
+  outcome text;
+begin
+  select * into card from public.loyalty_cards
+    where (p_restaurant is null or restaurant_id = p_restaurant) and id = p_card
+    for update;
+  if not found then return 'unknown'; end if;
+  if p_actor is null then
+    if p_owner_hash is null or card.owner_secret_hash is distinct from p_owner_hash then return 'forbidden'; end if;
+  elsif p_restaurant is null then
+    return 'forbidden';
+  end if;
+
+  if p_email is null or p_email = card.email then
+    outcome := case when p_email is null then 'removed' else 'saved' end;
+    update public.loyalty_cards set
+      email = p_email,
+      email_unsubscribe = case when p_email is null then null else card.email_unsubscribe end,
+      email_consent_at = case when p_email is null then null else now() end,
+      email_notice_version = case when p_email is null then null else p_notice end,
+      email_set_by = case when p_email is null then null else coalesce(p_actor, 'diner') end,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where id = card.id;
+  elsif p_actor is not null then
+    -- Staff type the address the guest gives them at the till: trusted as typed
+    -- (owner decision, card email plan 2026-11-11), logged below.
+    outcome := 'saved';
+    update public.loyalty_cards set
+      email = p_email, email_unsubscribe = gen_random_uuid(), email_consent_at = now(),
+      email_notice_version = p_notice, email_set_by = p_actor,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where id = card.id;
+  elsif p_email = card.pending_email and card.pending_email_expires_at > clock_timestamp() then
+    return 'pending';
+  else
+    outcome := 'submitted';
+    update public.loyalty_cards set
+      pending_email = p_email, pending_email_token_hash = p_token_hash,
+      pending_email_expires_at = clock_timestamp() + interval '7 days',
+      pending_email_notice_version = p_notice, pending_email_set_by = coalesce(p_actor, 'diner')
+    where id = card.id;
+  end if;
+
+  if p_actor is not null then
+    insert into public.user_logs (restaurant_id, actor_email, entity, action, detail)
+    values (card.restaurant_id, p_actor, 'loyalty', 'updated', 'card_email=' || outcome || ' card_id=' || card.id);
+  end if;
+  return outcome;
+end;
+$$;
+revoke all on function public.set_card_email_by_card(uuid, uuid, text, text, text, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.set_card_email_by_card(uuid, uuid, text, text, text, text, text) to service_role;
 
 -- One atomic promotion consumes the inbox token and rotates the stop link.
 create or replace function public.confirm_card_email(p_token_hash text)
@@ -4455,6 +4654,142 @@ $$;
 revoke all on function public.loyalty_redeem_once(uuid, text, text, int, int, uuid) from public, anon, authenticated;
 grant execute on function public.loyalty_redeem_once(uuid, text, text, int, int, uuid) to service_role;
 
+-- loyalty_redeem and loyalty_redeem_once by card id. Every lock, refusal and
+-- replay check is the same; only the lookup changes. The inner function is
+-- called by the outer one alone.
+create or replace function public.loyalty_redeem_by_card(p_restaurant uuid, p_card uuid, p_actor text, p_step int)
+returns table (card_id uuid, progress int, goal int, reward text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card     public.loyalty_cards%rowtype;
+  v_steps    jsonb;
+  v_next     jsonb;
+  v_visits   int;
+  v_last     int;
+  v_used     int;
+  v_program  public.loyalty_programs%rowtype;
+  v_goal     int;
+begin
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+  select * into v_program from public.loyalty_programs p where p.restaurant_id = p_restaurant;
+
+  -- A card from before the ladder has none of its own: it is the one step its
+  -- goal and the program's reward make.
+  v_steps := coalesce(v_card.steps, jsonb_build_array(jsonb_build_object(
+    'visits', v_card.goal, 'reward', coalesce(v_program.reward, ''))));
+  v_last := (v_steps->-1->>'visits')::int;
+
+  select s into v_next from jsonb_array_elements(v_steps) s
+   where not exists (
+     select 1 from public.loyalty_redemptions r
+      where r.card_id = v_card.id
+        and r.round_no = v_card.round_no
+        and r.step = (s->>'visits')::int)
+   order by (s->>'visits')::int
+   limit 1;
+  if v_next is null then return; end if;
+  v_visits := (v_next->>'visits')::int;
+  if p_step is not null and p_step <> v_visits then return; end if;
+  if public.loyalty_progress(v_card.id) < v_visits then return; end if;
+
+  v_used := case when v_visits = v_last then v_last else 0 end;
+  -- Timed after the card lock, not at the transaction's start: a redemption
+  -- that waited on the lock behind a stamp would otherwise carry a time before
+  -- that visit, and the undo guard (r.created_at >= visit's created_at) would
+  -- let the spent visit be taken back (review 2026-11-25, finding 4).
+  insert into public.loyalty_redemptions (card_id, restaurant_id, visits_used, reward, actor_email, step, round_no, created_at)
+  values (v_card.id, p_restaurant, v_used, coalesce(v_next->>'reward', ''), p_actor, v_visits, v_card.round_no, clock_timestamp());
+
+  -- The last step closes the round: the card starts the next one on the
+  -- program's ladder as it is now.
+  v_goal := v_card.goal;
+  if v_used > 0 then
+    -- The program's ladder, or the one step a program from before the ladder
+    -- makes; none at all if it has no reward written.
+    v_steps := coalesce(nullif(v_program.steps, '[]'::jsonb), case when coalesce(v_program.reward, '') <> '' then
+      jsonb_build_array(jsonb_build_object('visits', v_program.goal, 'reward', v_program.reward)) end);
+    v_goal := coalesce((v_steps->-1->>'visits')::int, v_program.goal, v_card.goal);
+    update public.loyalty_cards c set steps = v_steps, goal = v_goal, round_no = c.round_no + 1,
+           ladder_at = case when c.steps is distinct from v_steps then now() else c.ladder_at end
+     where c.id = v_card.id;
+  end if;
+
+  return query
+    select v_card.id, public.loyalty_progress(v_card.id), v_goal, coalesce(v_next->>'reward', '');
+end;
+$$;
+revoke all on function public.loyalty_redeem_by_card(uuid, uuid, text, int) from public, anon, authenticated, service_role;
+
+create or replace function public.loyalty_redeem_once_by_card(
+  p_restaurant uuid, p_card uuid, p_actor text, p_step int, p_round int, p_request_key uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card public.loyalty_cards%rowtype;
+  v_prior public.loyalty_redemptions%rowtype;
+  v_spent record;
+  v_result jsonb;
+  v_steps jsonb;
+  v_reward text;
+begin
+  if p_step is null or p_step not between 2 and 50
+     or p_round is null or p_round < 0 or p_request_key is null then
+    return jsonb_build_object('error', 'invalidRequest');
+  end if;
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant for update;
+  if not found then return jsonb_build_object('error', 'notHere'); end if;
+
+  -- Check replay before the current round: the original tap may have closed it.
+  select * into v_prior from public.loyalty_redemptions r
+   where r.card_id = v_card.id and r.request_key = p_request_key;
+  if found then
+    if v_prior.round_no <> p_round or v_prior.step <> p_step then
+      return jsonb_build_object('error', 'invalidRequest');
+    end if;
+    return v_prior.request_result;
+  end if;
+  if v_card.round_no <> p_round then
+    return jsonb_build_object('error', 'roundChanged');
+  end if;
+
+  -- Stamp, undo and both redemption callers all take this same card lock.
+  select * into v_spent from public.loyalty_redeem_by_card(p_restaurant, p_card, p_actor, p_step);
+  if not found then
+    if exists (select 1 from public.loyalty_redemptions r
+                where r.card_id = v_card.id and r.round_no = p_round and r.step = p_step) then
+      return jsonb_build_object('error', 'alreadyRedeemed');
+    end if;
+    return jsonb_build_object('error', 'notReady');
+  end if;
+
+  select * into v_card from public.loyalty_cards c where c.id = v_card.id;
+  select p.reward into v_reward from public.loyalty_programs p where p.restaurant_id = p_restaurant;
+  v_steps := coalesce(v_card.steps, jsonb_build_array(jsonb_build_object(
+    'visits', v_card.goal, 'reward', coalesce(v_reward, ''))));
+  v_result := jsonb_build_object(
+    'progress', v_spent.progress, 'goal', v_spent.goal, 'reward', v_spent.reward,
+    'round_no', v_card.round_no, 'steps', v_steps,
+    'done', coalesce((select jsonb_agg(r.step) from public.loyalty_redemptions r
+                      where r.card_id = v_card.id and r.round_no = v_card.round_no), '[]'::jsonb));
+  update public.loyalty_redemptions r set request_key = p_request_key, request_result = v_result
+   where r.card_id = v_card.id and r.round_no = p_round and r.step = p_step;
+  return v_result;
+end;
+$$;
+revoke all on function public.loyalty_redeem_once_by_card(uuid, uuid, text, int, int, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.loyalty_redeem_once_by_card(uuid, uuid, text, int, int, uuid) to service_role;
+
 -- ============================================================================
 -- The address a ticket goes to, read again right before the provider is called
 -- (review 2026-11-25, finding 2). The sender used to read the card once, then
@@ -4574,6 +4909,69 @@ end;
 $$;
 revoke all on function public.loyalty_stamp_v2(uuid, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.loyalty_stamp_v2(uuid, text, text, uuid) to service_role;
+
+-- loyalty_stamp_v2 by card id: same sale checks, same lock order.
+create or replace function public.loyalty_stamp_by_card(p_restaurant uuid, p_card uuid, p_actor text, p_order uuid)
+returns table (card_id uuid, progress int, goal int, stamped boolean, refusal text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card     public.loyalty_cards%rowtype;
+  v_order    public.orders%rowtype;
+  v_zone     text;
+  v_day      date;
+  v_refusal  text;
+  v_inserted int;
+begin
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r where r.id = p_restaurant;
+  v_day := (now() at time zone v_zone)::date;
+
+  -- The sale before the card: a payment holds the order and then touches the
+  -- card (its visit's key), so this order of locks cannot deadlock with it.
+  -- Two stamps naming one sale are served one after the other.
+  if p_order is not null then
+    select * into v_order from public.orders o where o.id = p_order and o.restaurant_id = p_restaurant for update;
+  end if;
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  if p_order is not null then
+    if v_order.id is null or not v_order.paid or v_order.status = 'cancelled' or v_order.written_off
+       or public.settled_by_write_off(p_restaurant, p_order) then
+      v_refusal := 'saleNotPaid';
+    elsif (coalesce(v_order.offline_at, v_order.created_at) at time zone v_zone)::date <> v_day and not exists (
+      select 1 from public.payments p
+       where p.restaurant_id = p_restaurant
+         and (p.order_id = p_order or (v_order.session_id is not null and p.session_id = v_order.session_id))
+         and (p.created_at at time zone v_zone)::date = v_day) then
+      v_refusal := 'saleNotToday';
+    elsif (v_order.loyalty_card_id is not null and v_order.loyalty_card_id <> v_card.id)
+       or exists (select 1 from public.loyalty_visits v where v.order_id = p_order and v.card_id <> v_card.id) then
+      v_refusal := 'saleUsed';
+    end if;
+    if v_refusal is not null then
+      return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, false, v_refusal;
+      return;
+    end if;
+  end if;
+
+  -- Timed after the lock, like a redemption, so the undo guard compares
+  -- the order things really happened in.
+  insert into public.loyalty_visits (card_id, restaurant_id, visit_day, actor_email, order_id, created_at)
+  values (v_card.id, p_restaurant, v_day, p_actor, p_order, clock_timestamp())
+  on conflict do nothing;
+  get diagnostics v_inserted = row_count;
+
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, v_inserted = 1, null::text;
+end;
+$$;
+revoke all on function public.loyalty_stamp_by_card(uuid, uuid, text, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.loyalty_stamp_by_card(uuid, uuid, text, uuid) to service_role;
 
 -- ── Customer accounts ("cuenta abierta") ───────────────────────────────────
 -- A customer the restaurant trusts to pay later: food goes out now and is paid
@@ -10055,22 +10453,31 @@ alter table offline_sale_queue drop constraint if exists offline_queue_one_decis
 alter table offline_sale_queue add constraint offline_queue_one_decision
   check (approved_at is null or resolved_at is null);
 
+-- A legacy device may still send `loyaltyCode`: it is resolved to this
+-- restaurant's card id before storing, and replay compares the receipt without
+-- the card, so the first attachment is kept (loyalty QR credential, 2026-12-09).
 create or replace function public.queue_offline_sale(
   p_restaurant uuid, p_ref uuid, p_body jsonb, p_collector text,
   p_currency text, p_actor text, p_reason text
-) returns jsonb language plpgsql security definer set search_path = public as $$
-declare q offline_sale_queue%rowtype; v_ticket jsonb;
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare q public.offline_sale_queue%rowtype; v_ticket jsonb;
 begin
   perform public.lock_restaurant_money(p_restaurant);
   if p_ref is null or lower(p_body->>'posRef') is distinct from p_ref::text
     or (p_body ? 'restaurantId' and p_body->>'restaurantId' is distinct from p_restaurant::text)
     or p_body->>'method' not in ('cash','card') or p_body->'offline' is null
     or nullif(btrim(p_actor),'') is null then raise exception 'invalid held receipt'; end if;
-  select * into q from offline_sale_queue where pos_ref = p_ref for update;
+  if p_body ? 'loyaltyCode' then
+    p_body := (p_body - array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId']) ||
+      coalesce((select jsonb_build_object('loyaltyCardId', c.id) from public.loyalty_cards c
+        where c.restaurant_id = p_restaurant
+          and c.code = translate(regexp_replace(upper(p_body->>'loyaltyCode'), '[[:space:]-]', '', 'g'), 'OIL', '011')), '{}'::jsonb);
+  end if;
+  select * into q from public.offline_sale_queue where pos_ref = p_ref for update;
   if found then
-    if q.restaurant_id <> p_restaurant or q.body <> p_body then return jsonb_build_object('outcome','conflict'); end if;
+    if q.restaurant_id <> p_restaurant or (q.body - 'loyaltyCardId') <> (p_body - 'loyaltyCardId') then return jsonb_build_object('outcome','conflict'); end if;
     -- Even after approval, this exact receipt is safely retained on the server.
-    return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',q.body);
+    return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',q.body - 'loyaltyCardId');
   end if;
   v_ticket := public.pos_ticket(p_restaurant,p_ref);
   if v_ticket is not null then
@@ -10080,9 +10487,9 @@ begin
       and v_ticket->>'method' = p_body->>'method' then return v_ticket; end if;
     return jsonb_build_object('outcome','conflict');
   end if;
-  insert into offline_sale_queue(restaurant_id,pos_ref,body,collector,currency,submitted_by,reason)
+  insert into public.offline_sale_queue(restaurant_id,pos_ref,body,collector,currency,submitted_by,reason)
     values(p_restaurant,p_ref,p_body,p_collector,p_currency,p_actor,p_reason);
-  return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',p_body);
+  return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',p_body - 'loyaltyCardId');
 end;
 $$;
 revoke all on function public.queue_offline_sale(uuid,uuid,jsonb,text,text,text,text) from public,anon,authenticated;
@@ -10474,6 +10881,26 @@ drop trigger if exists guard_held_resolution on offline_sale_queue;
 create trigger guard_held_resolution before update or delete on offline_sale_queue
   for each row execute function public.guard_held_resolution();
 revoke all on function public.guard_held_resolution() from public, anon, authenticated;
+
+-- One-time scrub of loyalty credentials from held receipts (loyalty QR
+-- credential, 2026-12-09). Each financial field is kept; a legacy
+-- `loyaltyCode` becomes the restaurant-scoped `loyaltyCardId` when the card
+-- still exists. The held-receipt guard refuses body changes, so it is lifted
+-- for this statement only, and only when a legacy body is left: a re-run finds
+-- none, touches nothing and takes no lock.
+do $$ begin
+  if exists (select 1 from public.offline_sale_queue where body ?| array['loyaltyCode', 'loyaltyAttachment']) then
+    lock table public.offline_sale_queue in share row exclusive mode;
+    alter table public.offline_sale_queue disable trigger guard_held_resolution;
+    update public.offline_sale_queue q set body =
+      (q.body - array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId']) ||
+      coalesce((select jsonb_build_object('loyaltyCardId', c.id) from public.loyalty_cards c
+        where c.restaurant_id = q.restaurant_id
+          and c.code = translate(regexp_replace(upper(q.body->>'loyaltyCode'), '[[:space:]-]', '', 'g'), 'OIL', '011')), '{}'::jsonb)
+    where q.body ?| array['loyaltyCode', 'loyaltyAttachment'];
+    alter table public.offline_sale_queue enable trigger guard_held_resolution;
+  end if;
+end $$;
 
 create or replace function public.resolve_held_sale(
   p_restaurant uuid, p_ref uuid, p_actor text, p_reason text, p_disposition text,
@@ -11547,6 +11974,41 @@ grant select, delete on restaurant_accounting_records to service_role;
 -- Retention starts when the accounting copy is made in the deletion transaction.
 create index if not exists restaurant_accounting_records_retained_at_idx on restaurant_accounting_records (retained_at);
 
+-- Retained copies never keep a loyalty credential (loyalty QR credential,
+-- 2026-12-09): a held receipt's body loses its loyalty fields, and an activity
+-- line that named a card by the first four characters of its printed code
+-- reads `redacted=true` instead. Lines written now name the card by its id
+-- label, eight hex digits, which this pattern does not match.
+create or replace function public.redact_accounting_loyalty() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.source_table = 'offline_sale_queue' and jsonb_typeof(new.row_data->'body') = 'object' then
+    new.row_data := jsonb_set(new.row_data, '{body}',
+      (new.row_data->'body') - array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId']);
+  elsif new.source_table = 'user_logs' and new.row_data->>'entity' = 'loyalty'
+    and new.row_data->>'detail' ~ '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)' then
+    new.row_data := jsonb_set(new.row_data, '{detail}', to_jsonb(regexp_replace(
+      new.row_data->>'detail', '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)', '\1redacted=true\2', 'g')));
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.redact_accounting_loyalty() from public, anon, authenticated, service_role;
+drop trigger if exists redact_accounting_loyalty on public.restaurant_accounting_records;
+create trigger redact_accounting_loyalty before insert or update of row_data on public.restaurant_accounting_records
+  for each row execute function public.redact_accounting_loyalty();
+
+-- One-time rewrites, each limited to rows still holding a credential so that
+-- a re-run matches nothing. The accounting update only re-fires the trigger.
+update public.restaurant_accounting_records set row_data = row_data
+where (source_table = 'offline_sale_queue' and (row_data->'body') ?| array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId'])
+   or (source_table = 'user_logs' and row_data->>'entity' = 'loyalty'
+       and row_data->>'detail' ~ '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)');
+update public.user_logs set detail = regexp_replace(detail, '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)', '\1redacted=true\2', 'g')
+where entity = 'loyalty' and detail ~ '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)';
+-- The card-email limiter used to key its bucket on the plaintext code.
+delete from public.rate_limits where bucket ~* '^card-email:[0-9A-HJKMNP-TV-Z]{12}$';
+
 create or replace function public.purge_expired_accounting_records()
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -11766,6 +12228,14 @@ begin
      where r.restaurant_id = p_restaurant
        and not exists (select 1 from public.cfdi_purge_queue q
                         where q.object_key = r.restaurant_id::text || '/' || r.id::text || '/' || k.kind);
+  -- Every registered file too (per-upload keys), and every upload still
+  -- reserved: expired now, so the next purge queues its key.
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select f.object_key, f.restaurant_id, f.request_id from public.cfdi_files f
+     where f.restaurant_id = p_restaurant
+       and not exists (select 1 from public.cfdi_purge_queue q where q.object_key = f.object_key);
+  update public.cfdi_upload_reservations set expires_at = clock_timestamp()
+   where restaurant_id = p_restaurant;
   foreach v_table in array array[
     'stripe_disputes', 'stripe_dispute_movements', 'stripe_dispute_events',
     'orders', 'payments', 'payment_allocations', 'refund_operations',
@@ -20760,6 +21230,44 @@ end;
 $$;
 revoke all on function public.loyalty_adjust_v1(uuid, text, text, int, text) from public, anon, authenticated;
 grant execute on function public.loyalty_adjust_v1(uuid, text, text, int, text) to service_role;
+
+-- loyalty_adjust_v1 by card id.
+create or replace function public.loyalty_adjust_by_card(p_restaurant uuid, p_card uuid, p_actor text, p_delta int, p_reason text)
+returns table (card_id uuid, progress int, goal int, refusal text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card     public.loyalty_cards%rowtype;
+  v_progress int;
+begin
+  if p_delta is null or p_delta = 0 or p_delta not between -3 and 3
+     or char_length(btrim(coalesce(p_reason, ''))) not between 3 and 120 then
+    raise exception 'tt_loyalty_adjust_invalid' using errcode = '22023';
+  end if;
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  v_progress := public.loyalty_progress(v_card.id);
+  if v_progress + p_delta < 0 then
+    return query select v_card.id, v_progress, v_card.goal, 'belowZero'::text;
+    return;
+  end if;
+  if v_progress + p_delta > v_card.goal then
+    return query select v_card.id, v_progress, v_card.goal, 'aboveGoal'::text;
+    return;
+  end if;
+  insert into public.loyalty_adjustments (card_id, restaurant_id, delta, reason, actor_email, created_at)
+  values (v_card.id, p_restaurant, p_delta, btrim(p_reason), p_actor, clock_timestamp());
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, null::text;
+end;
+$$;
+revoke all on function public.loyalty_adjust_by_card(uuid, uuid, text, int, text) from public, anon, authenticated, service_role;
+grant execute on function public.loyalty_adjust_by_card(uuid, uuid, text, int, text) to service_role;
 -- An unused ingredient can change how its pack and quantities are measured.
 create or replace function public.change_ingredient_unit_v1(
   p_restaurant uuid, p_ingredient uuid, p_unit text, p_pack_size numeric, p_pack_price numeric
@@ -21210,10 +21718,16 @@ revoke all on cfdi_request_private from anon, authenticated, public;
 grant select, insert, update, delete on public.cfdi_request_private to service_role;
 
 -- The uploaded PDF and XML: one of each per request, in private storage. The
--- key is derived, never chosen: '<restaurant>/<request>/<kind>', so a row can
--- only ever point at its own tenant's object. Size caps match what the upload
--- route will accept. `purged_at` is set when the purge queues the object for
--- deletion; the row stays as the record that a document existed.
+-- key is derived, never chosen: '<restaurant>/<request>/<kind>/<upload>', so a
+-- row can only ever point at its own tenant's object, and each upload attempt
+-- has its own key (cleanup of an abandoned attempt cannot race the next one).
+-- Rows from before upload_id existed keep '<restaurant>/<request>/<kind>' and
+-- were never validated: issuing needs files with an upload_id. An XML written
+-- by the finalizer carries the folio fiscal its timbre names (stamp_uuid), so
+-- the issue can check it against the folio staff type. Size caps match what
+-- the upload route will accept. `purged_at` is set when the purge queues the
+-- object for deletion; the row stays as the record that a document existed.
+-- Every write goes through cfdi_record_file_v1.
 create table if not exists cfdi_files (
   id            uuid primary key default gen_random_uuid(),
   request_id    uuid not null,
@@ -21225,12 +21739,24 @@ create table if not exists cfdi_files (
   created_at    timestamptz not null default now(),
   purged_at     timestamptz,
   unique (request_id, kind),
-  constraint cfdi_files_object_key check (object_key = restaurant_id::text || '/' || request_id::text || '/' || kind),
   foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
+);
+alter table public.cfdi_files add column if not exists upload_id uuid;
+alter table public.cfdi_files add column if not exists stamp_uuid uuid;
+alter table public.cfdi_files drop constraint if exists cfdi_files_object_key;
+alter table public.cfdi_files add constraint cfdi_files_object_key check (
+  object_key = restaurant_id::text || '/' || request_id::text || '/' || kind
+    || coalesce('/' || upload_id::text, '')
+);
+alter table public.cfdi_files drop constraint if exists cfdi_files_validated_stamp;
+alter table public.cfdi_files add constraint cfdi_files_validated_stamp check (
+  (upload_id is not null and kind = 'xml') = (stamp_uuid is not null)
 );
 alter table public.cfdi_files enable row level security;
 revoke all on cfdi_files from anon, authenticated, public;
-grant select, insert, update, delete on public.cfdi_files to service_role;
+-- Reads only: every write goes through the finalizer below.
+revoke insert, update, delete on public.cfdi_files from service_role;
+grant select on public.cfdi_files to service_role;
 
 -- What happened to a request and who did it. No personal data: `actor` is a
 -- staff login's id or 'customer', never the customer's RFC, name or email,
@@ -21268,6 +21794,23 @@ create index if not exists cfdi_purge_queue_pending on cfdi_purge_queue (queued_
 alter table public.cfdi_purge_queue enable row level security;
 revoke all on cfdi_purge_queue from anon, authenticated, public;
 grant select, update on public.cfdi_purge_queue to service_role;
+
+-- A storage key handed out for an upload that has not been finalized yet. The
+-- upload route reserves the key before it writes to storage; the finalizer
+-- (cfdi_record_file_v1) deletes the reservation when it records the file, and
+-- the purge queues any reservation that expired, so an upload abandoned
+-- halfway is still deleted. No foreign keys: a restaurant deletion can race an
+-- upload already underway, and the key must outlive both. Ids only.
+create table if not exists cfdi_upload_reservations (
+  object_key    text primary key,
+  restaurant_id uuid not null,
+  request_id    uuid not null,
+  expires_at    timestamptz not null
+);
+create index if not exists cfdi_upload_reservations_expiry
+  on public.cfdi_upload_reservations (expires_at);
+alter table public.cfdi_upload_reservations enable row level security;
+revoke all on cfdi_upload_reservations from anon, authenticated, public, service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
 -- Lock order, in every function below: the restaurant row (FOR SHARE), then
@@ -21293,6 +21836,98 @@ begin
 end; $$;
 revoke all on function public.cfdi_may_manage_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.cfdi_may_manage_v1(uuid, uuid) to service_role;
+
+-- Records an uploaded PDF or XML, in two calls around the storage write.
+-- p_stored false reserves the key '<restaurant>/<request>/<kind>/<upload>' for
+-- 15 minutes and answers 'ok' (or 'stored' when this exact file is already
+-- recorded, so the route skips the upload). p_stored true, after the object is
+-- in storage, writes the cfdi_files row under the request's lock and releases
+-- the reservation. Only an in_progress request takes files, a recorded file is
+-- never replaced by a different one ('file_conflict'), and an XML must carry
+-- the folio fiscal of its timbre. A legacy file (no upload_id) is replaced
+-- once, and its old key queued for deletion. On any refusal after the upload
+-- the reservation is expired at once, so the purge deletes the object.
+-- Answers 'ok', 'stored', 'invalid', 'not_found', 'forbidden', 'illegal' or
+-- 'file_conflict'.
+create or replace function public.cfdi_record_file_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_kind text,
+  p_upload uuid, p_bytes int, p_sha256 text, p_stamp_uuid uuid, p_stored boolean
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_key text := p_restaurant::text || '/' || p_request::text || '/' || p_kind || '/' || p_upload::text;
+  v_status text;
+  v_old public.cfdi_files%rowtype;
+  v_outcome text;
+begin
+  if p_kind is null or p_kind not in ('pdf', 'xml') or p_upload is null or p_stored is null
+    or (p_kind = 'xml') <> (p_stamp_uuid is not null) or p_bytes is null
+    or p_bytes not between 1 and (case when p_kind = 'pdf' then 5242880 else 1048576 end)
+    or p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    return 'invalid';
+  end if;
+
+  perform 1 from public.restaurants where id = p_restaurant for share;
+  if found then
+    select status into v_status from public.cfdi_requests
+      where id = p_request and restaurant_id = p_restaurant for update;
+  end if;
+  if v_status is null then
+    v_outcome := 'not_found';
+  elsif not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then
+    v_outcome := 'forbidden';
+  elsif v_status <> 'in_progress' then
+    v_outcome := 'illegal';
+  else
+    select * into v_old from public.cfdi_files
+      where request_id = p_request and restaurant_id = p_restaurant and kind = p_kind;
+    if v_old.purged_at is not null then
+      v_outcome := 'illegal';
+    elsif v_old.upload_id is not null then
+      if v_old.sha256 = p_sha256 and v_old.bytes = p_bytes
+        and v_old.stamp_uuid is not distinct from p_stamp_uuid then
+        v_outcome := case when p_stored then 'ok' else 'stored' end;
+      else
+        v_outcome := 'file_conflict';
+      end if;
+    end if;
+  end if;
+
+  if v_outcome is not null then
+    if p_stored then
+      update public.cfdi_upload_reservations set expires_at = clock_timestamp() where object_key = v_key;
+    end if;
+    return v_outcome;
+  end if;
+
+  if not p_stored then
+    insert into public.cfdi_upload_reservations (object_key, restaurant_id, request_id, expires_at)
+      values (v_key, p_restaurant, p_request, clock_timestamp() + interval '15 minutes');
+    return 'ok';
+  end if;
+
+  -- The reservation serializes the finalizer with the SQL that queues expirations.
+  perform 1 from public.cfdi_upload_reservations
+    where object_key = v_key and expires_at > clock_timestamp() for update;
+  if not found then return 'illegal'; end if;
+  if not exists (select 1 from storage.objects where bucket_id = 'cfdi-files' and name = v_key) then
+    return 'file_conflict';
+  end if;
+
+  -- Legacy open files were unvalidated. Replace their metadata once and retire the legacy key.
+  if v_old.object_key is not null then
+    insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+      values (v_old.object_key, p_restaurant, p_request) on conflict (object_key) do nothing;
+  end if;
+  insert into public.cfdi_files (request_id, restaurant_id, kind, object_key, bytes, sha256, upload_id, stamp_uuid)
+    values (p_request, p_restaurant, p_kind, v_key, p_bytes, p_sha256, p_upload, p_stamp_uuid)
+  on conflict (request_id, kind) do update set
+    object_key = excluded.object_key, bytes = excluded.bytes, sha256 = excluded.sha256,
+    upload_id = excluded.upload_id, stamp_uuid = excluded.stamp_uuid;
+  delete from public.cfdi_upload_reservations where object_key = v_key;
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean) to service_role;
 
 -- Locks a request's orders (FOR NO KEY UPDATE, id order) and says whether
 -- they can be invoiced: 'ok', 'not_found' (missing, or another restaurant's),
@@ -21523,8 +22158,10 @@ grant execute on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) to serv
 -- route's check and this write refuses it. A rejection deletes the claims:
 -- the orders may be requested again.
 --
--- Issuing needs the folio fiscal, both the PDF and the XML (so the customer
--- is never told a factura is ready that cannot be sent), and a matched sale
+-- Issuing needs the folio fiscal, both the PDF and the XML recorded by the
+-- finalizer (so the customer is never told a factura is ready that cannot be
+-- sent; a legacy unvalidated upload must be uploaded again), the XML's timbre
+-- naming that same folio fiscal ('stamp_mismatch' otherwise), and a matched sale
 -- ('unmatched' otherwise). The claimed orders are locked and checked again: a
 -- sale cancelled, written off or returned to zero since the request refuses
 -- with 'sale_changed' and flags the request for review. A folio fiscal already
@@ -21534,7 +22171,7 @@ grant execute on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) to serv
 -- Resolving starts the 90-day clock on the customer's fiscal data. Answers
 -- 'ok', 'not_found', 'forbidden', 'illegal' (not a move from this state),
 -- 'invalid' (missing or malformed reason or folio fiscal), 'files_missing',
--- 'unmatched', 'sale_changed' or 'uuid_taken'.
+-- 'stamp_mismatch', 'unmatched', 'sale_changed' or 'uuid_taken'.
 create or replace function public.cfdi_transition_v1(
   p_request uuid, p_restaurant uuid, p_actor_user uuid, p_to text, p_reason text, p_cfdi_uuid text
 ) returns text language plpgsql security definer set search_path = '' as $$
@@ -21565,9 +22202,15 @@ begin
   elsif p_to = 'issued' then
     if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
     if (select count(distinct f.kind) from public.cfdi_files f
-        where f.request_id = p_request and f.restaurant_id = p_restaurant and f.purged_at is null) < 2 then
+        where f.request_id = p_request and f.restaurant_id = p_restaurant and f.purged_at is null
+          and f.upload_id is not null) < 2 then
       return 'files_missing';
     end if;
+    -- The folio fiscal staff typed must be the one the XML's timbre carries.
+    if not exists (
+      select 1 from public.cfdi_files f where f.request_id = p_request and f.restaurant_id = p_restaurant
+        and f.kind = 'xml' and f.purged_at is null and f.stamp_uuid = v_uuid::uuid
+    ) then return 'stamp_mismatch'; end if;
     select array_agg(c.order_id order by c.order_id) into v_orders from public.cfdi_claims c
       where c.request_id = p_request and c.restaurant_id = p_restaurant;
     if v_orders is null then return 'unmatched'; end if;
@@ -21604,13 +22247,25 @@ grant execute on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text
 -- Deletes the customer fiscal data whose 90 days are up, and queues the
 -- request's PDF and XML for deletion from storage: the documents carry the
 -- same RFC and name. The request, its claims, its file rows (marked
--- purged_at) and its history stay, with a 'purged' event. Answers how many
--- requests were purged.
+-- purged_at) and its history stay, with a 'purged' event. It also queues the
+-- keys of uploads reserved but never finalized, and re-arms a key already
+-- deleted when storage has an object there again (an upload that committed
+-- after the worker deleted its key). Answers how many requests were purged.
 create or replace function public.cfdi_purge_v1() returns int
 language plpgsql security definer set search_path = '' as $$
 declare
   v_count int;
 begin
+  with expired as (
+    delete from public.cfdi_upload_reservations where expires_at <= clock_timestamp()
+    returning object_key, restaurant_id, request_id
+  )
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select object_key, restaurant_id, request_id from expired on conflict (object_key) do nothing;
+  update public.cfdi_purge_queue q set deleted_at = null, queued_at = clock_timestamp()
+    from storage.objects o
+   where o.bucket_id = 'cfdi-files' and o.name = q.object_key and q.deleted_at is not null;
+
   with gone as (
     delete from public.cfdi_request_private where purge_after < clock_timestamp()
     returning request_id, restaurant_id
@@ -21618,14 +22273,15 @@ begin
     update public.cfdi_files f set purged_at = clock_timestamp()
       from gone where f.request_id = gone.request_id and f.restaurant_id = gone.restaurant_id
         and f.purged_at is null
-    returning f.object_key
+    returning f.object_key, f.restaurant_id, f.request_id
   ), queued as (
-    -- Both derived keys, not just the registered files: an upload that
-    -- reached storage but failed before its row was written is still there.
+    -- Both legacy derived keys and every registered file: a legacy upload
+    -- that reached storage but failed before its row was written is still there.
     insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
       select gone.restaurant_id::text || '/' || gone.request_id::text || '/' || k.kind,
              gone.restaurant_id, gone.request_id
         from gone cross join (values ('pdf'), ('xml')) k(kind)
+      union select object_key, restaurant_id, request_id from files
       on conflict (object_key) do nothing
     returning 1
   ), logged as (

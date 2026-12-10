@@ -1,3 +1,5 @@
+import { withoutOfflineLoyalty } from "@/lib/offline-loyalty";
+import { saleCard } from "@/lib/loyalty/sale-card";
 import { NextResponse } from "next/server";
 import type { Actor } from "@/lib/api-guard";
 import { apiError } from "@/lib/api-error";
@@ -57,12 +59,15 @@ export async function receiveOffline(actor: Actor, body: PosSaleBody & { offline
   if (oversized && !blocked && !suspended) reason = "apiErr.offlineTooManyLines";
   if (tooManyRefs) reason = "apiErr.offlineTooManyRefs";
   const context = readOfflineContext(body.collectorContext, actor.restaurantId);
+  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, true, body.loyaltyAttachment).catch(() => null);
+  if (!loyalty) return await apiError("apiErr.orderCreate", 503, undefined, { held: true });
+  const receipt = { ...withoutOfflineLoyalty(body), ...(loyalty.cardId ? { loyaltyCardId: loyalty.cardId } : {}) };
   const { data, error: writeError } = await db.rpc("queue_offline_sale", {
-    p_restaurant: actor.restaurantId, p_ref: body.posRef, p_body: body,
+    p_restaurant: actor.restaurantId, p_ref: body.posRef, p_body: receipt,
     p_collector: context?.collector ?? null, p_currency: context?.currency ?? (["MXN", "USD"].includes(String(body.currency)) ? body.currency : null),
     p_actor: actor.email, p_reason: reason || "apiErr.offlineApproval",
   });
   if (writeError || !data) return await apiError("apiErr.orderCreate", 503, undefined, { held: true });
   if (data.outcome === "conflict") return await apiError("apiErr.posMismatch", 409, undefined, { held: true });
-  return NextResponse.json(data);
+  return NextResponse.json(data.receipt ? { ...data, receipt: withoutOfflineLoyalty(data.receipt) } : data);
 }

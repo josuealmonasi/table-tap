@@ -105,7 +105,7 @@ describe("dinerPathFromScan", () => {
   const T = "22222222-2222-4222-8222-222222222222";
   it("turns TableTap's own codes into paths in this app", () => {
     expect(dinerPathFromScan("https://a.test/cuenta/K7QM3XW9TB4R")).toBe("/cuenta/K7QM3XW9TB4R");
-    expect(dinerPathFromScan("https://a.test/rewards?c=K7QM3XW9TB4R")).toBe("/rewards?c=K7QM3XW9TB4R");
+    expect(dinerPathFromScan("https://a.test/rewards?c=K7QM3XW9TB4R")).toBe("/rewards#c=K7QM3XW9TB4R");
     expect(dinerPathFromScan(`https://a.test/r/${R}/t/${T}`)).toBe(`/r/${R}/t/${T}`);
     expect(dinerPathFromScan(`https://a.test/r/${R}`)).toBe(`/r/${R}`);
   });
