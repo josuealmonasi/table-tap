@@ -87,6 +87,8 @@ it("runs every job without a user session and returns uncached per-job counts", 
   expect(await result.json()).toEqual({ jobs: { stock: clean, refunds: clean, fees: clean, subscriptions: clean, disputes: clean, accounting: clean, price_notices: clean, price_moves: clean, price_catalogue: clean, price_recipients: clean, trial_reminders: clean, daily_digest: clean, stock_email: clean, checkouts: clean }, tickets: { ...drained, expired: 0 },
     scheduler: { ok: true, status: "skipped: no scheduler on dev" } });
   expect(context).toHaveBeenCalledTimes(14);
+  // Only the accounting purge asks for the longer per-request cap.
+  expect(context.mock.calls.filter(args => args[0] === 5_000)).toHaveLength(1);
   expect(githubAuth).not.toHaveBeenCalled();
 });
 it("accepts the verified scheduler identity without a shared cron secret", async () => {

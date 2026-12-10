@@ -32,6 +32,10 @@ export const maxDuration = 60;
  * 5 × 10 s): it once ran in `after()` and got only what the jobs left of 60 s. */
 const TICKET_DRAIN_MS = 40_000;
 const noStore = { headers: { "Cache-Control": "no-store" } };
+/** The accounting purge is one database call per run, usually ~15 ms. The
+ * database sometimes stalls for over a second, and the default 1.5 s cap failed
+ * this job 20 times (Nov 18 to Dec 10). Five seconds still fits its 10 s budget. */
+const ACCOUNTING_REQUEST_MS = 5_000;
 
 async function databaseSchedulerHealth(db: ReturnType<typeof createAdminClient>) {
   try {
@@ -67,7 +71,7 @@ async function runJobs() {
   // and the catalogue change once its effective date has arrived.
   const priceMoves = priceNotices.then(() => isolateJob("price_moves", () => recoverPriceMoves(recoveryContext())));
   const priceCatalogue = isolateJob("price_catalogue", () => recoverPriceCatalogue(recoveryContext()));
-  const accounting = isolateJob("accounting", () => purgeAccounting(recoveryContext()));
+  const accounting = isolateJob("accounting", () => purgeAccounting(recoveryContext(ACCOUNTING_REQUEST_MS)));
   // Diner payments whose webhook never came: alongside, not after — another
   // sequential budget would pass the route's 60 s.
   const checkouts = isolateJob("checkouts", () => recoverCheckouts(recoveryContext()));
