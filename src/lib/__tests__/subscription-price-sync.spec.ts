@@ -34,6 +34,7 @@ beforeEach(() => {
   readPrice.mockResolvedValue({ data: { plan: "casa" }, error: null });
   claimFounder.mockResolvedValue({ data: 1, error: null });
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
 

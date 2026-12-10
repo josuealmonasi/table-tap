@@ -8,6 +8,15 @@ table owed MX$105 and the diner's screen said it owed nothing.
 So this is not a style guide. It is the list of things that have actually bitten
 us, and what now catches each one.
 
+## Subscriptions bought before the Price registry kept paying while locked
+
+The registry migration backfilled only from `plan_limits.stripe_price_id`,
+which was empty, so every older subscription's Price was unknown and the sync
+locked a paying restaurant to Carta. `scripts/register-subscription-prices.mjs`
+prints the SQL that registers those Prices for review, the lock now logs an error rather than
+a warning, and `register-subscription-prices.spec.ts` covers when a Price may
+be registered.
+
 ## Checkout retries preserve the reviewed quote (sweep-bills 3)
 
 Account retries compare the live statement and requested tip with the frozen

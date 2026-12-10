@@ -34,3 +34,17 @@ it("refuses further network requests after the job deadline", async () => {
   await expect(transport("https://example.test")).rejects.toThrow("deadline");
   expect(request).not.toHaveBeenCalled();
 });
+
+it("caps each request at 1.5 s by default and lets one job ask for a longer cap", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}")));
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  recoveryContext();
+  await (admin.mock.calls[0][0] as typeof fetch)("https://example.test");
+  expect(timeout).toHaveBeenLastCalledWith(1500);
+  recoveryContext(5000);
+  await (admin.mock.calls[1][0] as typeof fetch)("https://example.test");
+  expect(timeout.mock.lastCall?.[0]).toBeGreaterThan(4000);
+  expect(timeout.mock.lastCall?.[0]).toBeLessThanOrEqual(5000);
+  expect(config).toHaveBeenLastCalledWith(expect.objectContaining({ timeout: 1500 }));
+  timeout.mockRestore();
+});

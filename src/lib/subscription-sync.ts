@@ -181,7 +181,10 @@ async function resolveOutcome(
     return { ...outcome, plan: await subscriptionPlan(sub, db) };
   } catch (error) {
     if (!(error instanceof UnmappedSubscriptionPriceError)) throw error;
-    console.warn("Subscription locked to Carta", sub.id, error.message);
+    // A paying restaurant is now locked: this needs a person, not a warning.
+    // Register the Price (scripts/register-subscription-prices.mjs prints the
+    // SQL) and the next recovery run restores the tier.
+    console.error("Subscription locked to Carta: unregistered Price", sub.id, error.message);
     return { plan: "carta", status: "locked" };
   }
 }
