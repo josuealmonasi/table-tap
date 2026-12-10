@@ -5,6 +5,7 @@ import type { DisputeReport } from "@/lib/disputes/types";
 import type { ReturnSummary } from "@/lib/refunds/reporting";
 import Link from "next/link";
 import { formatMoney } from "@/lib/format";
+import { RatingIcon } from "@/components/ui/icons";
 import { PERIODS, type Analytics, type Period } from "@/lib/analytics";
 import { useT } from "@/lib/i18n/context";
 import CorteCard from "./CorteCard";
@@ -304,8 +305,9 @@ export default function AnalyticsView({
                     {r.emoji ? `${r.emoji} ` : ""}
                     <strong>{r.name}</strong>
                   </span>
-                  <span style={{ textAlign: "right" }} className="tt-accent">
-                    ★ {r.avg.toFixed(1)}
+                  <span className="tt-rating-cell tt-accent">
+                    <RatingIcon size={14} weight="fill" aria-hidden />
+                    {r.avg.toFixed(1)}
                   </span>
                   <span style={{ textAlign: "right" }}>{r.count}</span>
                 </div>

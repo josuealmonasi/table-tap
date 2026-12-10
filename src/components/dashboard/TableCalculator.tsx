@@ -299,7 +299,7 @@ export default function TableCalculator({
               {t("settle.cash")} · {formatMoney(taken.amount, currency)}
             </button>
             <button
-              className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
+              className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
               disabled={busy || amount <= 0 || tipTooLarge}
               data-whole-bill-collect
               onClick={() => collect("card")}
@@ -310,7 +310,7 @@ export default function TableCalculator({
                 waiter asks from here rather than leaving the table to do it. */}
             {onDiscount && (
               <button
-                className="tt-btn tt-btn-ghost tt-btn-sm tt-w-full tt-mt-3"
+                className="tt-btn tt-btn-outline tt-btn-sm tt-w-full tt-mt-3"
                 disabled={busy}
                 onClick={onDiscount}
               >

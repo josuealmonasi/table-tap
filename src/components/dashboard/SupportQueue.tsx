@@ -105,10 +105,10 @@ export default function SupportQueue({ items, limit, currency }: SupportQueuePro
                     onClick={() => void send(item, true)}>
                     {t(item.kind === "discount" ? "support.approve" : "support.refund")}
                   </button>}
-                  {item.kind === "discount" && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy !== null}
+                  {item.kind === "discount" && <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" disabled={busy !== null}
                     onClick={() => void send(item, false)}>{t("support.reject")}</button>}
                 </> : (
-                  <span className="tt-muted tt-bill-sub">{t(decision === "overLimit" ? "support.overLimit" : "support.managerOnly")}</span>
+                  <span className="tt-status-chip">{t(decision === "overLimit" ? "support.overLimit" : "support.managerOnly")}</span>
                 )}
               </div>
             </li>

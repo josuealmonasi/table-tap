@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatMoney, dateLocale } from "@/lib/format";
 import { backwardOptions } from "@/lib/order-flow";
-import { MoveToIcon } from "@/components/ui/icons";
+import { MoveToIcon, OrderNoteIcon } from "@/components/ui/icons";
 import { type Order, type OrderStatus } from "@/lib/types";
 import { boardOrderCode, hasOrderMoney, type BoardOrder, type KitchenLine } from "@/lib/kitchen-ticket";
 import OrderDetailDialog from "./OrderDetailDialog";
@@ -186,10 +186,9 @@ export default function OrderCard({
           </div>
         ))}
         {order.note && (
-          <div
-            className="tt-accent tt-text-12 tt-italic tt-mt-2"
-          >
-            📝 {order.note}
+          <div className="tt-order-note tt-accent tt-text-12 tt-italic tt-mt-2">
+            <OrderNoteIcon size={14} aria-hidden />
+            <span>{order.note}</span>
           </div>
         )}
         {/* Which stations have finished, when more than one makes this order. */}

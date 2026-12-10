@@ -119,7 +119,7 @@ export default function WriteOffDialog({
               : t("writeOff.request")}
         </button>
         <button
-          className="tt-btn tt-btn-ghost tt-w-full tt-mt-2"
+          className="tt-btn tt-btn-outline tt-w-full tt-mt-2"
           disabled={busy}
           onClick={onClose}
         >

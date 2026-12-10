@@ -13,7 +13,7 @@ import { statusMeta } from "@/lib/order-status";
 import { itemSalePrice } from "@/lib/pricing";
 import { modifierEntries } from "@/lib/modifiers";
 import OrderLineAdditions from "./OrderLineAdditions";
-import { CloseIcon } from "@/components/ui/icons";
+import { CloseIcon, OrderNoteIcon } from "@/components/ui/icons";
 import { SEP } from "@/lib/separator";
 
 /**
@@ -167,8 +167,9 @@ export default function OrderDetailDialog({
       ))}
 
       {order.note && (
-        <p className="tt-accent tt-text-13 tt-italic tt-mt-3">
-          📝 {order.note}
+        <p className="tt-order-note tt-accent tt-text-13 tt-italic tt-mt-3">
+          <OrderNoteIcon size={16} aria-hidden />
+          <span>{order.note}</span>
         </p>
       )}
 

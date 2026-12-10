@@ -109,7 +109,7 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
       {failed && <p className="tt-field-error" role="alert">{t("stockEmail.loadFailed")}</p>}
       {!settings && !failed && <p role="status" className="tt-muted">{t("common.loading")}</p>}
       {settings && <>
-        <form onSubmit={save}>
+        <form className="tt-stock-email-form" onSubmit={save}>
           <label className="tt-settings-toggle">
             <span>{t("stockEmail.enable")}</span>
             <span className="tt-switch">
@@ -160,8 +160,10 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
               </div>
             </div>
           </>}
-          <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm"
-            disabled={busy || settings === saved || needsSection || !canToggle}>{t("common.save")}</button>
+          <div className="tt-prodform-actions">
+            <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm"
+              disabled={busy || settings === saved || needsSection || !canToggle}>{t("common.save")}</button>
+          </div>
         </form>
         <p className="tt-muted">{t("stockEmail.recipients", { max })}</p>
         {recipients.length > 0 && <ul style={{ listStyle: "none", padding: 0 }}>

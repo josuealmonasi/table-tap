@@ -67,7 +67,7 @@ export default function AttachCard({ active, target, disabled = false, deviceCod
         <div className="tt-stamp-type-row">
           <input className="tt-input tt-rewards-code" value={typed} onChange={e => setTyped(e.target.value)}
             aria-label={t("rewards.codeLabel")} autoComplete="off" spellCheck={false} />
-          <button type="button" className="tt-btn tt-btn-ghost" disabled={!code} onClick={() => void attach(code)}>{t("loyaltyAttach.attach")}</button>
+          <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={!code} onClick={() => void attach(code)}>{t("loyaltyAttach.attach")}</button>
         </div>
         <QrScanner label={t("loyaltyAdmin.scan")} title={t("loyaltyAttach.title")} hint={t("loyaltyAdmin.scanning")}
           noCamera={t("loyalty.noCamera")} onRead={raw => {

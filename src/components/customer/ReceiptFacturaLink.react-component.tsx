@@ -26,5 +26,5 @@ export default function ReceiptFacturaLink({ restaurantId, orderIds, paymentId }
     return () => controller.abort();
   }, [restaurantId, orderKey, paymentId]);
 
-  return href ? <a className="tt-btn tt-btn-ghost" style={{ width: "100%" }} href={href}>{t("factura.title")}</a> : null;
+  return href ? <a className="tt-btn tt-btn-outline" style={{ width: "100%" }} href={href}>{t("factura.title")}</a> : null;
 }

@@ -87,8 +87,8 @@ export default function PromotionRow({
           );
         })()}
       </div>
-      <div style={{ display: "flex", gap: "var(--tt-space-2)", flexShrink: 0 }}>
-        <button className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => onToggle(p)}>
+      <div style={{ display: "flex", alignItems: "center", gap: "var(--tt-space-2)", flexShrink: 0 }}>
+        <button className="tt-btn tt-btn-outline tt-btn-sm" onClick={() => onToggle(p)}>
           {p.active ? t("promos.pause") : t("promos.resume")}
         </button>
         <button className="tt-iconbtn" title={t("promos.edit")} onClick={() => onEdit(p)}>

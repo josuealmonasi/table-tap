@@ -103,7 +103,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={false} />
           <button
             type="button"
-            className="tt-btn tt-btn-ghost tt-w-full tt-mt-2"
+            className="tt-btn tt-btn-outline tt-w-full tt-mt-2"
             onClick={close}
           >
             {t("receipt.noThanks")}
@@ -178,7 +178,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, 
           <ReceiptPrint orderIds={orderIds} paymentId={paymentId} issued={issued} disabled={busy} />
           <button
             type="button"
-            className="tt-btn tt-btn-ghost tt-w-full tt-mt-2"
+            className="tt-btn tt-btn-outline tt-w-full tt-mt-2"
             onClick={close}
           >
             {t("receipt.noThanks")}
