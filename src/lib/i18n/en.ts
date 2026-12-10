@@ -1795,6 +1795,13 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     requestsFailed: "Could not check for other phones waiting to join. We’ll check again in a few seconds.",
   },
   apiErr: {
+    facturas: {
+      invalid: "Check the invoice request details or scan the ticket again.",
+      closed: "Online invoice requests for this purchase are closed. Contact the restaurant to request your invoice.",
+      claimed: "An invoice request has already been received for this ticket.",
+      notSettled: "The purchase must be settled before you can request an invoice.",
+      notFound: "This invoice ticket could not be found.",
+    },
     supportOverLimit: "Over your Support limit; a manager decides this one.",
     supportCashRefund: "A cash refund is confirmed by whoever hands the money back.",
     supportRefundReview: "A manager must review this return.",

@@ -6,6 +6,7 @@ import { saleCases, auditCases } from "./offline.mjs";
 import { dayCase } from "./shifts.mjs";
 import { cases as couponCases } from "./checkout.mjs";
 import { loyaltyCase, kitchenCases } from "./orders.mjs";
+import { cases as facturaCases } from "./facturas.mjs";
 
 export const cases = [
   ...allocationCases,
@@ -21,4 +22,5 @@ export const cases = [
   loyaltyCase,
   ...couponCases,
   ...kitchenCases,
+  ...facturaCases,
 ];

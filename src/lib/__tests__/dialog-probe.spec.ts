@@ -70,3 +70,11 @@ it("waits for a read the click started before deciding nothing opened (audit L, 
   expect(await dialogOpened(tab, pending, phaseTimings().phase)).toBe(false);
   expect(Date.now() - started).toBeLessThan(2000);
 });
+
+it("does not call a card unreachable when only its live clock moved on", async () => {
+  const { LIVE_CLOCK } = await import("../../../scripts/dialog-probe.mjs");
+  expect(LIVE_CLOCK.test("Mesa 4ORD-3E2446hace 1 h 18 minListo3× 🍺 Craft BeerCompletar")).toBe(true);
+  expect(LIVE_CLOCK.test("Table 4ORD-3E24461 h 18 min agoReady")).toBe(true);
+  expect(LIVE_CLOCK.test("Eliminar restaurante")).toBe(false);
+  expect(LIVE_CLOCK.test("Uso")).toBe(false);
+});
