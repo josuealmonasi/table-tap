@@ -2,6 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { createAdminClient } from "@/lib/supabase/admin";
 
 type Db = ReturnType<typeof createAdminClient>;
+/** Each nonce call gets a time limit: a database stall here must not hold the
+ * route until Vercel's 60 s limit (a run hung that way on Dec 4). */
+const NONCE_TIMEOUT_MS = 3_000;
 
 /** A queued request expires quickly and can be used only once. */
 export async function signedRecoveryAuthorized(request: Request, db: Db): Promise<boolean> {
@@ -14,9 +17,11 @@ export async function signedRecoveryAuthorized(request: Request, db: Db): Promis
       !/^[0-9a-f]{64}$/.test(signature)) return false;
   const expected = createHmac("sha256", secret).update(`${ts}.${nonce}`).digest();
   if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) return false;
-  const { error } = await db.from("recovery_nonces").insert({ nonce });
+  const { error } = await db.from("recovery_nonces").insert({ nonce })
+    .abortSignal(AbortSignal.timeout(NONCE_TIMEOUT_MS));
   if (error) return false;
   // The unique insert happens first, so concurrent copies cannot both run.
-  await db.from("recovery_nonces").delete().lt("at", new Date(Date.now() - 86_400_000).toISOString());
+  await db.from("recovery_nonces").delete().lt("at", new Date(Date.now() - 86_400_000).toISOString())
+    .abortSignal(AbortSignal.timeout(NONCE_TIMEOUT_MS));
   return true;
 }
