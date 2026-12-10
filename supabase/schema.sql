@@ -20789,8 +20789,10 @@ begin
     returning m.id;
 end;
 $$;
+-- Internal step of delete_menu_v2 only. Called directly it would skip the
+-- money lock v2 takes first, so no API role may execute it; v2 runs as the
+-- owner and still can.
 revoke all on function public.delete_menu_v1(uuid, uuid) from public, anon, authenticated, service_role;
-grant execute on function public.delete_menu_v1(uuid, uuid) to authenticated;
 
 -- Online order writers take the money lock before touching stock. Take it
 -- before v1 locks the restaurant and cascades to dishes.
