@@ -140,8 +140,7 @@ export default function CouponForm({
         ) : (
           <div className="tt-prodform-row">
             <input
-              className="tt-input"
-              style={{ flex: 1 }}
+              className="tt-input tt-flex-1"
               placeholder={COUPON_PATTERN_HINT}
               aria-label={t("coupons.code")}
               value={f.code}
@@ -165,7 +164,7 @@ export default function CouponForm({
             "50 · 100 · 200" with the placeholders gone said nothing about which
             number was the discount, the cap or the minimum. */}
         <div className="tt-prodform-row">
-          <label className="tt-field tt-muted" style={{ width: 160, fontSize: 13 }}>
+          <label className="tt-field tt-muted tt-coupon-field-kind tt-text-13">
             {t("coupons.kindLabel")}
             <select
               className="tt-input"
@@ -176,7 +175,7 @@ export default function CouponForm({
               <option value="fixed">{t("coupons.kindFixed")}</option>
             </select>
           </label>
-          <label className="tt-field tt-muted" style={{ width: 100, fontSize: 13 }}>
+          <label className="tt-field tt-muted tt-coupon-field-value tt-text-13">
             {t("coupons.valueLabel")}
             <input
               className="tt-input"
@@ -191,7 +190,7 @@ export default function CouponForm({
               required
             />
           </label>
-          <label className="tt-field tt-muted" style={{ flex: 1, minWidth: 110, fontSize: 13 }}>
+          <label className="tt-field tt-muted tt-coupon-field-uses tt-text-13">
             {t("coupons.maxUsesLabel")}
             <input
               className="tt-input"
@@ -209,7 +208,7 @@ export default function CouponForm({
         )}
 
         <div className="tt-prodform-row">
-          <label className="tt-field tt-muted" style={{ width: 190, fontSize: 13 }}>
+          <label className="tt-field tt-muted tt-coupon-field-min tt-text-13">
             {t("coupons.minSubtotalLabel")}
             <input
               className="tt-input"
@@ -221,7 +220,7 @@ export default function CouponForm({
               onChange={e => set("minSubtotal", e.target.value)}
             />
           </label>
-          <label className="tt-field tt-muted" style={{ width: 175, fontSize: 13 }}>
+          <label className="tt-field tt-muted tt-coupon-field-date tt-text-13">
             {t("coupons.startsAt")}
             <input
               className="tt-input"
@@ -231,7 +230,7 @@ export default function CouponForm({
               onChange={e => set("startsAt", e.target.value)}
             />
           </label>
-          <label className="tt-field tt-muted" style={{ width: 175, fontSize: 13 }}>
+          <label className="tt-field tt-muted tt-coupon-field-date tt-text-13">
             {t("coupons.endsAt")}
             <input
               className="tt-input"
@@ -245,8 +244,7 @@ export default function CouponForm({
         {scheduleError && <p className="tt-field-error" role="alert">{scheduleError}</p>}
 
         <label
-          className="tt-check-row"
-          style={{ marginTop: "var(--tt-space-3)", display: "flex", gap: "var(--tt-space-2)", alignItems: "flex-start" }}
+          className="tt-check-row tt-mt-3 tt-flex tt-gap-2 tt-items-start"
         >
           <input
             type="checkbox"
@@ -254,10 +252,9 @@ export default function CouponForm({
             onChange={e => set("staffOnly", e.target.checked)}
           />
           <span>
-            <strong style={{ fontSize: 14 }}>{t("dash.staffOnly")}</strong>
+            <strong className="tt-text-14">{t("dash.staffOnly")}</strong>
             <span
-              className="tt-muted tt-subline"
-              style={{ display: "block", fontSize: 13 }}
+              className="tt-muted tt-subline tt-block tt-text-13"
             >
               {t("dash.staffOnlyHint")}
             </span>
@@ -266,7 +263,7 @@ export default function CouponForm({
 
         <p className="tt-muted">{t("coupons.timeZone", { zone: zoneName(timeZone, t) })}</p>
         {!editing && f.code && !codeOk && (
-          <p className="tt-field-error" style={{ margin: 0 }}>
+          <p className="tt-field-error tt-m-0">
             {t("coupons.badFormat", { format: COUPON_PATTERN_HINT })}
           </p>
         )}

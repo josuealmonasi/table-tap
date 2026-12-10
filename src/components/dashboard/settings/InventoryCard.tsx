@@ -49,7 +49,7 @@ export default function InventoryCard({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("dash.stockAlertsTitle")}
         </h3>
       </div>
@@ -57,7 +57,7 @@ export default function InventoryCard({
       <label className="tt-settings-toggle">
         {/* The name is the section heading directly above; repeating it here
             would have the screen say the same thing twice in a row. */}
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {allowed ? t("dash.stockAlertsHint") : t("dash.stockAlertsLocked")}
         </span>
         <span className="tt-switch">
@@ -75,30 +75,29 @@ export default function InventoryCard({
       {/* Only once the alerts are on: a threshold that warns nobody is a
           question the screen has no reason to ask. */}
       {allowed && enabled && (
-        <div style={{ marginTop: "var(--tt-space-3)" }}>
-          <label className="tt-field" style={{ maxWidth: 260 }}>
+        <div className="tt-mt-3">
+          <label className="tt-field tt-settings-field-md">
             <span className="tt-mod-label">{t("dash.stockThreshold")}</span>
           </label>
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--tt-space-2)" }}>
+          <div className="tt-flex tt-items-center tt-gap-2">
             <input
               aria-label={t("dash.stockThreshold")}
-              className="tt-input"
+              className="tt-input tt-inventory-limit-input"
               type="number"
               min={0}
               max={999}
               inputMode="numeric"
-              style={{ maxWidth: 110 }}
               value={limit}
               // Not disabled while a save runs: leaving the field above starts
               // one, and disabling this threw the cursor out of it (pnpm dialogs).
               onChange={e => setLimit(e.target.value)}
               onBlur={commitLimit}
             />
-            <span className="tt-muted" style={{ fontSize: 13 }}>
+            <span className="tt-muted tt-text-13">
               {t("dash.stockUnits")}
             </span>
           </div>
-          <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-2)" }}>
+          <p className="tt-muted tt-text-12 tt-mt-2">
             {t("dash.stockThresholdHint")}
           </p>
         </div>

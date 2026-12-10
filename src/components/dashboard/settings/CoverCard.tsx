@@ -101,10 +101,10 @@ export default function CoverCard({ restaurant }: { restaurant: Restaurant }) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("img.coverTitle")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("img.coverHint")}
         </span>
       </div>
@@ -114,7 +114,7 @@ export default function CoverCard({ restaurant }: { restaurant: Restaurant }) {
         <span>
           <strong>{t("img.show")}</strong>
           {!enabled && (
-            <span className="tt-muted" style={{ display: "block", fontSize: 12 }}>
+            <span className="tt-muted tt-block tt-text-12">
               {t("img.showOff")}
             </span>
           )}
@@ -131,7 +131,7 @@ export default function CoverCard({ restaurant }: { restaurant: Restaurant }) {
         </span>
       </label>
 
-      <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-1)" }}>
+      <p className="tt-muted tt-text-12 tt-mt-1">
         {t("img.size", { w: String(COVER.width), h: String(COVER.height) })}
       </p>
 
@@ -141,7 +141,7 @@ export default function CoverCard({ restaurant }: { restaurant: Restaurant }) {
           <CoverBanner url={url} enabled name={restaurant.name} />
         ) : (
           <div className="tt-cover-empty" style={{ aspectRatio: `${COVER.width} / ${COVER.height}` }}>
-            <span className="tt-muted" style={{ fontSize: 13 }}>
+            <span className="tt-muted tt-text-13">
               {t("img.previewEmpty")}
             </span>
           </div>
@@ -152,14 +152,14 @@ export default function CoverCard({ restaurant }: { restaurant: Restaurant }) {
         ref={fileRef}
         type="file"
         accept="image/jpeg,image/png,image/webp"
-        style={{ display: "none" }}
+        className="tt-hidden"
         onChange={e => {
           const file = e.target.files?.[0];
           if (file) choose(file);
         }}
       />
 
-      <div style={{ display: "flex", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-3)", flexWrap: "wrap" }}>
+      <div className="tt-flex tt-gap-2 tt-mt-3 tt-flex-wrap">
         <button
           type="button"
           className="tt-btn tt-btn-primary tt-btn-sm"

@@ -48,26 +48,26 @@ export default function SignupVerification({ initialEmail = "", expired = false 
   // bare links: the address field sat flush on a button wider than itself, and
   // the links were the browser's default blue (layout audit, 2026-11-11).
   return <div className="tt-login"><div className="container"><div className="tt-login-card">
-    <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>{t("auth.verifyTitle")}</h1>
-    <p className="tt-muted" style={{ marginTop: 0 }}>{t("auth.verifyBody")}</p>
+    <h1 className="tt-serif tt-login-title">{t("auth.verifyTitle")}</h1>
+    <p className="tt-muted tt-mt-0">{t("auth.verifyBody")}</p>
     {expired && <p className="tt-field-error" role="alert">{t("auth.verifyExpired")}</p>}
     <form onSubmit={resend}>
-      <input className="tt-input" type="email" autoComplete="email" value={email}
+      <input className="tt-input tt-mb-3" type="email" autoComplete="email" value={email}
         placeholder={t("auth.emailPlaceholder")} aria-label={t("auth.emailPlaceholder")}
-        onChange={e => setEmail(e.target.value)} style={{ marginBottom: "var(--tt-space-3)" }} required />
-      <button className="tt-btn tt-btn-primary" style={{ width: "100%" }} disabled={busy || wait > 0 || !email.trim()}>
+        onChange={e => setEmail(e.target.value)} required />
+      <button className="tt-btn tt-btn-primary tt-w-full" disabled={busy || wait > 0 || !email.trim()}>
         {busy ? t("auth.sending") : wait > 0 ? t("auth.resendIn", { time: clock(wait) }) : t("auth.resendVerification")}
       </button>
     </form>
-    {sent && <p className="tt-login-sent" role="status" style={{ marginTop: "var(--tt-space-3)" }}>{t("auth.verificationResent")}</p>}
+    {sent && <p className="tt-login-sent tt-mt-3" role="status">{t("auth.verificationResent")}</p>}
     {error && <p className="tt-field-error" role="alert">{error}</p>}
-    <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+    <p className="tt-muted tt-login-foot">
       <Link href="/signup/complete" className="tt-accent">{t("auth.verificationContinue")}</Link>
     </p>
-    <p className="tt-muted" style={{ fontSize: 13 }}>
+    <p className="tt-muted tt-text-13">
       <Link href="/login" className="tt-accent">{t("auth.backToSignIn")}</Link>
     </p>
-    <p className="tt-muted" style={{ fontSize: 13 }}>
+    <p className="tt-muted tt-text-13">
       <Link href="/signup" className="tt-accent">{t("auth.verificationDifferentEmail")}</Link>
     </p>
   </div></div></div>;

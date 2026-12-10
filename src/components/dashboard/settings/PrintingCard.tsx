@@ -76,7 +76,7 @@ export default function PrintingCard({
   return (
     <div className="tt-section" id="impresion">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("dash.printingTitle")}
         </h3>
       </div>
@@ -101,31 +101,30 @@ export default function PrintingCard({
       {/* Only once printing is on: a printer URL for a restaurant that is not
           printing is a secret with nothing to protect and nothing to do. */}
       {enabled && (
-        <div style={{ marginTop: "var(--tt-space-4)" }}>
+        <div className="tt-mt-4">
           <p className="tt-mod-label">{t("dash.printerUrlLabel")}</p>
           {url ? (
             <>
               <input className="tt-input" readOnly value={url} onFocus={e => e.target.select()} />
-              <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-2)" }}>
+              <p className="tt-muted tt-text-12 tt-mt-2">
                 {t("dash.printerUrlCopyHint")}
               </p>
             </>
           ) : (
-            <p className="tt-muted" style={{ fontSize: 13, margin: "0 0 var(--tt-space-3)" }}>
+            <p className="tt-muted tt-text-13 tt-m-0 tt-mb-3">
               {hasToken ? t("dash.printerUrlHidden") : t("dash.printerUrlNone")}
             </p>
           )}
           <button
             type="button"
-            className="tt-btn tt-btn-outline tt-btn-sm"
-            style={{ marginTop: "var(--tt-space-3)" }}
+            className="tt-btn tt-btn-outline tt-btn-sm tt-mt-3"
             disabled={busy || saving}
             onClick={() => void issue()}
           >
             {hasToken ? t("dash.printerUrlRotate") : t("dash.printerUrlCreate")}
           </button>
           {hasToken && (
-            <p className="tt-muted" style={{ fontSize: 12, marginTop: "var(--tt-space-2)" }}>
+            <p className="tt-muted tt-text-12 tt-mt-2">
               {t("dash.printerUrlRotateHint")}
             </p>
           )}

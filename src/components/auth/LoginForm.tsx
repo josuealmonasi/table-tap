@@ -43,44 +43,41 @@ export default function LoginForm({ next = null }: LoginFormProps) {
     <div className="tt-login">
       <div className="container">
         <form className="tt-login-card" onSubmit={handleSubmit}>
-          <div style={{ fontSize: 32 }}>🌸</div>
-          <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+          <div className="tt-login-icon">🌸</div>
+          <h1 className="tt-serif tt-login-title">
             {t("auth.welcomeBack")}
           </h1>
-          <p className="tt-muted" style={{ marginTop: 0 }}>
+          <p className="tt-muted tt-mt-0">
             {t("auth.signInSub")}
           </p>
 
           <input
-            className="tt-input"
+            className="tt-input tt-mb-3"
             type="email"
             placeholder={t("auth.emailPlaceholder")}
             autoComplete="email"
             value={email}
             onChange={e => setEmail(e.target.value)}
-            style={{ marginBottom: "var(--tt-space-3)" }}
             required
           />
           <input
-            className="tt-input"
+            className="tt-input tt-mb-3"
             type="password"
             placeholder={t("auth.passwordPlaceholder")}
             autoComplete="current-password"
             value={password}
             onChange={e => setPassword(e.target.value)}
-            style={{ marginBottom: "var(--tt-space-3)" }}
             required
           />
           <button
-            className="tt-btn tt-btn-primary"
-            style={{ width: "100%" }}
+            className="tt-btn tt-btn-primary tt-w-full"
             disabled={!email || !password || loading}
             type="submit"
           >
             {loading ? t("auth.signingIn") : t("auth.signIn")}
           </button>
 
-          <p style={{ fontSize: 13, marginTop: "var(--tt-space-3)", marginBottom: 0 }}>
+          <p className="tt-text-13 tt-mt-3 tt-mb-0">
             <Link href="/forgot-password" className="tt-accent">
               {t("auth.forgotPassword")}
             </Link>
@@ -88,7 +85,7 @@ export default function LoginForm({ next = null }: LoginFormProps) {
 
           {error && <p className="tt-field-error">{error}</p>}
 
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+          <p className="tt-muted tt-login-foot">
             {t("auth.newHere")}{" "}
             <Link href="/signup" className="tt-accent">
               {t("auth.createAccountLink")}
