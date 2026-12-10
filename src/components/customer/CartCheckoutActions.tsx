@@ -13,6 +13,8 @@ interface CartCheckoutActionsProps {
   canCheckout: boolean;
   loading: boolean;
   onCheckout: (payLater: boolean) => void;
+  /** An empty table: a pay-later order waits for a waiter to let the phone in. */
+  payLaterNeedsStaff?: boolean;
 }
 
 /**
@@ -30,6 +32,7 @@ export default function CartCheckoutActions({
   canCheckout,
   loading,
   onCheckout,
+  payLaterNeedsStaff = false,
 }: CartCheckoutActionsProps) {
   const t = useT();
   return (
@@ -81,6 +84,14 @@ export default function CartCheckoutActions({
                     : "cart.orderCounter",
               )}
             </button>
+          )}
+          {/* Said before the tap: pay later at an empty table waits for a
+          waiter by design (security sweep 2026-11-24), and finding that out
+          only after tapping left the diner stuck. */}
+          {pay.payLater && payLaterNeedsStaff && (
+            <p className="tt-muted tt-text-center tt-text-12 tt-mt-2" role="note">
+              {t("cart.payLaterNeedsStaff")}
+            </p>
           )}
           {/* And the small print underneath answers the question the
           button raises: how am I paying? Stripe's name reassures the

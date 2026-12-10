@@ -295,6 +295,7 @@ export default function OrderingApp({
             onEditItem={editLine}
             admissionBlocked={!canOrder}
             cardOnly={provisional}
+            payLaterNeedsStaff={Boolean(table) && membership.state?.status === "empty"}
             admissionNotice={(!canOrder || provisional) && table ? <TableJoinNotice restaurantId={restaurant.id} tableId={table.id} {...membership} /> : null}
             onCheckout={canOrder || frozen ? checkout : async () => { membership.refresh(); setNotice(t("apiErr.tableJoin")); }}
             onClose={() => setScreen("menu")}

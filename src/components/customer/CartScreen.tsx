@@ -73,6 +73,8 @@ interface CartScreenProps {
    * "settle at the end" at a table and "collect at the till" on the general QR.
    */
   deferredAllowed?: boolean;
+  /** An empty table: a pay-later order waits for a waiter to let the phone in. */
+  payLaterNeedsStaff?: boolean;
   /** Whether the restaurant can take cards right now. */
   cardsEnabled?: boolean;
 }
@@ -115,6 +117,7 @@ export default function CartScreen({
   onPickSuggestion,
   onCheckout,
   deferredAllowed = false,
+  payLaterNeedsStaff = false,
   cardsEnabled = true,
 }: CartScreenProps) {
   const t = useT();
@@ -287,6 +290,7 @@ export default function CartScreen({
               canCheckout={canCheckout}
               loading={loading}
               onCheckout={onCheckout}
+              payLaterNeedsStaff={payLaterNeedsStaff}
             />
             <PlaceIdentity identity={identity} />
           </>

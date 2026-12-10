@@ -40,7 +40,9 @@ export default function AdmissionCodeForm({ restaurantId, tableId, onAdmitted }:
         <input className="tt-input" value={code} onChange={event => setCode(event.target.value)}
           maxLength={12} autoComplete="one-time-code" required pattern="[0-9a-fA-F]{12}" />
       </label>
-      <button className="tt-btn tt-btn-outline tt-btn-sm" type="submit" disabled={busy}>{t("join.useCode")}</button>
+      {/* 12px from the field above it, as the layout audit asks of a field stacked
+          over a button: the field's own gap is 8px. */}
+      <button className="tt-btn tt-btn-outline tt-btn-sm tt-mt-1" type="submit" disabled={busy}>{t("join.useCode")}</button>
       {failed && <p role="alert">{t("join.invalidCode")}</p>}
     </form>
   );
