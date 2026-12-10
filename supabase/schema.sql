@@ -17600,7 +17600,10 @@ grant select, insert, delete on public.pending_signups to service_role;
 
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 create extension if not exists pg_cron;
-create extension if not exists pg_net;
+-- pg_net's functions live in `net`; the extension itself is registered in
+-- `extensions`, not `public` (Supabase advisor 0014). An install that already
+-- has it in public keeps it there: moving it means drop + create, see PR #878.
+create extension if not exists pg_net with schema extensions;
 do $$ begin
   if exists (select 1 from cron.job where jobname = 'tabletap-recover') then
     perform cron.unschedule('tabletap-recover');
