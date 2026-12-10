@@ -116,6 +116,8 @@ export const TableIcon = Chair;
 // Each section has its own glyph now.
 export const TillIcon = CashRegister;
 export const TakeOrderIcon = NotePencil;
+/** The diner's note on an order ("sin cebolla"), on the ticket and the board. */
+export const OrderNoteIcon = NotePencil;
 export const HeldSalesIcon = CloudArrowUp;
 export const SecureIcon = LockSimple;
 export const RatingIcon = Star;

@@ -285,7 +285,7 @@ export default function SettleTableDialog({
               {t("settle.cash")}
             </button>
             <button
-              className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
+              className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
               disabled={busy}
               data-whole-bill-collect
               onClick={() => settle("card")}
@@ -301,7 +301,7 @@ export default function SettleTableDialog({
                 typed — with the customer's cash already on the table. */}
             {canChargeAccount && (
               <button
-                className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
+                className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
                 disabled={busy || hasRetainedCoverage}
                 onClick={() => setToAccount(true)}
               >
@@ -311,7 +311,7 @@ export default function SettleTableDialog({
             {canChargeAccount && hasRetainedCoverage && <p className="tt-muted">{t("accounts.chargePartlyPaid")}</p>}
             {tableId && canCollectInParts && (
               <button
-                className="tt-btn tt-btn-ghost tt-btn-lg tt-w-full tt-mt-2"
+                className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
                 disabled={busy}
                 onClick={() => setInParts(true)}
               >
@@ -326,7 +326,7 @@ export default function SettleTableDialog({
                 the board, which already asks for a reason, rather than through
                 a path here that assumes a table. */}
             {tableId && <button
-              className="tt-btn tt-btn-ghost tt-btn-sm tt-w-full tt-mt-3"
+              className="tt-btn tt-btn-outline tt-btn-sm tt-w-full tt-mt-3"
               disabled={busy}
               onClick={() => setAsking(true)}
             >

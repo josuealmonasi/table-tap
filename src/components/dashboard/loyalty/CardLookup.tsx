@@ -95,7 +95,7 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
           autoComplete="off"
           spellCheck={false}
         />
-        <button type="submit" className="tt-btn tt-btn-ghost" disabled={!code || busy}>
+        <button type="submit" className="tt-btn tt-btn-primary tt-btn-sm" disabled={!code || busy}>
           {t("loyaltyAdmin.lookup")}
         </button>
       </form>
