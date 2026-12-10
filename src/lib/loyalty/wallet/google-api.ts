@@ -9,7 +9,7 @@
 // ============================================================================
 import { importPKCS8, SignJWT } from "jose";
 import type { GoogleWalletConfig } from "./config";
-import { googleLoyaltyClass, googleLoyaltyObject } from "./google-pass";
+import { googleLoyaltyClass, googleLoyaltyObject, googleRetiredObject } from "./google-pass";
 import type { WalletCard } from "./pass-text";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -60,13 +60,25 @@ async function upsert(config: GoogleWalletConfig, kind: "loyaltyClass" | "loyalt
   if (status < 200 || status >= 300) throw new Error(`Google Wallet ${kind} write refused (${status})`);
 }
 
-/** The restaurant's class and the card's object, as they stand now. */
-export async function writeGoogleCard(config: GoogleWalletConfig, card: WalletCard): Promise<void> {
+/** The restaurant's class and the card's object for this code generation. */
+export async function writeGoogleCard(config: GoogleWalletConfig, card: WalletCard, generation: number): Promise<void> {
   await upsert(config, "loyaltyClass", googleLoyaltyClass(card, config.issuerId));
-  await upsert(config, "loyaltyObject", googleLoyaltyObject(card, config.issuerId));
+  await upsert(config, "loyaltyObject", googleLoyaltyObject(card, config.issuerId, generation));
 }
 
-/** After a stamp, a redemption or a new code: the object only. */
-export async function updateGoogleCard(config: GoogleWalletConfig, card: WalletCard): Promise<void> {
-  await upsert(config, "loyaltyObject", googleLoyaltyObject(card, config.issuerId));
+/** After a stamp or a redemption: the current generation's object only. */
+export async function updateGoogleCard(config: GoogleWalletConfig, card: WalletCard, generation: number): Promise<void> {
+  await upsert(config, "loyaltyObject", googleLoyaltyObject(card, config.issuerId, generation));
+}
+
+/**
+ * After a new code: the old generation's object replaced whole (PUT) by an
+ * inactive one with no barcode. Never inserted — one Google never had is done.
+ */
+export async function retireGoogleObject(
+  config: GoogleWalletConfig, restaurantId: string, cardId: string, generation: number, label: string,
+): Promise<void> {
+  const resource = googleRetiredObject(config.issuerId, restaurantId, cardId, generation, label);
+  const status = await call(config, "PUT", `/loyaltyObject/${encodeURIComponent(String(resource.id))}`, resource);
+  if (status !== 404 && (status < 200 || status >= 300)) throw new Error(`Google Wallet retire refused (${status})`);
 }

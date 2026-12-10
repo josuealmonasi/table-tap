@@ -22478,15 +22478,23 @@ alter table loyalty_programs add column if not exists wallet_enabled boolean not
 
 -- One row per card that was ever added to a wallet. The serial is the card's
 -- id. `apple_token_hash` is the SHA-256 of the pass's authentication token
--- (the token itself is derived from WALLET_TOKEN_SECRET and never stored);
--- `google_object` says a Google object exists to PATCH. `changed_at` is what
--- Apple's "updated since" reads; `pushed_at` is null while a change waits to
--- be pushed. Deleted with the card, and so with the restaurant.
+-- (HMAC of WALLET_TOKEN_SECRET over the card id and its credential digest,
+-- never stored). `credential_digest` is the code generation the pass was made
+-- for, `generation` counts the card's codes and names the Google object, and
+-- `google_object` says the current generation's object exists to update.
+-- A new code (`loyalty_reissue_card`, the remedy for a stolen code) revokes
+-- every copy: see wallet_pass_revoke_v1. `changed_at` is what Apple's
+-- "updated since" reads; `pushed_at` is null while a change waits to be
+-- pushed. Deleted with the card, and so with the restaurant.
 create table if not exists wallet_passes (
   card_id          uuid primary key references loyalty_cards(id) on delete cascade,
   restaurant_id    uuid not null references restaurants(id) on delete cascade,
+  credential_digest text not null check (credential_digest ~ '^[a-f0-9]{64}$'),
+  generation       int not null default 0 check (generation >= 0),
   apple_token_hash text check (apple_token_hash is null or apple_token_hash ~ '^[a-f0-9]{64}$'),
   google_object    boolean not null default false,
+  -- Older generations whose Google objects still need retiring (INACTIVE, no barcode).
+  google_retired   int[] not null default '{}',
   locale           text not null default 'es' check (locale in ('es', 'en')),
   changed_at       timestamptz not null default date_trunc('milliseconds', now()),
   pushed_at        timestamptz default now(),
@@ -22514,25 +22522,31 @@ revoke all on wallet_registrations from anon, authenticated, public;
 grant select, insert, update, delete on public.wallet_registrations to service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
--- A pass for one of this restaurant's cards: created, or given the Apple
--- token hash / Google object it did not have yet. False for a card of another
--- restaurant, so a route that resolved the wrong card writes nothing.
+-- A pass for one of this restaurant's cards, for the code generation the
+-- route read (`p_digest`): created, or given the Apple token hash / Google
+-- object it did not have yet. Answers the pass's generation (the Google
+-- object's suffix), or null for a card of another restaurant or a code that
+-- changed since the route read it — a pass is never made for a stale code.
 create or replace function public.wallet_pass_issue_v1(
-  p_restaurant uuid, p_card uuid, p_apple_token_hash text, p_google boolean, p_locale text)
-returns boolean language plpgsql volatile security definer set search_path = '' as $$
+  p_restaurant uuid, p_card uuid, p_digest text, p_apple_token_hash text, p_google boolean, p_locale text)
+returns int language plpgsql volatile security definer set search_path = '' as $$
+declare v_generation int;
 begin
-  insert into public.wallet_passes as w (card_id, restaurant_id, apple_token_hash, google_object, locale)
-  select c.id, c.restaurant_id, p_apple_token_hash, coalesce(p_google, false), coalesce(p_locale, 'es')
-    from public.loyalty_cards c where c.id = p_card and c.restaurant_id = p_restaurant
+  perform 1 from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant and c.credential_digest = p_digest for share;
+  if not found then return null; end if;
+  insert into public.wallet_passes as w (card_id, restaurant_id, credential_digest, apple_token_hash, google_object, locale)
+  values (p_card, p_restaurant, p_digest, p_apple_token_hash, coalesce(p_google, false), coalesce(p_locale, 'es'))
   on conflict (card_id) do update
     set apple_token_hash = coalesce(excluded.apple_token_hash, w.apple_token_hash),
         google_object = w.google_object or excluded.google_object,
         locale = excluded.locale
-    where w.restaurant_id = p_restaurant;
-  return found;
+    where w.restaurant_id = p_restaurant and w.credential_digest = p_digest
+  returning w.generation into v_generation;
+  return v_generation;
 end; $$;
-revoke all on function public.wallet_pass_issue_v1(uuid, uuid, text, boolean, text) from public, anon, authenticated;
-grant execute on function public.wallet_pass_issue_v1(uuid, uuid, text, boolean, text) to service_role;
+revoke all on function public.wallet_pass_issue_v1(uuid, uuid, text, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.wallet_pass_issue_v1(uuid, uuid, text, text, boolean, text) to service_role;
 
 -- Apple's registration call, under the pass's lock. 'created', 'exists' (the
 -- push token refreshed), 'full' (ten devices already) or 'unauthorized' (no
@@ -22602,10 +22616,33 @@ begin
 end; $$;
 revoke all on function public.wallet_pass_touch_child_v1() from public, anon, authenticated, service_role;
 
+-- A new code cuts off every wallet copy of the old one, whatever path changed
+-- it: the iPhones' registrations go (they stop being pushed), the Apple token
+-- hash goes (an old pass gets 401 from then on, and its token was derived from
+-- the old digest anyway), and the Google object of this generation is queued
+-- to be retired; the next generation gets a new object id. The new code is
+-- written to no existing copy: the diner adds the card again.
+create or replace function public.wallet_pass_revoke_v1(p_card uuid, p_digest text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+begin
+  delete from public.wallet_registrations r where r.card_id = p_card;
+  update public.wallet_passes w
+     set apple_token_hash = null,
+         google_retired = case when w.google_object then w.google_retired || w.generation else w.google_retired end,
+         google_object = false,
+         generation = w.generation + 1,
+         credential_digest = p_digest,
+         changed_at = greatest(date_trunc('milliseconds', clock_timestamp()), w.changed_at + interval '1 millisecond'),
+         pushed_at = null
+   where w.card_id = p_card;
+end; $$;
+revoke all on function public.wallet_pass_revoke_v1(uuid, text) from public, anon, authenticated, service_role;
+
 create or replace function public.wallet_pass_touch_card_v1()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  perform public.wallet_pass_touch_v1(new.id);
+  if new.code is distinct from old.code then perform public.wallet_pass_revoke_v1(new.id, new.credential_digest);
+  else perform public.wallet_pass_touch_v1(new.id); end if;
   return null;
 end; $$;
 revoke all on function public.wallet_pass_touch_card_v1() from public, anon, authenticated, service_role;

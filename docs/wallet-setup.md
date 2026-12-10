@@ -74,6 +74,14 @@ The database change ships with the code (`loyalty_programs.wallet_enabled`,
 manager: Lealtad → **Tarjeta en Wallet** → on. It needs a plan with the visit
 card and the program running. Off by default for every restaurant.
 
+**Turning the switch off hides the button; it does not take back passes
+already in phones.** Those keep showing the card and keep updating, because
+the card itself is still valid. To cut off one card's wallet copies (a stolen
+or shared card), reissue its code (`loyalty_reissue_card` in the SQL editor,
+as for a printed card): every Apple copy is unregistered and refused from
+then on, and the Google copy is switched to inactive with its QR removed. The
+diner adds the card again from `/rewards` to get the new code in a wallet.
+
 ## 5. Test on a phone
 
 1. On the restaurant's menu, make a visit card (or open an existing one at

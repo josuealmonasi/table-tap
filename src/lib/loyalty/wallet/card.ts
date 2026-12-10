@@ -51,8 +51,8 @@ export async function loadWalletCard(
 ): Promise<WalletCard | null> {
   const db = createAdminClient();
   const [card, restaurant] = await Promise.all([
-    db.from("loyalty_cards").select(`${CARD_COLUMNS}, code`).eq("restaurant_id", restaurantId).eq("id", cardId)
-      .maybeSingle<CardRow & { code: string }>(),
+    db.from("loyalty_cards").select(`${CARD_COLUMNS}, code, credential_digest`).eq("restaurant_id", restaurantId).eq("id", cardId)
+      .maybeSingle<CardRow & { code: string; credential_digest: string }>(),
     db.from("restaurants").select("name, logo, logo_url").eq("id", restaurantId).maybeSingle(),
   ]);
   if (card.error || restaurant.error || !card.data || !restaurant.data) return null;
@@ -63,6 +63,7 @@ export async function loadWalletCard(
     cardId,
     restaurantId,
     label: cardLabel(cardId),
+    credentialDigest: card.data.credential_digest,
     face: cardFace(restaurant.data, { code: card.data.code, ...state }, origin),
     locale,
     origin,

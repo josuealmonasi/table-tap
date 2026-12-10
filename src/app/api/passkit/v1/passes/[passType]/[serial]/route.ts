@@ -17,22 +17,26 @@ interface Params {
 }
 
 // GET /api/passkit/v1/passes/{passType}/{serial} — the latest version of a
-// pass, for the phone holding its token. Always the whole pass (no 304): it
+// pass, for the phone holding its token for the card's current code; a pass
+// from before a reissue gets 401 and never sees the new code. Always the whole pass (no 304): it
 // is a few kilobytes and only asked for after a push. A pass already in a
 // wallet keeps updating while Apple is configured, even if the restaurant
-// later turns the switch off, so it never carries a stale code.
+// later turns the switch off: the switch hides the button, it does not revoke
+// passes already in phones (reissuing the card's code does).
 export async function GET(req: NextRequest, { params }: Params) {
   const { passType, serial } = await params;
   const apple = passkitConfig(passType);
   if (apple instanceof NextResponse) return apple;
   if (await isRateLimited(`passkit:${clientKey(req)}`, 120, 60, "refuse")) return status(429);
-  const pass = await authorizedPass(req, serial);
+  const pass = await authorizedPass(req, serial, apple);
   if (!pass) return status(401);
   try {
     const origin = walletOrigin(siteOrigin(req));
     const card = await loadWalletCard(pass.restaurantId, pass.cardId, isLocale(pass.locale) ? pass.locale : "es", origin);
     if (!card) return status(404);
-    const bytes = buildApplePass(card, apple, applePassToken(apple.tokenSecret, pass.cardId),
+    // The code changed between the check and the read: the old pass is revoked.
+    if (card.credentialDigest !== pass.credentialDigest) return status(401);
+    const bytes = buildApplePass(card, apple, applePassToken(apple.tokenSecret, pass.cardId, card.credentialDigest),
       await passImages(origin), signerFromP12(apple.p12, apple.p12Password, apple.wwdrPem));
     return new NextResponse(new Uint8Array(bytes), {
       headers: {

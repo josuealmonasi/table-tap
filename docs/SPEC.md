@@ -2723,12 +2723,34 @@ a code; a failure while configured sends a navigating phone back to
   `/api/passkit/v1/devices/{device}/registrations/{passType}[/{serial}]`
   (POST register, DELETE unregister, GET serials updated since a tag),
   `/api/passkit/v1/passes/{passType}/{serial}` (latest pass) and
-  `/api/passkit/v1/log`. The authentication token is HMAC(`WALLET_TOKEN_SECRET`,
-  card id), stable across re-adds; only its SHA-256 is stored.
+  `/api/passkit/v1/log`. The authentication token is stable across re-adds of
+  the same code; only its SHA-256 is stored (see below).
 - **Google** (`GET /api/rewards/wallet/google`): the service account writes
   the restaurant's loyalty class (`<issuer>.tabletap-r-<restaurant>`) and the
-  card's object (`<issuer>.tabletap-c-<card>`) first, then redirects to the
-  save link, whose JWT names the object by id only.
+  card's object (`<issuer>.tabletap-c-<card>-g<generation>`) first, then
+  redirects to the save link, whose JWT names the object by id only and
+  expires five minutes after it is made (`iat`, `exp`): the redirect lands in
+  browser history.
+
+**A new code revokes every wallet copy.** The Apple token is
+HMAC(`WALLET_TOKEN_SECRET`, card id + `credential_digest`), so it belongs to
+one code generation; every pass fetch and registration recomputes it from the
+card's current digest and compares the stored hash too. On any code change
+(`loyalty_reissue_card`, the remedy for a stolen code) the
+`wallet_pass_touch` trigger calls `wallet_pass_revoke_v1`: the card's
+`wallet_registrations` are deleted, `apple_token_hash` is cleared (old passes
+get 401 and are never pushed again), the current generation is queued in
+`google_retired`, and `generation` moves on. The hook then rewrites each
+retired Google object as `INACTIVE` with no barcode; the new code is written
+to no existing copy — the diner adds the card again. `wallet_pass_issue_v1`
+takes the digest the route read and refuses a stale one.
+
+**The switch is not a revocation.** Turning "Tarjeta en Wallet" off (or losing
+the plan) hides the button and refuses new passes, but passes already in
+phones keep updating while the wallet is configured: the card is still
+valid. To cut off one card, reissue its code. The serials list
+(`GET …/registrations/{passType}`) carries no token, per Apple's spec, so it
+is rate limited per address and per device library id.
 
 **Updates.** `wallet_passes` (one row per card ever added: Apple token hash,
 whether a Google object exists, locale, `changed_at`, `pushed_at`) and
@@ -2744,11 +2766,13 @@ auth with the Pass Type ID certificate, topic = Pass Type ID; 410 forgets the
 device) and a PUT of the Google object. Unconfigured it returns before any
 query; a failed push is logged and never fails the stamp. A stamp made by a
 payment or a code reissued from the SQL editor is marked pending and pushed
-with the restaurant's next staff change (a scheduled flush is not wired yet).
+with the restaurant's next staff change (a scheduled flush is not wired yet);
+a reissue needs no push to be safe, since the revocation happens in SQL.
 
 Functions: `wallet_pass_issue_v1`, `wallet_register_device_v1`,
-`wallet_unregister_device_v1`, `wallet_updated_serials_v1`, and the trigger
-helpers `wallet_pass_touch_v1` / `_child_v1` / `_card_v1`; contracts in
+`wallet_unregister_device_v1`, `wallet_updated_serials_v1`,
+`wallet_pass_revoke_v1`, and the trigger helpers `wallet_pass_touch_v1` /
+`_child_v1` / `_card_v1`; contracts in
 `scripts/sql-contracts/wallet.mjs`.
 
 ## Debt currency and reviewed collections (S21)

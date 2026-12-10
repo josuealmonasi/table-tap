@@ -10,6 +10,7 @@ export const CARD_ID = "1f0c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
 export const RESTAURANT_ID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 export const CODE = "0123456789ABCDEF0123456789ABCDEF";
 export const ORIGIN = "https://tabletap.test";
+export const DIGEST = "d".repeat(64);
 
 function selfSigned(commonName: string, issuer?: { cert: forge.pki.Certificate; key: forge.pki.rsa.PrivateKey }) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -44,6 +45,7 @@ export function walletCard(progress = 3): WalletCard {
     cardId: CARD_ID,
     restaurantId: RESTAURANT_ID,
     label: cardLabel(CARD_ID),
+    credentialDigest: DIGEST,
     locale: "es",
     origin: ORIGIN,
     face: cardFace(

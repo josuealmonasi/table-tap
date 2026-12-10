@@ -19,6 +19,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   if (apple instanceof NextResponse) return apple;
   if (await isRateLimited(`passkit:${clientKey(req)}`, 120, 60, "refuse")) return status(429);
   if (!DEVICE_ID.test(device)) return status(404);
+  // Apple sends no token here (its spec), so each device library id gets its
+  // own ceiling too, beside the one per address.
+  if (await isRateLimited(`passkit-device:${device}`, 30, 60, "refuse")) return status(429);
   const tag = req.nextUrl.searchParams.get("passesUpdatedSince");
   const since = tag && /^\d{1,15}$/.test(tag) ? new Date(Number(tag)).toISOString() : null;
   const { data, error } = await createAdminClient().rpc("wallet_updated_serials_v1", { p_device: device, p_since: since });

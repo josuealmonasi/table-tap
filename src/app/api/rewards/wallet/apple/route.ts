@@ -28,11 +28,12 @@ export async function GET(req: NextRequest) {
     const origin = walletOrigin(siteOrigin(req));
     const pass = await loadWalletCard(card.restaurantId, card.id, await getLocale(), origin);
     if (!pass) return walletFailed(req, 404);
-    const token = applePassToken(apple.tokenSecret, card.id);
-    const { data: issued, error } = await createAdminClient().rpc("wallet_pass_issue_v1", {
-      p_restaurant: card.restaurantId, p_card: card.id, p_apple_token_hash: tokenHash(token), p_google: false, p_locale: pass.locale,
+    const token = applePassToken(apple.tokenSecret, card.id, pass.credentialDigest);
+    const { data: generation, error } = await createAdminClient().rpc("wallet_pass_issue_v1", {
+      p_restaurant: card.restaurantId, p_card: card.id, p_digest: pass.credentialDigest,
+      p_apple_token_hash: tokenHash(token), p_google: false, p_locale: pass.locale,
     });
-    if (error || issued !== true) throw new Error("pass not recorded");
+    if (error || typeof generation !== "number") throw new Error("pass not recorded");
     const bytes = buildApplePass(pass, apple, token, await passImages(origin), signerFromP12(apple.p12, apple.p12Password, apple.wwdrPem));
     return new NextResponse(new Uint8Array(bytes), {
       headers: {

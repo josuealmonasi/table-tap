@@ -27,12 +27,15 @@ export async function GET(req: NextRequest) {
     const origin = walletOrigin(siteOrigin(req));
     const pass = await loadWalletCard(card.restaurantId, card.id, await getLocale(), origin);
     if (!pass) return walletFailed(req, 404);
-    await writeGoogleCard(google, pass);
-    const { data: issued, error } = await createAdminClient().rpc("wallet_pass_issue_v1", {
-      p_restaurant: card.restaurantId, p_card: card.id, p_apple_token_hash: null, p_google: true, p_locale: pass.locale,
+    // Recorded first, for this code generation: its number names the object,
+    // so a reissued code gets a new object and the old one is never rewritten.
+    const { data: generation, error } = await createAdminClient().rpc("wallet_pass_issue_v1", {
+      p_restaurant: card.restaurantId, p_card: card.id, p_digest: pass.credentialDigest,
+      p_apple_token_hash: null, p_google: true, p_locale: pass.locale,
     });
-    if (error || issued !== true) throw new Error("pass not recorded");
-    const url = await googleSaveUrl(google, googleObjectId(google.issuerId, card.id), origin);
+    if (error || typeof generation !== "number") throw new Error("pass not recorded");
+    await writeGoogleCard(google, pass, generation);
+    const url = await googleSaveUrl(google, googleObjectId(google.issuerId, card.id, generation), origin);
     return NextResponse.redirect(url, { status: 303, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   } catch {
     console.error("google wallet pass failed");

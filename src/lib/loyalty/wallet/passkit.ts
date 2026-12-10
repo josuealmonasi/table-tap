@@ -10,7 +10,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { appleWalletConfig, type AppleWalletConfig } from "./config";
-import { tokenFromHeader, tokenHash } from "./token";
+import { applePassToken, tokenFromHeader, tokenHash } from "./token";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const DEVICE_ID = /^[A-Za-z0-9._-]{1,128}$/;
@@ -30,21 +30,39 @@ export interface AuthorizedPass {
   locale: string;
   changedAt: string;
   tokenHash: string;
+  /** The card's current code generation, which the token was checked against. */
+  credentialDigest: string;
 }
 
-/** The pass `serial` names, when the request carries its token. */
-export async function authorizedPass(req: NextRequest, serial: string): Promise<AuthorizedPass | null> {
+const same = (a: string, b: string): boolean => {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/**
+ * The pass `serial` names, when the request carries its token for the card's
+ * CURRENT code: the token must be the one derived from today's credential
+ * digest and the one the database holds. A pass made before the code was
+ * reissued fails both (the reissue also cleared the stored hash).
+ */
+export async function authorizedPass(req: NextRequest, serial: string, apple: AppleWalletConfig): Promise<AuthorizedPass | null> {
   const token = tokenFromHeader(req.headers.get("authorization"));
   if (!token || !UUID.test(serial)) return null;
-  const { data, error } = await createAdminClient().from("wallet_passes")
-    .select("card_id, restaurant_id, apple_token_hash, locale, changed_at").eq("card_id", serial).maybeSingle();
-  if (error || !data?.apple_token_hash) return null;
-  const given = Buffer.from(tokenHash(token));
-  const stored = Buffer.from(data.apple_token_hash as string);
-  if (given.length !== stored.length || !timingSafeEqual(given, stored)) return null;
+  const db = createAdminClient();
+  const [pass, card] = await Promise.all([
+    db.from("wallet_passes").select("card_id, restaurant_id, apple_token_hash, credential_digest, locale, changed_at")
+      .eq("card_id", serial).maybeSingle(),
+    db.from("loyalty_cards").select("credential_digest").eq("id", serial).maybeSingle(),
+  ]);
+  if (pass.error || card.error || !pass.data?.apple_token_hash || !card.data?.credential_digest) return null;
+  const digest = card.data.credential_digest as string;
+  if (pass.data.credential_digest !== digest) return null;
+  if (!same(token, applePassToken(apple.tokenSecret, serial, digest))) return null;
+  if (!same(tokenHash(token), pass.data.apple_token_hash as string)) return null;
   return {
-    cardId: data.card_id, restaurantId: data.restaurant_id, locale: data.locale,
-    changedAt: data.changed_at, tokenHash: data.apple_token_hash,
+    cardId: pass.data.card_id, restaurantId: pass.data.restaurant_id, locale: pass.data.locale,
+    changedAt: pass.data.changed_at, tokenHash: pass.data.apple_token_hash, credentialDigest: digest,
   };
 }
 

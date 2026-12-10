@@ -16,6 +16,8 @@ export interface WalletCard {
   restaurantId: string;
   /** `cardLabel(cardId)`: what the pass shows instead of the code. */
   label: string;
+  /** The code generation this drawing is of; never shown, never sent. */
+  credentialDigest: string;
   face: CardFace;
   locale: Locale;
   /** Where the barcode, the update service and the links point. */
