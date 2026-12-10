@@ -12,6 +12,7 @@ import { useOpenAccounts, type AccountListItem } from "@/hooks/useOpenAccounts";
 import { ListSkeleton } from "@/components/ui/Skeleton";
 import OpenAccountDialog from "./OpenAccountDialog";
 import AccountDialog from "./AccountDialog";
+import { AddIcon } from "@/components/ui/icons";
 
 interface AccountsPanelProps {
   currency: string;
@@ -76,7 +77,7 @@ export default function AccountsPanel({ currency, timeZone, canOpen, unlocksWith
             />
             {canOpen && (
               <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" onClick={() => setOpening(true)}>
-                + {t("accounts.openAction")}
+                <AddIcon size={16} aria-hidden="true" />{t("accounts.openAction")}
               </button>
             )}
           </div>

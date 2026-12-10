@@ -15,6 +15,7 @@ import PlanLock from "@/components/dashboard/plan/PlanLock";
 import { ListSkeleton } from "@/components/ui/Skeleton";
 import { Modal } from "@/components/ui/Modal";
 import { useRowMemory } from "@/hooks/useRowMemory";
+import { AddIcon } from "@/components/ui/icons";
 
 /** Combo bundles and quantity deals for one restaurant. */
 export default function PromotionsPanel({
@@ -148,13 +149,13 @@ export default function PromotionsPanel({
                   className="tt-btn tt-btn-primary tt-btn-sm"
                   onClick={() => setCreating("combo")}
                 >
-                  + {t("promos.newCombo")}
+                  <AddIcon size={16} aria-hidden="true" />{t("promos.newCombo")}
                 </button>
                 <button
                   className="tt-btn tt-btn-primary tt-btn-sm"
                   onClick={() => setCreating("deal")}
                 >
-                  + {t("promos.newDeal")}
+                  <AddIcon size={16} aria-hidden="true" />{t("promos.newDeal")}
                 </button>
               </div>
             ) : (

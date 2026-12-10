@@ -16,6 +16,7 @@ import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { useCostsSend } from "@/hooks/useCostsSend";
 import RecipeLineRow, { choiceOf, choiceValue, type DraftLine, type RecipeIngredient } from "./RecipeLineRow";
 import RecipeIngredientForm from "./RecipeIngredientForm.react-component";
+import { AddIcon } from "@/components/ui/icons";
 
 interface RecipeDialogProps {
   product: CostedItem | null;
@@ -156,11 +157,11 @@ function RecipeForm({ product, ingredients: savedIngredients, recipes, feeRate, 
           </ul>
           <button
             type="button"
-            className="tt-btn tt-btn-ghost tt-btn-sm"
+            className="tt-btn tt-btn-outline tt-btn-sm"
             disabled={atLimit}
             onClick={() => setLines(ls => ls.length >= MAX_RECIPE_LINES ? ls : [...ls, { key: String(nextKey++), ingredientId: "", quantity: "", when: "" }])}
           >
-            + {t("costs.recipeAdd")}
+            <AddIcon size={16} aria-hidden="true" />{t("costs.recipeAdd")}
           </button>
           {atLimit && <p className="tt-muted tt-costs-hint">{t("apiErr.recipeTooLong", { n: MAX_RECIPE_LINES })}</p>}
           {preview.cost !== null && preview.margin !== null && (
