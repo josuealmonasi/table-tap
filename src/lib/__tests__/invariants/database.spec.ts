@@ -414,3 +414,56 @@ describe("order ahead keeps its data on the server and its rules in the database
     }
   });
 });
+
+describe("order ahead's checkout asks one evaluator twice and confirms with the payment", () => {
+  const section = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 2 of 6"));
+  const body = (name: string) => section.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+  const drop = read("supabase/drop.sql");
+  const FUNCTIONS = [
+    ["pickup_intake_v1", "uuid"],
+    ["create_pickup_order_v1", "uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb"],
+  ];
+
+  it("makes every new function a server-only definer with an empty search path, dropped by drop.sql", () => {
+    expect(section.length).toBeGreaterThan(1000);
+    for (const [name, args] of FUNCTIONS) {
+      expect(body(name)).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+    expect(body("confirm_pickup_payment_v1")).toContain("security definer set search_path = ''");
+    expect(drop).toContain("drop trigger if exists confirm_pickup_payment on orders;");
+  });
+
+  it("checks the intake in the route and again under the money lock in the writer", () => {
+    // Two places that must agree: the route refuses early, the writer refuses
+    // what changed since. Both ask pickup_intake_v1, never a copy of it.
+    const route = read("src/app/api/checkout/route.ts");
+    expect(route).toMatch(/await pickupIntake\(supabase, restaurantId\)/);
+    expect(read("src/lib/checkout/pickup.ts")).toContain('rpc("pickup_intake_v1"');
+    const writer = body("create_pickup_order_v1");
+    expect(writer.indexOf("public.lock_restaurant_money(p_restaurant)"))
+      .toBeLessThan(writer.indexOf("public.pickup_intake_v1(p_restaurant)"));
+    expect(writer).toContain("p.status = 'awaiting_payment') >= 20");
+  });
+
+  it("writes a pickup with no table, sitting or account, paid online on the restaurant's own account", () => {
+    const writer = body("create_pickup_order_v1");
+    expect(writer).toContain("'pickup', null, null,\n      null, null,");
+    expect(writer).toContain("v_order.total <= 0");
+    expect(writer).toContain("v_attempt.stripe_account_id is distinct from v_account");
+    expect(read("src/lib/checkout/paynow-opening-write.ts")).toContain('rpc("create_pickup_order_v1"');
+  });
+
+  it("confirms the pickup in the transaction that marks its order paid", () => {
+    expect(section).toContain("create or replace trigger confirm_pickup_payment after update of paid on orders");
+    expect(section).toContain("when (new.fulfilment = 'pickup' and new.paid and not old.paid)");
+    expect(body("confirm_pickup_payment_v1")).toContain("p.status = 'awaiting_payment'");
+  });
+
+  it("needs live hours for the switch to be on", () => {
+    expect(section).toContain("add constraint restaurant_pickup_settings_hours_live check (not enabled");
+    expect(read("src/lib/pickup-settings.ts")).toContain("hasLiveSchedule(hours)");
+  });
+});

@@ -22659,3 +22659,179 @@ create trigger wallet_pass_touch after insert or delete on loyalty_adjustments
 drop trigger if exists wallet_pass_touch on loyalty_cards;
 create trigger wallet_pass_touch after update of code, goal, steps, round_no on loyalty_cards
   for each row execute function public.wallet_pass_touch_card_v1();
+
+-- ============================================================================
+-- Order ahead (pickup), PR 2 of 6: prepaid ASAP checkout and settlement
+-- (owner 2026-12-09). The checkout route writes a pickup through
+-- create_pickup_order_v1: the pending order, its pickup and private rows, its
+-- stock, its coupon and the frozen Stripe request commit together, after the
+-- intake is checked again under the restaurant's money lock. Payment confirms
+-- the pickup in the same transaction that marks the order paid
+-- (confirm_pickup_payment); expiry deletes the pending order, and its pickup
+-- and contact rows go with it. Public intake stays off: no screen offers it
+-- until the customer PR, and every restaurant starts switched off.
+-- ============================================================================
+
+-- Pickup hours, in the menu-schedule shape (menu-schedule.ts) and evaluated
+-- in the restaurant's time zone. Unlike a menu, no hours means closed: the
+-- switch cannot be on without a live schedule.
+alter table restaurant_pickup_settings add column if not exists hours jsonb
+  check (hours is null or jsonb_typeof(hours) = 'object');
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'restaurant_pickup_settings_hours_live') then
+    alter table restaurant_pickup_settings add constraint restaurant_pickup_settings_hours_live check (not enabled
+      or (hours->'enabled' = 'true'::jsonb and jsonb_typeof(hours->'rules') = 'array'
+        and jsonb_array_length(hours->'rules') > 0)) not valid;
+  end if;
+end $$;
+
+-- Whether a pickup can be taken right now, and if not why: null when open,
+-- 'off' (tier, switch, hours or card payments missing), 'paused' (orders
+-- paused, suspended or closing) or 'closed' (outside the pickup hours). The
+-- route asks it before reserving anything, and create_pickup_order_v1 asks it
+-- again under the money lock, so both answer from one evaluator.
+create or replace function public.pickup_intake_v1(p_restaurant uuid)
+returns text language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_accepting boolean; v_suspended timestamptz; v_closing timestamptz;
+  v_account text; v_charges boolean; v_zone text; v_hours jsonb;
+begin
+  select r.accepting_orders, r.suspended_at, r.closing_at, r.stripe_account_id, r.stripe_charges_enabled,
+         coalesce(r.timezone, 'America/Mexico_City')
+    into v_accepting, v_suspended, v_closing, v_account, v_charges, v_zone
+    from public.restaurants r where r.id = p_restaurant;
+  if not found or not public.pickup_available_v1(p_restaurant) then return 'off'; end if;
+  if v_account is null or not coalesce(v_charges, false) then return 'off'; end if;
+  select s.hours into v_hours from public.restaurant_pickup_settings s where s.restaurant_id = p_restaurant;
+  if v_hours is null or v_hours->'enabled' is distinct from 'true'::jsonb
+    or not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(v_hours->'rules') = 'array'
+      then v_hours->'rules' else '[]'::jsonb end) as e
+      where jsonb_typeof(e.value->'days') = 'array' and e.value->'days' <> '[]'::jsonb) then
+    return 'off';
+  end if;
+  if not coalesce(v_accepting, false) or v_suspended is not null or v_closing is not null then return 'paused'; end if;
+  if not public.order_menu_hours_v1(v_hours, (clock_timestamp() at time zone v_zone)) then return 'closed'; end if;
+  return null;
+end; $$;
+revoke all on function public.pickup_intake_v1(uuid) from public, anon, authenticated;
+grant execute on function public.pickup_intake_v1(uuid) to service_role;
+
+-- The pending pickup and everything it holds, in one transaction before
+-- Stripe can see the cart (create_pay_now_order_v1's contract, for a pickup):
+-- the intake again under the money lock, a positive total on the restaurant's
+-- own connected account, at most 20 pickups awaiting payment per restaurant,
+-- then the stock, the coupon redemption, the order (fulfilment 'pickup', no
+-- table, sitting or account), the frozen request, the pickup's progress with
+-- its preparation time and promise, and who collects it. Answers
+-- {"pickupRefused": 'off'|'paused'|'closed'|'full'} when it takes nothing.
+create or replace function public.create_pickup_order_v1(
+  p_restaurant uuid, p_order jsonb, p_attempt jsonb, p_coupon jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_revision text, p_pickup jsonb
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_order public.orders := jsonb_populate_record(null::public.orders, p_order);
+  v_attempt public.diner_checkouts := jsonb_populate_record(null::public.diner_checkouts, p_attempt);
+  v_coupon uuid := (p_coupon->>'id')::uuid;
+  v_refusal text;
+  v_prep int;
+  v_account text;
+  v_reservation uuid;
+  v_stock jsonb;
+  v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if v_order.request_ref is not null and exists (select 1 from public.orders o
+    where o.restaurant_id = p_restaurant and o.request_ref = v_order.request_ref) then
+    return '{"retry":true}'::jsonb;
+  end if;
+
+  -- The switch and the preparation time are read under a share lock: a
+  -- settings save that switches pickup off waits for this order, or wins.
+  select s.prep_minutes into v_prep from public.restaurant_pickup_settings s
+   where s.restaurant_id = p_restaurant for share;
+  v_refusal := public.pickup_intake_v1(p_restaurant);
+  if v_refusal is not null then return jsonb_build_object('pickupRefused', v_refusal); end if;
+  if (select count(*) from public.order_pickups p
+       where p.restaurant_id = p_restaurant and p.status = 'awaiting_payment') >= 20 then
+    return '{"pickupRefused":"full"}'::jsonb;
+  end if;
+
+  select r.stripe_account_id into v_account from public.restaurants r where r.id = p_restaurant;
+  if v_attempt.restaurant_id is distinct from p_restaurant or v_attempt.currency is distinct from v_order.currency
+    or v_attempt.amount_cents is distinct from round(v_order.total * 100)
+    or v_attempt.metadata->>'order_id' is distinct from v_order.id::text
+    or v_attempt.order_ids is distinct from array[v_order.id] or v_attempt.id is distinct from v_order.id
+    or v_attempt.stripe_account_id is distinct from v_account then
+    raise exception 'checkout_provenance_changed';
+  end if;
+  -- Prepaid online: a free pickup would reach the kitchen with no payment.
+  if v_order.total is null or v_order.total <= 0 or v_attempt.amount_cents <= 0 then
+    raise exception 'pickup_needs_payment';
+  end if;
+
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+
+  begin
+    if p_inventory then
+      v_reservation := gen_random_uuid();
+      v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+      if not (v_stock->>'ok')::boolean then return v_stock; end if;
+    end if;
+    -- A coupon gone since the claim rolls the reservation back with it.
+    if v_coupon is not null and public.redeem_coupon(v_coupon, p_restaurant, p_coupon) is null then
+      raise exception using errcode = 'PT020', message = 'coupon unavailable';
+    end if;
+
+    insert into public.orders(id, restaurant_id, request_ref, request_scope, fulfilment, table_id, table_label,
+      session_id, account_id, diner, stock_managed, stock_reservation_id, status, paid, subtotal, service_fee, tip,
+      tax_pct, discount, platform_fee, coupon_code, promo_detail, total, currency, items, note, customer_name,
+      card_checkout_at)
+    values(v_order.id, p_restaurant, v_order.request_ref, v_order.request_scope, 'pickup', null, null,
+      null, null, v_order.diner, true, v_reservation, 'pending_payment', false, v_order.subtotal,
+      v_order.service_fee, v_order.tip, v_order.tax_pct, v_order.discount, 0, v_order.coupon_code,
+      v_order.promo_detail, v_order.total, v_order.currency, v_order.items, v_order.note,
+      p_pickup->>'name', now());
+
+    insert into public.diner_checkouts (id, restaurant_id, stripe_account_id, livemode, currency, amount_cents,
+      metadata, order_ids, idempotency_key, stripe_params)
+    values (v_attempt.id, p_restaurant, v_attempt.stripe_account_id, v_attempt.livemode, v_attempt.currency,
+      v_attempt.amount_cents, v_attempt.metadata, v_attempt.order_ids, v_attempt.idempotency_key, v_attempt.stripe_params);
+    if v_coupon is not null then
+      insert into public.coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, checkout_attempt_id)
+      values (p_restaurant, v_coupon, v_order.id, v_order.coupon_code, (p_coupon->>'amount')::numeric, v_attempt.id);
+    end if;
+
+    -- ASAP: promised a preparation time from now. Payment moves the promise
+    -- later if the diner took longer to pay (confirm_pickup_payment).
+    insert into public.order_pickups (order_id, restaurant_id, prep_minutes, promised_at)
+    values (v_order.id, p_restaurant, v_prep, now() + make_interval(mins => v_prep));
+    insert into public.order_pickup_private (order_id, restaurant_id, customer_name, email, phone)
+    values (v_order.id, p_restaurant, p_pickup->>'name', nullif(p_pickup->>'email', ''), nullif(p_pickup->>'phone', ''));
+  exception when sqlstate 'PT020' then return '{"couponUnavailable":true}'::jsonb;
+  end;
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('orderId', v_order.id, 'low', coalesce(v_stock->'low', '[]'::jsonb),
+    'prepMinutes', v_prep);
+end; $$;
+revoke all on function public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb) from public, anon, authenticated;
+grant execute on function public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb) to service_role;
+
+-- A pickup's payment and its confirmation are one fact: whatever marks the
+-- order paid (settle_single_card_order_v1, through settle_card_orders_v2)
+-- confirms the pickup in the same transaction and releases it to the kitchen.
+-- The promise never moves earlier; a diner who took longer to pay than to be
+-- quoted gets the preparation time from the moment the money arrived.
+create or replace function public.confirm_pickup_payment_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.order_pickups p
+     set status = 'confirmed', confirmed_at = now(), updated_at = now(),
+         promised_at = greatest(p.promised_at, now() + make_interval(mins => p.prep_minutes))
+   where p.restaurant_id = new.restaurant_id and p.order_id = new.id and p.status = 'awaiting_payment';
+  return null;
+end; $$;
+revoke all on function public.confirm_pickup_payment_v1() from public, anon, authenticated;
+create or replace trigger confirm_pickup_payment after update of paid on orders
+  for each row when (new.fulfilment = 'pickup' and new.paid and not old.paid)
+  execute function public.confirm_pickup_payment_v1();

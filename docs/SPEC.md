@@ -4520,3 +4520,49 @@ payment is a card payment like any other: revenue, the ledger
 reconciliation and receipts count it. Walk-ins and orders whose table was
 deleted are `standard` and behave as before.
 
+Checkout and settlement (PR 2; section "Order ahead (pickup), PR 2 of 6").
+Still nothing offers it: the customer, settings and tracker screens are PR 3.
+
+- Settings. `POST /api/settings` takes `pickup_enabled`, `pickup_prep_minutes`
+  (clamped to 5–120) and `pickup_hours` (the menu-schedule shape, in the
+  restaurant's time zone) and saves them in `restaurant_pickup_settings`
+  (`src/lib/pickup-settings.ts`). The owner sets all three; a manager may
+  switch it and change the time, not the hours. Switching on needs the tier,
+  live hours and card payments; switching off needs nothing. The database
+  refuses `enabled` without live hours (`restaurant_pickup_settings_hours_live`).
+  Unlike a menu, no hours means closed.
+- Intake. `pickup_intake_v1(restaurant)` answers null when a pickup can be
+  taken now, or `off` (tier, switch, hours or card payments), `paused`
+  (orders paused, suspended or closing) or `closed` (outside the hours, by
+  the same evaluator as menu hours). The checkout route asks it before
+  reserving anything; the writer asks it again under the money lock.
+- Checkout. `POST /api/checkout` with `fulfilment: "pickup"` and `pickup:
+  { name, email?, phone? }`. Refused with a table, with pay later, without a
+  name or with an email or phone that is not real (`src/lib/checkout/pickup.ts`),
+  and at ten attempts per address per restaurant in ten minutes (fails
+  closed). It prices like any card order and refuses a total of zero;
+  Stripe's cancel URL adds `&pickup=1`. Settlement tells a pickup by its
+  order's `fulfilment`, never by Stripe metadata. A retry resumes only the same pickup: its details are part of
+  the request's identity. `create_pickup_order_v1` writes, under the money
+  lock, the pending order (fulfilment `pickup`, no table, sitting or account,
+  `customer_name` = the pickup name), its stock and coupon, the frozen Stripe
+  request on the restaurant's own connected account, the `order_pickups` row
+  (`awaiting_payment`, the preparation time, promised now + that time) and
+  the contact. At most 20 pickups per restaurant await payment at once.
+- Settlement. The payment is the single-order card payment every counter card
+  order uses (`settle_single_card_order_v1`): one card payment against the
+  order, `paid = true`, status `received`. Marking it paid confirms the pickup
+  in the same transaction (`confirm_pickup_payment` trigger): `confirmed`,
+  and the promise moves to payment + preparation time if that is later.
+  Webhook and recovery replays change nothing. An open page is honoured even
+  if pickup was switched off since. Expiry deletes the pending order
+  (`abandon_pay_now_order_v1`), and its pickup and contact rows go with it.
+- Money. `pnpm money` checks that every pickup order has its progress row,
+  that `awaiting_payment` means an unpaid pending order and every later state
+  a paid one, and that every paid pickup is covered by a card payment of its
+  own (`scripts/money-pickup.mjs`). Every reader of `orders.paid` sees a paid
+  pickup exactly as a paid counter card order: revenue, receipts and the
+  ledger count it, and no bill, split, account or collection path reaches it.
+  Until PR 4, a paid pickup shows on the board and the till's ready strip as
+  a counter order.
+

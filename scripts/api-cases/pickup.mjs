@@ -1,0 +1,120 @@
+import { MARK } from "../api-fixtures.mjs";
+
+// Order ahead (PR 2): a pickup through the diner's checkout, and the owner's
+// switch for it. The demo restaurant is on Casa, which carries pickup, and
+// starts switched off like every restaurant.
+
+const ALL_DAY = { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] };
+
+/** Pickup switched on with all-day hours for one case, then put back as it was. */
+async function withPickup(f, hours = ALL_DAY) {
+  const r = f.restaurant.id;
+  const { data: was } = await f.admin.from("restaurant_pickup_settings").select("*").eq("restaurant_id", r).maybeSingle();
+  const { error } = await f.admin.from("restaurant_pickup_settings")
+    .upsert({ restaurant_id: r, enabled: true, hours }, { onConflict: "restaurant_id" });
+  if (error) throw new Error(`could not switch pickup on: ${error.message}`);
+  return async () => {
+    if (was) await f.admin.from("restaurant_pickup_settings").update(was).eq("restaurant_id", r);
+    else await f.admin.from("restaurant_pickup_settings").delete().eq("restaurant_id", r);
+  };
+}
+
+/** Pickup rows this restaurant has: a refused or failed checkout leaves none. */
+async function pickupRows(f) {
+  const { count, error } = await f.admin.from("order_pickups").select("order_id", { count: "exact", head: true })
+    .eq("restaurant_id", f.restaurant.id);
+  if (error) throw new Error(`could not count pickups: ${error.message}`);
+  return count ?? 0;
+}
+
+export function checkoutPickupCases(fx) {
+  const { restaurant, dish } = fx;
+  const r = restaurant.id;
+  const cart = [{ itemId: dish.id, name: dish.name, price: Number(dish.price), qty: 3, emoji: "🍽️", mods: {} }];
+  const pickup = { name: `${MARK} Ana`, email: "nobody@tabletap.shop" };
+  return [
+    { name: "POST /api/checkout (pickup, switched off)", as: "diner", method: "POST", path: "/api/checkout",
+      arrange: f => f.withCardReader(),
+      body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
+      expect: [409], expectError: /para recoger|pickup orders/i },
+    { name: "POST /api/checkout (pickup with a table)", as: "diner", method: "POST", path: "/api/checkout",
+      body: async f => ({ restaurantId: r, tableId: f.billTableId, fulfilment: "pickup", pickup, note: MARK, items: cart }),
+      expect: [400] },
+    { name: "POST /api/checkout (pickup paid later)", as: "diner", method: "POST", path: "/api/checkout",
+      body: { restaurantId: r, tableId: null, fulfilment: "pickup", payLater: true, pickup, note: MARK, items: cart },
+      expect: [400] },
+    { name: "POST /api/checkout (pickup without a name)", as: "diner", method: "POST", path: "/api/checkout",
+      body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup: { name: " " }, note: MARK, items: cart },
+      expect: [400], expectError: /quien recoge|collects it/i },
+    // Outside the pickup hours: every day of the week but today, in the
+    // restaurant's own time zone.
+    { name: "POST /api/checkout (pickup outside its hours)", as: "diner", method: "POST", path: "/api/checkout",
+      arrange: async f => {
+        const { data } = await f.admin.from("restaurants").select("timezone").eq("id", r).single();
+        const today = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+          .indexOf(new Intl.DateTimeFormat("en-US", { timeZone: data.timezone, weekday: "short" }).format(new Date()));
+        const days = [0, 1, 2, 3, 4, 5, 6].filter(d => d !== today);
+        const putReaderBack = await f.withCardReader();
+        const putPickupBack = await withPickup(f, { enabled: true, rules: [{ days, allDay: true }] });
+        return async () => { await putPickupBack(); await putReaderBack(); };
+      },
+      body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
+      expect: [409], expectError: /horario para recoger|pickup hours/i },
+    // The whole pickup path as far as Stripe, which refuses the fake account:
+    // the intake, the pickup writer and its frozen request all ran. Stripe
+    // made no page, so the pending pickup, its contact and the fee go back.
+    { name: "POST /api/checkout (pickup, reaches Stripe)", as: "diner", method: "POST", path: "/api/checkout",
+      arrange: async f => {
+        f.pickupRowsBefore = await pickupRows(f);
+        const putReaderBack = await f.withCardReader();
+        const putPickupBack = await withPickup(f);
+        return async () => { await putPickupBack(); await putReaderBack(); };
+      },
+      body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
+      expect: [500], expectError: /pago falló|payment failed/i,
+      effect: async f => {
+        const since = new Date(Date.now() - 120_000).toISOString();
+        const { data } = await f.admin.from("platform_fees").select("id, status")
+          .eq("restaurant_id", r).eq("source", "order").gte("created_at", since);
+        const rows = data ?? [];
+        await f.admin.from("platform_fees").delete().in("id", rows.filter(x => x.status === "released").map(x => x.id));
+        const left = await pickupRows(f);
+        if (left !== f.pickupRowsBefore) return `a refused page left ${left - f.pickupRowsBefore} pickup row(s) behind`;
+        return !rows.some(x => x.status === "open") || `the fee it reserved was left ${JSON.stringify(rows.map(x => x.status))}`;
+      } },
+  ];
+}
+
+export function pickupSettingsCases(fx) {
+  const r = fx.restaurant.id;
+  const restore = async f => {
+    const { data: was } = await f.admin.from("restaurant_pickup_settings").select("*").eq("restaurant_id", r).maybeSingle();
+    return async () => {
+      if (was) await f.admin.from("restaurant_pickup_settings").update(was).eq("restaurant_id", r);
+      else await f.admin.from("restaurant_pickup_settings").delete().eq("restaurant_id", r);
+    };
+  };
+  return [
+    { name: "POST /api/settings (pickup on without hours)", as: "owner", method: "POST", path: "/api/settings",
+      arrange: restore, body: { pickup_enabled: true },
+      expect: [409], expectError: /horario para recoger|pickup hours/i },
+    { name: "POST /api/settings (owner sets pickup hours and switches it on)", as: "owner", method: "POST",
+      path: "/api/settings",
+      arrange: async f => {
+        const putReaderBack = await f.withCardReader();
+        const putSettingsBack = await restore(f);
+        return async () => { await putSettingsBack(); await putReaderBack(); };
+      },
+      body: { pickup_hours: ALL_DAY, pickup_prep_minutes: 25, pickup_enabled: true }, expect: [200],
+      effect: async f => {
+        const { data } = await f.admin.from("restaurant_pickup_settings").select("enabled, prep_minutes, hours")
+          .eq("restaurant_id", r).maybeSingle();
+        return (data?.enabled === true && data.prep_minutes === 25 && data.hours?.enabled === true)
+          || `saved ${JSON.stringify(data)}`;
+      } },
+    { name: "POST /api/settings (manager cannot set pickup hours)", as: "manager", method: "POST", path: "/api/settings",
+      body: { pickup_hours: ALL_DAY }, expect: [403] },
+    { name: "POST /api/settings (manager switches pickup off)", as: "manager", method: "POST", path: "/api/settings",
+      arrange: restore, body: { pickup_enabled: false }, expect: [200] },
+  ];
+}

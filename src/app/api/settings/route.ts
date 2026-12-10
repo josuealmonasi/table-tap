@@ -13,6 +13,7 @@ import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
 import { isOwnStorageUrl } from "@/lib/images";
 import { isDinerCurrency } from "@/lib/diner-currency";
 import { repriceOpenService } from "@/lib/service-reprice";
+import { PICKUP_MANAGER_FIELDS, PICKUP_OWNER_FIELDS, savePickupSettings, takePickupFields } from "@/lib/pickup-settings";
 import { clampTicketTimes, DEFAULT_TICKET_LATE_MINUTES, DEFAULT_TICKET_WARN_MINUTES } from "@/lib/ticket-wait";
 
 export const runtime = "nodejs";
@@ -49,6 +50,8 @@ const OWNER_FIELDS = new Set([
   "ticket_late_minutes",
   // What Support may decide alone: the owner's call, never a manager's.
   "support_limit",
+  // Order ahead, saved in its own table (pickup-settings.ts).
+  ...PICKUP_OWNER_FIELDS,
 ]);
 // A manager runs the floor, so they decide whether the floor is being told
 // about work waiting — the same reasoning that gives them the kill switch.
@@ -70,6 +73,8 @@ const MANAGER_FIELDS = new Set([
   // And knows how long the kitchen should take on a busy night.
   "ticket_warn_minutes",
   "ticket_late_minutes",
+  // Pickup on or off for the night, and how long it takes; not its hours.
+  ...PICKUP_MANAGER_FIELDS,
 ]);
 
 // POST /api/settings — owner or manager updates restaurant settings, with the
@@ -184,13 +189,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Order ahead lives in its own table, saved first: a refusal there (no
+  // hours, no card payments, not on the tier) changes nothing else.
+  const pickup = takePickupFields(update);
+  if (Object.keys(pickup).length > 0) {
+    const refused = await savePickupSettings(actor.restaurantId, actor.email, pickup);
+    if (refused) return refused;
+  }
+
   // A saved RFC that already had a free trial elsewhere ends this one
   // (`one_trial_per_rfc`); the owner is told rather than finding Carta later.
   const trialBefore = "rfc" in update ? await planStatus(actor.restaurantId) : null;
-  const { error } = await createAdminClient()
-    .from("restaurants")
-    .update(update)
-    .eq("id", actor.restaurantId);
+  const { error } = Object.keys(update).length > 0
+    ? await createAdminClient().from("restaurants").update(update).eq("id", actor.restaurantId)
+    : { error: null };
   invalidatePublicMenu(actor.restaurantId);
   if (error) {
     // Card fees this month were counted in the old currency; the ceiling has
@@ -213,8 +225,9 @@ export async function POST(req: NextRequest) {
           ? "resumed"
           : "paused"
         : "updated",
-    detail: Object.entries(update)
-      .map(([k, v]) => isFiscalField(k) ? k : `${k}: ${typeof v === "string" && v.length > 30 ? "…" : v}`)
+    detail: Object.entries({ ...update, ...pickup })
+      .map(([k, v]) => isFiscalField(k) ? k
+        : `${k}: ${(typeof v === "string" && v.length > 30) || (typeof v === "object" && v !== null) ? "…" : v}`)
       .join(", "),
   });
 

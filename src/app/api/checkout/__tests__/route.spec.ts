@@ -63,8 +63,12 @@ vi.mock("@/lib/api-error", () => ({
     NextResponse.json({ ...extra, error: key }, { status }),
 }));
 const couponLimited = vi.fn(async () => false);
+const pickupLimited = vi.fn(async () => false);
+/** `pickup_intake_v1`: null when the restaurant takes a pickup now. */
+const pickupIntake = vi.fn(async (): Promise<{ data: unknown; error: unknown }> => ({ data: null, error: null }));
 vi.mock("@/lib/rate-limit", () => ({
   isCouponGuessLimited: couponLimited,
+  isPickupLimited: pickupLimited,
   isRoomLimited: async () => false,
   isTableLimited: async () => false,
 }));
@@ -118,7 +122,8 @@ vi.mock("@/lib/checkout/cart-error", () => ({
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     rpc: (name: string, args: Record<string, unknown>) =>
-      name === "create_pay_now_order_v1" ? step.dinerInsert(args)
+      name === "create_pay_now_order_v1" || name === "create_pickup_order_v1" ? step.dinerInsert({ ...args, rpc: name })
+        : name === "pickup_intake_v1" ? pickupIntake()
         : name === "abandon_pay_now_order_v1" ? step.retirement()
         : Promise.reject(new Error(`Unexpected RPC: ${name}`)),
     from: (table: string) => {
@@ -185,6 +190,8 @@ beforeEach(() => {
   step.logCoupon.mockImplementation(async () => undefined);
   step.retirement.mockResolvedValue({ data: null, error: null });
   step.dinerInsert.mockImplementation(dinerInsertDefault);
+  pickupLimited.mockResolvedValue(false);
+  pickupIntake.mockResolvedValue({ data: null, error: null });
 });
 
 it("checks the coupon budget before looking up a code and skips it without a coupon", async () => {
@@ -474,5 +481,72 @@ describe("a diner's referenced table order names its member to the atomic writer
     // The writer rolled back its own stock and coupon; the route held neither.
     expect(releaseCoupon).not.toHaveBeenCalled();
     expect(step.notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("order ahead: a pickup is prepaid, tableless and checked twice", () => {
+  const ana = { name: "  Ana   López ", email: "Ana@Example.com", phone: "+52 (55) 1234-5678" };
+  const pickup = (extra: Record<string, unknown> = {}) =>
+    checkout({ tableId: null, tableLabel: null, fulfilment: "pickup", pickup: ana, ...extra });
+
+  it("writes it through the pickup writer with who collects it, normalized, and a frozen pickup request", async () => {
+    const response = await pickup();
+    expect(response.status).toBe(200);
+    const args = step.dinerInsert.mock.calls[0][0] as Record<string, unknown> & {
+      p_attempt: { metadata: Record<string, string>; stripe_params: { session: { cancel_url: string } } };
+      p_order: Record<string, unknown>;
+    };
+    expect(args.rpc).toBe("create_pickup_order_v1");
+    expect(args.p_pickup).toEqual({ name: "Ana López", email: "ana@example.com", phone: "+525512345678" });
+    expect(args).not.toHaveProperty("p_member");
+    expect(args.p_order).toMatchObject({ table_id: null, session_id: null, customer_name: "Ana López", status: "pending_payment" });
+    expect(args.p_attempt.stripe_params.session.cancel_url).toMatch(/\?cancelled=1&pickup=1$/);
+    expect(pickupIntake).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a dine-in or counter card order on the pay-now writer", async () => {
+    expect((await checkout({ tableId: null })).status).toBe(200);
+    const args = step.dinerInsert.mock.calls[0][0] as { rpc: string; p_attempt: { stripe_params: { session: { cancel_url: string } } } };
+    expect(args.rpc).toBe("create_pay_now_order_v1");
+    expect(args.p_attempt.stripe_params.session.cancel_url).not.toContain("pickup");
+    expect(pickupIntake).not.toHaveBeenCalled();
+  });
+
+  it("refuses a pickup with a table, paid later, without a name or with a broken email, before anything is held", async () => {
+    expect((await pickup({ tableId: "00000000-0000-4000-8000-0000000000f1" })).status).toBe(400);
+    expect((await pickup({ payLater: true })).status).toBe(400);
+    expect((await pickup({ pickup: { name: "  " } })).status).toBe(400);
+    expect((await pickup({ pickup: { name: "Ana", email: "ana@" } })).status).toBe(400);
+    expect((await pickup({ pickup: { name: "Ana", phone: "12" } })).status).toBe(400);
+    expect((await checkout({ tableId: null, fulfilment: "delivery" })).status).toBe(400);
+    expect(claimCoupon).not.toHaveBeenCalled();
+    expect(step.dinerInsert).not.toHaveBeenCalled();
+  });
+
+  it("is limited per address and restaurant, refusing when the limiter says so", async () => {
+    pickupLimited.mockResolvedValueOnce(true);
+    expect((await pickup()).status).toBe(429);
+    expect(step.dinerInsert).not.toHaveBeenCalled();
+  });
+
+  it("answers why intake is closed before claiming a coupon", async () => {
+    for (const [state, status, key] of [["off", 409, "apiErr.pickupUnavailable"], ["closed", 409, "apiErr.pickupClosed"],
+      ["paused", 409, "apiErr.notAccepting"]] as const) {
+      pickupIntake.mockResolvedValueOnce({ data: state, error: null });
+      const response = await pickup();
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ error: key });
+    }
+    expect(claimCoupon).not.toHaveBeenCalled();
+    expect(step.dinerInsert).not.toHaveBeenCalled();
+  });
+
+  it("gives the fee back when the writer refuses under its lock, and answers the refusal", async () => {
+    step.dinerInsert.mockResolvedValueOnce({ data: { pickupRefused: "full" }, error: null });
+    const response = await pickup();
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: "apiErr.pickupBusy" });
+    expect(releaseFee).toHaveBeenCalledExactlyOnceWith("fee-1");
+    expect(step.openCard).not.toHaveBeenCalled();
   });
 });
