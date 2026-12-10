@@ -9,10 +9,15 @@ interface PhoneRequestProps {
   restaurantId: string;
   phone: PendingPhone;
   onDecided: () => void;
+  /**
+   * Staff see every waiting phone, including the first one at an empty table,
+   * where "another phone" read as if someone were already sitting there.
+   */
+  staff?: boolean;
 }
 
 /** The short code lets staff ask the person in front of them which phone is theirs. */
-export default function PhoneRequest({ restaurantId, phone, onDecided }: PhoneRequestProps) {
+export default function PhoneRequest({ restaurantId, phone, onDecided, staff = false }: PhoneRequestProps) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +42,7 @@ export default function PhoneRequest({ restaurantId, phone, onDecided }: PhoneRe
     <div className="tt-request-chip tt-flex-wrap">
       <span>
         <strong>{t("dash.tableN", { label: phone.tableLabel })}</strong>{SEP}
-        {t("join.phone", { code: phone.id.slice(0, 6).toUpperCase() })}{SEP}{t("join.ask")}
+        {t("join.phone", { code: phone.id.slice(0, 6).toUpperCase() })}{SEP}{t(staff ? "join.staffAsk" : "join.ask")}
       </span>
       <div className="tt-row tt-flex-wrap tt-gap-2">
         <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy} onClick={approve}>{t("join.approve")}</button>

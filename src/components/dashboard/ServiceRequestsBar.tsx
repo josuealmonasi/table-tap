@@ -99,7 +99,7 @@ export default function ServiceRequestsBar({
         </div>
       ))}
 
-      {phones.pending.map(phone => <PhoneRequest key={phone.id} restaurantId={restaurantId} phone={phone} onDecided={phones.refresh} />)}
+      {phones.pending.map(phone => <PhoneRequest key={phone.id} restaurantId={restaurantId} phone={phone} onDecided={phones.refresh} staff />)}
 
       {requests.map(r => (
         <div key={r.id} className="tt-request-chip">

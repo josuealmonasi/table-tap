@@ -17,6 +17,8 @@ interface TableRowProps {
   qr: QrTarget;
   /** Free to seat, or what is still owed on it. */
   status: TableStatus;
+  /** A phone is waiting for staff to let it in, so the table is not free. */
+  waiting?: boolean;
   currency: string;
   /** A refused rename keeps the draft open. */
   onRename: (id: string, label: string) => Promise<boolean>;
@@ -28,6 +30,7 @@ export default function TableRow({
   table,
   qr,
   status,
+  waiting = false,
   currency,
   onRename,
   onDelete,
@@ -53,9 +56,9 @@ export default function TableRow({
       {/* Whether it can be seated, before anything else about it. Derived from
           what is still owed, so it is never stale. */}
       <div className="tt-table-state-row">
-        <span className={`tt-table-state ${status.free ? "" : "tt-table-state-busy"}`}>
+        <span className={`tt-table-state ${status.free && !waiting ? "" : "tt-table-state-busy"}`}>
           {status.free
-            ? t("dash.tableFree")
+            ? t(waiting ? "dash.tableWaitingPhone" : "dash.tableFree")
             : t("dash.tableOwes", { amount: status.balances ? balancesLabel(status.balances) : formatMoney(status.owed, currency) })}
         </span>
       </div>
