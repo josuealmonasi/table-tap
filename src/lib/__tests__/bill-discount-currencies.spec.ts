@@ -18,7 +18,7 @@ vi.mock("@/lib/coupon-service", () => ({
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => {
   const rows = [{ id: "a", total: 100, tip: 0, service_fee: 0, currency: "MXN" }, { id: "b", total: 100, tip: 0, service_fee: 0, currency: "USD" }];
-  const q = { select: () => q, is: () => q, eq: () => q,
+  const q = { select: () => q, is: () => q, eq: () => q, neq: () => q,
     then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(resolve) };
   return q;
 } }) }));

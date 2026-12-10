@@ -214,6 +214,12 @@ alter table restaurants add column if not exists stripe_charges_enabled boolean 
 alter table orders add column if not exists stripe_refund_id text;
 alter table orders add column if not exists tip numeric not null default 0;
 alter table orders add column if not exists tax_pct numeric not null default 0;
+-- How the food leaves: 'standard' (a table, the counter, the till, an account)
+-- or 'pickup' (ordered ahead, prepaid online, collected at the counter). Added
+-- this early because the SQL functions below name it; its rules are in the
+-- "Order ahead" section near the end of this file.
+alter table orders add column if not exists fulfilment text not null default 'standard'
+  check (fulfilment in ('standard', 'pickup'));
 
 -- Discounts & promotions.
 alter table menu_items add column if not exists discount_pct numeric not null default 0;
@@ -8581,6 +8587,8 @@ begin
        and written_off = false
        and status <> 'pending_payment'
        and status <> 'cancelled'
+       -- A pickup is paid online before it is made; never collected in person.
+       and fulfilment = 'standard'
     returning id, session_id, total
   ), written as (
     insert into payments (restaurant_id, order_id, session_id, amount, method, actor_email, created_at)
@@ -13665,13 +13673,15 @@ grant execute on function public.order_intent_result(uuid, uuid, text) to servic
 
 -- A deferred phone checkout has no payment reference, till reference, account
 -- or sitting. Unpaid alone also describes table bills and account charges.
+-- A pickup order is prepaid online and never takes a pay-later place
+-- (`fulfilment` is added with order ahead, further down this file).
 -- Count only the last service window so forgotten tickets cannot block tomorrow.
 create or replace function public.counter_pay_later_full(p_restaurant uuid)
 returns boolean language sql stable security definer set search_path = public as $$
   select count(*) >= 25 from orders
     where restaurant_id = p_restaurant
       and table_id is null and table_label is null and session_id is null
-      and account_id is null and pos_ref is null
+      and account_id is null and pos_ref is null and fulfilment = 'standard'
       and stripe_session_id is null and stripe_payment_intent is null and pay_method is null
       and not paid and not written_off and status not in ('cancelled', 'pending_payment')
       and created_at >= now() - interval '3 hours';
@@ -22294,3 +22304,167 @@ begin
 end; $$;
 revoke all on function public.cfdi_purge_v1() from public, anon, authenticated;
 grant execute on function public.cfdi_purge_v1() to service_role;
+
+-- ============================================================================
+-- Order ahead (pickup), PR 1 of 6: data, plan entitlement and compatibility
+-- (owner 2026-12-09). A customer orders from the restaurant's link, pays
+-- online, and collects at the counter as soon as it is ready (ASAP only, 20
+-- minutes' preparation by default). Servicio, Casa and Grupo carry it; Caja
+-- and Carta do not. Nothing here is reachable by a customer: intake stays off
+-- until the settings and the checkout PRs ship, and every restaurant starts
+-- with pickup switched off.
+--
+-- A pickup order is an `orders` row with fulfilment = 'pickup'. It has no
+-- table, no table label, no sitting and no account, and it is prepaid: while
+-- it is live (not pending_payment, not cancelled) it is paid. So every reader
+-- of debt — counter and table collection, open bills, discounts, write-offs,
+-- account debt, the pay-later quota — leaves it alone, because each of them
+-- asks for unpaid, non-pending, non-cancelled orders. Its payment counts
+-- like any card payment: the ledger and `orders.paid` agree as for any order.
+-- ============================================================================
+
+-- The tier flag, named by tier and never by rank.
+alter table plan_limits add column if not exists allows_pickup boolean not null default false;
+update plan_limits set allows_pickup = (plan in ('servicio', 'casa', 'grupo'))
+  where allows_pickup is distinct from (plan in ('servicio', 'casa', 'grupo'));
+
+-- The shape of a pickup row, and that it is never owed. Added once; a later
+-- change to either rule names a new constraint.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'orders_pickup_shape') then
+    alter table orders add constraint orders_pickup_shape check (fulfilment <> 'pickup'
+      or (table_id is null and table_label is null and session_id is null and account_id is null));
+  end if;
+  -- Prepaid: no pay-later debt, no write-off, no collection in person.
+  if not exists (select 1 from pg_constraint where conname = 'orders_pickup_prepaid') then
+    alter table orders add constraint orders_pickup_prepaid check (fulfilment <> 'pickup'
+      or (not written_off and (paid or status in ('pending_payment', 'cancelled'))));
+  end if;
+end $$;
+
+-- What an order is never changes: a table order cannot become a pickup to dodge
+-- its bill, nor a pickup a table order to reach a collection path.
+create or replace function public.keep_order_fulfilment_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.fulfilment is distinct from old.fulfilment then
+    raise exception 'order fulfilment cannot change';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.keep_order_fulfilment_v1() from public, anon, authenticated;
+create or replace trigger keep_order_fulfilment before update of fulfilment on orders
+  for each row execute function public.keep_order_fulfilment_v1();
+
+-- The key the pickup rows hang from: an order of this restaurant that IS a
+-- pickup. Without the fulfilment in the key a pickup row could point at a
+-- table order.
+create unique index if not exists orders_restaurant_fulfilment on orders(restaurant_id, id, fulfilment);
+
+-- Per-restaurant settings. No row means off with the default preparation time,
+-- so every existing restaurant starts switched off. Server-only: the settings
+-- route checks the plan and the role before writing.
+create table if not exists restaurant_pickup_settings (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  enabled       boolean not null default false,
+  prep_minutes  int not null default 20 check (prep_minutes between 5 and 120),
+  updated_by    text check (updated_by is null or char_length(updated_by) between 1 and 200),
+  updated_at    timestamptz not null default now()
+);
+alter table public.restaurant_pickup_settings enable row level security;
+revoke all on restaurant_pickup_settings from anon, authenticated, public;
+grant select, insert, update, delete on public.restaurant_pickup_settings to service_role;
+
+-- A pickup's progress: what the tracker and the board may show. No personal
+-- data. confirmed when its payment lands, ready when the kitchen is done,
+-- picked_up when staff hand it over, no_show once a manager decides after the
+-- grace period, cancelled when it is called off or its payment expires.
+create table if not exists order_pickups (
+  order_id      uuid primary key,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  fulfilment    text not null default 'pickup' check (fulfilment = 'pickup'),
+  status        text not null default 'awaiting_payment'
+    check (status in ('awaiting_payment', 'confirmed', 'ready', 'picked_up', 'no_show', 'cancelled')),
+  -- Frozen when the order is taken: the minutes promised and the time it is
+  -- promised for. A later change to the settings never moves it.
+  prep_minutes  int not null check (prep_minutes between 5 and 120),
+  promised_at   timestamptz not null,
+  confirmed_at  timestamptz,
+  ready_at      timestamptz,
+  picked_up_at  timestamptz,
+  picked_up_by  text check (picked_up_by is null or char_length(picked_up_by) between 1 and 200),
+  no_show_at    timestamptz,
+  cancelled_at  timestamptz,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  unique (restaurant_id, order_id),
+  foreign key (restaurant_id, order_id, fulfilment)
+    references orders(restaurant_id, id, fulfilment) on delete cascade,
+  constraint order_pickups_confirmed check (status not in ('confirmed', 'ready', 'picked_up', 'no_show')
+    or confirmed_at is not null),
+  constraint order_pickups_ready check (status not in ('ready', 'picked_up') or ready_at is not null),
+  constraint order_pickups_picked_up check ((status = 'picked_up') = (picked_up_at is not null and picked_up_by is not null)),
+  constraint order_pickups_no_show check ((status = 'no_show') = (no_show_at is not null)),
+  constraint order_pickups_cancelled check ((status = 'cancelled') = (cancelled_at is not null))
+);
+create index if not exists order_pickups_board on order_pickups (restaurant_id, status, promised_at);
+alter table public.order_pickups enable row level security;
+revoke all on order_pickups from anon, authenticated, public;
+grant select, insert, update, delete on public.order_pickups to service_role;
+
+-- Who collects it: a name to call, and optionally an email for the ready
+-- notice and a phone for the restaurant to reach them. Its own row so it can
+-- be purged on its own, 30 days after the pickup is resolved. Read only
+-- through pickup_contact_v1 or by the server's own routes.
+create table if not exists order_pickup_private (
+  order_id      uuid primary key,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  customer_name text not null check (char_length(btrim(customer_name)) between 1 and 80),
+  email         text check (email is null or (char_length(email) between 3 and 254 and email ~ '^[^@[:space:]]+@[^@[:space:]]+$')),
+  phone         text check (phone is null or phone ~ '^\+?[0-9]{7,15}$'),
+  purge_after   timestamptz,
+  foreign key (restaurant_id, order_id) references order_pickups(restaurant_id, order_id) on delete cascade
+);
+create index if not exists order_pickup_private_purge on order_pickup_private (purge_after)
+  where purge_after is not null;
+alter table public.order_pickup_private enable row level security;
+revoke all on order_pickup_private from anon, authenticated, public;
+grant select, insert, update, delete on public.order_pickup_private to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Whether the restaurant takes pickup orders at all: its tier carries it (an
+-- expired trial counts as Carta) and the owner switched it on. The checkout
+-- PR adds the rest at write time: pause, hours, a serving menu, Connect.
+create or replace function public.pickup_available_v1(p_restaurant uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.plan_limits l
+      where l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_pickup)
+    and coalesce((select s.enabled from public.restaurant_pickup_settings s
+      where s.restaurant_id = p_restaurant), false);
+$$;
+revoke all on function public.pickup_available_v1(uuid) from public, anon, authenticated;
+grant execute on function public.pickup_available_v1(uuid) to service_role;
+
+-- A pickup's contact, for a login of its own restaurant that hands orders
+-- over: the owner, a manager or a cashier. Null for anybody else, for an
+-- order of another restaurant, and once the contact was purged. The staff row
+-- (or the owner's restaurant row) is held FOR SHARE until the caller commits,
+-- as cfdi_may_manage_v1 does.
+create or replace function public.pickup_contact_v1(p_restaurant uuid, p_user uuid, p_order uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_contact jsonb;
+begin
+  if p_user is null then return null; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
+  if not found then
+    perform 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user
+      and st.role in ('owner', 'manager', 'cashier') for share;
+    if not found then return null; end if;
+  end if;
+  select jsonb_build_object('name', p.customer_name, 'email', p.email, 'phone', p.phone) into v_contact
+    from public.order_pickup_private p
+   where p.restaurant_id = p_restaurant and p.order_id = p_order;
+  return v_contact;
+end; $$;
+revoke all on function public.pickup_contact_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.pickup_contact_v1(uuid, uuid, uuid) to service_role;

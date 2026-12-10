@@ -149,6 +149,8 @@ export async function fetchCounterBill(
     .eq("id", orderId)
     // No table: half a table's bill is not collected through here.
     .is("table_id", null)
+    // Nor a pickup: it was paid online before it was made.
+    .neq("fulfilment", "pickup")
     .neq("status", "pending_payment");
 
   if (error) throw new Error(`Could not load the counter bill: ${error.message}`);

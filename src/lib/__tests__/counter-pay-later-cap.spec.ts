@@ -6,7 +6,7 @@ it("M1: counts only recent unpaid counter checkouts, excluding table, card and a
   const count = schema.split("create or replace function public.counter_pay_later_full(")[1]?.split("$$;")[0];
   expect(count).toBeDefined();
   for (const condition of ["restaurant_id = p_restaurant", "table_id is null", "table_label is null", "session_id is null",
-    "account_id is null", "pos_ref is null", "stripe_session_id is null", "stripe_payment_intent is null", "pay_method is null",
+    "account_id is null", "pos_ref is null", "fulfilment = 'standard'", "stripe_session_id is null", "stripe_payment_intent is null", "pay_method is null",
     "not paid", "not written_off", "status not in ('cancelled', 'pending_payment')", "interval '3 hours'", "count(*) >= 25"]) {
     expect(count).toContain(condition);
   }

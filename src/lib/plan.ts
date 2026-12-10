@@ -59,6 +59,12 @@ export interface PlanLimits {
   allows_open_accounts?: boolean;
   /** Ingredients, recipes and what each product leaves. Casa and above. */
   allows_costs?: boolean;
+  /**
+   * Order ahead: prepaid online, collected at the counter when ready.
+   * Servicio, Casa and Grupo. The restaurant still switches it on itself
+   * (`restaurant_pickup_settings`, off by default).
+   */
+  allows_pickup?: boolean;
   allows_staff_discounts: boolean;
   /** A configured Stripe Price; otherwise checkout creates and registers one
    *  from monthly_price so a tier is buyable with no setup in Stripe. */
@@ -79,7 +85,8 @@ export type PlanFeature =
   | "onlineOrdering"
   | "kitchenBoard"
   | "openAccounts"
-  | "costs";
+  | "costs"
+  | "pickup";
 
 const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   dineIn: "allows_dine_in",
@@ -96,6 +103,7 @@ const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   kitchenBoard: "allows_kitchen_board",
   openAccounts: "allows_open_accounts",
   costs: "allows_costs",
+  pickup: "allows_pickup",
 };
 
 /**

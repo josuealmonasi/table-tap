@@ -74,6 +74,9 @@ const NOT_DEMO_DATA = new Set([
   "cfdi_files", // a file row requires a real uploaded object
   "cfdi_purge_queue", // real document removal work only
   "cfdi_upload_reservations", // an upload in flight; only the upload route reserves a key
+  // Order ahead PR 1 is schema only and public intake stays off through PR 5;
+  // the PR that first shows a pickup on a screen seeds these.
+  "order_pickups", "order_pickup_private", "restaurant_pickup_settings",
 ]);
 
 describe("the demo shows the whole app", () => {

@@ -60,6 +60,8 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
       .eq("paid", false)
       .eq("written_off", false)
       .is("account_id", null)
+      // A pickup has no table and looks like a counter order, but it is prepaid.
+      .neq("fulfilment", "pickup")
       .not("status", "in", "(pending_payment,cancelled)")
       .order("created_at", { ascending: false })
       .order("id")

@@ -102,7 +102,8 @@ async function collect(req: NextRequest): Promise<NextResponse> {
   // A general-QR order is collected on its own, and only if it has no table:
   // without that, this id could settle one loose order from a table and leave
   // the bill half done with nobody seeing it.
-  const base = scoped.eq("id", orderId!).is("table_id", null)
+  // A pickup has no table either, but it was paid online: never collected here.
+  const base = scoped.eq("id", orderId!).is("table_id", null).neq("fulfilment", "pickup")
     .eq("paid", false)
     .is("account_id", null)
     .eq("written_off", false)

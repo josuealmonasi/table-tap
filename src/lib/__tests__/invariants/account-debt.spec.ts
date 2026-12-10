@@ -73,3 +73,36 @@ it("returns scoped debt and recent payments from one stable, server-only stateme
   expect(reader.match(/limit \d+/g)).toEqual(["limit 20"]);
   expect(schema).toContain("revoke all on function public.account_statement_v1(uuid, uuid) from public, anon, authenticated;");
 });
+
+// A pickup order has no table, so it looks like a counter order to every
+// reader that asks only for `table_id is null`. It is prepaid: the database
+// refuses it as debt, and the counter readers leave it out by name.
+const PICKUP_EXCLUDED_READERS = [
+  "src/lib/bill-data.ts",
+  "src/lib/discount-bill.ts",
+  "src/app/api/table-payment/route.ts",
+  "src/app/api/bill/write-off/route.ts",
+  "src/app/dashboard/bills/page.tsx",
+];
+it("leaves pickup orders out of counter collection, open bills, discounts and write-offs", () => {
+  for (const file of PICKUP_EXCLUDED_READERS) {
+    expect(read(file), file).toMatch(/\.neq\(["']fulfilment["'],\s*["']pickup["']\)/);
+  }
+  expect(read("src/lib/table-bill.ts")).toContain('o.fulfilment !== "pickup"');
+  const counter = schema.split("create or replace function public.counter_pay_later_full(")[1].split("$$;")[0];
+  expect(counter).toContain("fulfilment = 'standard'");
+  // The till's settlement: the latest five-argument settle_orders_v2.
+  const settle = schema.split(/create or replace function public\.settle_orders_v2\(\s*p_restaurant uuid,\s*p_orders\s+uuid\[\],\s*p_method\s+text,\s*p_actor\s+text,\s*p_sittings\s+jsonb\s*\)/)[1].split("$$;")[0];
+  expect(settle).toContain("and fulfilment = 'standard'");
+});
+it("never lets a pickup become account debt, a write-off or pay-later debt in the database", () => {
+  expect(schema).toContain("alter table orders add constraint orders_pickup_shape check (fulfilment <> 'pickup'");
+  expect(schema).toMatch(/orders_pickup_shape check \(fulfilment <> 'pickup'\s+or \([^)]*account_id is null\)\)/);
+  expect(schema).toMatch(/orders_pickup_prepaid check \(fulfilment <> 'pickup'\s+or \(not written_off and \(paid or status in \('pending_payment', 'cancelled'\)\)\)\)/);
+});
+it("sabotage: unpaidOrders counts a standard order and not a pickup", async () => {
+  const { unpaidOrders } = await import("@/lib/table-bill");
+  const base = { paid: false, written_off: false, status: "received" as const, account_id: null };
+  expect(unpaidOrders([{ ...base, fulfilment: "standard" as const }, { ...base }])).toHaveLength(2);
+  expect(unpaidOrders([{ ...base, fulfilment: "pickup" as const }])).toHaveLength(0);
+});
