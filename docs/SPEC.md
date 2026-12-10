@@ -674,7 +674,12 @@ dishes on a bill the restaurant has just cancelled.
   each issued Stripe Price's tier, including past founding prices. Checkout
   registers generated Prices before offering a URL or changing a subscription.
   Sync resolves the actual subscription item Price and reports stale metadata;
-  unknown Prices are retried for reconciliation without replacing entitlements.
+  an unknown Price locks the restaurant to Carta and logs an error until the
+  Price is registered, then recovery restores the tier. Prices issued before
+  the registry existed are found by
+  `scripts/register-subscription-prices.mjs`, which only reads: it prints the
+  SQL to register each Price whose subscription metadata plan and Product name
+  agree, for a person to review and run.
   Reopening Checkout requires the session to have the same currency and
   recurring Price as the current server-side quote. A mismatched session
   expires before its replacement opens.
