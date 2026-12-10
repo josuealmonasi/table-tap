@@ -5,7 +5,7 @@ import { issueOfflineContext } from "@/lib/offline-authority";
 
 const state = vi.hoisted(() => ({
   board: true, role: "cashier", email: "cashier@example.com", blocked: false, matching: false, calls: [] as { name: string; args: Record<string, unknown> }[],
-  queued: null as Record<string, unknown> | null, priceMoved: false,
+  queued: null as Record<string, unknown> | null, priceMoved: false, loyaltyCardId: null as string | null,
 }));
 vi.mock("@/lib/api-guard", () => ({
   actingStaff: async () => ({ restaurantId: "r", role: state.role, email: state.email }),
@@ -22,7 +22,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
     let restaurantId: unknown;
     for (const key of ["select", "eq", "is", "order", "range"]) q[key] = () => q;
     q.eq = (key: string, value: unknown) => { if (key === "restaurant_id") restaurantId = value; return q; };
-    const result = () => ({ data: table === "restaurants" ? { currency: "MXN" } : table === "offline_sale_queue" && (!state.queued?.restaurant_id || state.queued.restaurant_id === restaurantId) ? state.queued : null, error: null });
+    const result = () => ({ data: table === "loyalty_cards" && state.loyaltyCardId ? { id: state.loyaltyCardId } : table === "restaurants" ? { currency: "MXN" } : table === "offline_sale_queue" && (!state.queued?.restaurant_id || state.queued.restaurant_id === restaurantId) ? state.queued : null, error: null });
     q.single = q.maybeSingle = async () => result();
     return q;
   },
@@ -43,7 +43,7 @@ const body = () => ({ posRef: "6b1f0c2e-0000-4000-8000-000000000001", restaurant
   offline: { at: new Date().toISOString(), subtotal: 80, serviceFee: 0, tip: 0, discount: 0, total: 80 },
 });
 const request = (data: unknown) => new NextRequest("http://localhost/api/pos/order", { method: "POST", body: JSON.stringify(data) });
-beforeEach(() => { state.calls = []; state.board = true; state.role = "cashier"; state.email = "cashier@example.com"; state.blocked = false; state.matching = false; state.queued = null; state.priceMoved = false; process.env.SUPABASE_SECRET_KEY = "test-offline-secret"; });
+beforeEach(() => { state.calls = []; state.board = true; state.role = "cashier"; state.email = "cashier@example.com"; state.blocked = false; state.matching = false; state.queued = null; state.priceMoved = false; state.loyaltyCardId = null; process.env.SUPABASE_SECRET_KEY = "test-offline-secret"; });
 
 it("queues a price difference as collected instead of leaving it on the device", async () => {
   const sent = body();
@@ -237,4 +237,16 @@ it("keeps a legacy receipt above the cart reference limit in review without ring
   expect(response.status).toBe(409);
   expect(await response.json()).toMatchObject({ reviewReason: "apiErr.offlineTooManyRefs" });
   expect(state.calls).toEqual([]);
+});
+
+
+it("resolves a legacy held credential before writing the queue and omits it from the reply", async () => {
+  const code = "K7QM3XW9K7P2";
+  state.loyaltyCardId = "10000000-0000-4000-8000-000000000001";
+  const receipt = body();
+  const response = await POST(request({ ...receipt, loyaltyCode: code }));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ orderId: receipt.posRef, receipt });
+  expect(state.calls[0].args.p_body).toEqual({ ...receipt, loyaltyCardId: state.loyaltyCardId });
+  expect(JSON.stringify(state.calls)).not.toContain(code);
 });

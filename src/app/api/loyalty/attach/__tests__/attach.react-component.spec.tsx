@@ -41,9 +41,9 @@ it.each(["cashier", "waiter", "manager", "owner"])("%s attaches within their own
   f.role = role;
   const res = await post();
   expect(res.status).toBe(200);
-  expect(f.rpc).toHaveBeenCalledWith("attach_loyalty_card_v2", expect.objectContaining({ p_restaurant: ids.restaurantId, p_staff: true,
-    p_code: "K7QM3XW9K7P2", p_order: ids.orderId, p_session: null, p_actor: "staff@test" }));
-  expect(await res.json()).toEqual({ outcome: "attached", card: { suffix: "K7P2", progress: 5, goal: 8 } });
+  expect(f.rpc).toHaveBeenCalledWith("attach_loyalty_card_by_card", expect.objectContaining({ p_restaurant: ids.restaurantId, p_staff: true,
+    p_card: "card", p_order: ids.orderId, p_session: null, p_actor: "staff@test" }));
+  expect(await res.json()).toEqual({ outcome: "attached", card: { suffix: "CARD", progress: 5, goal: 8 } });
 });
 it.each(["kitchen", null])("%s cannot attach arbitrary orders", async role => {
   f.role = role; expect((await post()).status).toBe(403); expect(f.rpc).not.toHaveBeenCalled();
@@ -70,13 +70,13 @@ it("a member attaches the device's bearer code only to their live sitting", asyn
 it("a diner replaces a different card only with that card's code", async () => {
   f.role = null; const sitting = { restaurantId: ids.restaurantId, tableId: ids.tableId, sessionId: ids.sessionId };
   await post({ ...sitting, code, currentCode: "abcd-efgh-jkmn" });
-  expect(f.rpc).toHaveBeenCalledWith("attach_loyalty_card_v2", expect.objectContaining({
-    p_actor: "diner", p_staff: false, p_current_code: "ABCDEFGHJKMN" }));
+  expect(f.rpc).toHaveBeenCalledWith("attach_loyalty_card_by_card", expect.objectContaining({
+    p_actor: "diner", p_staff: false, p_current_card: "card" }));
   f.result.outcome = "taken";
   const res = await post({ ...sitting, code });
   expect(res.status).toBe(409);
   expect(await res.json()).toMatchObject({ outcome: "taken" });
-  expect(f.rpc).toHaveBeenLastCalledWith("attach_loyalty_card_v2", expect.objectContaining({ p_staff: false, p_current_code: null }));
+  expect(f.rpc).toHaveBeenLastCalledWith("attach_loyalty_card_by_card", expect.objectContaining({ p_staff: false, p_current_card: null }));
 });
 it("the database refuses a diner's replacement without the current card's code, under the row lock", async () => {
   const { readFileSync } = await import("node:fs");
@@ -120,7 +120,7 @@ it("a diner can remove only the card whose code they hold", async () => {
 it("does not claim success after a database failure", async () => { f.failed = true; expect((await post()).status).toBe(503); });
 it("reads only masked card details and hides unavailable controls", async () => {
   const req = () => new NextRequest(`https://test/api/loyalty/attach?orderId=${ids.orderId}`);
-  const data = await (await GET(req())).json(); expect(data.enabled).toBe(true); expect(data.card.suffix).toBe("K7P2");
+  const data = await (await GET(req())).json(); expect(data.enabled).toBe(true); expect(data.card.suffix).toBe("CARD");
   expect(JSON.stringify(data)).not.toContain("K7QM3XW9");
   f.enabled = false; expect(await (await GET(req())).json()).toEqual({ enabled: false, card: null });
 });

@@ -2414,11 +2414,37 @@ visit is a card, a day and the member of staff who scanned it, and a reward is
 the step it was, the visits it used and what it said at the time. No name,
 email or phone.
 
-- **The code** is twelve Crockford base32 characters — 60 random bits, no I, L,
-  O or U — printed as `K7QM-3XW9-TB4R` and carried by the card's QR as a link to
-  `/rewards?c=…`, so a diner can point their own camera at their card.
-  `loyalty_cards.code` holds the rule as a check constraint and
-  `src/lib/loyalty/code.ts` makes codes by it; a test compares the two.
+- **The code** of a card issued now is 32 hex digits — 128 random bits —
+  generated inside Postgres by `loyalty_issue_card` (the route never sends
+  one). Cards printed before keep their twelve Crockford base32 characters
+  (60 bits, no I, L, O or U, printed as `K7QM-3XW9-TB4R`); both shapes are the
+  `loyalty_cards_code_check` constraint and `src/lib/loyalty/code.ts` parses
+  them. The QR is a link to `/rewards#c=…`, so a diner can point their own
+  camera at their card; old `?c=` links still redirect.
+- **Lookup is by digest, writes by id.** `loyalty_cards.credential_digest` is
+  HMAC-SHA256 of `loyalty-code|<code>`, keyed with the Vault secret
+  `loyalty_credential_key`, which must hold the same text as the app's
+  `LOYALTY_CREDENTIAL_KEY` (at least 32 characters); the `loyalty_card_digest`
+  trigger fills it on every insert and code change, and a card cannot be
+  inserted without the secret. Routes filter by the digest and call the
+  `*_by_card` functions (`loyalty_stamp_by_card`, `loyalty_redeem_once_by_card`,
+  `loyalty_adjust_by_card`, `attach_loyalty_card_by_card`,
+  `set_card_email_by_card`, `loyalty_delete_card_by_card`,
+  `loyalty_owner_write_by_card`), each scoped to the restaurant. The by-code
+  functions stay in the schema for rollout only; an invariant fails if the app
+  calls one. `loyalty_reissue_card(card, restaurant)` gives a card a new code;
+  no API role can call it — it is run by hand from the SQL editor after the
+  holder is verified.
+- **Retained copies are redacted.** `queue_offline_sale` turns a legacy
+  `loyaltyCode` into the card's id before storing; `redact_accounting_loyalty`
+  strips loyalty fields from accounting copies of held receipts and replaces a
+  `card=XXXX` code fragment in activity lines with `redacted=true`. The
+  schema's one-time rewrites (digest backfill, held-receipt scrub, log and
+  accounting redaction, plaintext `card-email:` limiter buckets) each match
+  only rows still holding a credential, so a re-run is a no-op.
+  Treat the complete code and its QR as a bearer credential. A loyalty
+  attachment, card row ID or last four characters grants no Saldo spending
+  authority. This change hardens existing loyalty cards before Saldo funding.
 - **Progress is counted, never stored**: visits minus the visits rewards used,
   by `loyalty_progress()`. A counter beside the rows would be a second record.
 - **One visit per card per day**, in the restaurant's time zone — a unique key,
@@ -2523,11 +2549,29 @@ their camera opens the card's QR link with it filled in. It shows the visits,
 what is left and for what, every reward on the ladder and whether it is
 redeemed, ready or how far off (`LadderSteps`, the same list the staff see), the
 last visit and the rewards spent — what the card
-itself would show, never who stamped it or the card's row id. `GET
-/api/rewards` answers it, public and limited to ten looks a minute per address.
-The printed code grants lookup. The page is `noindex`, since a code in its
-address is the card. "What the card needs next" is one function, `nextStep()`,
-so this page and the staff scanner cannot word it differently.
+itself would show, without staff identities or the card's row ID. Lookup has
+a room-sized rate limit. Owner writes have a separate room budget and a per-card
+budget after verifying the owner's cookie; a failed limiter refuses the request.
+A short-lived, HttpOnly view handle lets the browser reopen the same card on
+refresh or Back. The device's “My card” uses a longer-lived HttpOnly handle.
+Browser storage remembers only that a device card was saved. Legacy saved
+codes are exchanged for the handle when the diner next opens them.
+
+New images, replacements and in-app links carry the credential in a fragment.
+Legacy printed links keep working through a browser-bound redirect; their first
+request still carries the old query at the hosting edge. Before lookup the
+browser clears the credential from the current history entry. Rewards and
+loyalty routes use `Cache-Control: private, no-store` and
+`Referrer-Policy: no-referrer`. The rewards page is `noindex`.
+
+Staff card and email lookups send the presented code in a JSON body. The server
+resolves it by keyed digest and sends card IDs to the database writers. The till
+retains a restaurant-scoped attachment that cannot redeem rewards. Recovery
+keeps the same sale reference, and queue responses and accounting copies omit
+the loyalty attachment. Routine screens, receipts and audit events use a label
+derived from the card's independent row ID. Card issuance uses 128 random bits.
+Before funding, verify redaction in the hosting and database logs and drains, and
+reissue any card whose previous exposure cannot be ruled out.
 
 **"Sellar tarjeta"** is the staff side, on Cuentas and at the till, for the
 owner, a manager, a waiter or a cashier — never the kitchen. One dialog: the
@@ -2608,12 +2652,14 @@ menu streams, so the skeleton holds the row and the list does not jump.
 restaurant's mark and name on the accent, a line per reward, the QR (smaller as
 the ladder grows, never under the rewards), the code in groups of four — because the phone has the emoji a restaurant uses as
 its mark and a server has no emoji font. The QR library stays on the server:
-`POST /api/loyalty/card` and `GET /api/rewards` send the QR as a grid of modules
+`POST /api/loyalty/card` and `POST /api/rewards` send the QR as a grid of modules
 (`qrGrid()`) and the canvas paints the squares. `/rewards` can draw the card
 again for a diner who lost the picture. Deleting a card with its visits and
 rewards requires the printed code and the phone's deletion key. Card creation
-sets a per-card HttpOnly cookie and stores its SHA-256 hash on the card. Saving
-the picture again renews that cookie when it matches the card. Guests with an
+sets per-card HttpOnly cookies whose names use a hash of the card code, and
+stores the deletion key's SHA-256 hash on the card. A valid legacy owner
+cookie is migrated on lookup or save. Saving the picture again renews the
+owner cookies when the key matches the card. Guests with an
 older card or without the key can ask the restaurant to delete it. An owner or
 manager can delete a card of their own restaurant from the dashboard card
 lookup, which records the deletion in the activity log in the same transaction.

@@ -36,7 +36,7 @@ it("cash, card, account and replay transaction payloads carry the server-resolve
     const text = readFileSync(file, "utf8");
     expect(text).toContain("saleCard(actor.restaurantId, body.loyaltyCode"); expect(text).toContain("loyalty_card_id: loyalty.cardId");
   }
-  expect(readFileSync("src/hooks/usePosCharge.ts", "utf8").match(/loyaltyCode: details.loyaltyCard\?\.code/g)).toHaveLength(2);
+  expect(readFileSync("src/hooks/usePosCharge.ts", "utf8").match(/loyaltyAttachment: details.loyaltyCard\?\.attachment/g)).toHaveLength(2);
 });
 it("each receipt route uses the shared source and every bill host exposes the selector", () => {
   for (const file of ["src/app/api/receipt/route.ts", "src/app/api/orders/print/route.ts"]) {
@@ -50,4 +50,24 @@ it("each receipt route uses the shared source and every bill host exposes the se
   expect(readFileSync("src/components/dashboard/BillsPanel.tsx", "utf8")).toContain("loyalty={loyalty}");
   expect(readFileSync("src/components/dashboard/waiter/TableOrderScreen.tsx", "utf8")).toContain("loyalty={loyalty}");
   expect(readFileSync("src/components/customer/BillSheet.tsx", "utf8")).toContain("open && sessionId && <DeviceBillCard");
+});
+
+it("keeps the printed credential out of the actual PostgREST lookup URL", async () => {
+  const code = "K7QM3XW9K7P2";
+  const { cardIdForCode, codeDigest } = await import("@/lib/loyalty/credential");
+  const fetchDb = vi.fn<(request: RequestInfo | URL) => Promise<Response>>(async () =>
+    Response.json({ id: "10000000-0000-4000-8000-000000000001" }));
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://qr-db.example.invalid");
+  vi.stubEnv("SUPABASE_SECRET_KEY", "test-key");
+  vi.stubGlobal("fetch", fetchDb);
+  try {
+    expect(await cardIdForCode(code, "restaurant")).toBe("10000000-0000-4000-8000-000000000001");
+    const target = new URL(String(fetchDb.mock.calls[0][0]));
+    expect(target.searchParams.get("credential_digest")).toBe(`eq.${codeDigest(code)}`);
+    expect(target.searchParams.get("restaurant_id")).toBe("eq.restaurant");
+    expect(target.href).not.toContain(code);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
 });

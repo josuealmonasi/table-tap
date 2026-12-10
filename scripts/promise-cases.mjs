@@ -114,7 +114,7 @@ async function firstCardCode(admin, c) {
     .eq("restaurant_id", c.restaurantId).order("created_at").limit(1).single();
   return data.code;
 }
-const cardPage = async (admin, c) => `/rewards?c=${await firstCardCode(admin, c)}&back=/r/${c.restaurantId}`;
+const cardPage = async (admin, c) => `/rewards?back=/r/${c.restaurantId}#c=${await firstCardCode(admin, c)}`;
 // A seeded customer account's statement, by the customer's name.
 const statementOf = name => async (admin, c) => {
   const { data } = await admin.from("customer_accounts").select("code")

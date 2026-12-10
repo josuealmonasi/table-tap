@@ -340,3 +340,25 @@ describe("a query names only columns its table has", () => {
     expect([...new Set(missing)]).toEqual([]);
   });
 });
+
+describe("the printed loyalty code is a credential", () => {
+  // Loyalty QR credential (2026-12-09): a PostgREST filter or RPC argument
+  // carrying the plaintext code ends up in request logs. The app looks a card
+  // up by its keyed digest and writes through the *_by_card functions.
+  const byCode = ["loyalty_stamp", "loyalty_stamp_v2", "loyalty_redeem", "loyalty_redeem_once", "loyalty_adjust_v1",
+    "attach_loyalty_card_v1", "attach_loyalty_card_v2", "set_card_email", "set_card_email_v2", "loyalty_delete_card"];
+
+  it("calls no loyalty function that takes the printed code", () => {
+    const calls = sources.flatMap(file => [...read(file).matchAll(/\.rpc\(\s*"(\w+)"/g)]
+      .filter(m => byCode.includes(m[1])).map(m => `${file}: ${m[1]}`));
+    expect(calls).toEqual([]);
+  });
+
+  it("never filters loyalty_cards by its code column", () => {
+    const hits = sources.filter(file => {
+      const src = read(file);
+      return /\.from\("loyalty_cards"\)/.test(src) && /\.(eq|in|ilike|like|match)\(\s*"code"/.test(src);
+    });
+    expect(hits).toEqual([]);
+  });
+});

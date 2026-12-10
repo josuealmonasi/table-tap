@@ -1,3 +1,4 @@
+import { publicHeldSale } from "@/lib/offline-loyalty";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { everyRow } from "@/lib/paged";
 import type { QueuedOfflineSale } from "@/lib/offline-review";
@@ -27,7 +28,7 @@ export async function heldHistory(restaurantId: string, requestedFrom: number, s
     .eq("restaurant_id", restaurantId).not("decision_at", "is", null)
     .order("decision_at", { ascending: false }).order("pos_ref")
     .range(from + a, from + Math.min(b, size)).returns<HistoryRow[]>(), "held history");
-  return { sales: rows.slice(0, size).map(row => ({ ...row,
+  return { sales: rows.slice(0, size).map(row => ({ ...publicHeldSale(row),
     resolution: Array.isArray(row.resolution) ? row.resolution[0] ?? null : row.resolution ?? null,
   })), hasMore: rows.length > size };
 }

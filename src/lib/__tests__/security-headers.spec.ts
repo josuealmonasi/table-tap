@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import nextConfig from "../../../next.config";
+import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
+import { NextRequest } from "next/server";
 import { contentSecurityPolicy, loopbackDatabase } from "@/lib/csp";
+import { readLegacyCard } from "@/lib/loyalty/card-handles";
+import { middleware } from "@/middleware";
 
 /**
  * The headers every response carries.
@@ -14,17 +18,49 @@ import { contentSecurityPolicy, loopbackDatabase } from "@/lib/csp";
  * does.
  */
 describe("security headers", () => {
-  async function headersFor(): Promise<Map<string, string>> {
-    const rules = await nextConfig.headers!();
-    const out = new Map<string, string>();
-    for (const rule of rules) {
-      // Every rule in this config is a catch-all; if one ever is not, this
-      // test should be taught the matching rather than quietly skipping it.
-      expect(rule.source, "a non-catch-all rule needs real path matching here").toBe("/:path*");
-      for (const h of rule.headers) out.set(h.key.toLowerCase(), h.value);
-    }
-    return out;
+  async function headersFor(path = "/dashboard"): Promise<Headers> {
+    return (await unstable_getResponseFromNextConfig({ url: `https://tabletap.test${path}`, nextConfig })).headers;
   }
+
+  it.each(["/rewards", "/api/rewards", "/api/loyalty", "/api/loyalty/card-email"])(
+    "%s forbids caching and referrers", async path => {
+      const headers = await headersFor(path);
+      expect(headers.get("cache-control")).toBe("private, no-store");
+      expect(headers.get("referrer-policy")).toBe("no-referrer");
+    },
+  );
+
+  it("moves a printed QR credential to a fragment before the rewards page renders", async () => {
+    const menu = "/r/10000000-0000-4000-8000-000000000001";
+    const query = new URLSearchParams({ c: "k7qm-3xw9-k7p2", back: menu, extra: "discard" });
+    const path = `/rewards?${query}`;
+    const response = await middleware(new NextRequest(`https://tabletap.test${path}`));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const target = new URL(response.headers.get("location")!);
+    expect(target.origin).toBe("https://tabletap.test");
+    expect(target.pathname).toBe("/rewards");
+    expect([...target.searchParams]).toEqual([["back", menu]]);
+    expect(target.hash).not.toContain("K7QM3XW9K7P2");
+    const token = new URLSearchParams(target.hash.slice(1)).get("legacy");
+    const cookie = response.cookies.get(`tt-loyalty-legacy-${token}`)!;
+    const lookup = (header?: string) => new NextRequest("https://tabletap.test/api/rewards", { headers: header ? { cookie: header } : {} });
+    expect(cookie).toMatchObject({ httpOnly: true, path: "/api/rewards", maxAge: 120 });
+    expect(response.headers.get("set-cookie")).not.toContain("K7QM3XW9K7P2");
+    expect(await readLegacyCard(lookup(), token)).toBeNull();
+    expect(await readLegacyCard(lookup(`${cookie.name}=${cookie.value}`), token)).toBe("K7QM3XW9K7P2");
+    const logging = nextConfig.logging;
+    const incoming = logging && logging.incomingRequests;
+    expect(incoming && typeof incoming === "object" && incoming.ignore?.some(rule => rule.test(path))).toBe(true);
+  });
+
+  it.each(["c=invalid", "c=K7QM3XW9K7P2&c=ABCD3XW9K7P2"])(
+    "drops invalid or ambiguous legacy credentials and external return targets (%s)", async query => {
+      const response = await middleware(new NextRequest(`https://tabletap.test/rewards?${query}&back=//other.test`));
+      expect(response.headers.get("location")).toBe("https://tabletap.test/rewards#legacy=");
+    },
+  );
 
   it("refuses to be framed, by both the old header and the modern one", async () => {
     // The old one is here, for the static files the middleware does not run
@@ -64,7 +100,7 @@ describe("security headers", () => {
     // Two Content-Security-Policy headers on one response are both enforced,
     // and the second one is always the one nobody remembers. It carries a
     // per-request nonce, so the middleware owns it.
-    expect((await headersFor()).get("content-security-policy")).toBeUndefined();
+    expect((await headersFor()).get("content-security-policy")).toBeNull();
   });
 });
 

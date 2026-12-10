@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
       entity: "loyalty",
       action: "stamped",
       detail: logDetail({
-        card: code.slice(0, 4),
+        card: result.label,
         visits: result.standing.visits,
         goal: result.standing.goal,
         order: saleId ? orderCode(saleId) : null,

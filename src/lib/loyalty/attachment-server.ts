@@ -1,3 +1,4 @@
+import { cardIdForCode, cardLabel } from "./credential";
 import type { NextRequest } from "next/server";
 import { actingFrontOfHouse } from "@/lib/api-guard";
 import { MANAGES } from "@/lib/membership";
@@ -56,21 +57,17 @@ export async function attachmentRow(access: AttachmentAccess, freshSitting = fal
 }
 
 export async function receiptCard(restaurantId: string, cardId: string, loadedProgram?: LoyaltyProgram): Promise<ReceiptCard | null> {
-  const { data, error } = await createAdminClient().from("loyalty_cards").select(`${CARD_COLUMNS}, code`)
+  const { data, error } = await createAdminClient().from("loyalty_cards").select(CARD_COLUMNS)
     .eq("restaurant_id", restaurantId).eq("id", cardId).maybeSingle();
   if (error) throw new Error("Could not read attached loyalty card");
   if (!data) return null;
   const program = loadedProgram ?? await programOf(restaurantId, true);
   const state = await cardState(data, program?.reward ?? "");
   if (!state) throw new Error("Could not read attached loyalty progress");
-  return { cardId: data.id, suffix: data.code.slice(-4), progress: state.progress, goal: data.goal,
+  return { cardId: data.id, suffix: cardLabel(data.id), progress: state.progress, goal: data.goal,
     standing: standing(state.progress, state.ladder, state.done) };
 }
 
-/** Resolve a presented bearer code inside this restaurant, never trust a row id. */
-export async function cardForSale(restaurantId: string, code: string): Promise<string | null> {
-  const { data, error } = await createAdminClient().from("loyalty_cards").select("id")
-    .eq("restaurant_id", restaurantId).eq("code", code).maybeSingle();
-  if (error) throw new Error("Could not resolve loyalty card");
-  return data?.id ?? null;
+export function cardForSale(restaurantId: string, code: string): Promise<string | null> {
+  return cardIdForCode(code, restaurantId);
 }

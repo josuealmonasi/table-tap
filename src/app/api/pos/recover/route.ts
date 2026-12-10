@@ -10,6 +10,7 @@ import type { PosSaleBody } from "@/lib/pos-sale";
 import { ringOffline } from "@/lib/pos-offline";
 import { compareOfflineSale } from "@/lib/offline-comparison";
 import type { QueuedOfflineSale } from "@/lib/offline-review";
+import { publicHeldSale } from "@/lib/offline-loyalty";
 import { heldHistory } from "@/lib/held-history";
 import { heldShiftChoice } from "@/lib/held-shift";
 
@@ -51,7 +52,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // Resolved without a sale is decided too: it no longer waits.
     const rows = await everyRow<QueuedOfflineSale>((a, b) => query().is("approved_at", null).is("resolved_at", null)
       .order("received_at", { ascending: false }).order("pos_ref").range(a, b), "held sales");
-    return NextResponse.json({ restaurantId: actor.restaurantId, sales: rows });
+    return NextResponse.json({ restaurantId: actor.restaurantId, sales: rows.map(publicHeldSale) });
   } catch { return await apiError("apiErr.generic", 503); }
 }
 

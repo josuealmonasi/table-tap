@@ -303,7 +303,7 @@ describe("a visit card is made only from inside the restaurant", () => {
     // It used to take the restaurant's id alone — printed on every QR — so
     // anybody could fill an owner's program with cards nobody carries.
     const route = read("src/app/api/loyalty/card/route.ts");
-    const insert = route.indexOf('.from("loyalty_cards").insert(');
+    const insert = route.indexOf('.rpc("loyalty_issue_card",');
     expect(insert, "the card route no longer makes cards where this looks").toBeGreaterThan(-1);
     for (const step of ["readVisitPass(restaurantId, body?.pass)", "`loyalty-pass:${pass.nonce}`", "placeLimit(restaurantId, pass.place)"]) {
       const at = route.indexOf(step);

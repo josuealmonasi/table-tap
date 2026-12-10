@@ -5,8 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { LoyaltyIcon } from "@/components/ui/icons";
 import { useT } from "@/lib/i18n/context";
-import { readDeviceCard } from "@/lib/loyalty/device";
-import { rewardsPath } from "@/lib/loyalty/code";
+import { readDeviceCard, type DeviceCard } from "@/lib/loyalty/device";
 import type { LoyaltyOfferInfo } from "@/lib/loyalty/offer";
 import { ladderLines } from "@/lib/loyalty/ladder";
 import LoyaltyOffer from "./LoyaltyOffer";
@@ -34,12 +33,12 @@ export default function LoyaltyMenuEntry({ offer }: LoyaltyMenuEntryProps) {
   const t = useT();
   const router = useRouter();
   const pathname = usePathname();
-  const [mine, setMine] = useState<string | null>(null);
+  const [mine, setMine] = useState<DeviceCard>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     const device = readDeviceCard(offer.restaurantId);
-    setMine(device && "code" in device ? device.code : null);
+    setMine(device && !("declined" in device) ? device : null);
   }, [offer.restaurantId]);
 
   return (
@@ -48,7 +47,7 @@ export default function LoyaltyMenuEntry({ offer }: LoyaltyMenuEntryProps) {
         type="button"
         className="tt-loyalty-chip"
         aria-label={`${t(mine ? "loyaltyMenu.mine" : "loyaltyMenu.entry")}${SEP}${ladderLines(offer.steps, t).join(SEP)}`}
-        onClick={() => (mine ? router.push(rewardsPath(mine, pathname)) : setOpen(true))}
+        onClick={() => (mine ? router.push(`/rewards?back=${encodeURIComponent(pathname)}#device=${offer.restaurantId}`) : setOpen(true))}
       >
         <LoyaltyIcon size={14} weight="bold" />
         <span className="tt-loyalty-chip-text">{t(mine ? "loyaltyMenu.mine" : "loyaltyMenu.entry")}</span>

@@ -11,7 +11,7 @@ import type { AccountCreditLine } from "@/lib/account-credit-history";
 import { localDayKey } from "@/lib/day-window";
 import { round2 } from "@/lib/money";
 
-export { formatCode, newCode, normalizeCode } from "@/lib/loyalty/code";
+export { formatCode, newCode, normalizeLegacyCode as normalizeCode } from "@/lib/loyalty/code";
 
 /** The most an account may be trusted with, whatever a person types. */
 export const MAX_CREDIT_LIMIT = 1_000_000;

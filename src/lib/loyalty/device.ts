@@ -12,7 +12,7 @@
 
 import { normalizeCode } from "./code";
 
-export type DeviceCard = { code: string } | { declined: true } | null;
+export type DeviceCard = { saved: true } | { code: string } | { declined: true } | null;
 
 const key = (restaurantId: string) => `tt-loyalty:${restaurantId}`;
 
@@ -22,6 +22,7 @@ export function readDeviceCard(restaurantId: string): DeviceCard {
     if (!raw) return null;
     const value = JSON.parse(raw) as unknown;
     if (value && typeof value === "object") {
+      if ("saved" in value && value.saved === true) return { saved: true };
       if ("code" in value && typeof value.code === "string") return { code: value.code };
       if ("declined" in value && value.declined === true) return { declined: true };
     }
@@ -31,9 +32,9 @@ export function readDeviceCard(restaurantId: string): DeviceCard {
   }
 }
 
-export function rememberCard(restaurantId: string, code: string): void {
+export function rememberCard(restaurantId: string): void {
   try {
-    window.localStorage.setItem(key(restaurantId), JSON.stringify({ code }));
+    window.localStorage.setItem(key(restaurantId), JSON.stringify({ saved: true }));
   } catch {
     // Not remembered: offered again next time, which is the honest failure.
   }
@@ -45,6 +46,10 @@ export function rememberDeclined(restaurantId: string): void {
   } catch {
     // As above.
   }
+}
+
+export function forgetDeviceCard(restaurantId: string): void {
+  try { window.localStorage.removeItem(key(restaurantId)); } catch { /* Storage can be blocked. */ }
 }
 
 /** Whether to offer a card at all: nothing made here, and not told no. */

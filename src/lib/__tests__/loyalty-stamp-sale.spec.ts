@@ -114,7 +114,7 @@ describe("finding 1: the database checks the sale", () => {
     expect(schema).toContain("revoke all on function public.loyalty_stamp_v2(uuid, text, text, uuid) from public, anon, authenticated;");
     expect(read("supabase/drop.sql")).toContain("drop function if exists public.loyalty_stamp_v2(uuid, text, text, uuid);");
     expect(read("scripts/rls-check.mjs")).toContain('["loyalty_stamp_v2",');
-    expect(read("src/lib/loyalty/server.ts")).toContain('db.rpc("loyalty_stamp_v2"');
+    expect(read("src/lib/loyalty/server.ts")).toContain('db.rpc("loyalty_stamp_by_card"');
   });
 
   it("the till passes the sale it just charged; a waiter with none is told a manager can stamp", () => {
