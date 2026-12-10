@@ -203,6 +203,7 @@ export function buildReceipt(
     locale: string;
     /** The ticket's legal header (razón social, address, RFC…), as `ticketHeaderLines` gives it. */
     header?: string[];
+    facturaUrl?: string;
   },
   t: (key: string, vars?: Record<string, string | number>) => string,
   payment?: SlotReceiptPayment,
@@ -238,6 +239,7 @@ export function buildReceipt(
     t("receipt.footer"),
     "",
     t("receipt.notFiscal"),
+    ...(place.facturaUrl ? ["", t("factura.title"), place.facturaUrl] : []),
   ]);
 
   // The email looks like the paper (owner, 2026-12-04): a narrow white slip
@@ -272,7 +274,7 @@ export function buildReceipt(
   ${rule}
   <p data-receipt-footer style="margin:0;text-align:center;font-size:12px;${MUTED}">${esc(t("receipt.footer"))}</p>
   <p style="margin:8px 0 0;text-align:center;font-size:11px;${MUTED}">${esc(t("receipt.notFiscal"))}</p>
-  <!--receipt-end-->
+  ${place.facturaUrl ? `<p style="margin:8px 0 0;text-align:center"><a href="${esc(place.facturaUrl)}">${esc(t("factura.title"))}</a></p>\n  ` : ""}<!--receipt-end-->
 </div>
 </div>`.trim();
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { verifyCfdiTicketToken } from "@/lib/cfdi-ticket-token";
 import { requestReceipt } from "@/lib/receipt-request";
 
 // 2026-12-01: a diner paid online, typed their email in "¿Quieres tu recibo?"
@@ -10,7 +11,7 @@ const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], staff: 
   roomLimit: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false),
   tableLimit: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false),
   resendLimit: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false) }));
-vi.mock("@/lib/api-guard", () => ({ actingStaff: async () => state.staff ? { restaurantId: "r" } : null }));
+vi.mock("@/lib/api-guard", () => ({ actingStaff: async () => state.staff ? { restaurantId: state.rows[0]?.restaurant_id } : null }));
 vi.mock("@/lib/table-membership", () => ({ tableMember: async () => null }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
 vi.mock("@/lib/rate-limit", () => ({ isRoomLimited: state.roomLimit, isTableLimited: state.tableLimit, isRateLimited: state.resendLimit }));
@@ -29,7 +30,7 @@ const order = (extra: object = {}) => ({ id, restaurant_id: "r", table_id: "tabl
   total: 115.5, currency: "MXN", paid: true, status: "received", created_at: "2026-12-01T12:00:00Z", ...extra });
 const post = (body: object, query = "") => POST(new NextRequest(`http://localhost/api/receipt${query}`, { method: "POST", body: JSON.stringify(body) }));
 beforeEach(() => { vi.clearAllMocks(); state.rows = [order()]; state.staff = true; state.mail.mockReset().mockResolvedValue({ sent: true }); });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 it("emails and prints the receipt of an order paid online", async () => {
   expect((await post({ orderIds: [id], email: "diner@example.com" })).status).toBe(200);
@@ -78,6 +79,24 @@ it("uses a separate room limit for authorized status reads, without building or 
   expect(state.roomLimit.mock.calls.map(call => call.slice(1))).toEqual(Array(3).fill(["receipt-status", 50, 60, "allow"]));
   expect(state.tableLimit).not.toHaveBeenCalled();
   expect(state.resendLimit).not.toHaveBeenCalled();
+  expect(state.mail).not.toHaveBeenCalled();
+});
+
+it("offers a private signed invoice link only for an authorized, settled receipt", async () => {
+  vi.stubEnv("SUPABASE_SECRET_KEY", "ticket-test");
+  const restaurantId = "00000000-0000-4000-8000-000000000002";
+  state.rows = [order({ restaurant_id: restaurantId, paid: false, status: "pending_payment" })];
+  const body = { orderIds: [id] };
+  const query = "?factura=1";
+  expect((await post(body, query)).status).toBe(409);
+  state.rows = [order({ restaurant_id: restaurantId })];
+  const result = await post(body, query);
+  expect(result.headers.get("cache-control")).toBe("private, no-store");
+  const url = new URL((await result.json()).facturaUrl, "http://localhost");
+  expect(url.pathname).toBe(`/r/${restaurantId}/factura`);
+  expect(verifyCfdiTicketToken(url.searchParams.get("t"))).toEqual({ restaurantId, orderIds: [id] });
+  state.staff = false;
+  expect((await post(body, query)).status).toBe(403);
   expect(state.mail).not.toHaveBeenCalled();
 });
 

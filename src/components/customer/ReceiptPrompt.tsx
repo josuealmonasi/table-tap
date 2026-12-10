@@ -5,6 +5,7 @@ import type { ReceiptVersion } from "@/lib/receipt";
 import { useT } from "@/lib/i18n/context";
 import { Modal } from "@/components/ui/Modal";
 import { EMAIL_MAX, isValidEmail } from "@/lib/email";
+import ReceiptFacturaLink from "./ReceiptFacturaLink.react-component";
 import ReceiptPrint from "./ReceiptPrint";
 import PrivacyHint from "./PrivacyHint";
 import { requestReceipt } from "@/lib/receipt-request";
@@ -27,13 +28,14 @@ interface ReceiptPromptProps {
   orderIds?: string[];
   /** A slot receipt confirms this payment, even if other parts are unpaid. */
   paymentId?: string;
+  restaurantId?: string;
   /** False when no mail provider is configured: only print/save is offered. */
   email?: boolean;
   open: boolean;
   onClose: () => void;
 }
 
-export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmail = true, open, onClose }: ReceiptPromptProps) {
+export default function ReceiptPrompt({ orderIds = [], paymentId, restaurantId, email: canEmail = true, open, onClose }: ReceiptPromptProps) {
   const t = useT();
   const target = paymentId ?? orderIds.join(",");
   const issued = useRef<{ target: string; version?: ReceiptVersion }>({ target });
@@ -188,6 +190,7 @@ export default function ReceiptPrompt({ orderIds = [], paymentId, email: canEmai
           </button>
         </form>
       )}
+      {open && restaurantId && <ReceiptFacturaLink key={target} restaurantId={restaurantId} orderIds={orderIds} paymentId={paymentId} />}
     </Modal>
   );
 }

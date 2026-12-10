@@ -61,6 +61,8 @@ export function contentFor(url) {
   // shown before the session is the admin, so there is no dashboard around it.
   if (path === "/dashboard/admin/mfa") return ".tt-login";
   if (path.startsWith("/dashboard")) return ".tt-dash";
+  // The invoice request is a standalone card like sign-in, not a menu screen.
+  if (/^\/r\/[^/]+\/factura$/.test(path)) return ".tt-landing";
   if (path.startsWith("/r/")) return ".tt-root";
   if (path.startsWith("/order/")) return ".tt-root, .tt-track";
   if (path === "/") return ".tt-landing";
