@@ -117,10 +117,10 @@ export default function LogoCard({ restaurant }: { restaurant: Restaurant }) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("img.logoTitle")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("img.logoHint")}
         </span>
       </div>
@@ -136,11 +136,11 @@ export default function LogoCard({ restaurant }: { restaurant: Restaurant }) {
           />
         </div>
         <div>
-          <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-1)" }}>
+          <p className="tt-muted tt-text-12 tt-m-0 tt-mb-1">
             {t("img.logoSize", { min: String(LOGO.minWidth) })}
           </p>
           {!url && (
-            <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>
+            <p className="tt-muted tt-text-12 tt-m-0">
               {t("img.logoOrIcon")}
             </p>
           )}
@@ -151,14 +151,14 @@ export default function LogoCard({ restaurant }: { restaurant: Restaurant }) {
         ref={fileRef}
         type="file"
         accept="image/jpeg,image/png,image/webp"
-        style={{ display: "none" }}
+        className="tt-hidden"
         onChange={e => {
           const file = e.target.files?.[0];
           if (file) choose(file);
         }}
       />
 
-      <div style={{ display: "flex", gap: "var(--tt-space-2)", marginTop: "var(--tt-space-3)", flexWrap: "wrap" }}>
+      <div className="tt-flex tt-gap-2 tt-mt-3 tt-flex-wrap">
         <button
           type="button"
           className="tt-btn tt-btn-primary tt-btn-sm"

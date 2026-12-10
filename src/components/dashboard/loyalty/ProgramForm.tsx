@@ -62,9 +62,9 @@ export default function ProgramForm({ program }: ProgramFormProps) {
   return (
     <section className="tt-section">
       <div className="tt-section-head">
-        <h2 className="tt-serif" style={{ margin: 0 }}>{t("loyaltyAdmin.programTitle")}</h2>
+        <h2 className="tt-serif tt-m-0">{t("loyaltyAdmin.programTitle")}</h2>
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>{t("loyaltyAdmin.programHint")}</p>
+      <p className="tt-muted tt-text-13 tt-mt-0">{t("loyaltyAdmin.programHint")}</p>
 
       <label className="tt-settings-toggle">
         <span>{t("loyaltyAdmin.activeLabel")}</span>
@@ -85,14 +85,13 @@ export default function ProgramForm({ program }: ProgramFormProps) {
       {"error" in checked && (
         <p className="tt-field-error" role="alert">{t(checked.error, checked.vars)}</p>
       )}
-      <p className="tt-muted" style={{ fontSize: 12 }}>{t("loyaltyAdmin.stepsHint")}</p>
-      <p className="tt-muted" style={{ fontSize: 12 }}>{t("loyaltyAdmin.goalHint")}</p>
-      <p className="tt-muted" style={{ fontSize: 12 }}>{t("loyaltyAdmin.roundHint")}</p>
+      <p className="tt-muted tt-text-12">{t("loyaltyAdmin.stepsHint")}</p>
+      <p className="tt-muted tt-text-12">{t("loyaltyAdmin.goalHint")}</p>
+      <p className="tt-muted tt-text-12">{t("loyaltyAdmin.roundHint")}</p>
 
       <button
         type="button"
-        className="tt-btn tt-btn-primary"
-        style={{ marginTop: "var(--tt-space-4)" }}
+        className="tt-btn tt-btn-primary tt-mt-4"
         disabled={saving || !changed || "error" in checked}
         onClick={() => void save()}
       >

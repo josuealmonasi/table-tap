@@ -47,32 +47,30 @@ export default function SignupForm() {
     <div className="tt-login">
       <div className="container">
         <form className="tt-login-card" onSubmit={handleSubmit}>
-          <div style={{ fontSize: 32 }}>🌸</div>
-          <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+          <div className="tt-signup-mark">🌸</div>
+          <h1 className="tt-serif tt-m-0 tt-mt-2 tt-mb-1">
             {t("auth.createTitle")}
           </h1>
-          <p className="tt-muted" style={{ marginTop: 0 }}>
+          <p className="tt-muted tt-mt-0">
             {t("auth.createSub")}
           </p>
 
           <input
-            className="tt-input"
+            className="tt-input tt-mb-3"
             type="text"
             placeholder={t("auth.restaurantNamePlaceholder")}
             value={restaurantName}
             maxLength={RESTAURANT_NAME_MAX}
             onChange={e => setRestaurantName(e.target.value)}
-            style={{ marginBottom: "var(--tt-space-3)" }}
             required
           />
           <input
-            className="tt-input"
+            className="tt-input tt-mb-3"
             type="email"
             placeholder={t("auth.emailPlaceholder")}
             autoComplete="email"
             value={email}
             onChange={e => setEmail(e.target.value)}
-            style={{ marginBottom: "var(--tt-space-3)" }}
             required
           />
           {/* Consent is given here, deliberately unticked, with both documents
@@ -98,8 +96,7 @@ export default function SignupForm() {
           </label>
 
           <button
-            className="tt-btn tt-btn-primary"
-            style={{ width: "100%" }}
+            className="tt-btn tt-btn-primary tt-w-full"
             disabled={
               !restaurantName ||
               !email ||
@@ -113,7 +110,7 @@ export default function SignupForm() {
 
           {error && <p className="tt-field-error">{error}</p>}
 
-          <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+          <p className="tt-muted tt-text-13 tt-auth-foot">
             {t("auth.haveAccount")}{" "}
             <Link href="/login" className="tt-accent">
               {t("auth.signIn")}

@@ -62,14 +62,14 @@ export default function UserLogs({ restaurantId, currency }: UserLogsProps) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("dash.recentActivity")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("dash.activityCount", { n: total })}
         </span>
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+      <p className="tt-muted tt-text-13 tt-mt-0">
         {t("dash.activityHint")}
       </p>
 
@@ -116,7 +116,7 @@ export default function UserLogs({ restaurantId, currency }: UserLogsProps) {
       )}
       {loading && <LogRowsSkeleton rows={6} />}
       {!loading && !error && logs.length === 0 && (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-3) 0 0" }}>
+        <p className="tt-muted tt-text-13 tt-m-0 tt-mt-3">
           {query ? t("dash.logsNoMatch", { query }) : t("dash.logsEmpty")}
         </p>
       )}
@@ -158,7 +158,7 @@ export default function UserLogs({ restaurantId, currency }: UserLogsProps) {
           >
             {t("dash.newer")}
           </button>
-          <span className="tt-muted" style={{ fontSize: 13 }}>
+          <span className="tt-muted tt-text-13">
             {t("dash.pageOf", { page, pages })}
           </span>
           <button

@@ -50,7 +50,7 @@ export default function PosAsk({
   const title = t("pos.askTitle", { amount: formatMoney(total, currency) });
   return (
     <DetailOverlay label={title} panelClassName="tt-pos-ask" onClose={onClose}>
-      <h3 className="tt-serif" style={{ marginTop: 0 }}>
+      <h3 className="tt-serif tt-mt-0">
         {title}
       </h3>
 
@@ -107,7 +107,7 @@ export default function PosAsk({
           onChange={e => d.setCustomerName(e.target.value)}
           placeholder={t("pos.customerNameHint")}
         />
-        <span id="pos-customerName-remaining" className="tt-muted" style={{ fontSize: 12 }}>{t("common.charactersLeft", { count: Math.max(0, NAME_MAX - d.customerName.length) })}</span>
+        <span id="pos-customerName-remaining" className="tt-muted tt-text-12">{t("common.charactersLeft", { count: Math.max(0, NAME_MAX - d.customerName.length) })}</span>
       </label>
 
       <label className="tt-field">
@@ -120,7 +120,7 @@ export default function PosAsk({
           onChange={e => d.setNote(e.target.value)}
           placeholder={t("pos.noteHint")}
         />
-        <span id="pos-note-remaining" className="tt-muted" style={{ fontSize: 12 }}>{t("common.charactersLeft", { count: Math.max(0, NOTE_MAX - d.note.length) })}</span>
+        <span id="pos-note-remaining" className="tt-muted tt-text-12">{t("common.charactersLeft", { count: Math.max(0, NOTE_MAX - d.note.length) })}</span>
       </label>
 
       {/* Not a second way to pay — a modifier on the one there is. The
@@ -139,7 +139,7 @@ export default function PosAsk({
       </label>
 
       {d.noTicket ? (
-        <p className="tt-muted" style={{ fontSize: 13, margin: "0 0 var(--tt-space-1)" }}>
+        <p className="tt-muted tt-text-13 tt-m-0 tt-mb-1">
           {t("pos.noTicketHint")}
         </p>
       ) : d.loyaltyCard && d.cardEmail !== null && canEmailReceipt ? null : canEmailReceipt ? (
@@ -154,7 +154,7 @@ export default function PosAsk({
           />
         </label>
       ) : (
-        <p className="tt-muted" style={{ fontSize: 13 }}>
+        <p className="tt-muted tt-text-13">
           {t("pos.receiptPrintOnly")}
         </p>
       )}

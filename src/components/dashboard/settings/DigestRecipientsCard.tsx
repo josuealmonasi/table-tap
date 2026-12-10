@@ -75,16 +75,16 @@ export default function DigestRecipientsCard() {
   return (
     <div className="tt-section" id="resumen-diario">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("digestRecipients.cardTitle")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("digestRecipients.cardTitle")}</h3>
       </div>
-      <p className="tt-muted" style={{ marginTop: 0 }}>{t("digestRecipients.cardHelp", { max: String(max) })}</p>
+      <p className="tt-muted tt-mt-0">{t("digestRecipients.cardHelp", { max: String(max) })}</p>
       {failed && <p className="tt-field-error" role="alert">{t("digestRecipients.loadFailed")}</p>}
       {recipients && recipients.length > 0 && (
-        <ul style={{ listStyle: "none", padding: 0, margin: "0 0 var(--tt-space-3)", display: "grid", gap: "var(--tt-space-2)" }}>
+        <ul className="tt-digest-list">
           {recipients.map(r => (
-            <li key={r.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--tt-space-2)" }}>
-              <span style={{ flex: "1 1 180px", minWidth: 0, overflowWrap: "anywhere" }}>{r.email}</span>
-              <span className="tt-muted" style={{ fontSize: 13 }}>{t(r.status === "confirmed" ? "digestRecipients.confirmed" : "digestRecipients.pending")}</span>
+            <li key={r.id} className="tt-flex tt-flex-wrap tt-items-center tt-gap-2">
+              <span className="tt-digest-email">{r.email}</span>
+              <span className="tt-muted tt-text-13">{t(r.status === "confirmed" ? "digestRecipients.confirmed" : "digestRecipients.pending")}</span>
               {r.status === "pending" && (
                 <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={() => void resend(r.id)}>{t("digestRecipients.resend")}</button>
               )}

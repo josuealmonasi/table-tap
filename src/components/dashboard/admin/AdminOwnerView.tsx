@@ -29,7 +29,7 @@ export default function AdminOwnerView({ view }: Props) {
         <p className="tt-admin-view-note" role="note">{t("adminView.readOnly")}</p>
 
         <section className="tt-section">
-          <h3 className="tt-serif" style={{ margin: 0 }}>{r.name}</h3>
+          <h3 className="tt-serif tt-m-0">{r.name}</h3>
           <ul className="tt-admin-view-facts">
             <li>{t("adminView.plan")}: <strong>{r.plan}</strong>{r.plan_status ? SEP + t(`adminView.status.${r.plan_status}`) : ""}</li>
             <li>{t("adminView.orders")}: <strong>{r.accepting_orders ? t("adminView.open_") : t("adminView.paused")}</strong></li>
@@ -40,7 +40,7 @@ export default function AdminOwnerView({ view }: Props) {
         </section>
 
         <section className="tt-section">
-          <h4 style={{ margin: 0 }}>{t("setup.title")}</h4>
+          <h4 className="tt-m-0">{t("setup.title")}</h4>
           <ul className="tt-admin-view-list">
             {view.setup.map(s => (
               <li key={s.key}>
@@ -52,7 +52,7 @@ export default function AdminOwnerView({ view }: Props) {
         </section>
 
         <section className="tt-section">
-          <h4 style={{ margin: 0 }}>{t("adminView.menus")}</h4>
+          <h4 className="tt-m-0">{t("adminView.menus")}</h4>
           <ul className="tt-admin-view-list">
             {view.menus.length ? view.menus.map(m => (
               <li key={m.id}>
@@ -64,7 +64,7 @@ export default function AdminOwnerView({ view }: Props) {
         </section>
 
         <section className="tt-section">
-          <h4 style={{ margin: 0 }}>{t("adminView.team")}</h4>
+          <h4 className="tt-m-0">{t("adminView.team")}</h4>
           <ul className="tt-admin-view-list">
             {view.team.length ? view.team.map(m => (
               <li key={m.email}>
@@ -76,7 +76,7 @@ export default function AdminOwnerView({ view }: Props) {
         </section>
 
         <section className="tt-section">
-          <h4 style={{ margin: 0 }}>{t("adminView.recent")}</h4>
+          <h4 className="tt-m-0">{t("adminView.recent")}</h4>
           <ul className="tt-admin-view-list">
             {view.orders.length ? view.orders.map(o => (
               <li key={o.id}>
