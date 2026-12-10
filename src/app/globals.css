@@ -345,7 +345,10 @@ a.tt-btn {
   align-self: center;
   font-size: 12px;
   font-weight: 600;
-  padding: var(--tt-space-1) var(--tt-space-3);
+  /* 8px tall padding: a bordered chip this wide reads as a box, and its
+     text sat 4px from the border (layout gate, 2026-12-10). It now matches
+     the small buttons it stands in for. */
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 20px;
   background: var(--tt-surface);
   color: var(--tt-ink-2);
@@ -7672,6 +7675,11 @@ a.tt-user-plan:hover {
   padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
+}
+/* The split button sits under the people picker: a field over a button keeps
+   12px (8px column gap + 4px), owner rule 2026-12-10. */
+.tt-split .tt-split-start {
+  margin-top: var(--tt-space-1);
 }
 .tt-split-hint {
   font-size: 12px;

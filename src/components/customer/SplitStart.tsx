@@ -25,7 +25,7 @@ export default function SplitStart({ outstanding, busy, onStart }: Props): JSX.E
     {asking && <>
       <p className="tt-muted">{t("slots.startHint")}</p>
       {peopleField}
-      <button type="button" className="tt-btn tt-btn-primary" disabled={busy} onClick={() => onStart(people)}>
+      <button type="button" className="tt-btn tt-btn-primary tt-split-start" disabled={busy} onClick={() => onStart(people)}>
         {t("slots.start", { n: people })}
       </button>
     </>}
