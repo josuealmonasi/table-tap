@@ -27,6 +27,10 @@ export interface CardStanding {
   memberSince: string;
   lastVisit: string | null;
   redeemed: { day: string; reward: string }[];
+  /** The handle this page reopens the card by (`#v=`), also the wallet routes'. */
+  view?: string;
+  /** Present only when a wallet is configured and the restaurant offers it. */
+  wallet?: { apple: boolean; google: boolean };
 }
 
 interface RewardsCardProps {

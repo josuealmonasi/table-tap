@@ -11,11 +11,14 @@ import ProgramForm from "./ProgramForm";
 import ProgramStatus from "./ProgramStatus";
 import CardLookup from "./CardLookup";
 import StampCard from "./StampCard";
+import WalletSwitch from "./WalletSwitch";
 
 interface LoyaltyAdminProps {
   program: LoyaltyProgram;
   /** The card as a diner gets it, drawn from a sample code. */
   preview: { face: CardFace; qr: QrGrid } | null;
+  /** The wallet switch as saved; null hides it (no wallet configured, or no program yet). */
+  walletEnabled?: boolean | null;
 }
 
 /**
@@ -24,7 +27,7 @@ interface LoyaltyAdminProps {
  * camera or by code — with every visit, who stamped it, and a way to stamp,
  * redeem, or take back today's stamp given by mistake.
  */
-export default function LoyaltyAdmin({ program, preview }: LoyaltyAdminProps) {
+export default function LoyaltyAdmin({ program, preview, walletEnabled = null }: LoyaltyAdminProps) {
   const t = useT();
   return (
     <ConfirmProvider>
@@ -42,6 +45,7 @@ export default function LoyaltyAdmin({ program, preview }: LoyaltyAdminProps) {
             <ProgramForm program={program} />
             <div className="tt-loyalty-col">
               <CardLookup active={program.active} />
+              {walletEnabled !== null && <WalletSwitch enabled={walletEnabled} />}
               {preview && (
                 <section className="tt-section">
                   <div className="tt-section-head">

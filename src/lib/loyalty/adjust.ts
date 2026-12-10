@@ -1,5 +1,6 @@
 // SERVER-ONLY. Stamps added or taken back by hand (backlog 115).
 import { cardIdForCode } from "./credential";
+import { walletCardChanged } from "./wallet/updates";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { standingAfter, type CardResult } from "@/lib/loyalty/server";
 import { REASON_MAX, REASON_MIN } from "@/lib/loyalty/adjust-limits";
@@ -36,5 +37,6 @@ export async function adjustStamps(restaurantId: string, code: string, actor: st
   const row = (data as { progress: number; goal: number; refusal: AdjustRefusal | null }[] | null)?.[0];
   if (!row) return { error: "notHere" };
   if (row.refusal) return { refused: row.refusal };
+  walletCardChanged(restaurantId, cardId);
   return standingAfter(restaurantId, cardId, row);
 }

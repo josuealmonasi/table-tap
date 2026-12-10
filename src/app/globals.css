@@ -8159,6 +8159,18 @@ a.tt-user-plan:hover {
   margin: 0;
   font-size: 14px;
 }
+/* "Add to Apple Wallet" / "Add to Google Wallet": black, as both badges are. */
+.tt-wallet-buttons {
+  margin-top: var(--tt-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+}
+.tt-wallet-btn {
+  width: 100%;
+  background: var(--tt-ink);
+  color: var(--tt-white);
+}
 .tt-rewards-notice {
   margin: 0 0 var(--tt-space-2);
   color: var(--tt-success);

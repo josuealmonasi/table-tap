@@ -63,6 +63,8 @@ for (const table of [
   "icon_groups", "icon_group_items",
   "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments", "ticket_email_outbox", "recovery_nonces", "recovery_runs", "cron_token_claims", "digest_recipients",
   "stock_email_recipients", "stock_email_sends", "stock_email_deliveries", "order_takers",
+  // Wallet passes: token hashes and iPhones' push tokens, for the routes only.
+  "wallet_passes", "wallet_registrations",
   // A customer's RFC and fiscal name, and the factura files: read only through the routes.
   "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations",
   // Order ahead: who collects a pickup, its progress and the switch.
@@ -217,7 +219,8 @@ if (signIn.error || !mine || !theirs) {
   }
   for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"],
     ["cfdi_requests", "id"], ["cfdi_claims", "order_id"], ["cfdi_request_private", "rfc"], ["cfdi_files", "id"], ["cfdi_events", "id"], ["cfdi_purge_queue", "object_key"], ["cfdi_upload_reservations", "object_key"],
-    ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"]]) {
+    ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"],
+    ["wallet_passes", "apple_token_hash"], ["wallet_registrations", "push_token"]]) {
     verdict(`${mine.name} cannot read ${table} with a signed-in session`, await asUser.from(table).select(key).limit(1));
   }
   // And must not be able to write into their tables either.

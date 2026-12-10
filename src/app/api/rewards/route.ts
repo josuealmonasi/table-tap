@@ -13,6 +13,8 @@ import { cardFace } from "@/lib/loyalty/face";
 import { qrGrid } from "@/lib/loyalty/qr-grid";
 import { CARD_COLUMNS, cardState, type CardRow } from "@/lib/loyalty/server";
 import { ladderOf, sameLadder } from "@/lib/loyalty/ladder";
+import { walletOffer } from "@/lib/loyalty/wallet/card";
+import { anyWallet } from "@/lib/loyalty/wallet/config";
 
 export const runtime = "nodejs";
 
@@ -80,6 +82,9 @@ export async function POST(req: NextRequest) {
       ? programLadder.map(s => ({ visits: s.visits, reward: s.reward.trim() }))
       : null;
 
+  // Which wallets the diner may add the card to: absent unless the deployment
+  // has the credentials and the restaurant switched them on.
+  const wallet = await walletOffer(card.restaurant_id);
   const secret = readOwnerSecret(req, currentCode, card.id);
   const owned = matchesOwnerSecret(secret, card.owner_secret_hash);
   const view = handle && typeof body?.view === "string" ? body.view : crypto.randomUUID().replaceAll("-", "");
@@ -106,6 +111,7 @@ export async function POST(req: NextRequest) {
     memberSince: card.created_at.slice(0, 10),
     lastVisit: lastVisit.data?.visit_day ?? null,
     redeemed: (spent.data ?? []).map(r => ({ day: r.created_at.slice(0, 10), reward: r.reward })),
+    ...(anyWallet(wallet) ? { wallet } : {}),
   });
   // Phones with the original rewards-only cookie can edit from this screen.
   const viewed = { id: card.id, digest: codeDigest(currentCode) };

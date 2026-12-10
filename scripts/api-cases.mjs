@@ -42,6 +42,7 @@ import { recoveryCases } from "./api-cases/recovery.mjs";
 import { heldResolveCases } from "./api-cases/held-resolve.mjs";
 import { facturasStaffCases } from "./api-cases/facturas-staff.mjs";
 import { facturasCases } from "./api-cases/facturas.mjs";
+import { walletCases } from "./api-cases/wallet.mjs";
 
 export function cases(fx) {
   return [
@@ -93,5 +94,6 @@ export function cases(fx) {
     ...signupCases(fx),
     ...retriesCases(fx),
     ...paymentCheckCases(fx),
+    ...walletCases(),
   ];
 }

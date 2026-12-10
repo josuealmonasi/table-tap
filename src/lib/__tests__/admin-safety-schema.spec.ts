@@ -172,6 +172,8 @@ const NOT_BOOKS: Record<string, string> = {
   order_pickups: "a pickup's progress; its money is on the order and its payments",
   order_pickup_private: "who collects a pickup, purged 30 days after it is resolved anyway",
   restaurant_pickup_settings: "the order-ahead switch and preparation time, not money",
+  wallet_passes: "a card's wallet pass token hash, deleted with the card",
+  wallet_registrations: "iPhones registered for a pass's updates, deleted with the pass",
 };
 
 it("bg8: archives every cascading table that is not named as outside the books", () => {

@@ -1,3 +1,17 @@
+drop trigger if exists wallet_pass_touch on loyalty_cards;
+drop trigger if exists wallet_pass_touch on loyalty_adjustments;
+drop trigger if exists wallet_pass_touch on loyalty_redemptions;
+drop trigger if exists wallet_pass_touch on loyalty_visits;
+drop table if exists wallet_registrations cascade;
+drop table if exists wallet_passes cascade;
+alter table if exists loyalty_programs drop column if exists wallet_enabled;
+drop function if exists public.wallet_pass_touch_card_v1();
+drop function if exists public.wallet_pass_touch_child_v1();
+drop function if exists public.wallet_pass_touch_v1(uuid);
+drop function if exists public.wallet_updated_serials_v1(text, timestamptz);
+drop function if exists public.wallet_unregister_device_v1(uuid, text, text);
+drop function if exists public.wallet_register_device_v1(uuid, text, text, text);
+drop function if exists public.wallet_pass_issue_v1(uuid, uuid, text, boolean, text);
 drop table if exists cfdi_upload_reservations cascade;
 drop table if exists order_pickup_private cascade;
 drop table if exists order_pickups cascade;

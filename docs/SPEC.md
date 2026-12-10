@@ -2682,6 +2682,75 @@ cause), rewards spent, and the stamps each person gave, most first, which is
 where a stamp with nothing sold behind it would show. Counted by
 `loyaltyStats()` from the rows, read with the secret key like the corte.
 
+### Wallet passes (built 2026-12-10, off until configured)
+
+"Agregar a Apple Wallet" / "Agregar a Google Wallet" beside the card's picture
+on `/rewards`. Built and shipped dark: the owner turns it on by adding the
+accounts' credentials (`docs/wallet-setup.md`). Two gates, both required:
+
+- **Credentials** (`src/lib/loyalty/wallet/config.ts`). Apple needs
+  `APPLE_TEAM_ID`, `APPLE_PASS_TYPE_ID`, `APPLE_PASS_P12` (base64 .p12),
+  `APPLE_PASS_P12_PASSWORD`, `APPLE_WWDR_PEM` (PEM or base64) and
+  `WALLET_TOKEN_SECRET` (32+ characters); Google needs
+  `GOOGLE_WALLET_ISSUER_ID` and `GOOGLE_WALLET_SA_JSON` (JSON or base64).
+  A wallet with any of its variables missing is unconfigured: no button, no
+  Lealtad switch, and every one of its routes answers 404 before reading the
+  database. Asked without the database, so an unconfigured deployment never
+  reads the new column.
+- **The restaurant**: a plan with the visit card, the program running, and
+  Lealtad's "Tarjeta en Wallet" switch (`loyalty_programs.wallet_enabled`,
+  default false; `POST /api/loyalty/wallet`, owner or manager). The switch is
+  shown only when a wallet is configured and a program exists.
+
+iPhones see Apple, Android sees Google, a computer both. The image stays.
+
+**The pass** is another drawer of `cardFace()`: visits `n / goal`, the next
+reward, the card's label (`cardLabel`), the ladder and a privacy line on the
+back. The serial is the card's row id. The barcode carries the same
+`/rewards#c=<code>` link as the printed card, so every scanner keeps working;
+the code is in the barcode payload and nowhere else — not in visible text
+(Apple `altText` and Google `alternateText` are the label), not in a URL, not
+in a log or an error body. The wallet routes find the card by its HttpOnly
+handle (`?view=` with the rewards page's view cookie, or `?device=`), never by
+a code; a failure while configured sends a navigating phone back to
+`/rewards?wallet=failed`.
+
+- **Apple** (`GET /api/rewards/wallet/apple`): a storeCard `.pkpass` — pass.json,
+  the app icon as icon and logo, manifest.json of SHA-1s and a detached
+  PKCS#7 signature with the Pass Type ID certificate plus the WWDR
+  intermediate (`node-forge`, BSD-3-Clause; the zip is a stored-only writer
+  in `zip.ts`). `webServiceURL` is `<site>/api/passkit`; the web service is
+  `/api/passkit/v1/devices/{device}/registrations/{passType}[/{serial}]`
+  (POST register, DELETE unregister, GET serials updated since a tag),
+  `/api/passkit/v1/passes/{passType}/{serial}` (latest pass) and
+  `/api/passkit/v1/log`. The authentication token is HMAC(`WALLET_TOKEN_SECRET`,
+  card id), stable across re-adds; only its SHA-256 is stored.
+- **Google** (`GET /api/rewards/wallet/google`): the service account writes
+  the restaurant's loyalty class (`<issuer>.tabletap-r-<restaurant>`) and the
+  card's object (`<issuer>.tabletap-c-<card>`) first, then redirects to the
+  save link, whose JWT names the object by id only.
+
+**Updates.** `wallet_passes` (one row per card ever added: Apple token hash,
+whether a Google object exists, locale, `changed_at`, `pushed_at`) and
+`wallet_registrations` (device id, APNs push token; at most ten per pass) are
+server-only, RLS on, deleted with the card and the restaurant. Triggers on
+`loyalty_visits`, `loyalty_redemptions`, `loyalty_adjustments` and
+`loyalty_cards` (code, goal, steps, round) move `changed_at` and clear
+`pushed_at` in the same transaction, whatever path made the change.
+`walletCardChanged()` — called after a stamp, a redemption, an adjustment and
+a stamp taken back — pushes that card and up to ten other pending passes of
+the restaurant, after the response: an empty APNs push per device (certificate
+auth with the Pass Type ID certificate, topic = Pass Type ID; 410 forgets the
+device) and a PUT of the Google object. Unconfigured it returns before any
+query; a failed push is logged and never fails the stamp. A stamp made by a
+payment or a code reissued from the SQL editor is marked pending and pushed
+with the restaurant's next staff change (a scheduled flush is not wired yet).
+
+Functions: `wallet_pass_issue_v1`, `wallet_register_device_v1`,
+`wallet_unregister_device_v1`, `wallet_updated_serials_v1`, and the trigger
+helpers `wallet_pass_touch_v1` / `_child_v1` / `_card_v1`; contracts in
+`scripts/sql-contracts/wallet.mjs`.
+
 ## Debt currency and reviewed collections (S21)
 
 An existing debt keeps each order's saved currency after a menu currency change.
