@@ -251,7 +251,7 @@ export const SPACING_AUDIT = String.raw`
   // only a positive horizontal overlap, so query at interval starts instead.
   // A prefix-max tree finds the nearest preceding edge in O(log n); mirror
   // for the other direction. Even coincident controls never need all pairs.
-  const neighbours = (items, vertical, differentTypes, visit) => {
+  const neighbours = (items, vertical, differentTypes, visit, limit = 4) => {
     for (const direction of [1, -1]) {
       const points = items.map(item => {
         const r = item.r, lo = vertical ? r.top : r.left, hi = vertical ? r.bottom : r.right;
@@ -292,7 +292,7 @@ export const SPACING_AUDIT = String.raw`
         if (found >= 0) {
           const b = points[found], gap = a.start - b.end;
           const overlap = Math.min(a.high, b.high) - Math.max(a.low, b.low);
-          if (gap < 4 && overlap > (vertical ? 0 : Math.min(a.high - a.low, b.high - b.low) / 2)) visit(a, b, gap);
+          if (gap < limit && overlap > (vertical ? 0 : Math.min(a.high - a.low, b.high - b.low) / 2)) visit(a, b, gap);
         }
         update(i, true);
       }
@@ -304,6 +304,10 @@ export const SPACING_AUDIT = String.raw`
   const iconControl = 'button, a, label, [role="button"], .tt-chip';
   const borderControl = 'button, input, select, textarea, .tt-chip, .tt-pill, [role="radio"]';
   const edgeControl = iconControl + ', input, select, textarea, .tt-pill, [role="radio"]';
+  // A field meeting a button needs more room than two buttons: 8px side by
+  // side, 12px stacked (owner, 2026-12-10). Toggles and chips are neither.
+  const fieldControl = 'input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="submit"], [type="button"], [type="reset"], [type="color"]), select, textarea';
+  const buttonControl = 'button, [role="button"], input[type="submit"], input[type="button"], input[type="reset"]';
   const contexts = new Map(), iconGroups = new Map(), controlGroups = new Map(), pinnedControlGroups = new Map(), lists = new Map();
   const add = (map, key, item) => {
     if (!map.has(key)) map.set(key, []);
@@ -351,7 +355,8 @@ export const SPACING_AUDIT = String.raw`
       if (el.matches(borderControl) && !context.paintedControl && paintsBox && !optionRow) {
         // A pinned bar's controls are compared only with each other: against the
         // page scrolling past, the gap changes with every scroll position.
-        if (!context.joined) pinned(el) ? add(pinnedControlGroups, pinBox(el), { r: ink, text }) : add(controlGroups, context.layer, { r: ink, text });
+        const role = el.matches(fieldControl) ? 'field' : el.matches(buttonControl) ? 'button' : null;
+        if (!context.joined) pinned(el) ? add(pinnedControlGroups, pinBox(el), { r: ink, text, role }) : add(controlGroups, context.layer, { r: ink, text, role });
         context.paintedControl = el;
       }
       // Unpainted controls use their descendant text Ranges below, never their
@@ -404,10 +409,18 @@ export const SPACING_AUDIT = String.raw`
   // Overlap is not "touching": a sticky save bar sliding over fields while the
   // page scrolls overlaps them by design (Settings on production, 2026-11-11),
   // and painted text over text is the 'overlapping' check's job.
-  for (const items of [...controlGroups.values(), ...pinnedControlGroups.values()]) for (const vertical of [false, true]) neighbours(items, vertical, false, (a, b, gap) => {
+  const controlsTouching = (a, b, gap) => {
     if (gap < 0) return;
     report('controls-touching', [a, b].sort((x, y) => x.r.top - y.r.top || x.r.left - y.r.left || x.text.localeCompare(y.text)).map(x => x.text).join(' / '), gap);
-  });
+  };
+  for (const items of [...controlGroups.values(), ...pinnedControlGroups.values()]) {
+    for (const vertical of [false, true]) neighbours(items, vertical, false, controlsTouching);
+    // Fields against buttons only: the "Recibido" input sat 8px over the
+    // Exacto chip and passed the 4px rule above (spacing sweep, 2026-12-10).
+    const mixed = items.filter(item => item.role).map(item => ({ ...item, type: item.role === 'field' ? 0 : 1 }));
+    if (!mixed.some(item => item.type === 0) || !mixed.some(item => item.type === 1)) continue;
+    for (const vertical of [false, true]) neighbours(mixed, vertical, true, controlsTouching, vertical ? 12 : 8);
+  }
   for (const entries of lists.values()) {
     let previous;
     for (const entry of entries) {

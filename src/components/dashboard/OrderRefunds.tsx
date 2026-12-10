@@ -63,7 +63,7 @@ export default function OrderRefunds({ refunds }: Props) {
         {identity(row) && <span className="tt-bill-sub">{identity(row)}</span>}
         <span className="tt-muted tt-bill-sub">{t(`returns.${row.source}`)}&nbsp;·&nbsp;{t(`returns.${row.status}`)}</span>
       </div>
-      <div className="tt-bill-actions-row tt-flex-wrap">
+      <div className="tt-bill-actions-row tt-refund-actions tt-flex-wrap">
         {row.source !== "stripe" && row.source !== "review" && <label className="tt-field tt-w-full">
           {t("returns.payoutDrawer")}
           <select className="tt-input tt-w-full" value={drawers[row.id] ?? (row.original_collector ? "original" : "me")}

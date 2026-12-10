@@ -45,7 +45,7 @@ export default function LoyaltyLoading() {
                 <Skeleton height={41} radius={8} />
                 <span className="tt-ladder-remove" />
               </div>
-              <Skeleton width={173} height={34} radius={999} />
+              <Skeleton className="tt-ladder-add" width={173} height={34} radius={999} />
             </div>
             {gap(12)}
             <div className="tt-loyalty-skel-steps"><Skeleton height="100%" /></div>

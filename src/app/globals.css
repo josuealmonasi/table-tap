@@ -345,7 +345,10 @@ a.tt-btn {
   align-self: center;
   font-size: 12px;
   font-weight: 600;
-  padding: var(--tt-space-1) var(--tt-space-3);
+  /* 8px tall padding: a bordered chip this wide reads as a box, and its
+     text sat 4px from the border (layout gate, 2026-12-10). It now matches
+     the small buttons it stands in for. */
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 20px;
   background: var(--tt-surface);
   color: var(--tt-ink-2);
@@ -607,7 +610,10 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--tt-space-2);
+  /* A field meets a button: 8px beside it, 12px once the row wraps on a
+     phone and Escanear drops under the search (spacing sweep, 2026-12-10). */
+  row-gap: var(--tt-space-3);
+  column-gap: var(--tt-space-2);
 }
 .tt-bill-find .tt-bill-search {
   flex: 1 1 220px;
@@ -2393,6 +2399,11 @@ a.tt-btn {
   gap: var(--tt-space-2);
   flex: none;
 }
+/* The refund row wraps its full-width drawer select above the confirm button:
+   a stacked field and button need 12px, not the row's 8px (2026-12-10). */
+.tt-refund-actions {
+  row-gap: var(--tt-space-3);
+}
 @media (max-width: 560px) {
   .tt-bill-approval {
     flex-wrap: wrap;
@@ -3995,6 +4006,13 @@ a.tt-btn {
   font-size: 18px;
 }
 
+/* The menu editor's section head holds controls: on a phone the station
+   select wraps under the reorder arrows, and a stacked field and button need
+   12px, not the 4px row gap the text-only heads use (2026-12-10). */
+.tt-section-split .tt-section-left .tt-section-head {
+  row-gap: var(--tt-space-3);
+}
+
 /* desktop: section name as a header row above its products (no side column) */
 @media (min-width: 1025px) {
   .tt-section-split .tt-section-left .tt-section-head {
@@ -4910,7 +4928,9 @@ a.tt-btn {
    carry their own margin, so the space is set here, once, for all five. */
 .tt-cash-change {
   display: grid;
-  gap: var(--tt-space-2);
+  /* "Recibido" stacked over the Exacto chip: a field above a button needs
+     12px (spacing sweep, 2026-12-10). */
+  gap: var(--tt-space-3);
   margin: var(--tt-space-3) 0;
 }
 .tt-cash-change-result {
@@ -5339,7 +5359,9 @@ a.tt-btn {
 .tt-prod-actions {
   display: flex;
   align-items: center;
-  gap: var(--tt-space-1);
+  /* 8px: edit and delete 4px apart invited the wrong tap, and the station
+     select beside the pencil is a field meeting a button (2026-12-10). */
+  gap: var(--tt-space-2);
 }
 
 /* move-to-section picker (uncategorized products) */
@@ -6927,7 +6949,9 @@ a.tt-btn {
   padding-bottom: var(--tt-space-1);
 }
 .tt-hist-entry > [data-order-return] {
-  margin: 0 0 var(--tt-space-3);
+  /* 8px under its row: flush against it, the button read as part of the row's
+     hit target rather than its own control (2026-12-10). */
+  margin: var(--tt-space-2) 0 var(--tt-space-3);
 }
 .tt-hist-row:hover {
   background: color-mix(in srgb, var(--tt-ink) 3%, transparent);
@@ -7652,6 +7676,11 @@ a.tt-user-plan:hover {
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
 }
+/* The split button sits under the people picker: a field over a button keeps
+   12px (8px column gap + 4px), owner rule 2026-12-10. */
+.tt-split .tt-split-start {
+  margin-top: var(--tt-space-1);
+}
 .tt-split-hint {
   font-size: 12px;
 }
@@ -7887,7 +7916,9 @@ a.tt-user-plan:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--tt-space-2);
+  /* The code field stacked over Escanear: 12px between a field and a button
+     (2026-12-10). */
+  gap: var(--tt-space-3);
   min-width: 0;
 }
 .tt-attach-code > .tt-stamp-type-row {
@@ -7961,6 +7992,10 @@ a.tt-user-plan:hover {
 .tt-ladder-add {
   align-self: flex-start;
   gap: var(--tt-space-2);
+  /* The editor's 8px gap plus 4px: 12px between the last row's inputs and
+     the button under them, while the rows keep their 8px rhythm. The
+     loading skeleton's button placeholder carries this class too. */
+  margin-top: var(--tt-space-1);
 }
 .tt-loyalty-card {
   margin-top: var(--tt-space-4);
