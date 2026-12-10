@@ -68,10 +68,10 @@ export default function PaymentsCard() {
     // take card payments" needs to reach the button that fixes it.
     <div className="tt-section" id="pagos">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("dash.payments")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("dash.paymentsHint")}
         </span>
       </div>
@@ -82,7 +82,7 @@ export default function PaymentsCard() {
         <Skeleton width="72%" height={14} />
       ) : status?.chargesEnabled ? (
         <>
-          <p style={{ fontSize: 14, marginTop: 0 }}>
+          <p className="tt-text-14 tt-mt-0">
             <span className="tt-badge tt-badge-green">
               <CheckIcon size={12} weight="bold" /> {t("dash.connected")}
             </span>{" "}
@@ -100,7 +100,7 @@ export default function PaymentsCard() {
       ) : (
         <>
           {status && (
-            <p className="tt-muted" style={{ fontSize: 14, marginTop: 0 }}>
+            <p className="tt-muted tt-text-14 tt-mt-0">
               {status.connected ? t("dash.connectAlmost") : t("dash.connectPrompt")}
             </p>
           )}

@@ -106,17 +106,17 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
         <div className="tt-cols">
           <div className="tt-section">
             <div className="tt-section-head">
-              <h3 className="tt-serif" style={{ margin: 0 }}>
+              <h3 className="tt-serif tt-m-0">
                 {t("dash.teamLogins")}
               </h3>
-              <span className="tt-muted" style={{ fontSize: 12 }}>
+              <span className="tt-muted tt-text-12">
                 {t("dash.teamHint")}
               </span>
             </div>
             {/* Support has seats of its own; saying how many are taken answers
                 "can I add another" before the invite is refused. */}
             {!loading && !error && supportSeats > 0 && (
-              <p className="tt-muted" style={{ fontSize: 12, margin: "0 0 var(--tt-space-2)" }} data-support-seats>
+              <p className="tt-muted tt-text-12 tt-m-0 tt-mb-2" data-support-seats>
                 {t("dash.supportSeats", { used: supportUsed, max: supportSeats })}
               </p>
             )}
@@ -131,7 +131,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
             )}
             {loading && <StaffTableSkeleton rows={staffRows} />}
             {!loading && !error && members.length === 0 && (
-              <p className="tt-muted" style={{ fontSize: 13 }}>
+              <p className="tt-muted tt-text-13">
                 {t("dash.noStaff")}
               </p>
             )}
@@ -208,7 +208,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                     onChange={e => setEmail(e.target.value)}
                     required
                   />
-                  <label className="tt-field" style={{ maxWidth: 220 }}>
+                  <label className="tt-field tt-staff-role-field">
                     <span className="tt-mod-label">{t("dash.role")}</span>
                     <select
                       className="tt-input"
@@ -222,7 +222,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                     </select>
                   </label>
                   {ownersFull && roles.includes("owner") && (
-                    <p className="tt-muted" style={{ fontSize: 12, margin: 0 }} data-owner-cap>
+                    <p className="tt-muted tt-text-12 tt-m-0" data-owner-cap>
                       {t("apiErr.ownerCap", { n: MAX_STAFF_OWNERS })}
                     </p>
                   )}

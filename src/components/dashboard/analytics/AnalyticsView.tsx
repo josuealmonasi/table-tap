@@ -158,12 +158,12 @@ export default function AnalyticsView({
         {period !== "today" && (
           <div className="tt-section">
             <div className="tt-section-head">
-              <h3 className="tt-serif" style={{ margin: 0 }}>
+              <h3 className="tt-serif tt-m-0">
                 {t("analytics.revenueByDay")}
               </h3>
             </div>
             {data.revenue === 0 ? (
-              <p className="tt-muted" style={{ fontSize: 13 }}>
+              <p className="tt-muted tt-text-13">
                 {t("analytics.noSales")}
               </p>
             ) : (
@@ -211,20 +211,20 @@ export default function AnalyticsView({
 
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("analytics.mostSold")}
             </h3>
           </div>
           {data.topProducts.length === 0 ? (
-            <p className="tt-muted" style={{ fontSize: 13 }}>
+            <p className="tt-muted tt-text-13">
               {t("analytics.nothingSold")}
             </p>
           ) : (
             <div className="tt-analytics-table">
               <div className="tt-analytics-tr tt-analytics-th" aria-hidden="true">
                 <span>{t("analytics.product")}</span>
-                <span style={{ textAlign: "right" }}>{t("analytics.sold")}</span>
-                <span style={{ textAlign: "right" }}>{t("analytics.revenue")}</span>
+                <span className="tt-analytics-num">{t("analytics.sold")}</span>
+                <span className="tt-analytics-num">{t("analytics.revenue")}</span>
               </div>
               {data.topProducts.map((p, i) => (
                 <div key={i} className="tt-analytics-tr">
@@ -232,8 +232,8 @@ export default function AnalyticsView({
                     {p.emoji ? `${p.emoji} ` : ""}
                     <strong>{p.name}</strong>
                   </span>
-                  <span style={{ textAlign: "right" }}>{p.qty}</span>
-                  <span style={{ textAlign: "right" }} className="tt-accent">
+                  <span className="tt-analytics-num">{p.qty}</span>
+                  <span className="tt-analytics-num tt-accent">
                     {money(p.revenue)}
                   </span>
                 </div>
@@ -244,15 +244,15 @@ export default function AnalyticsView({
 
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("analytics.busiestHours")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {t("analytics.ordersByTime")}
             </span>
           </div>
           {data.orderCount === 0 ? (
-            <p className="tt-muted" style={{ fontSize: 13 }}>
+            <p className="tt-muted tt-text-13">
               {t("analytics.noOrdersPeriod")}
             </p>
           ) : (
@@ -281,23 +281,23 @@ export default function AnalyticsView({
             the database and nobody to see them. */}
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("analytics.rated")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {t("analytics.ratedHint")}
             </span>
           </div>
           {rated.length === 0 ? (
-            <p className="tt-muted" style={{ fontSize: 13 }}>
+            <p className="tt-muted tt-text-13">
               {t("analytics.noRatings")}
             </p>
           ) : (
             <div className="tt-analytics-table">
               <div className="tt-analytics-tr tt-analytics-th">
                 <span>{t("analytics.product")}</span>
-                <span style={{ textAlign: "right" }}>{t("analytics.rating")}</span>
-                <span style={{ textAlign: "right" }}>{t("analytics.votes")}</span>
+                <span className="tt-analytics-num">{t("analytics.rating")}</span>
+                <span className="tt-analytics-num">{t("analytics.votes")}</span>
               </div>
               {rated.map(r => (
                 <div key={r.itemId} className="tt-analytics-tr">
@@ -309,7 +309,7 @@ export default function AnalyticsView({
                     <RatingIcon size={14} weight="fill" aria-hidden />
                     {r.avg.toFixed(1)}
                   </span>
-                  <span style={{ textAlign: "right" }}>{r.count}</span>
+                  <span className="tt-analytics-num">{r.count}</span>
                 </div>
               ))}
             </div>
@@ -336,7 +336,7 @@ function Tile({
 }) {
   return (
     <div className="tt-analytics-tile">
-      <strong style={accent ? { color: "var(--tt-success)" } : undefined}>{value}</strong>
+      <strong className={accent ? "tt-text-success" : undefined}>{value}</strong>
       <span>{label}</span>
     </div>
   );

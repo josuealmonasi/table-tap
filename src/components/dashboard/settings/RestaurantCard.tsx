@@ -56,10 +56,10 @@ export default function RestaurantCard({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("dash.restaurant")}
         </h3>
-        <span className="tt-muted" style={{ fontSize: 12 }}>
+        <span className="tt-muted tt-text-12">
           {t("dash.shownToCustomers")}
         </span>
       </div>
@@ -67,8 +67,7 @@ export default function RestaurantCard({
       <form className="tt-prodform" onSubmit={saveRestaurant}>
         <div className="tt-prodform-row">
           <input
-            className="tt-input"
-            style={{ flex: 1 }}
+            className="tt-input tt-flex-1"
             placeholder={t("dash.restaurantName")}
             value={name}
             maxLength={RESTAURANT_NAME_MAX}
@@ -76,8 +75,7 @@ export default function RestaurantCard({
             required
           />
           <input
-            className="tt-input"
-            style={{ width: 80, textAlign: "center" }}
+            className="tt-input tt-restaurant-emoji-input tt-text-center"
             placeholder="🍱"
             aria-label={t("dash.logoEmoji")}
             value={logo}
@@ -92,7 +90,7 @@ export default function RestaurantCard({
           onChange={e => setTagline(e.target.value)}
         />
 
-        <label className="tt-field" style={{ maxWidth: 260 }}>
+        <label className="tt-field tt-settings-field-md">
           <span className="tt-mod-label">{t("dash.timezone")}</span>
           <select
             className="tt-input"
@@ -109,12 +107,12 @@ export default function RestaurantCard({
               </optgroup>
             ))}
           </select>
-          <span className="tt-muted" style={{ fontSize: 12 }}>
+          <span className="tt-muted tt-text-12">
             {t("dash.timezoneHint")}
           </span>
         </label>
 
-        <label className="tt-field" style={{ maxWidth: 200 }}>
+        <label className="tt-field tt-settings-field-sm">
           <span className="tt-mod-label">{t("dash.currency")}</span>
           <select
             className="tt-input"
@@ -130,7 +128,7 @@ export default function RestaurantCard({
             ))}
           </select>
           {lockedDate && (
-            <span id="tt-currency-locked" className="tt-muted" style={{ fontSize: 12 }}>
+            <span id="tt-currency-locked" className="tt-muted tt-text-12">
               {t("dash.currencyLockedHint", { date: lockedDate })}
             </span>
           )}

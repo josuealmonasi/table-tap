@@ -67,26 +67,26 @@ export default function AdminMfa({ mode }: Props) {
   }
 
   return <div className="tt-login"><div className="container"><div className="tt-login-card">
-    <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>{t(mode === "enroll" ? "adminMfa.enrollTitle" : "adminMfa.verifyTitle")}</h1>
-    <p className="tt-muted" style={{ marginTop: 0 }}>{t(mode === "enroll" ? "adminMfa.enrollBody" : "adminMfa.verifyBody")}</p>
+    <h1 className="tt-serif tt-m-0 tt-mt-2 tt-mb-1">{t(mode === "enroll" ? "adminMfa.enrollTitle" : "adminMfa.verifyTitle")}</h1>
+    <p className="tt-muted tt-mt-0">{t(mode === "enroll" ? "adminMfa.enrollBody" : "adminMfa.verifyBody")}</p>
     {mode === "enroll" && qr && (
-      <div style={{ display: "grid", justifyItems: "center", gap: "var(--tt-space-2)", margin: "var(--tt-space-3) 0" }}>
+      <div className="tt-admin-mfa-qr">
         {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Supabase, not a file to optimise */}
         <img src={qr} alt={t("adminMfa.qrAlt")} width={180} height={180} />
-        {secret && <p className="tt-muted" style={{ fontSize: 12, margin: 0, overflowWrap: "anywhere", textAlign: "center" }}>{t("adminMfa.secret", { secret })}</p>}
+        {secret && <p className="tt-muted tt-text-12 tt-m-0 tt-text-center tt-admin-mfa-secret">{t("adminMfa.secret", { secret })}</p>}
       </div>
     )}
     <form onSubmit={submit}>
-      <input className="tt-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+      <input className="tt-input tt-mb-3" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
         placeholder={t("adminMfa.codePlaceholder")} aria-label={t("adminMfa.codePlaceholder")} value={code}
-        onChange={e => setCode(e.target.value.replace(/\D/g, ""))} style={{ marginBottom: "var(--tt-space-3)" }} required />
-      <button className="tt-btn tt-btn-primary" style={{ width: "100%" }} disabled={busy || !factorId || code.length !== 6}>
+        onChange={e => setCode(e.target.value.replace(/\D/g, ""))} required />
+      <button className="tt-btn tt-btn-primary tt-w-full" disabled={busy || !factorId || code.length !== 6}>
         {t(busy ? "common.saving" : mode === "enroll" ? "adminMfa.turnOn" : "adminMfa.verify")}
       </button>
     </form>
     {error && <p className="tt-field-error" role="alert">{error}</p>}
     {/* Never a dead end: without the phone, the way out is to sign out. */}
-    <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+    <p className="tt-muted tt-text-13 tt-auth-foot">
       <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={signOut}>{t("nav.signOut")}</button>
     </p>
   </div></div></div>;

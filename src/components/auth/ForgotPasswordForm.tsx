@@ -42,16 +42,16 @@ export default function ForgotPasswordForm() {
       <div className="container">
         {sent ? (
           <div className="tt-login-card">
-            <div style={{ fontSize: 32 }}>📬</div>
-            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+            <div className="tt-login-icon">📬</div>
+            <h1 className="tt-serif tt-login-title">
               {t("auth.checkEmail")}
             </h1>
-            <p className="tt-muted" style={{ marginTop: 0 }}>
+            <p className="tt-muted tt-mt-0">
               {t("auth.resetSentBefore")}
               <strong>{email.trim()}</strong>
               {t("auth.resetSentAfter")}
             </p>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+            <p className="tt-muted tt-login-foot">
               <Link href="/login" className="tt-accent">
                 {t("auth.backToSignIn")}
               </Link>
@@ -59,35 +59,33 @@ export default function ForgotPasswordForm() {
           </div>
         ) : (
           <form className="tt-login-card" onSubmit={handleSubmit}>
-            <div style={{ fontSize: 32 }}>🔑</div>
-            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+            <div className="tt-login-icon">🔑</div>
+            <h1 className="tt-serif tt-login-title">
               {t("auth.resetTitle")}
             </h1>
-            <p className="tt-muted" style={{ marginTop: 0 }}>
+            <p className="tt-muted tt-mt-0">
               {t("auth.resetSub")}
             </p>
 
             <input
-              className="tt-input"
+              className="tt-input tt-mb-3"
               type="email"
               placeholder={t("auth.emailPlaceholder")}
               autoComplete="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
-              style={{ marginBottom: "var(--tt-space-3)" }}
               required
             />
             {error && <p className="tt-field-error" role="alert">{error}</p>}
             <button
-              className="tt-btn tt-btn-primary"
-              style={{ width: "100%" }}
+              className="tt-btn tt-btn-primary tt-w-full"
               disabled={!email.trim() || loading}
               type="submit"
             >
               {loading ? t("auth.sending") : t("auth.sendResetLink")}
             </button>
 
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+            <p className="tt-muted tt-login-foot">
               {t("auth.rememberedIt")}{" "}
               <Link href="/login" className="tt-accent">
                 {t("auth.signIn")}

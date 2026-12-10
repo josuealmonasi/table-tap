@@ -66,12 +66,12 @@ export default function ProfileForm({
           />
         </header>
 
-        <div className="tt-section" style={{ maxWidth: 520 }}>
+        <div className="tt-section tt-profile-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("dash.profileDetails")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {t("dash.profileNameHint")}
             </span>
           </div>
@@ -96,7 +96,7 @@ export default function ProfileForm({
                 required
               />
             </label>
-            <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>
+            <p className="tt-muted tt-text-12 tt-m-0">
               {t("dash.emailChangeHint")}
             </p>
             <div className="tt-prodform-actions">
@@ -111,9 +111,9 @@ export default function ProfileForm({
           </form>
         </div>
 
-        <div className="tt-section" style={{ maxWidth: 520 }}>
+        <div className="tt-section tt-profile-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("dash.changePassword")}
             </h3>
           </div>
@@ -121,8 +121,7 @@ export default function ProfileForm({
           <form className="tt-prodform" onSubmit={handlePassword}>
             <div className="tt-prodform-row">
               <input
-                className="tt-input"
-                style={{ flex: 1 }}
+                className="tt-input tt-flex-1"
                 type="password"
                 placeholder={t("dash.newPassword")}
                 minLength={8}
@@ -131,8 +130,7 @@ export default function ProfileForm({
                 required
               />
               <input
-                className="tt-input"
-                style={{ flex: 1 }}
+                className="tt-input tt-flex-1"
                 type="password"
                 placeholder={t("dash.repeatPassword")}
                 minLength={8}
@@ -142,7 +140,7 @@ export default function ProfileForm({
               />
             </div>
             {mismatch && (
-              <p className="tt-accent" style={{ fontSize: 13, margin: 0 }}>
+              <p className="tt-accent tt-text-13 tt-m-0">
                 {t("dash.passwordMismatch")}
               </p>
             )}
@@ -158,7 +156,7 @@ export default function ProfileForm({
           </form>
         </div>
 
-        {digest !== null && <div className="tt-section" style={{ maxWidth: 520 }}>
+        {digest !== null && <div className="tt-section tt-profile-section">
           <SettingsToggle title={t("digest.preference")} hint={t("digest.preferenceHint")}
             checked={digest} onChange={handleDigest} disabled={saving} />
         </div>}

@@ -57,14 +57,14 @@ export default function ResetPasswordForm() {
       <div className="container">
         {binding === null ? (
           <div className="tt-login-card">
-            <div style={{ fontSize: 32 }}>⌛</div>
-            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+            <div className="tt-login-icon">⌛</div>
+            <h1 className="tt-serif tt-login-title">
               {t("auth.linkExpired")}
             </h1>
-            <p className="tt-muted" style={{ marginTop: 0 }}>
+            <p className="tt-muted tt-mt-0">
               {t("auth.linkInvalid")}
             </p>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+            <p className="tt-muted tt-login-foot">
               <Link href="/forgot-password" className="tt-accent">
                 {t("auth.requestNewLink")}
               </Link>
@@ -72,39 +72,36 @@ export default function ResetPasswordForm() {
           </div>
         ) : (
           <form className="tt-login-card" onSubmit={handleSubmit}>
-            <div style={{ fontSize: 32 }}>🔒</div>
-            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+            <div className="tt-login-icon">🔒</div>
+            <h1 className="tt-serif tt-login-title">
               {t("auth.chooseNewTitle")}
             </h1>
-            <p className="tt-muted" style={{ marginTop: 0 }}>
+            <p className="tt-muted tt-mt-0">
               {t("auth.chooseNewSub")}
             </p>
 
             <input
-              className="tt-input"
+              className="tt-input tt-mb-3"
               type="password"
               placeholder={t("auth.newPasswordPlaceholder")}
               autoComplete="new-password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              style={{ marginBottom: "var(--tt-space-3)" }}
               minLength={PASSWORD_MIN}
               required
             />
             <input
-              className="tt-input"
+              className="tt-input tt-mb-3"
               type="password"
               placeholder={t("auth.confirmPasswordPlaceholder")}
               autoComplete="new-password"
               value={confirm}
               onChange={e => setConfirm(e.target.value)}
-              style={{ marginBottom: "var(--tt-space-3)" }}
               minLength={PASSWORD_MIN}
               required
             />
             <button
-              className="tt-btn tt-btn-primary"
-              style={{ width: "100%" }}
+              className="tt-btn tt-btn-primary tt-w-full"
               disabled={
                 password.length < PASSWORD_MIN ||
                 confirm.length < PASSWORD_MIN ||

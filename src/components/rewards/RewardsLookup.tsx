@@ -44,25 +44,24 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
             {error && <p className="tt-field-error" role="alert">{error}</p>}
             {card.wallet && card.view && <WalletButtons view={card.view} wallet={card.wallet} />}
             {saveAgain ? (
-              <div style={{ marginTop: "var(--tt-space-4)" }}>
+              <div className="tt-mt-4">
                 <CardDownload face={card.face} qr={card.qr} />
               </div>
             ) : card.saveAgain ? (
               <div className="tt-rewards-resave" role="status">
                 <p>{t("rewards.saveAgainBody")}</p>
-                <button type="button" className="tt-btn tt-btn-primary" style={{ width: "100%" }} onClick={showSave}>
+                <button type="button" className="tt-btn tt-btn-primary tt-w-full" onClick={showSave}>
                   {t("rewards.saveAgainAction")}
                 </button>
               </div>
             ) : (
-              <button type="button" className="tt-btn tt-btn-outline" style={{ marginTop: "var(--tt-space-4)", width: "100%" }} onClick={showSave}>
+              <button type="button" className="tt-btn tt-btn-outline tt-mt-4 tt-w-full" onClick={showSave}>
                 {t("loyaltyOffer.downloadAgain")}
               </button>
             )}
             <button
               type="button"
-              className="tt-btn tt-btn-outline"
-              style={{ marginTop: "var(--tt-space-2)", width: "100%" }}
+              className="tt-btn tt-btn-outline tt-mt-2 tt-w-full"
               onClick={another}
             >
               {t("rewards.another")}
@@ -83,10 +82,10 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
               void submit();
             }}
           >
-            <h1 className="tt-serif" style={{ margin: "var(--tt-space-2) 0 var(--tt-space-1)" }}>
+            <h1 className="tt-serif tt-m-0 tt-mt-2 tt-mb-1">
               {t("rewards.title")}
             </h1>
-            <p className="tt-muted" style={{ marginTop: 0 }}>
+            <p className="tt-muted tt-mt-0">
               {t("rewards.intro")}
             </p>
             {notice && <p className="tt-rewards-notice" role="status">{notice}</p>}
@@ -109,10 +108,10 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
                 {error}
               </p>
             )}
-            <button className="tt-btn tt-btn-primary" type="submit" disabled={busy} style={{ marginTop: "var(--tt-space-4)", width: "100%" }}>
+            <button className="tt-btn tt-btn-primary tt-mt-4 tt-w-full" type="submit" disabled={busy}>
               {busy ? t("rewards.checking") : t("rewards.check")}
             </button>
-            <p className="tt-muted" style={{ fontSize: 13, marginTop: "var(--tt-space-5)" }}>
+            <p className="tt-muted tt-text-13 tt-auth-foot">
               {t("rewards.noData")}
             </p>
           </form>
