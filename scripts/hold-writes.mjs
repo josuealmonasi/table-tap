@@ -60,9 +60,9 @@ export async function fingerprint(admin, restaurantName) {
   if (error || !r) throw new Error(`cannot fingerprint ${restaurantName}: ${error?.message ?? "not found"}`);
   const { updated_at: _changes, ...settings } = r;
 
-  const rows = async (table, columns) => {
+  const rows = async (table, columns, order = "id") => {
     const { data, error: e } = await admin
-      .from(table).select(columns).eq("restaurant_id", r.id).order("id");
+      .from(table).select(columns).eq("restaurant_id", r.id).order(order);
     if (e) throw new Error(`cannot fingerprint ${table}: ${e.message}`);
     return data;
   };
@@ -82,6 +82,10 @@ export async function fingerprint(admin, restaurantName) {
     staff: await rows("staff", "id, role"),
     requests: await rows("service_requests", "id, status"),
     writeOffs: await rows("write_off_requests", "id, status"),
+    cfdiRequests: await rows("cfdi_requests", "id, status, needs_review, cfdi_uuid, rejection_reason"),
+    cfdiClaims: await rows("cfdi_claims", "request_id, order_id", "order_id"),
+    cfdiFiles: await rows("cfdi_files", "id, object_key, sha256, purged_at"),
+    cfdiEvents: await rows("cfdi_events", "id, action"),
     discounts: await rows("discount_requests", "id, status"),
   });
 }

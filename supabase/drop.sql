@@ -1,3 +1,4 @@
+drop table if exists cfdi_upload_reservations cascade;
 drop table if exists cfdi_purge_queue cascade;
 drop table if exists cfdi_events cascade;
 drop table if exists cfdi_files cascade;
@@ -5,6 +6,7 @@ drop table if exists cfdi_request_private cascade;
 drop table if exists cfdi_claims cascade;
 drop table if exists cfdi_requests cascade;
 drop function if exists public.cfdi_purge_v1();
+drop function if exists public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean);
 drop function if exists public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text);
 drop function if exists public.cfdi_match_v1(uuid, uuid, uuid, uuid[]);
 drop function if exists public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text, uuid);

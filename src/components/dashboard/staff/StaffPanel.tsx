@@ -15,11 +15,13 @@ import {
   RoleWaiterIcon,
   RoleCashierIcon,
   RoleSupportIcon,
+  BillIcon,
 } from "@/components/ui/icons";
 import { StaffTableSkeleton } from "@/components/ui/DashSkeletons";
 import { useRowMemory } from "@/hooks/useRowMemory";
 import AddInDialog from "@/components/ui/AddInDialog";
 import { MAX_STAFF_OWNERS } from "@/lib/staff-owner-limit";
+import { isFacturasOnlyRole } from "@/lib/facturas-access";
 import { hasRoom } from "@/lib/plan";
 
 interface StaffPanelProps {
@@ -36,6 +38,7 @@ interface StaffPanelProps {
 const ALL_ROLES: StaffRole[] = ["kitchen", "waiter", "cashier", "support", "manager", "owner"];
 /** The invite form's longer label for each role. */
 const ROLE_LABEL: Record<StaffRole, string> = {
+  contador: "dash.contador",
   kitchen: "dash.roleKitchen",
   waiter: "dash.roleWaiter",
   cashier: "dash.roleCashier",
@@ -51,6 +54,7 @@ const ROLE_ICON = {
   cashier: RoleCashierIcon,
   kitchen: RoleKitchenIcon,
   support: RoleSupportIcon,
+  contador: BillIcon,
 } satisfies Record<StaffRole, typeof RoleOwnerIcon>;
 
 /** Owner-only team management: create, re-role and remove logins. */
@@ -164,6 +168,7 @@ export default function StaffPanel({ restaurantId, children, roles = [...ALL_ROL
                     >
                       {/* A member already in a role this tier no longer offers keeps
                           it shown, so the select never claims a role they lack. */}
+                      {isFacturasOnlyRole(m.role) && <option value={m.role}>{t("dash.contador")}</option>}
                       {ALL_ROLES.filter(r => (roles.includes(r) && offered(r)) || r === m.role).map(r => (
                         <option key={r} value={r}>{t(`dash.${r}`)}</option>
                       ))}

@@ -63,7 +63,7 @@ describe("every public endpoint has a ceiling", () => {
 
     const naked = routes.filter(
       f =>
-        !/acting(Staff|FrontOfHouse|Manager|Owner|Decider|CardKeeper)|deskMutation|is(Rate|Room|CouponGuess)Limited|getPlatformAdmin|stripe-signature|readStripeEvent|cronAuthorized/.test(
+        !/acting(Staff|FrontOfHouse|Manager|Owner|Decider|CardKeeper)|withFacturasStaff|deskMutation|is(Rate|Room|CouponGuess)Limited|getPlatformAdmin|stripe-signature|readStripeEvent|cronAuthorized/.test(
           read(f),
         ),
     );

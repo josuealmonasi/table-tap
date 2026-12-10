@@ -5,8 +5,14 @@
 // screen or a role is added, you touch this file and nothing else.
 // ============================================================================
 
+import { DEMO_CFDI_REQUEST } from "./mock-facturas.mjs";
 import { SEED_STOP_TOKEN } from "./seed-stop-token.mjs";
 import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
+
+// The detail fixture is guaranteed on a freshly seeded development database.
+const invoiceDetail = process.argv.includes("--prod") ? [] : [
+  `/dashboard/facturas?status=in_progress&request=${DEMO_CFDI_REQUEST}`,
+];
 
 /** The five demo team logins, with what each one actually reaches. */
 export const CREW = [
@@ -33,6 +39,9 @@ export const CREW = [
       "/dashboard/promotions",
       "/dashboard/loyalty",
       "/dashboard/accounts",
+      "/dashboard/facturas",
+      "/dashboard/facturas?status=in_progress",
+      ...invoiceDetail,
       "/dashboard/settings",
       "/dashboard/staff",
       "/dashboard/plan",
@@ -58,6 +67,9 @@ export const CREW = [
       "/dashboard/promotions",
       "/dashboard/loyalty",
       "/dashboard/accounts",
+      "/dashboard/facturas",
+      "/dashboard/facturas?status=in_progress",
+      ...invoiceDetail,
       "/dashboard/settings",
       "/dashboard/profile",
     ],

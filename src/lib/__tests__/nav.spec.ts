@@ -112,7 +112,7 @@ it("lists the areas in the order they are used: menus first, the books last", ()
     "/dashboard/bills", "/dashboard/held-sales", "/dashboard/accounts",
     "/dashboard/promotions", "/dashboard/loyalty", "/dashboard/tables",
     "/dashboard/staff", "/dashboard/settings", "/dashboard/plan",
-    "/dashboard/costs", "/dashboard/analytics",
+    "/dashboard/facturas", "/dashboard/costs", "/dashboard/analytics",
   ]);
 });
 

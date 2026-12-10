@@ -1,5 +1,6 @@
 "use client";
 
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import type { DashboardRole } from "@/lib/nav";
 import type { PlanFeature } from "@/lib/plan";
 
@@ -70,7 +71,7 @@ export default function Navbar({
           />
           <Link
             href={
-              role === "admin"
+              isFacturasOnlyRole(role) ? FACTURAS_PATH : role === "admin"
                 ? "/dashboard/admin"
                 : role === "kitchen" || role === "waiter"
                   ? "/dashboard/orders"
@@ -144,14 +145,14 @@ export default function Navbar({
                       <span className="tt-muted">{t("nav.yourPlan")}</span>
                     </div>
                   ))}
-                <Link
+                {!isFacturasOnlyRole(role) && <Link
                   href="/dashboard/profile"
                   role="menuitem"
                   className="tt-user-item"
                   onClick={() => setOpen(false)}
                 >
                   {t("nav.profile")}
-                </Link>
+                </Link>}
                 {(role === "owner" || role === "manager") && (
                   <Link
                     href="/dashboard/settings"

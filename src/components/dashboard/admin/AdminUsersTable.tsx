@@ -24,6 +24,7 @@ const ROLE_KEY: Record<AdminUserRow["role"], string> = {
   cashier: "dash.cashier",
   kitchen: "dash.kitchen",
   support: "admin.roleSupport",
+  contador: "dash.contador",
   none: "",
 };
 

@@ -43,10 +43,33 @@ function match(db, request, tenant, user, orders) {
   return value(db, "select cfdi_match_v1($1, $2, $3, $4) as value", [request, tenant, user, orders]);
 }
 
-function attach(db, request, tenant, kind, key = `${tenant}/${request}/${kind}`) {
-  return db.query(`insert into cfdi_files (request_id, restaurant_id, kind, object_key, bytes, sha256)
-    values ($1, $2, $3, $4, 1024, repeat('a', 64))`, [request, tenant, kind, key]);
+// A file row as the finalizer writes it: its own upload key, and for an XML
+// the folio fiscal its timbre carries. `legacy` writes a row from before
+// uploads were validated (no upload id, the bare derived key).
+async function attach(db, request, tenant, kind, { stamp = null, key = null, legacy = false } = {}) {
+  const upload = legacy ? null : randomUUID();
+  const objectKey = key ?? `${tenant}/${request}/${kind}${upload ? `/${upload}` : ""}`;
+  await db.query(`insert into cfdi_files (request_id, restaurant_id, kind, object_key, bytes, sha256, upload_id, stamp_uuid)
+    values ($1, $2, $3, $4, 1024, repeat('a', 64), $5, $6)`,
+  [request, tenant, kind, objectKey, upload, kind === "xml" && !legacy ? stamp ?? randomUUID() : null]);
+  return objectKey;
 }
+
+// Both documents of an issued factura whose timbre names `stamp`.
+async function attachBoth(db, request, tenant, stamp) {
+  return [await attach(db, request, tenant, "pdf"), await attach(db, request, tenant, "xml", { stamp })];
+}
+
+function recordFile(db, request, tenant, user, kind, upload, { stored, bytes = 2048, sha = "b".repeat(64), stamp } = {}) {
+  const stampUuid = stamp === undefined ? (kind === "xml" ? randomUUID() : null) : stamp;
+  return value(db, "select cfdi_record_file_v1($1, $2, $3, $4, $5, $6, $7, $8, $9) as value",
+    [request, tenant, user, kind, upload, bytes, sha, stampUuid, stored]);
+}
+
+const stash = (db, key) => db.query("insert into storage.objects (bucket_id, name) values ('cfdi-files', $1)", [key]);
+const queued = async (db, request) => (await db.query(
+  "select object_key from cfdi_purge_queue where request_id = $1 and deleted_at is null order by object_key", [request],
+)).rows.map(r => r.object_key);
 
 const review = (db, id) => value(db, "select needs_review as value from cfdi_requests where id = $1", [id]);
 
@@ -120,10 +143,10 @@ export const cases = [
     const typed = await submit(db, tenant, "manual", null, { reference: ["B-7", await today(db), 100, "MXN"] });
     assert.equal(typed.status, "created");
     assert.equal(await transition(db, typed.id, tenant, owner, "in_progress"), "ok");
-    await attach(db, typed.id, tenant, "pdf");
-    await attach(db, typed.id, tenant, "xml");
+    const stamp = randomUUID();
+    await attachBoth(db, typed.id, tenant, stamp);
     // A typed request is never issued before staff tie it to a sale.
-    assert.equal(await transition(db, typed.id, tenant, owner, "issued", null, randomUUID()), "unmatched");
+    assert.equal(await transition(db, typed.id, tenant, owner, "issued", null, stamp), "unmatched");
 
     const held = await settled(db, tenant);
     assert.equal((await submit(db, tenant, "ticket", [held])).status, "created");
@@ -136,7 +159,7 @@ export const cases = [
     assert.equal(await match(db, typed.id, tenant, owner, [sale]), "ok");
     assert.equal(await match(db, typed.id, tenant, owner, [sale]), "illegal");
     assert.deepEqual(await submit(db, tenant, "ticket", [sale]), { status: "claimed" });
-    assert.equal(await transition(db, typed.id, tenant, owner, "issued", null, randomUUID()), "ok");
+    assert.equal(await transition(db, typed.id, tenant, owner, "issued", null, stamp), "ok");
   }],
   ["invoice request transition", async db => {
     const { id: tenant } = await restaurant(db);
@@ -161,7 +184,8 @@ export const cases = [
     assert.equal(await transition(db, id, tenant, owner, "issued", null, uuid), "files_missing");
     // A storage key is derived from the row, never chosen.
     await db.query("savepoint key");
-    await assert.rejects(attach(db, id, tenant, "xml", `${tenant}/${randomUUID()}/xml`), { code: "23514" });
+    await assert.rejects(attach(db, id, tenant, "xml", { stamp: uuid, key: `${tenant}/${randomUUID()}/xml/${randomUUID()}` }),
+      { code: "23514" });
     await db.query("rollback to savepoint key");
     assert.deepEqual(await state(), { status: "in_progress", resolved: false, purging: false, claims: 1 });
 
@@ -175,8 +199,7 @@ export const cases = [
 
     // Issued with both files, once per folio fiscal.
     assert.equal(await transition(db, again.id, tenant, owner, "in_progress"), "ok");
-    await attach(db, again.id, tenant, "pdf");
-    await attach(db, again.id, tenant, "xml");
+    const againKeys = await attachBoth(db, again.id, tenant, uuid);
     assert.equal(await transition(db, again.id, tenant, owner, "issued", null, "not-a-uuid"), "invalid");
     assert.equal(await transition(db, again.id, tenant, owner, "issued", null, uuid), "ok");
     assert.deepEqual(await row(db, "select status, cfdi_uuid from cfdi_requests where id = $1", [again.id]),
@@ -185,18 +208,17 @@ export const cases = [
 
     const second = await submit(db, tenant, "ticket", [await settled(db, tenant)]);
     assert.equal(await transition(db, second.id, tenant, owner, "in_progress"), "ok");
-    await attach(db, second.id, tenant, "pdf");
-    await attach(db, second.id, tenant, "xml");
+    await attachBoth(db, second.id, tenant, uuid);
     assert.equal(await transition(db, second.id, tenant, owner, "issued", null, uuid), "uuid_taken");
 
     // A sale cancelled after the request is not issued; the request goes to review.
     const changing = await settled(db, tenant);
     const third = await submit(db, tenant, "ticket", [changing]);
     assert.equal(await transition(db, third.id, tenant, owner, "in_progress"), "ok");
-    await attach(db, third.id, tenant, "pdf");
-    await attach(db, third.id, tenant, "xml");
+    const thirdStamp = randomUUID();
+    await attachBoth(db, third.id, tenant, thirdStamp);
     await db.query("update orders set status = 'cancelled' where id = $1", [changing]);
-    assert.equal(await transition(db, third.id, tenant, owner, "issued", null, randomUUID()), "sale_changed");
+    assert.equal(await transition(db, third.id, tenant, owner, "issued", null, thirdStamp), "sale_changed");
     assert.equal(await review(db, third.id), true);
 
     // The purge takes only what is due, queues its documents, and keeps the record.
@@ -204,13 +226,108 @@ export const cases = [
     assert.equal(await value(db, "select cfdi_purge_v1() as value"), 1);
     assert.equal(await value(db, "select count(*)::int as value from cfdi_request_private where request_id = any($1)",
       [[id, again.id]]), 1);
-    assert.deepEqual((await db.query("select object_key from cfdi_purge_queue where request_id = $1 order by object_key",
-      [again.id])).rows.map(r => r.object_key), [`${tenant}/${again.id}/pdf`, `${tenant}/${again.id}/xml`]);
+    // The legacy derived keys and both registered upload keys.
+    assert.deepEqual(await queued(db, again.id),
+      [`${tenant}/${again.id}/pdf`, `${tenant}/${again.id}/xml`, ...againKeys].sort());
     assert.deepEqual(await row(db, `select r.status,
         (select count(*)::int from cfdi_claims c where c.request_id = r.id) as claims,
         (select count(*)::int from cfdi_files f where f.request_id = r.id and f.purged_at is not null) as purged_files,
         (select count(*)::int from cfdi_events e where e.request_id = r.id and e.action = 'purged') as purged_events
       from cfdi_requests r where r.id = $1`, [again.id]),
     { status: "issued", claims: 1, purged_files: 2, purged_events: 1 });
+  }],
+  ["invoice file finalizer", async db => {
+    const { id: tenant } = await restaurant(db);
+    const owner = await login(db, tenant, "owner_id");
+    const waiter = await login(db, tenant, "waiter");
+    const { id } = await submit(db, tenant, "ticket", [await settled(db, tenant)]);
+    const upload = randomUUID();
+    const key = `${tenant}/${id}/pdf/${upload}`;
+    const reservations = () => value(db, "select count(*)::int as value from cfdi_upload_reservations where request_id = $1", [id]);
+
+    // Malformed calls, the wrong tenant or login, and a request not being worked on reserve nothing.
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: false, stamp: randomUUID() }), "invalid");
+    assert.equal(await recordFile(db, id, tenant, owner, "xml", upload, { stored: false, stamp: null }), "invalid");
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: false, bytes: 5242881 }), "invalid");
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: false, sha: "B".repeat(64) }), "invalid");
+    assert.equal(await recordFile(db, id, randomUUID(), owner, "pdf", upload, { stored: false }), "not_found");
+    assert.equal(await recordFile(db, id, tenant, waiter, "pdf", upload, { stored: false }), "forbidden");
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: false }), "illegal");
+    assert.equal(await reservations(), 0);
+
+    assert.equal(await transition(db, id, tenant, owner, "in_progress"), "ok");
+    // Finalizing needs a live reservation and the object in storage.
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: true }), "illegal");
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: false }), "ok");
+    assert.equal(await reservations(), 1);
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: true }), "file_conflict");
+    await stash(db, key);
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", upload, { stored: true }), "ok");
+    assert.deepEqual(await row(db, "select object_key, upload_id, bytes from cfdi_files where request_id = $1 and kind = 'pdf'", [id]),
+      { object_key: key, upload_id: upload, bytes: 2048 });
+    assert.equal(await reservations(), 0);
+
+    // The same file again needs no upload; a different one is refused, and a
+    // refusal after an upload expires its reservation for the purge.
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", randomUUID(), { stored: false }), "stored");
+    const other = randomUUID();
+    const otherKey = `${tenant}/${id}/pdf/${other}`;
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", other, { stored: false, sha: "c".repeat(64) }), "file_conflict");
+    await db.query("insert into cfdi_upload_reservations values ($1, $2, $3, clock_timestamp() + interval '15 minutes')",
+      [otherKey, tenant, id]);
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", other, { stored: true, sha: "c".repeat(64) }), "file_conflict");
+    assert.equal(await value(db, "select expires_at <= clock_timestamp() as value from cfdi_upload_reservations where object_key = $1",
+      [otherKey]), true);
+
+    // An XML carries its timbre's folio fiscal; a legacy unvalidated XML is replaced once and its key queued.
+    const legacyKey = await attach(db, id, tenant, "xml", { legacy: true });
+    const stamp = randomUUID();
+    const xmlUpload = randomUUID();
+    assert.equal(await recordFile(db, id, tenant, owner, "xml", xmlUpload, { stored: false, stamp }), "ok");
+    await stash(db, `${tenant}/${id}/xml/${xmlUpload}`);
+    assert.equal(await recordFile(db, id, tenant, owner, "xml", xmlUpload, { stored: true, stamp }), "ok");
+    assert.deepEqual(await row(db, "select upload_id, stamp_uuid from cfdi_files where request_id = $1 and kind = 'xml'", [id]),
+      { upload_id: xmlUpload, stamp_uuid: stamp });
+    assert.deepEqual(await queued(db, id), [legacyKey]);
+    assert.equal(await transition(db, id, tenant, owner, "issued", null, stamp), "ok");
+
+    // An issued request takes no more files.
+    assert.equal(await recordFile(db, id, tenant, owner, "pdf", randomUUID(), { stored: false, sha: "d".repeat(64) }), "illegal");
+  }],
+  ["invoice issue checks the timbre", async db => {
+    const { id: tenant } = await restaurant(db);
+    const owner = await login(db, tenant, "owner_id");
+    const { id } = await submit(db, tenant, "ticket", [await settled(db, tenant)]);
+    assert.equal(await transition(db, id, tenant, owner, "in_progress"), "ok");
+    // Unvalidated legacy uploads do not count: they must be uploaded again.
+    await attach(db, id, tenant, "pdf", { legacy: true });
+    await attach(db, id, tenant, "xml", { legacy: true });
+    const stamp = randomUUID();
+    assert.equal(await transition(db, id, tenant, owner, "issued", null, stamp), "files_missing");
+    await db.query("delete from cfdi_files where request_id = $1", [id]);
+    await attachBoth(db, id, tenant, stamp);
+    assert.equal(await transition(db, id, tenant, owner, "issued", null, randomUUID()), "stamp_mismatch");
+    assert.equal(await value(db, "select status as value from cfdi_requests where id = $1", [id]), "in_progress");
+    // The folio is compared as a uuid, whatever its case.
+    assert.equal(await transition(db, id, tenant, owner, "issued", null, stamp.toLowerCase()), "ok");
+  }],
+  ["invoice purge clears abandoned uploads", async db => {
+    const { id: tenant } = await restaurant(db);
+    const { id } = await submit(db, tenant, "ticket", [await settled(db, tenant)]);
+    const expired = `${tenant}/${id}/pdf/${randomUUID()}`;
+    const live = `${tenant}/${id}/xml/${randomUUID()}`;
+    await db.query(`insert into cfdi_upload_reservations values
+      ($1, $3, $4, clock_timestamp() - interval '1 second'), ($2, $3, $4, clock_timestamp() + interval '15 minutes')`,
+    [expired, live, tenant, id]);
+    // A key the worker already deleted, written again in storage afterwards.
+    const late = `${tenant}/${id}/pdf/${randomUUID()}`;
+    await db.query("insert into cfdi_purge_queue (object_key, restaurant_id, request_id, deleted_at) values ($1, $2, $3, now())",
+      [late, tenant, id]);
+    await stash(db, late);
+
+    assert.equal(await value(db, "select cfdi_purge_v1() as value"), 0);
+    assert.deepEqual(await queued(db, id), [expired, late].sort());
+    assert.deepEqual((await db.query("select object_key from cfdi_upload_reservations where request_id = $1", [id]))
+      .rows.map(r => r.object_key), [live]);
   }],
 ];

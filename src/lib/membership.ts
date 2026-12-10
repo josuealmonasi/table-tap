@@ -1,3 +1,4 @@
+import { isFacturasOnlyRole, type FACTURAS_ONLY_ROLE } from "@/lib/facturas-access";
 import { FISCAL_KEYS } from "@/lib/fiscal-settings";
 import { cache } from "react";
 import type { User } from "@supabase/supabase-js";
@@ -6,7 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Restaurant } from "@/lib/types";
 
 /**
- * Every role, in one list, because there were two.
+ * The roles available in the staff picker and the current SQL constraint.
  *
  * The union said "cashier" and the runtime check in `getMembership` had its own
  * hand-written array that didn't, so a real cashier resolved to `kitchen` and
@@ -16,7 +17,8 @@ import type { Restaurant } from "@/lib/types";
  */
 export const ROLES = ["owner", "manager", "waiter", "cashier", "kitchen", "support"] as const;
 
-export type Role = (typeof ROLES)[number];
+type ProvisionedRole = (typeof ROLES)[number];
+export type Role = ProvisionedRole | typeof FACTURAS_ONLY_ROLE;
 
 /**
  * Support resolves diners' complaints for one restaurant (owner design
@@ -55,7 +57,7 @@ export const SERVES = (role: Role): boolean => role === "waiter" || role === "ca
  * a processor involved, so it stays with the people who carry the card
  * machine — the API enforces the same rule.
  */
-export const SETTLES = (role: Role): boolean => role !== "kitchen" && !SUPPORTS(role);
+export const SETTLES = (role: Role): boolean => MANAGES(role) || SERVES(role);
 
 /**
  * Opens a customer account, puts a bill on one, and collects it: the people
@@ -73,7 +75,7 @@ export const KEEPS_ACCOUNTS = SETTLES;
  * Letting the floor drag tickets backwards would lose the kitchen's own record
  * of what it is working on.
  */
-export const MOVES_ORDERS = (role: Role): boolean => !SERVES(role) && !SUPPORTS(role);
+export const MOVES_ORDERS = (role: Role): boolean => MANAGES(role) || role === "kitchen";
 
 /**
  * Who may take an order at the counter and charge for it.
@@ -208,6 +210,8 @@ async function membershipOf(user: User): Promise<Membership | null> {
   // Co-owners (staff role 'owner') get the full owner experience; other roles
   // map through directly. An unrecognised role falls back to the least
   // privileged one rather than being trusted.
-  const role: Role = ROLES.includes(staff.role as Role) ? (staff.role as Role) : "kitchen";
-  return { restaurant: withoutCredentials(staff.restaurant), role };
+  const role = staff.role;
+  if (isFacturasOnlyRole(role)) return { restaurant: withoutCredentials(staff.restaurant), role };
+  const knownRole = ROLES.find(known => known === role) ?? "kitchen";
+  return { restaurant: withoutCredentials(staff.restaurant), role: knownRole };
 }

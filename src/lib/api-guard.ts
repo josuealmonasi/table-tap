@@ -1,3 +1,4 @@
+import { isFacturasOnlyRole } from "@/lib/facturas-access";
 import { getMember, MANAGES, type Role } from "@/lib/membership";
 import type { Restaurant } from "@/lib/types";
 export { withinDecisionLimit } from "@/lib/support-queue";
@@ -26,7 +27,7 @@ interface OwnerActor extends Actor {
 /** One auth round trip: a route handler gets no `cache` memo, so asking twice paid twice. */
 async function member(): Promise<{ actor: Actor; restaurant: Restaurant; userId: string } | null> {
   const { user, membership } = await getMember();
-  if (!user || !membership) return null;
+  if (!user || !membership || isFacturasOnlyRole(membership.role)) return null;
   return {
     actor: { restaurantId: membership.restaurant.id, role: membership.role, email: user.email ?? "staff" },
     restaurant: membership.restaurant,

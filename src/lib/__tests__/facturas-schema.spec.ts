@@ -9,7 +9,7 @@ const fn = (name: string): string =>
 const table = (name: string): string =>
   section.split(`create table if not exists ${name} (`)[1].split("\n);")[0];
 
-const TABLES = ["cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue"];
+const TABLES = ["cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations"];
 const FUNCTIONS: Record<string, string> = {
   cfdi_may_manage_v1: "uuid, uuid",
   cfdi_lock_orders_v1: "uuid, uuid[], uuid",
@@ -18,6 +18,7 @@ const FUNCTIONS: Record<string, string> = {
   cfdi_match_v1: "uuid, uuid, uuid, uuid[]",
   cfdi_transition_v1: "uuid, uuid, uuid, text, text, text",
   cfdi_purge_v1: "",
+  cfdi_record_file_v1: "uuid, uuid, uuid, text, uuid, int, text, uuid, boolean",
 };
 
 describe("facturas data is server-only", () => {
@@ -39,6 +40,16 @@ describe("facturas data is server-only", () => {
     expect(section).toContain("grant select on public.cfdi_events to service_role;");
     expect(section).toContain("revoke all on sequence cfdi_events_id_seq from anon, authenticated, public;");
     expect(section).toContain("grant select, update on public.cfdi_purge_queue to service_role;");
+  });
+
+  it("writes file rows only through the finalizer, and keeps reservations from every key", () => {
+    expect(section).toContain("revoke insert, update, delete on public.cfdi_files from service_role;");
+    expect(section).toContain("grant select on public.cfdi_files to service_role;");
+    expect(section).not.toMatch(/grant [^;]*(insert|update|delete)[^;]* on public\.cfdi_files/);
+    expect(section).toContain("revoke all on cfdi_upload_reservations from anon, authenticated, public, service_role;");
+    expect(section).not.toMatch(/grant [^;]* on (public\.)?cfdi_upload_reservations/);
+    // A reservation outlives its request and its restaurant, like a queued deletion.
+    expect(table("cfdi_upload_reservations")).not.toMatch(/references/);
   });
 
   it("makes every factura function a definer with a fixed search path, callable by the server only", () => {
@@ -76,9 +87,11 @@ describe("facturas rules live in the database", () => {
     expect(section).toContain("check ((status = 'issued') = (cfdi_uuid is not null and issued_at is not null))");
     expect(section).toContain("rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'");
     expect(section).toContain("case kind when 'pdf' then 5242880 else 1048576 end");
-    expect(table("cfdi_files")).toContain(
-      "check (object_key = restaurant_id::text || '/' || request_id::text || '/' || kind)",
-    );
+    expect(section).toContain(`add constraint cfdi_files_object_key check (
+  object_key = restaurant_id::text || '/' || request_id::text || '/' || kind
+    || coalesce('/' || upload_id::text, '')
+);`);
+    expect(section).toContain("(upload_id is not null and kind = 'xml') = (stamp_uuid is not null)");
   });
 
   it("locks the restaurant before the request, the staff row and the orders", () => {
@@ -134,6 +147,30 @@ describe("facturas rules live in the database", () => {
     expect(body).toContain("purge_after = now() + interval '90 days'");
   });
 
+  it("issues only finalized files, with the folio fiscal the XML's timbre carries", () => {
+    const body = fn("cfdi_transition_v1");
+    expect(body).toMatch(/f\.purged_at is null\s+and f\.upload_id is not null\) < 2 then\s+return 'files_missing';/);
+    const mismatch = body.indexOf("then return 'stamp_mismatch'");
+    expect(mismatch).toBeGreaterThan(body.indexOf("'files_missing'"));
+    expect(mismatch).toBeLessThan(body.indexOf("set status = 'issued'"));
+    expect(body).toContain("f.kind = 'xml' and f.purged_at is null and f.stamp_uuid = v_uuid::uuid");
+  });
+
+  it("finalizes an upload under the request's lock, only for a stored object it reserved", () => {
+    const body = fn("cfdi_record_file_v1");
+    expect(body.indexOf("from public.restaurants where id = p_restaurant for share"))
+      .toBeLessThan(body.indexOf("for update"));
+    expect(body.indexOf("for update")).toBeLessThan(body.indexOf("cfdi_may_manage_v1"));
+    expect(body).toContain("v_status <> 'in_progress'");
+    expect(body).toContain("(p_kind = 'xml') <> (p_stamp_uuid is not null)");
+    expect(body).toContain("clock_timestamp() + interval '15 minutes'");
+    expect(body).toMatch(/where object_key = v_key and expires_at > clock_timestamp\(\) for update;\s+if not found then return 'illegal'/);
+    expect(body).toContain("from storage.objects where bucket_id = 'cfdi-files' and name = v_key");
+    expect(body).toContain("delete from public.cfdi_upload_reservations where object_key = v_key;");
+    // A refusal after the upload expires the reservation, so the purge deletes the object.
+    expect(body).toContain("update public.cfdi_upload_reservations set expires_at = clock_timestamp() where object_key = v_key;");
+  });
+
   it("matches a typed request through the same claim path and cutoff", () => {
     const body = fn("cfdi_match_v1");
     expect(body).toContain("v_state := public.cfdi_lock_orders_v1(p_restaurant, v_orders, p_request);");
@@ -148,6 +185,10 @@ describe("facturas rules live in the database", () => {
     expect(body).toContain("insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)");
     expect(body).toContain("'system', 'purged'");
     expect(body).not.toMatch(/delete from public\.cfdi_(requests|claims|events|files)\b/);
+    expect(body).toContain("delete from public.cfdi_upload_reservations where expires_at <= clock_timestamp()");
+    expect(body).toContain("from storage.objects o");
+    expect(body).toContain("returning f.object_key, f.restaurant_id, f.request_id");
+    expect(body).toContain("union select object_key, restaurant_id, request_id from files");
   });
 });
 
@@ -160,5 +201,14 @@ describe("contador and stored invoice files", () => {
   it("keeps the invoice bucket private and queues both derived keys on purge and deletion", () => {
     expect(schema).toMatch(/values \('cfdi-files', 'cfdi-files', false\)/);
     expect(schema.match(/cross join \(values \('pdf'\), \('xml'\)\) k\(kind\)/g)?.length).toBe(2);
+  });
+  it("queues every registered file and expires every reservation when a restaurant is deleted", () => {
+    const body = schema.slice(schema.indexOf("create or replace function public.admin_delete_restaurant(")).split("$$;")[0];
+    const files = body.indexOf("select f.object_key, f.restaurant_id, f.request_id from public.cfdi_files f");
+    expect(files).toBeGreaterThan(0);
+    expect(body).toContain("not exists (select 1 from public.cfdi_purge_queue q where q.object_key = f.object_key)");
+    const reservations = body.indexOf("update public.cfdi_upload_reservations set expires_at = clock_timestamp()");
+    expect(reservations).toBeGreaterThan(0);
+    for (const at of [files, reservations]) expect(at).toBeLessThan(body.indexOf("foreach v_table in array"));
   });
 });

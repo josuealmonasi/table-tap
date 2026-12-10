@@ -1,7 +1,9 @@
+import { FACTURAS_PATH } from "@/lib/facturas-access";
+
 /**
  * Where sign-in may send someone afterwards, besides the usual dashboard.
  *
- * Exactly two places, each spelled out in full:
+ * Allow each destination in full:
  *
  * - The assigned-tier pay link (src/app/api/billing/assigned/route.ts): an
  *   owner who opened that email signed out landed on the dashboard and lost
@@ -11,8 +13,10 @@
  *   signed out was sent to sign in and then lost the order (owner report
  *   2026-12-01).
  *
+ * - The Facturas inbox.
+ *
  * Anything else is refused, so `?next=` can never point sign-in at another
- * site or page. Both patterns are anchored and allow no extra parameters.
+ * site or page. The patterns are anchored and allow no extra parameters.
  */
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ALLOWED = [
@@ -21,6 +25,7 @@ const ALLOWED = [
 ];
 
 export function safeLoginNext(value: unknown): string | null {
+  if (value === FACTURAS_PATH) return FACTURAS_PATH;
   return typeof value === "string" && ALLOWED.some(pattern => pattern.test(value)) ? value : null;
 }
 
