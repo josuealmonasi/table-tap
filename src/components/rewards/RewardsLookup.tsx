@@ -9,6 +9,7 @@ import CardDownload from "@/components/loyalty/CardDownload";
 import { BackIcon } from "@/components/ui/icons";
 import CardEmail from "@/components/loyalty/CardEmail.react-component";
 import RewardsSkeleton from "./RewardsSkeleton";
+import WalletButtons from "./WalletButtons";
 
 interface RewardsLookupProps {
   /** The menu the diner came from, already checked to be one (`/r/…`). */
@@ -41,6 +42,7 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
                 initialEmail={card.email} initialPending={card.emailPending} />
               : <p className="tt-muted">{t("cardEmail.ownerRequired")}</p>}
             {error && <p className="tt-field-error" role="alert">{error}</p>}
+            {card.wallet && card.view && <WalletButtons view={card.view} wallet={card.wallet} />}
             {saveAgain ? (
               <div style={{ marginTop: "var(--tt-space-4)" }}>
                 <CardDownload face={card.face} qr={card.qr} />

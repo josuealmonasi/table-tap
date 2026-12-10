@@ -9,6 +9,8 @@ import EarnedRewards from "@/components/dashboard/loyalty/EarnedRewards";
 import { headers } from "next/headers";
 import { cardFace } from "@/lib/loyalty/face";
 import { qrGrid } from "@/lib/loyalty/qr-grid";
+import { anyWallet, configuredWallets } from "@/lib/loyalty/wallet/config";
+import { walletSwitchSaved } from "@/lib/loyalty/wallet/card";
 
 /** Twelve zeros: a valid code that no card has, so the preview is plainly a sample. */
 const SAMPLE_CODE = "000000000000";
@@ -66,5 +68,9 @@ export default async function LoyaltyPage() {
     : null;
   const preview = face ? { face, qr: qrGrid(face.qrPayload) } : null;
 
-  return <LoyaltyAdmin program={program} preview={preview} />;
+  // "Tarjeta en Wallet" exists only once the deployment has a wallet's
+  // credentials and the restaurant has a program to put in it.
+  const walletEnabled = savedProgram && anyWallet(configuredWallets()) ? await walletSwitchSaved(r.id) : null;
+
+  return <LoyaltyAdmin program={program} preview={preview} walletEnabled={walletEnabled} />;
 }

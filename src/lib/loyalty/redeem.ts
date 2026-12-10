@@ -1,6 +1,7 @@
 import { cardIdForCode, cardLabel } from "./credential";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { standing } from "./standing";
+import { walletCardChanged } from "./wallet/updates";
 import type { CardResult } from "./server";
 import type { LadderStep } from "./ladder";
 
@@ -41,6 +42,7 @@ export async function redeem(
   }
   const row = data as RedemptionSnapshot | Exclude<RedeemResult, CardResult>;
   if ("error" in row) return row;
+  walletCardChanged(restaurantId, cardId);
   // Read the saved answer, never today's standing: a retry after a lost
   // response must still describe the reward that was actually handed over.
   return { standing: standing(row.progress, row.steps, row.done), round: row.round_no, spent: row.reward, label: cardLabel(cardId) };

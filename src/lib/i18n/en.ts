@@ -3873,6 +3873,26 @@ votes: "Votes",
     policyRequired: "Two-step: required. Every admin account must turn it on to get in.",
     policyOptional: "Two-step: optional. An admin without an authenticator app gets in with the password alone.",
   },
+  /** Apple Wallet and Google Wallet passes of the visit card (off until configured). */
+  wallet: {
+    addApple: "Add to Apple Wallet",
+    addGoogle: "Add to Google Wallet",
+    failed: "Couldn't create the pass",
+    visits: "Visits",
+    nextReward: "Next reward",
+    reward: "Your reward",
+    readyValue: "Ready to redeem: {reward}",
+    roundDone: "All rewards redeemed this round",
+    card: "Card",
+    howItWorks: "How it works",
+    howHint: "Show this pass when you pay to get your visit stamped. It updates by itself.",
+    description: "{name} visit card",
+    checkAt: "Check your card at {site}",
+    privacyLabel: "Privacy",
+    privacy: "When you add this card to your wallet, Apple or Google receives its data: the restaurant's name, your visits, your rewards and the card's code inside the QR. You can remove it from your wallet at any time.",
+    switchLabel: "Card in Wallet",
+    switchHint: "Diners can add their card to Apple Wallet or Google Wallet from their card's page. It updates itself with every visit.",
+  },
 };
 
 export type Messages = typeof en;

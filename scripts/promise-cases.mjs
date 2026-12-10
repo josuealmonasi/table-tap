@@ -229,7 +229,7 @@ export const STATES = [
     as: "owner",
     path: "/dashboard/loyalty",
     says: /hasta 4, cada una|up to 4, each/i,
-    keeps: /añadir recompensa|add a reward/i,
+    keeps: /agregar recompensa|add a reward/i,
   },
   {
     // Switched off, the page used to be a bare form: nothing said the card was

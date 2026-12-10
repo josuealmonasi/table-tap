@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { localToday } from "@/lib/loyalty/day";
+import { walletCardChanged } from "@/lib/loyalty/wallet/updates";
 
 export const runtime = "nodejs";
 
@@ -30,7 +31,7 @@ export async function DELETE(req: NextRequest) {
 
   const db = createAdminClient();
   const [{ data: visit }, { data: restaurant }] = await Promise.all([
-    db.from("loyalty_visits").select("visit_day, actor_email")
+    db.from("loyalty_visits").select("card_id, visit_day, actor_email")
       .eq("id", id).eq("restaurant_id", actor.restaurantId).maybeSingle(),
     db.from("restaurants").select("timezone").eq("id", actor.restaurantId).single(),
   ]);
@@ -56,6 +57,7 @@ export async function DELETE(req: NextRequest) {
     return await apiError("apiErr.generic", 500);
   }
 
+  walletCardChanged(actor.restaurantId, visit.card_id);
   await logEvent({
     restaurantId: actor.restaurantId,
     actor: actor.email,

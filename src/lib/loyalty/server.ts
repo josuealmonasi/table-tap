@@ -11,6 +11,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { can, type PlanLimits } from "@/lib/plan";
 import { standing, type Standing } from "@/lib/loyalty/standing";
 import { ladderOf, type LadderStep } from "@/lib/loyalty/ladder";
+import { walletCardChanged } from "@/lib/loyalty/wallet/updates";
 
 export interface LoyaltyProgram {
   active: boolean;
@@ -161,5 +162,6 @@ export async function stamp(restaurantId: string, code: string, actor: string, s
   const row = (data as { progress: number; goal: number; stamped: boolean; refusal: StampRefusal | null }[] | null)?.[0];
   if (!row) return { error: "notHere" };
   if (row.refusal) return { refused: row.refusal };
+  if (row.stamped) walletCardChanged(restaurantId, cardId);
   return { ...await standingAfter(restaurantId, cardId, row), stamped: row.stamped };
 }
