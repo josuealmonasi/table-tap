@@ -52,7 +52,7 @@ export default function AccountCreditDialog({ charge, owed, currency, onClose, o
       </div>
       <div className="tt-field" role="group" aria-labelledby="account-credit-reason">
         <div className="tt-mod-label" id="account-credit-reason">{t("writeOff.reason")}</div>
-        <div className="tt-tip-row" style={{ flexWrap: "wrap" }}>
+        <div className="tt-tip-row tt-flex-wrap">
           {WRITE_OFF_REASONS.map(key => <button key={key} type="button" disabled={busy}
             className={`tt-tip-chip ${reason === key ? "tt-tip-chip-active" : ""}`} aria-pressed={reason === key}
             onClick={() => setReason(key)}>{t(`accountCredit.${key}`)}</button>)}

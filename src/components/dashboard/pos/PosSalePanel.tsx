@@ -60,7 +60,7 @@ export default function PosSalePanel({
   );
   return (
     <aside className="tt-pos-cart">
-      <h3 className="tt-serif" style={{ marginTop: 0 }}>
+      <h3 className="tt-serif tt-mt-0">
         {t("pos.sale")}
       </h3>
 

@@ -88,7 +88,7 @@ function CardSaveControls({ url, failed, fileName, code }: CardSaveControlsProps
           {t("loyaltyOffer.download")}
         </a>
       )}
-      <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("loyaltyOffer.iosHint")}</p>
+      <p className="tt-muted tt-text-12 tt-m-0">{t("loyaltyOffer.iosHint")}</p>
     </>
   );
 }

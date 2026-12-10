@@ -87,7 +87,7 @@ export default function AccountsPanel({ currency, timeZone, canOpen, unlocksWith
         {notice && <p className="tt-field-error" role="status">{notice}</p>}
 
         <section className="tt-section">
-          <p className="tt-muted" style={{ marginTop: 0, fontSize: 13 }}>
+          <p className="tt-muted tt-mt-0 tt-text-13">
             {t("accounts.intro")}
             {accounts && owedTotal.some(b => b.amount > 0) && ` ${t("accounts.owedTotal", { amount: balancesLabel(owedTotal) })}`}
           </p>
@@ -103,12 +103,11 @@ export default function AccountsPanel({ currency, timeZone, canOpen, unlocksWith
           ) : (
             <>
               <input
-                className="tt-input"
+                className="tt-input tt-mb-3"
                 placeholder={t("accounts.searchName")}
                 aria-label={t("accounts.searchName")}
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                style={{ marginBottom: "var(--tt-space-3)" }}
               />
               <ul className="tt-account-list">
                 {shown.map(a => (

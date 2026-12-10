@@ -49,9 +49,9 @@ export default function LoyaltyAdmin({ program, preview, walletEnabled = null }:
               {preview && (
                 <section className="tt-section">
                   <div className="tt-section-head">
-                    <h2 className="tt-serif" style={{ margin: 0 }}>{t("loyaltyAdmin.previewTitle")}</h2>
+                    <h2 className="tt-serif tt-m-0">{t("loyaltyAdmin.previewTitle")}</h2>
                   </div>
-                  <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>{t("loyaltyAdmin.previewHint")}</p>
+                  <p className="tt-muted tt-text-13 tt-mt-0">{t("loyaltyAdmin.previewHint")}</p>
                   <div className="tt-loyalty-preview">
                     <CardDownload face={preview.face} qr={preview.qr} preview />
                   </div>

@@ -116,7 +116,7 @@ function Dialog({
   }, [onResolve, options.danger]);
 
   return (
-    <div className="tt-dialog-overlay" style={{ zIndex: 110 }} onClick={() => onResolve(false)}>
+    <div className="tt-dialog-overlay tt-confirm-dialog-overlay" onClick={() => onResolve(false)}>
       <div
         ref={dialogRef}
         className="tt-dialog"
@@ -125,11 +125,11 @@ function Dialog({
         aria-label={options.title}
         onClick={e => e.stopPropagation()}
       >
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {options.title}
         </h3>
         {options.message && (
-          <p className="tt-muted" style={{ marginTop: "var(--tt-space-2)" }}>
+          <p className="tt-muted tt-mt-2">
             {options.message}
           </p>
         )}

@@ -96,12 +96,12 @@ export default function FacturaIntake({ restaurantId, ticketToken, invalidTicket
   const date = purchase && new Intl.DateTimeFormat(dateLocale(locale), { dateStyle: "long", timeZone: "UTC" })
     .format(new Date(`${purchase.purchaseDate}T00:00:00Z`));
 
-  return <div className="tt-landing"><section className="tt-login-card" style={{ maxWidth: 500, textAlign: "start" }}>
-    <h1 className="tt-serif" style={{ marginTop: 0 }}>{t("factura.title")}</h1>
+  return <div className="tt-landing"><section className="tt-login-card tt-factura-card">
+    <h1 className="tt-serif tt-mt-0">{t("factura.title")}</h1>
     <div aria-busy={loading} style={facturaStack}>
       {loading && <><span className="tt-sr-only" role="status">{t("factura.loading")}</span><FacturaSkeleton /></>}
       {purchase && <div style={facturaStack}>
-        <h2 className="tt-serif" style={{ margin: 0, overflowWrap: "anywhere" }}>{purchase.restaurantName}</h2>
+        <h2 className="tt-serif tt-factura-restaurant">{purchase.restaurantName}</h2>
         <div><strong>{t("factura.folio")}</strong> {purchase.folio}</div>
         <div><strong>{t("factura.purchaseDate")}</strong> {date}</div>
         <div><strong>{t("factura.amount")}</strong> {formatTicketTotal(purchase.total, purchase.currency)}</div>
@@ -119,7 +119,7 @@ export default function FacturaIntake({ restaurantId, ticketToken, invalidTicket
         <FacturaFields manual={!ticketToken} errors={errors} />
         {Object.keys(errors).length > 0 && <p role="alert" className="tt-field-error">{t("apiErr.facturas.invalid")}</p>}
         {message && <p role="alert" className="tt-field-error">{message}</p>}
-        <button className="tt-btn tt-btn-primary" style={{ minHeight: 44 }} disabled={busy} type="submit">
+        <button className="tt-btn tt-btn-primary tt-factura-submit" disabled={busy} type="submit">
           {t(busy ? "factura.sending" : "factura.submit")}
         </button>
       </form>}

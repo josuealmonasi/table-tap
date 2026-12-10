@@ -116,7 +116,7 @@ export default function NavDrawer({
                 return item.soon ? (
                   <span key={item.href} className="tt-drawer-link tt-drawer-link-soon">
                     <Glyph size={18} className="tt-drawer-emoji" /> {t(item.titleKey)}
-                    <span className="tt-badge" style={{ marginLeft: "auto" }}>
+                    <span className="tt-badge tt-ml-auto">
                       {t("nav.soon")}
                     </span>
                   </span>

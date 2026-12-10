@@ -34,12 +34,12 @@ export default function PhoneRequest({ restaurantId, phone, onDecided }: PhoneRe
   function approve() { void decide(true); }
   function reject() { void decide(false); }
   return (
-    <div className="tt-request-chip" style={{ flexWrap: "wrap" }}>
+    <div className="tt-request-chip tt-flex-wrap">
       <span>
         <strong>{t("dash.tableN", { label: phone.tableLabel })}</strong>{SEP}
         {t("join.phone", { code: phone.id.slice(0, 6).toUpperCase() })}{SEP}{t("join.ask")}
       </span>
-      <div className="tt-row" style={{ flexWrap: "wrap", gap: "var(--tt-space-2)" }}>
+      <div className="tt-row tt-flex-wrap tt-gap-2">
         <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy} onClick={approve}>{t("join.approve")}</button>
         <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={reject}>{t("join.reject")}</button>
       </div>

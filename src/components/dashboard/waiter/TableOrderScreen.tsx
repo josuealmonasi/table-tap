@@ -171,7 +171,7 @@ export default function TableOrderScreen({
       <div className="tt-dash">
         <div className="container">
           <header className="tt-dash-head">
-            <h1 className="tt-serif" style={{ margin: 0 }}>
+            <h1 className="tt-serif tt-m-0">
               {t("waiter.title")}
             </h1>
           </header>

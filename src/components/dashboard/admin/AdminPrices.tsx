@@ -23,7 +23,7 @@ export default function AdminPrices({ prices, busy, onSchedule }: AdminPricesPro
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("adminPrices.title")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("adminPrices.title")}</h3>
       </div>
       <div className="tt-admin-table">
         {prices.map(p => (

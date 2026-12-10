@@ -143,7 +143,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 dinner over a contract with their restaurant would be absurd. */}
             {membership?.role === "owner" &&
               needsTerms(membership.restaurant.terms_version) && <TermsGate />}
-            <main style={{ flex: 1 }}>{children}</main>
+            <main className="tt-flex-1">{children}</main>
             <Footer />
           </ToastProvider>
         </LocaleProvider>

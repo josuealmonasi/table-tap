@@ -9040,6 +9040,135 @@ a.tt-user-plan:hover {
   gap: var(--tt-space-1);
 }
 
+/* ── Former inline styles, batch 4 ────────────────────────────────────── */
+/* Loading skeletons */
+.tt-admin-skeleton-row {
+  display: flex;
+  gap: var(--tt-space-3);
+  align-items: center;
+  padding: var(--tt-space-3) var(--tt-space-1);
+}
+/* Sized in em so it takes the figure's own size at every width. */
+.tt-analytics-skeleton-figure {
+  width: 70%;
+  height: 1.1em;
+}
+.tt-analytics-skeleton-row {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--tt-space-2) var(--tt-space-1);
+}
+.tt-pos-skeleton-section + .tt-pos-skeleton-section {
+  margin-top: var(--tt-space-6);
+}
+.tt-profile-skeleton-card {
+  max-width: 520px;
+}
+.tt-qr-skeleton-url {
+  max-width: 100%;
+}
+.tt-form-skeleton-submit {
+  align-self: flex-end;
+}
+.tt-list-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-4);
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius);
+}
+
+/* Pages */
+.tt-auth-confirm-title {
+  margin: var(--tt-space-2) 0 var(--tt-space-1);
+}
+.tt-dashboard-no-restaurant {
+  padding: var(--tt-space-7);
+  font-family: system-ui;
+}
+.tt-landing-emoji {
+  font-size: 48px;
+}
+.tt-landing-hint {
+  font-size: 13px;
+  margin-top: var(--tt-space-5);
+}
+.tt-statement-title {
+  margin: var(--tt-space-1) 0 var(--tt-space-2);
+}
+.tt-factura-card {
+  max-width: 500px;
+  text-align: start;
+}
+.tt-factura-restaurant {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tt-factura-submit {
+  min-height: 44px;
+}
+
+/* Dashboard and shared components */
+.tt-admin-support-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tt-space-2);
+  margin: 6px 0 var(--tt-space-3); /* off-scale: the 6px this row had inline, kept as is */
+}
+.tt-admin-support-note-body {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.tt-admin-users-actions {
+  display: flex;
+  gap: 2px;
+}
+.tt-recipe-line-error {
+  grid-column: 1 / -1;
+}
+.tt-card-email-address {
+  overflow-wrap: anywhere;
+}
+.tt-coupons-search {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.tt-stock-email-recipients {
+  list-style: none;
+  padding: 0;
+}
+.tt-stock-email-address {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tt-support-limit-field {
+  width: 180px;
+}
+.tt-remove-staff-accounts {
+  list-style: none;
+  padding: 0;
+  margin: var(--tt-space-2) 0 0;
+}
+/* Beats `.tt-pos-cart > p`, which zeroes every paragraph in the panel. */
+.tt-pos-cart > .tt-pad-order-pays-later {
+  font-size: 12px;
+  margin: 0 0 var(--tt-space-3);
+}
+.tt-split-slot {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0;
+  overflow-wrap: anywhere;
+}
+/* Above an open modal, which the confirm can be raised from. */
+.tt-confirm-dialog-overlay {
+  z-index: 110;
+}
+
 /* ── Utilities for local layout and typography overrides ──────────────── */
 /* Spacing */
 .tt-gap-2 { gap: var(--tt-space-2); }

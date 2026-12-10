@@ -48,10 +48,10 @@ export function QrCardSkeleton() {
       <div className="tt-qr-code">
         <Skeleton width="100%" height="100%" radius={4} />
       </div>
-      <div className="tt-qr-meta" style={{ flex: 1 }}>
+      <div className="tt-qr-meta tt-flex-1">
         <Skeleton width={170} height={16} />
         <Skeleton width={120} height={12} />
-        <Skeleton width={240} height={12} style={{ maxWidth: "100%" }} />
+        <Skeleton width={240} height={12} className="tt-qr-skeleton-url" />
         <div className="tt-qr-actions">
           <Skeleton width={110} height={32} radius={10} />
           <Skeleton width={80} height={32} radius={10} />
@@ -82,11 +82,11 @@ export function SectionSkeletonCard({
 /** Stacked form controls — the shape most dashboard cards settle into. */
 export function FormSkeleton({ fields = 3 }: { fields?: number }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--tt-space-3)" }}>
+    <div className="tt-flex tt-flex-col tt-gap-3">
       {Array.from({ length: fields }).map((_, i) => (
         <Skeleton key={i} width="100%" height={40} radius={10} />
       ))}
-      <Skeleton width={140} height={36} radius={10} style={{ alignSelf: "flex-end" }} />
+      <Skeleton width={140} height={36} radius={10} className="tt-form-skeleton-submit" />
     </div>
   );
 }

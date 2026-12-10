@@ -130,10 +130,10 @@ export default function AdminPanel({
         <div role="tabpanel" tabIndex={0} id="admin-panel-logins" aria-labelledby="admin-tab-logins" hidden={tab !== "logins"}>
         <div className="tt-section">
           <div className="tt-section-head">
-            <h3 className="tt-serif" style={{ margin: 0 }}>
+            <h3 className="tt-serif tt-m-0">
               {t("admin.usersWithoutRestaurant")}
             </h3>
-            <span className="tt-muted" style={{ fontSize: 12 }}>
+            <span className="tt-muted tt-text-12">
               {t("admin.total", { n: unaffiliated.length })}
             </span>
           </div>

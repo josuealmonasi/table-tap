@@ -109,7 +109,7 @@ export default function CorteCard({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("corte.title")}
         </h3>
         {(hasActivity || shifts.length > 0) && (
@@ -118,14 +118,14 @@ export default function CorteCard({
           </button>
         )}
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+      <p className="tt-muted tt-text-13 tt-mt-0">
         {t("corte.hint")}
       </p>
 
       <ShiftBlock shifts={shifts} currency={currency} timeZone={timeZone} restaurantName={restaurantName} />
 
       {!hasActivity ? (
-        <p className="tt-muted" style={{ fontSize: 13, margin: 0 }}>
+        <p className="tt-muted tt-text-13 tt-m-0">
           {t("corte.empty")}
         </p>
       ) : (

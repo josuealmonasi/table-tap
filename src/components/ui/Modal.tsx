@@ -128,7 +128,7 @@ export function Modal({
         {title && <h3 className="tt-modal-title">{title}</h3>}
         {recovery?.notice}
         <DirtyCloseContext.Provider value={guard}>
-          {recovery ? <fieldset disabled={recovery.blocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>{children}</fieldset> : children}
+          {recovery ? <fieldset disabled={recovery.blocked} className="tt-fieldset-reset tt-m-0">{children}</fieldset> : children}
         </DirtyCloseContext.Provider>
       </div>
     </div>

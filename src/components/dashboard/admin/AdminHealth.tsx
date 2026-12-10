@@ -15,7 +15,7 @@ export default function AdminHealth({ health }: AdminHealthProps) {
   const t = useT();
   const { locale } = useLocale();
   const [fineOpen, setFineOpen] = useState(false);
-  if (!health) return <div className="tt-section"><div className="tt-section-head"><h3 className="tt-serif" style={{ margin: 0 }}>{t("adminHealth.title")}</h3></div><p className="tt-muted" role="status">{t("adminHealth.unavailable")}</p></div>;
+  if (!health) return <div className="tt-section"><div className="tt-section-head"><h3 className="tt-serif tt-m-0">{t("adminHealth.title")}</h3></div><p className="tt-muted" role="status">{t("adminHealth.unavailable")}</p></div>;
   const stale = schedulerStale(health.schedulerLastRun);
   const when = (iso: string | null) => iso
     ? new Date(iso).toLocaleString(dateLocale(locale), { timeZone: "America/Mexico_City" })
@@ -52,7 +52,7 @@ export default function AdminHealth({ health }: AdminHealthProps) {
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("adminHealth.title")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("adminHealth.title")}</h3>
         <span className={bad.length ? "tt-admin-health-count tt-admin-health-count--bad" : "tt-admin-health-count"} role="status">
           {bad.length ? t("adminHealth.needsLook", { n: bad.length }) : t("adminHealth.allGood")}
         </span>

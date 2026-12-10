@@ -101,15 +101,15 @@ export default function StampCard({
             onAnother={reset}
           />
         ) : !mayStamp ? (
-          <p className="tt-muted" role="status" style={{ fontSize: 14 }}>{t("loyalty.needsSale")}</p>
+          <p className="tt-muted tt-text-14" role="status">{t("loyalty.needsSale")}</p>
         ) : (
           <div className="tt-scan-stage">
-            <p className="tt-muted" style={{ fontSize: 13 }}>{t(saleId ? "loyalty.saleNote" : "loyalty.overrideNote")}</p>
+            <p className="tt-muted tt-text-13">{t(saleId ? "loyalty.saleNote" : "loyalty.overrideNote")}</p>
             {problem ? (
-              <p className="tt-muted" style={{ fontSize: 14 }}>{problem}</p>
+              <p className="tt-muted tt-text-14">{problem}</p>
             ) : (
               <>
-                <p className="tt-muted" style={{ fontSize: 13 }}>{t("loyalty.scanHint")}</p>
+                <p className="tt-muted tt-text-13">{t("loyalty.scanHint")}</p>
                 {scanning && <video ref={videoRef} className="tt-scan-view" muted playsInline />}
               </>
             )}

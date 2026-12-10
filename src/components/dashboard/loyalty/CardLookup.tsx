@@ -77,7 +77,7 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
   return (
     <section className="tt-section">
       <div className="tt-section-head">
-        <h2 className="tt-serif" style={{ margin: 0 }}>{t("loyaltyAdmin.lookupTitle")}</h2>
+        <h2 className="tt-serif tt-m-0">{t("loyaltyAdmin.lookupTitle")}</h2>
       </div>
       <form
         className="tt-stamp-type-row"
@@ -111,17 +111,17 @@ export default function CardLookup({ active, support = false }: CardLookupProps)
       </div>
       {scanning && (
         problem
-          ? <p className="tt-muted" style={{ fontSize: 13 }}>{problem}</p>
+          ? <p className="tt-muted tt-text-13">{problem}</p>
           : (
             <>
-              <p className="tt-muted" style={{ fontSize: 13, margin: "var(--tt-space-2) 0" }}>{t("loyaltyAdmin.scanning")}</p>
+              <p className="tt-muted tt-text-13 tt-mt-2 tt-mb-2">{t("loyaltyAdmin.scanning")}</p>
               <video ref={videoRef} className="tt-scan-view" muted playsInline />
             </>
           )
       )}
       {error && <p className="tt-field-error" role="alert">{error}</p>}
 
-      {!result && !error && !scanning && <p className="tt-muted" style={{ fontSize: 13 }}>{t("loyaltyAdmin.lookupHint")}</p>}
+      {!result && !error && !scanning && <p className="tt-muted tt-text-13">{t("loyaltyAdmin.lookupHint")}</p>}
       {result && <CardLookupResult key={result.code} code={result.code} card={result.card}
         active={active} onChanged={look} onDeleted={clearDeleted} support={support} />}
     </section>

@@ -39,7 +39,7 @@ export default function PlanUsage({
   return (
     <div className="tt-section">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>
+        <h3 className="tt-serif tt-m-0">
           {t("plan.usageTitle")}
         </h3>
       </div>

@@ -18,14 +18,14 @@ export default function TablesLoading() {
         </header>
 
         <SectionSkeletonCard headWidth={170}>
-          <Skeleton width="60%" height={12} style={{ margin: "0 0 var(--tt-space-4)" }} />
+          <Skeleton width="60%" height={12} className="tt-mt-0 tt-mb-4" />
           <QrCardSkeleton />
         </SectionSkeletonCard>
 
-        <div style={{ marginTop: "var(--tt-space-4)" }}>
+        <div className="tt-mt-4">
           <SectionSkeletonCard headWidth={140}>
-            <Skeleton width="100%" height={43} radius={999} style={{ marginBottom: "var(--tt-space-4)" }} />
-            <div className="tt-add-above" style={{ display: "flex", gap: "var(--tt-space-3)" }}>
+            <Skeleton width="100%" height={43} radius={999} className="tt-mb-4" />
+            <div className="tt-add-above tt-flex tt-gap-3">
               <Skeleton width="100%" height={44} radius={10} />
               <Skeleton width={130} height={44} radius={10} />
             </div>

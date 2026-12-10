@@ -36,7 +36,7 @@ const ROLE_KEY: Record<AdminUserRow["role"], string> = {
 export default function AdminUsersTable({ users, adminUserId, busy, showRestaurant, onEdit, onDelete }: AdminUsersTableProps) {
   const t = useT();
   const row = showRestaurant ? "tt-admin-tr" : "tt-admin-tr tt-admin-tr--team";
-  if (!users.length) return <p className="tt-muted" style={{ margin: "var(--tt-space-2) 0", fontSize: 13 }}>{t("admin.noTeam")}</p>;
+  if (!users.length) return <p className="tt-muted tt-mt-2 tt-mb-2 tt-text-13">{t("admin.noTeam")}</p>;
   return (
     <div className="tt-admin-table">
       <div className={`${row} tt-staff-thead`} aria-hidden="true">
@@ -62,9 +62,9 @@ export default function AdminUsersTable({ users, adminUserId, busy, showRestaura
             </span>
           )}
           {u.user_id === adminUserId ? (
-            <span className="tt-muted" style={{ fontSize: 11 }}>{t("admin.you")}</span>
+            <span className="tt-muted tt-text-11">{t("admin.you")}</span>
           ) : (
-            <span style={{ display: "flex", gap: 2 }}>
+            <span className="tt-admin-users-actions">
               <button type="button" className="tt-iconbtn" title={t("admin.editLogin")} aria-label={t("admin.editLogin")}
                 disabled={busy} onClick={() => onEdit(u)}>
                 <EditIcon size={16} />

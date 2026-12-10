@@ -62,7 +62,7 @@ export default function CouponRow({
 
   return (
     <div className="tt-coupon-item">
-      <div style={{ minWidth: 0 }}>
+      <div className="tt-min-w-0">
         <button
           type="button"
           className="tt-prod-name"
@@ -73,11 +73,11 @@ export default function CouponRow({
         </button>
         {!c.active && <span className="tt-coupon-off">{t("coupons.paused")}</span>}
         {spent && <span className="tt-coupon-off">{t("coupons.spent")}</span>}
-        <div className="tt-muted" style={{ fontSize: 13 }}>
+        <div className="tt-muted tt-text-13">
           {describe()}
         </div>
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: "var(--tt-space-2)", flexShrink: 0 }}>
+      <div className="tt-flex tt-items-center tt-gap-2 tt-flex-none">
         <button className="tt-btn tt-btn-outline tt-btn-sm" onClick={() => onToggle(c)}>
           {c.active ? t("coupons.pause") : t("coupons.resume")}
         </button>

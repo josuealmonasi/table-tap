@@ -45,7 +45,7 @@ export default function AdminTrialDialog({ name, endsAt, busy, onClose, onConfir
               onChange={e => setDate(e.target.value)} />
           </label>
         ) : (
-          <p className="tt-muted" style={{ margin: 0, fontSize: 13 }}>{t("adminTrial.endBody")}</p>
+          <p className="tt-muted tt-m-0 tt-text-13">{t("adminTrial.endBody")}</p>
         )}
         <div className="tt-prodform-actions">
           <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={onClose}>{t("common.cancel")}</button>

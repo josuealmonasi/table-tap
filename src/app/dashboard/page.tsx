@@ -31,7 +31,7 @@ export default async function DashboardPage() {
   if (!membership) {
     const m = messagesFor(await getLocale());
     return (
-      <div style={{ padding: "var(--tt-space-7)", fontFamily: "system-ui" }}>
+      <div className="tt-dashboard-no-restaurant">
         <h2>{translate(m, "landing.noRestaurant")}</h2>
         <p className="tt-muted">
           {translate(m, "landing.noRestaurantMsg", { email: user.email ?? "" })}

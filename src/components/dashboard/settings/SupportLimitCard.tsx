@@ -34,13 +34,13 @@ export default function SupportLimitCard({ limit, currency, saving, save }: Supp
   return (
     <div className="tt-section" data-settings-card="support-limit">
       <div className="tt-section-head">
-        <h3 className="tt-serif" style={{ margin: 0 }}>{t("dash.supportLimitTitle")}</h3>
+        <h3 className="tt-serif tt-m-0">{t("dash.supportLimitTitle")}</h3>
       </div>
-      <p className="tt-muted" style={{ fontSize: 13, marginTop: 0 }}>
+      <p className="tt-muted tt-text-13 tt-mt-0">
         {t("dash.supportLimitHint", { amount: formatMoney(DEFAULT_SUPPORT_LIMIT, currency) })}
       </p>
       <form className="tt-prodform" onSubmit={submit}>
-        <label className="tt-field" style={{ width: 180 }}>
+        <label className="tt-field tt-support-limit-field">
           <span className="tt-mod-label">{t("dash.supportLimitLabel", { currency })}</span>
           <input className="tt-input" type="number" inputMode="decimal" min="0" max="1000000" step="1"
             value={value} onChange={e => setValue(e.target.value)} />

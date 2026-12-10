@@ -57,9 +57,9 @@ export default function CardEmail({ code, diner = false, initialEmail, initialPe
     finally { setBusy(false); }
   }
 
-  return <fieldset disabled={busy || disabled} style={{ border: 0, padding: 0, margin: "var(--tt-space-3) 0", minWidth: 0 }}>
+  return <fieldset disabled={busy || disabled} className="tt-fieldset-reset tt-mt-3 tt-mb-3">
     <legend>{t("cardEmail.title")}</legend>
-    {linked !== undefined ? <p style={{ overflowWrap: "anywhere" }}>{linked || t("cardEmail.none")}</p>
+    {linked !== undefined ? <p className="tt-card-email-address">{linked || t("cardEmail.none")}</p>
       // A failed read is said once, by the alert below (review screens5).
       : !readError && <p className="tt-muted">{t(diner ? "cardEmail.ownReadFailed" : "common.loading")}</p>}
     {pending && <p className="tt-muted" role="status">{t("cardEmail.pending")}</p>}

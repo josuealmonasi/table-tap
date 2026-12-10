@@ -98,14 +98,14 @@ export default function AdminTierDialog({ name, plan: currentPlan, plans, billed
           </label>
         )}
         {billing !== "unchanged" && (
-          <p className="tt-muted" style={{ margin: 0, fontSize: 13 }}>
+          <p className="tt-muted tt-m-0 tt-text-13">
             {t(billing === "next_bill" ? "admin.tierNextBillMsg"
               : billing === "payment_link" ? "admin.tierPaymentLinkMsg"
                 : billing === "test" ? "admin.tierTestMsg" : "admin.planConfirmMsg", { plan: label })}
           </p>
         )}
         {complimentary && billedByStripe && (
-          <p className="tt-muted" style={{ margin: 0, fontSize: 13 }}>{t("admin.tierCancelStripe")}</p>
+          <p className="tt-muted tt-m-0 tt-text-13">{t("admin.tierCancelStripe")}</p>
         )}
         <div className="tt-prodform-actions">
           {busy ? <span role="status">{t("common.saving")}</span> : (

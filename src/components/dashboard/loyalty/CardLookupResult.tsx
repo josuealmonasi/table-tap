@@ -95,7 +95,7 @@ export default function CardLookupResult({ code, card, active, onChanged, onDele
       <p className="tt-rewards-count">
         {card.suffix} · {t("rewards.visitsOf", { visits: s.visits, goal: s.goal })}
       </p>
-      <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("rewards.memberSince", { date: card.since })}</p>
+      <p className="tt-muted tt-text-12 tt-m-0">{t("rewards.memberSince", { date: card.since })}</p>
       <LadderSteps standing={s} />
       {!support && <CardEmail code={code} disabled={busy} />}
       {s.ready && <p className="tt-rewards-ready">{t("loyalty.ready")}</p>}
@@ -105,7 +105,7 @@ export default function CardLookupResult({ code, card, active, onChanged, onDele
           can still be found keeps the button that honours it. */}
       {/* This screen is the managers': a stamp here has no sale behind it,
           and is recorded as their override (review 2026-11-25). */}
-      {active && !support && <p className="tt-muted" style={{ fontSize: 12, margin: 0 }}>{t("loyalty.overrideNote")}</p>}
+      {active && !support && <p className="tt-muted tt-text-12 tt-m-0">{t("loyalty.overrideNote")}</p>}
       {!support && (active || s.ready) && (
         <div className="tt-loyalty-actions">
           {active && (
