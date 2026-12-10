@@ -214,8 +214,10 @@ describe("a till sale locks the restaurant row before any dish", () => {
     expect(body).toMatch(/from restaurants r\s+where r.id = p_restaurant and public.has_role\(r.id, array\['manager'\]\)\s+for no key update;[\s\S]*delete from menus m\s+where m.id = p_menu and m.restaurant_id = p_restaurant\s+and public.has_role\(m.restaurant_id, array\['manager'\]\)/);
     for (const name of ["delete_menu_v1", "delete_menu_v2"]) {
       expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid) from public, anon, authenticated, service_role;`);
-      expect(schema).toContain(`grant execute on function public.${name}(uuid, uuid) to authenticated;`);
     }
+    // Only v2 is callable; v1 called directly would skip the money lock.
+    expect(schema).toContain("grant execute on function public.delete_menu_v2(uuid, uuid) to authenticated;");
+    expect(schema).not.toContain("grant execute on function public.delete_menu_v1(uuid, uuid) to");
   });
 
   it("serializes single and bulk dish deletion with combo saves and order writers", () => {
