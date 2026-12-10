@@ -70,7 +70,7 @@ export default function BillActions({
         </button>
       )}
       <button
-        className={`tt-btn tt-btn-lg ${alone ? "tt-btn-primary" : "tt-btn-ghost"} tt-w-full ${alone ? "tt-mt-0" : "tt-mt-2"}`}
+        className={`tt-btn tt-btn-lg ${alone ? "tt-btn-primary" : "tt-btn-outline"} tt-w-full ${alone ? "tt-mt-0" : "tt-mt-2"}`}
         disabled={busy}
         onClick={onPayAtTable}
       >
