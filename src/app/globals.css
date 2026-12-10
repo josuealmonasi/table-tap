@@ -5410,6 +5410,20 @@ a.tt-btn {
     min-width: 44px;
     min-height: 44px;
   }
+  /* The cart line's edit pill matches the 30px stepper beside it, so it keeps
+     its size and reaches 44x44 with an invisible hit area instead: into the
+     price on its left (plain text), only half the 4px gap on the stepper's
+     side, so a tap meant for "minus" still lands on "minus". */
+  .tt-line-actions .tt-iconbtn {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  .tt-line-actions .tt-iconbtn::after {
+    content: "";
+    position: absolute;
+    inset: -7px -2px -7px -12px;
+  }
 }
 
 /* up/down reorder buttons */
