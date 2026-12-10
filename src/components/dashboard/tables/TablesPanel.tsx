@@ -14,6 +14,8 @@ import { TableIcon } from "@/components/ui/icons";
 import AddInDialog from "@/components/ui/AddInDialog";
 import PlanLock from "@/components/dashboard/plan/PlanLock";
 import { useLiveTableStatuses } from "@/hooks/useLiveTableStatuses";
+import { usePendingPhones } from "@/hooks/usePendingPhones";
+import PhoneRequest from "@/components/table-membership/phone-request";
 
 /** A table paired with its pre-rendered QR (generated on the server). */
 export interface TableWithQr {
@@ -54,6 +56,10 @@ export default function TablesPanel({
   const { statusMap, refresh } = useLiveTableStatuses(restaurantId, statuses);
   const { busy, addTable, renameTable, deleteTable } = useTables(restaurantId, refresh);
   const [newLabel, setNewLabel] = useState("");
+  // A phone waiting at a table used to show only on the Orders board, so a
+  // manager on this page saw the table as free and nobody let the diner in.
+  const phones = usePendingPhones(restaurantId, tablesAllowed);
+  const waitingTables = useMemo(() => new Set(phones.pending.map(p => p.tableId)), [phones.pending]);
 
   async function submitAdd(e: React.FormEvent): Promise<boolean> {
     e.preventDefault();
@@ -171,6 +177,14 @@ export default function TablesPanel({
             </div>
           ) : (
             <>
+              {phones.pending.length > 0 && (
+                <div className="tt-requests-bar tt-mb-4" role="status">
+                  {phones.pending.map(phone => (
+                    <PhoneRequest key={phone.id} restaurantId={restaurantId} phone={phone} onDecided={phones.refresh} staff />
+                  ))}
+                </div>
+              )}
+
               {/* Above the list: with a room full of tables you shouldn't have
                   to scroll past every QR code to add one more. */}
               {addTableDialog}
@@ -201,6 +215,7 @@ export default function TablesPanel({
                     table={table}
                     qr={qr}
                     status={statusFor(statusMap, table.id)}
+                    waiting={waitingTables.has(table.id)}
                     currency={currency}
                     onRename={renameTable}
                     onDelete={deleteTable}
