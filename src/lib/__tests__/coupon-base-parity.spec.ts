@@ -29,7 +29,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   from: () => {
     let columns = "*";
     const q = {
-      select: (v: string) => { columns = v; return q; }, eq: () => q, is: () => q, in: () => q,
+      select: (v: string) => { columns = v; return q; }, eq: () => q, neq: () => q, is: () => q, in: () => q,
       then: (done: (v: unknown) => unknown) => {
         const keep = columns.split(",").map(k => k.trim());
         const rows = f.rows.map(r => Object.fromEntries(Object.entries({ ...r, paid: false, status: "received" })
