@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
-import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useConfirm } from "@/components/ui/ConfirmDialog.react-component";
 import { useT } from "@/lib/i18n/context";
 
 export interface CloseGuard { current: (() => Promise<boolean>) | null; confirming?: boolean }

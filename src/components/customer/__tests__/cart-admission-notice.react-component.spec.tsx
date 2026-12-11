@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 vi.stubGlobal("React", React);
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("../DetailOverlay", () => ({ default: ({ children }: { children: React.ReactNode }) => <section>{children}</section> }));
-vi.mock("../CartScreen", () => ({ default: () => <div id="cart" /> }));
-import CartOverlay from "../CartOverlay";
+vi.mock("../DetailOverlay.react-component", () => ({ default: ({ children }: { children: React.ReactNode }) => <section>{children}</section> }));
+vi.mock("../CartScreen.react-component", () => ({ default: () => <div id="cart" /> }));
+import CartOverlay from "../CartOverlay.react-component";
 
 it("puts the table admission notice inside the dialog's padding", () => {
   const props = {

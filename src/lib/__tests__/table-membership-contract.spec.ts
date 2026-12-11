@@ -53,7 +53,7 @@ it("keeps both admission screens live by polling, without granting browsers the 
   // The floor's poll is chained: the next read waits for the last to settle.
   expect(read("src/hooks/usePendingPhones.ts")).toContain("pollAfterSettle(read, MEMBER_POLL_MS");
   expect(read("src/hooks/usePendingPhones.ts")).toContain("poll.stop()");
-  expect(read("src/components/dashboard/ServiceRequestsBar.tsx")).toContain("usePendingPhones(restaurantId, canSettle)");
+  expect(read("src/components/dashboard/ServiceRequestsBar.react-component.tsx")).toContain("usePendingPhones(restaurantId, canSettle)");
   expect(read("src/app/api/table-membership/route.ts")).toContain("actingFrontOfHouse()");
 });
 

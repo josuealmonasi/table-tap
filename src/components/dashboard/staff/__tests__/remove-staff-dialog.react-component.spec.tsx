@@ -3,7 +3,7 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import RemoveStaffDialog from "../RemoveStaffDialog";
+import RemoveStaffDialog from "../RemoveStaffDialog.react-component";
 import { translate } from "@/lib/i18n";
 import { en } from "@/lib/i18n/en";
 import { es } from "@/lib/i18n/es";
@@ -12,7 +12,7 @@ const locale = vi.hoisted(() => ({ current: "en" }));
 vi.mock("@/lib/i18n/context", () => ({
   useT: () => (key: string, vars?: Record<string, string | number>) => translate(locale.current === "en" ? en : es, key, vars),
 }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 
 beforeEach(() => {
   vi.stubGlobal("React", React);

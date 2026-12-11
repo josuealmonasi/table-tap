@@ -1,5 +1,5 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like the visit card page, block for block, measured off the real one

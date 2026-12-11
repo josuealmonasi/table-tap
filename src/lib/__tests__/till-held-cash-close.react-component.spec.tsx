@@ -13,10 +13,10 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: state.locale }),
   useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor(state.locale), key, vars) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/dashboard/cash/CashMovementDialog", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/cash/CloseShiftDialog", () => ({ default: () => null }));
-import PosCashDrawer from "@/components/dashboard/pos/PosCashDrawer";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/dashboard/cash/CashMovementDialog.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/cash/CloseShiftDialog.react-component", () => ({ default: () => null }));
+import PosCashDrawer from "@/components/dashboard/pos/PosCashDrawer.react-component";
 
 beforeEach(() => { vi.stubGlobal("React", React); state.ui = pendingHarness(); state.locale = "en"; });
 
@@ -49,7 +49,7 @@ it("the till reads the same restaurant-wide count the close refuses on, and pass
     "where restaurant_id = p_restaurant and approved_at is null and resolved_at is null and body->>'method' = 'cash'");
   expect(readFileSync("src/lib/held-cash.ts", "utf8")).toContain('.is("approved_at", null).is("resolved_at", null).eq("body->>method", "cash")');
   expect(page).toContain("heldCashWaiting={heldCash}");
-  expect(readFileSync("src/components/dashboard/pos/PosScreen.tsx", "utf8")).toContain("heldCash={heldCashWaiting}");
+  expect(readFileSync("src/components/dashboard/pos/PosScreen.react-component.tsx", "utf8")).toContain("heldCash={heldCashWaiting}");
   for (const locale of ["en", "es"] as const) {
     expect(translate(messagesFor(locale), "apiErr.shiftHeldCashCashier", { n: 2 })).toContain("2");
   }

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
-import OrderingApp from "@/components/customer/OrderingApp";
+import OrderingApp from "@/components/customer/OrderingApp.react-component";
 import { fetchTrackedOrder } from "@/lib/order-tracking";
 import { loadOrderingData, unwrap } from "@/lib/ordering-data";
 import { offerAt } from "@/lib/loyalty/pass";

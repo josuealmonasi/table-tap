@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { openMenuRecipe } from "@/lib/costs/menu-recipe-client";
-import RecipeDialog from "@/components/dashboard/costs/RecipeDialog";
-import { Modal } from "@/components/ui/Modal";
+import RecipeDialog from "@/components/dashboard/costs/RecipeDialog.react-component";
+import { Modal } from "@/components/ui/Modal.react-component";
 import { useT } from "@/lib/i18n/context";
 
 interface MenuRecipeDialogProps {

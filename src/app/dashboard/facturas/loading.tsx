@@ -1,4 +1,4 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 import { STATUSES } from "@/lib/facturas/reads";
 import { messagesFor } from "@/lib/i18n";
 import { getLocale } from "@/lib/i18n/server";

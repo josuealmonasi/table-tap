@@ -10,7 +10,7 @@ import { useOnline } from "@/hooks/useOnline";
 import { afterFlush, enqueue, readQueue, writeQueue, type QueuedMove } from "@/lib/offline-queue";
 import { useT } from "@/lib/i18n/context";
 import { orderChanges, orderReplyTime, reconcileOrders } from "@/components/dashboard/orders-snapshot";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import type { OrderStatus } from "@/lib/types";
 import { isPreparationOrder, type BoardOrder } from "@/lib/kitchen-ticket";
 import type { PaymentCheckScope } from "@/lib/payment-check";

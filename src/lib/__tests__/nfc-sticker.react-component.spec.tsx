@@ -3,10 +3,10 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import QrCard from "@/components/dashboard/tables/QrCard";
-import TableRow from "@/components/dashboard/tables/TableRow";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import { ToastProvider } from "@/components/ui/Toast";
+import QrCard from "@/components/dashboard/tables/QrCard.react-component";
+import TableRow from "@/components/dashboard/tables/TableRow.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import { ToastProvider } from "@/components/ui/Toast.react-component";
 import { LocaleProvider } from "@/lib/i18n/context";
 import { qrSvg } from "@/lib/qr";
 

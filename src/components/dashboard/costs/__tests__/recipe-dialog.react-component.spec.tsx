@@ -2,8 +2,8 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import RecipeDialog from "@/components/dashboard/costs/RecipeDialog";
-import { choiceValue } from "@/components/dashboard/costs/RecipeLineRow";
+import RecipeDialog from "@/components/dashboard/costs/RecipeDialog.react-component";
+import { choiceValue } from "@/components/dashboard/costs/RecipeLineRow.react-component";
 import { MAX_RECIPE_LINES } from "@/lib/costs/input";
 import type { Ingredient, RecipeLine } from "@/lib/costs/recipe-cost";
 import type { CostedProduct } from "@/lib/costs/server";
@@ -13,8 +13,8 @@ vi.mock("@/hooks/useCostsSend", () => ({ useCostsSend: () => send }));
 vi.mock("@/hooks/useDirtyClose", () => ({ useDirtyClose: (_: boolean, close: () => void) => close }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: { n?: number }) => vars?.n ? `${key} ${vars.n}` : key }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: ReactNode }) => children }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: ReactNode }) => children }));
 
 const product: CostedProduct = {
   id: "latte", name: "Latte", emoji: null, price: 50, discount_pct: 0, is_addon: false, menuName: "Drinks",

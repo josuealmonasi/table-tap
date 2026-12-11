@@ -11,7 +11,7 @@ const socket = vi.hoisted(() => ({
   read: vi.fn(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => {
     const channel = {

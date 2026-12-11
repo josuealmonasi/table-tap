@@ -7,7 +7,7 @@ import { translate } from "@/lib/i18n";
 import { en } from "@/lib/i18n/en";
 import type { Combo } from "@/lib/promotions";
 import type { MenuItem } from "@/lib/types";
-import ComboDetailScreen from "../ComboDetailScreen";
+import ComboDetailScreen from "../ComboDetailScreen.react-component";
 
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) => translate(en, key, vars) }));
 

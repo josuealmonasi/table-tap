@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import RewardsLookup from "@/components/rewards/RewardsLookup";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import RewardsLookup from "@/components/rewards/RewardsLookup.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { rewardsBackPath } from "@/lib/loyalty/code";
 
 export const dynamic = "force-dynamic";

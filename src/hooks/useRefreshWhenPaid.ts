@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ordersTakingsChanged } from "@/components/dashboard/OrdersTakings";
+import { ordersTakingsChanged } from "@/components/dashboard/OrdersTakings.react-component";
 import { hasOrderMoney, type BoardOrder } from "@/lib/kitchen-ticket";
 
 /** Long enough that a table paying four shares asks the server once. */

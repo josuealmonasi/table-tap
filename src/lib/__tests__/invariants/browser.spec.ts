@@ -164,8 +164,8 @@ describe("the offline refusal is only said where it is true", () => {
     // making a card offline was told they needed a connection to take a
     // payment. A plain network error says what happened there.
     const MONEY = [
-      "src/components/dashboard/SettleTableDialog.tsx",
-      "src/components/dashboard/TableCalculator.tsx",
+      "src/components/dashboard/SettleTableDialog.react-component.tsx",
+      "src/components/dashboard/TableCalculator.react-component.tsx",
       "src/hooks/useRestaurantOrders.ts",
     ];
     const users = walkAll("src")
@@ -261,10 +261,10 @@ describe("every scan starts from ScanButton", () => {
   // the same act as a bordered button with a camera. Two looks for one action,
   // so the owner read them as two different things. Now one component draws
   // every scan entry point, and these fail a plain "Escanear" coming back.
-  const SCAN_BUTTON = "src/components/ui/ScanButton.tsx";
-  const QR_SCANNER = "src/components/dashboard/QrScanner.tsx";
+  const SCAN_BUTTON = "src/components/ui/ScanButton.react-component.tsx";
+  const QR_SCANNER = "src/components/dashboard/QrScanner.react-component.tsx";
   /** Opens the camera behind a stamp action, named for the stamp, not the scan. */
-  const CAMERA_BEHIND_ANOTHER_ACTION = new Set(["src/components/dashboard/loyalty/StampCard.tsx"]);
+  const CAMERA_BEHIND_ANOTHER_ACTION = new Set(["src/components/dashboard/loyalty/StampCard.react-component.tsx"]);
 
   it("draws ScanButton as a bordered button with the camera", () => {
     const body = read(SCAN_BUTTON);

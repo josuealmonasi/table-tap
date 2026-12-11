@@ -7,7 +7,7 @@ export type NavItem = {
   /** Present when a tier decides whether this area exists at all. */
   feature?: PlanFeature;
   /**
-   * Key into the shared icon set (src/components/ui/icons.tsx). A key rather
+   * Key into the shared icon set (src/components/ui/icons.react-component.tsx). A key rather
    * than a component, because this module is plain data — importing React
    * components here would drag the icon bundle into anything that reads the
    * nav, including the server.

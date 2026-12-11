@@ -1,11 +1,11 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 import {
   FormSkeleton,
   LogRowsSkeleton,
   SectionSkeletonCard,
   StaffTableSkeleton,
-} from "@/components/ui/DashSkeletons";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+} from "@/components/ui/DashSkeletons.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like the Staff page: team table + add-login form, then the activity

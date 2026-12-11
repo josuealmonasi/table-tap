@@ -106,9 +106,9 @@ it("every full-screen sheet goes through DetailOverlay, which says it is a dialo
     }
   };
   walk("src");
-  const byHand = files.filter(f => !f.endsWith("DetailOverlay.tsx") && /className="tt-detail-overlay"/.test(readFileSync(f, "utf8")));
+  const byHand = files.filter(f => !f.endsWith("DetailOverlay.react-component.tsx") && /className="tt-detail-overlay"/.test(readFileSync(f, "utf8")));
   expect(byHand).toEqual([]);
-  const overlay = readFileSync("src/components/customer/DetailOverlay.tsx", "utf8");
+  const overlay = readFileSync("src/components/customer/DetailOverlay.react-component.tsx", "utf8");
   for (const attr of ['role="dialog"', 'aria-modal="true"', "aria-label={label}", "useOverlayDialog("]) {
     expect(overlay).toContain(attr);
   }

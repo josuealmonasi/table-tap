@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Modal } from "@/components/ui/Modal";
+import { Modal } from "@/components/ui/Modal.react-component";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { dateLocale, formatMoney } from "@/lib/format";
 import { HELD_DISPOSITIONS, type HeldResolutionDetails, type HeldDisposition } from "@/lib/held-resolution";
 import type { HeldSale } from "@/lib/offline-sales";
 import type { CashMovement } from "@/lib/cash-drawer";
-import FixedField from "./FixedField";
+import FixedField from "./FixedField.react-component";
 
 interface Props {
   sale: HeldSale;

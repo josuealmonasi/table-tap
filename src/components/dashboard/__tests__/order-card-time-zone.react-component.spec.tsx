@@ -6,9 +6,9 @@ import type { KitchenTicket } from "@/lib/kitchen-ticket";
 vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: "en" }),
   useT: () => (key: string) => translate(messagesFor("en"), key),
 }));
-vi.mock("../OrderDetailDialog", () => ({ default: () => null }));
-vi.mock("../TicketWait", () => ({ default: ({ placedAt }: { placedAt: string }) => <time>{placedAt}</time> }));
-import OrderCard from "../OrderCard";
+vi.mock("../OrderDetailDialog.react-component", () => ({ default: () => null }));
+vi.mock("../TicketWait.react-component", () => ({ default: ({ placedAt }: { placedAt: string }) => <time>{placedAt}</time> }));
+import OrderCard from "../OrderCard.react-component";
 vi.stubGlobal("React", React);
 
 it("shows when the order was placed in the restaurant's zone, not the device's", () => {

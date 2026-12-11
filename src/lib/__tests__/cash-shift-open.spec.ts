@@ -97,7 +97,7 @@ it("takes the money lock, finds the reference, then stamps the opening", () => {
 });
 
 it("the dialog keeps one reference for an opening until it gets a definite answer", () => {
-  const dialog = readFileSync("src/components/dashboard/cash/CashMovementDialog.tsx", "utf8");
+  const dialog = readFileSync("src/components/dashboard/cash/CashMovementDialog.react-component.tsx", "utf8");
   expect(dialog).toContain("openRef.current = crypto.randomUUID();\n      openDraft.current = { amount, currency: reviewedShift.currency };");
   expect(dialog).toContain('JSON.stringify({ action: "open", amount: openDraft.current?.amount, currency: openDraft.current?.currency, ref: openRef.current })');
   expect(dialog).toContain("(res.ok || [400, 403, 409].includes(res.status))) { openRef.current = null; openDraft.current = null; }");

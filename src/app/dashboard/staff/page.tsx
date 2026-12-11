@@ -1,6 +1,6 @@
 import { requireOwner } from "@/lib/page-guard";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import StaffPanel from "@/components/dashboard/staff/StaffPanel";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import StaffPanel from "@/components/dashboard/staff/StaffPanel.react-component";
 import { getPlan } from "@/lib/plan-server";
 import { assignableRoles } from "@/lib/plan";
 

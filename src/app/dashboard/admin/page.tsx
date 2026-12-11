@@ -3,16 +3,16 @@ import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import { everyLogin } from "@/lib/logins";
 import { redirect } from "next/navigation";
 import { adminMfaRequired, getPlatformAdmin, pendingPlatformAdmin, platformAdminMfa } from "@/lib/admin";
-import AdminMfaNudge from "@/components/dashboard/admin/AdminMfaNudge";
+import AdminMfaNudge from "@/components/dashboard/admin/AdminMfaNudge.react-component";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allPlans } from "@/lib/plan-server";
 import { readPlatformHealth } from "@/lib/admin-health";
 import { adminPlanPrices } from "@/lib/admin-prices";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import AdminPanel, {
   type AdminRestaurantRow,
   type AdminUserRow,
-} from "@/components/dashboard/admin/AdminPanel";
+} from "@/components/dashboard/admin/AdminPanel.react-component";
 
 export const dynamic = "force-dynamic";
 

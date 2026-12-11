@@ -8,8 +8,8 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
   useCallback: (fn: unknown) => fn, useEffect: () => {}, useMemo: (fn: () => unknown) => fn(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => mocks.confirm }));
-import RewardsLookup from "@/components/rewards/RewardsLookup";
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => mocks.confirm }));
+import RewardsLookup from "@/components/rewards/RewardsLookup.react-component";
 
 beforeEach(() => {
   vi.stubGlobal("React", React);

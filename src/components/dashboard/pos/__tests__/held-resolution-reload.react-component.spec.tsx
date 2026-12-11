@@ -9,7 +9,7 @@ vi.mock("@/lib/i18n/context", () => ({
   useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor(state.locale), key, vars),
   useLocale: () => ({ locale: state.locale }),
 }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div> }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div> }));
 import HeldResolutionForm from "../HeldResolutionForm.react-component";
 
 let host: HTMLDivElement, root: Root;

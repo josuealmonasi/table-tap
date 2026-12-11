@@ -4,8 +4,8 @@ import { requireManager } from "@/lib/page-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { can, cheapestWith } from "@/lib/plan";
 import { allPlans, getPlan } from "@/lib/plan-server";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import SettingsForm from "@/components/dashboard/settings/SettingsForm";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import SettingsForm from "@/components/dashboard/settings/SettingsForm.react-component";
 
 export const dynamic = "force-dynamic";
 

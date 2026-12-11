@@ -6,7 +6,7 @@ import { messagesFor, translate } from "@/lib/i18n";
 
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => translate(messagesFor("es"), key) }));
 
-import CartCheckoutActions from "../CartCheckoutActions";
+import CartCheckoutActions from "../CartCheckoutActions.react-component";
 
 function render(node: React.ReactElement): HTMLDivElement {
   vi.stubGlobal("React", React);

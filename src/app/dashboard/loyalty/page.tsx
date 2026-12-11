@@ -1,11 +1,11 @@
 import { requireManager } from "@/lib/page-guard";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
-import LoyaltyReadError from "@/components/dashboard/loyalty/LoyaltyReadError";
+import LoyaltyReadError from "@/components/dashboard/loyalty/LoyaltyReadError.react-component";
 import { programOf, type LoyaltyProgram } from "@/lib/loyalty/server";
-import PlanLock from "@/components/dashboard/plan/PlanLock";
-import LoyaltyAdmin from "@/components/dashboard/loyalty/LoyaltyAdmin";
-import EarnedRewards from "@/components/dashboard/loyalty/EarnedRewards";
+import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
+import LoyaltyAdmin from "@/components/dashboard/loyalty/LoyaltyAdmin.react-component";
+import EarnedRewards from "@/components/dashboard/loyalty/EarnedRewards.react-component";
 import { headers } from "next/headers";
 import { cardFace } from "@/lib/loyalty/face";
 import { qrGrid } from "@/lib/loyalty/qr-grid";

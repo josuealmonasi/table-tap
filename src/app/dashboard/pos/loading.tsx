@@ -1,4 +1,4 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 
 /**
  * Shaped like the till: the search box, the section chips, a grid of tiles

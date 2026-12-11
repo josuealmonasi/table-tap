@@ -43,13 +43,13 @@ it("each receipt route uses the shared source and every bill host exposes the se
     expect(readFileSync(file, "utf8")).toContain("readOrderReceipt");
   }
   expect(readFileSync("src/lib/pos-receipt.ts", "utf8")).toContain("withReceiptCards");
-  for (const file of ["src/components/dashboard/pos/PosScreen.tsx", "src/components/dashboard/SettleBillLoyalty.react-component.tsx"]) {
+  for (const file of ["src/components/dashboard/pos/PosScreen.react-component.tsx", "src/components/dashboard/SettleBillLoyalty.react-component.tsx"]) {
     expect(readFileSync(file, "utf8")).toMatch(/loyalty && <AttachCard/);
   }
-  expect(readFileSync("src/components/dashboard/SettleTableDialog.tsx", "utf8")).toContain("<SettleBillLoyalty");
-  expect(readFileSync("src/components/dashboard/BillsPanel.tsx", "utf8")).toContain("loyalty={loyalty}");
-  expect(readFileSync("src/components/dashboard/waiter/TableOrderScreen.tsx", "utf8")).toContain("loyalty={loyalty}");
-  expect(readFileSync("src/components/customer/BillSheet.tsx", "utf8")).toContain("open && sessionId && <DeviceBillCard");
+  expect(readFileSync("src/components/dashboard/SettleTableDialog.react-component.tsx", "utf8")).toContain("<SettleBillLoyalty");
+  expect(readFileSync("src/components/dashboard/BillsPanel.react-component.tsx", "utf8")).toContain("loyalty={loyalty}");
+  expect(readFileSync("src/components/dashboard/waiter/TableOrderScreen.react-component.tsx", "utf8")).toContain("loyalty={loyalty}");
+  expect(readFileSync("src/components/customer/BillSheet.react-component.tsx", "utf8")).toContain("open && sessionId && <DeviceBillCard");
 });
 
 it("keeps the printed credential out of the actual PostgREST lookup URL", async () => {

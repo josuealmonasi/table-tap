@@ -4,8 +4,8 @@ import { getPlan, allPlans } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
 import { loadOrderingData } from "@/lib/ordering-data";
 import { readWaiterTables } from "@/lib/read-waiter-tables";
-import TableOrderScreen from "@/components/dashboard/waiter/TableOrderScreen";
-import PlanLock from "@/components/dashboard/plan/PlanLock";
+import TableOrderScreen from "@/components/dashboard/waiter/TableOrderScreen.react-component";
+import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
 
 export const dynamic = "force-dynamic";
 

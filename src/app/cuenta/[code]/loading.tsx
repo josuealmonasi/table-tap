@@ -1,4 +1,4 @@
-import StatementSkeleton from "@/components/accounts/StatementSkeleton";
+import StatementSkeleton from "@/components/accounts/StatementSkeleton.react-component";
 
 export default function Loading() {
   return (

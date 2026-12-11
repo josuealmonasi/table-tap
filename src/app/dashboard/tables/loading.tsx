@@ -1,6 +1,6 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import { QrCardSkeleton, SectionSkeletonCard } from "@/components/ui/DashSkeletons";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import { QrCardSkeleton, SectionSkeletonCard } from "@/components/ui/DashSkeletons.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like Tables & QR: the restaurant-wide QR card, then the per-table

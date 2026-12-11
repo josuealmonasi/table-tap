@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import type { createClient } from "@/lib/supabase/client";
 import type { Category, Menu, MenuItem, Modifier } from "@/lib/types";
-import type { useToast } from "@/components/ui/Toast";
+import type { useToast } from "@/components/ui/Toast.react-component";
 import type { Writer } from "./writer";
 import type { AvailabilityContext } from "./availability";
 

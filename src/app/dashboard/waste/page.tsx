@@ -9,9 +9,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { everyRow, everyRowIn } from "@/lib/paged";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { startOfLocalDay } from "@/lib/day-window";
-import Breadcrumb from "@/components/layout/Breadcrumb";
-import PlanLock from "@/components/dashboard/plan/PlanLock";
-import WasteRecorder, { type WasteChoice, type TodayEntry } from "@/components/dashboard/costs/WasteRecorder";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
+import WasteRecorder, { type WasteChoice, type TodayEntry } from "@/components/dashboard/costs/WasteRecorder.react-component";
 import { SEP } from "@/lib/separator";
 
 export const dynamic = "force-dynamic";

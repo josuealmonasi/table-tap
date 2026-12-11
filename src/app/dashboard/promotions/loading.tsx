@@ -1,5 +1,5 @@
-import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like Promotions: the two "new…" buttons, then the promotions list and

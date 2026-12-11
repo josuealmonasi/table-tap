@@ -1,9 +1,9 @@
 import React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { event, field, nodes, resetHooks, state } from "./s23-test-helpers";
-import ModifiersEditor from "@/components/dashboard/menu/ModifiersEditor";
-import CouponForm from "@/components/dashboard/promotions/CouponForm";
-import QuantityForm from "@/components/dashboard/promotions/QuantityForm";
+import ModifiersEditor from "@/components/dashboard/menu/ModifiersEditor.react-component";
+import CouponForm from "@/components/dashboard/promotions/CouponForm.react-component";
+import QuantityForm from "@/components/dashboard/promotions/QuantityForm.react-component";
 import type { Coupon } from "@/hooks/useCoupons";
 import { MAX_COUPON_PERCENT } from "@/lib/coupons";
 import { MAX_TIER_QTY, MAX_TIERS } from "@/lib/promotion-input";
@@ -17,7 +17,7 @@ vi.mock("react", async original => ({
 vi.mock("@/lib/i18n/context", () => ({
   useT: () => (key: string) => key, useLocale: () => ({ locale: "en" }),
 }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useDirtyClose", () => ({ useDirtyClose: (_dirty: boolean, close: () => void) => close }));
 
 // An add button leads with its icon, so its label is one of several children.

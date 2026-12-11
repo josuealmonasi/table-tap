@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import type { MenuItem, OrderLineItem, Restaurant } from "@/lib/types";
 import type { Combo } from "@/lib/promotions";
 import type { CartPromo } from "@/lib/pricing";
-import { useDietaryTags } from "@/components/DietaryTagsContext";
+import { useDietaryTags } from "@/components/DietaryTagsContext.react-component";
 import { readMenuParams, syncMenuUrl } from "@/lib/menu-params";
 import {
   USUAL,

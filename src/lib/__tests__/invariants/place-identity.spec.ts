@@ -33,13 +33,13 @@ describe("diner legal identity", () => {
   });
 
   it.each(["MenuScreen", "CartScreen", "BillSheet"])("%s renders the identity block", name => {
-    const src = read(`src/components/customer/${name}.tsx`);
+    const src = read(`src/components/customer/${name}.react-component.tsx`);
     expect(src).toContain("<PlaceIdentity identity={identity} />");
   });
 
   it("the receipt email and pickup name fields carry the short notice", () => {
-    expect(read("src/components/customer/ReceiptPrompt.tsx")).toContain('<PrivacyHint field="email" />');
-    expect(read("src/components/customer/CartScreen.tsx")).toContain('<PrivacyHint field="name" />');
+    expect(read("src/components/customer/ReceiptPrompt.react-component.tsx")).toContain('<PrivacyHint field="email" />');
+    expect(read("src/components/customer/CartScreen.react-component.tsx")).toContain('<PrivacyHint field="name" />');
   });
 });
 

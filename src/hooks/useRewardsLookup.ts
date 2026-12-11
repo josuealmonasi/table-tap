@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n/context";
-import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useConfirm } from "@/components/ui/ConfirmDialog.react-component";
 import { formatCode, normalizeCode } from "@/lib/loyalty/code";
 import { forgetDeviceCard, forgetDeviceCode, readDeviceCard, rememberCard } from "@/lib/loyalty/device";
-import type { CardStanding } from "@/components/rewards/RewardsCard";
+import type { CardStanding } from "@/components/rewards/RewardsCard.react-component";
 
 export function useRewardsLookup() {
   const t = useT();

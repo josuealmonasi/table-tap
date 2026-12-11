@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Locale } from "@/lib/i18n";
 import { LocaleProvider } from "@/lib/i18n/context";
 import { withDefaults } from "@/lib/stock-email/settings";
-import StockEmailCard from "../StockEmailCard";
+import StockEmailCard from "../StockEmailCard.react-component";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 

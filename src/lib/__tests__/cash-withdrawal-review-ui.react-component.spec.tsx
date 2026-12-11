@@ -15,10 +15,10 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: state.locale }),
   useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor(state.locale), key, vars) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => state.confirm }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: () => null }));
-import ShiftBlock from "@/components/dashboard/cash/ShiftBlock";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => state.confirm }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: () => null }));
+import ShiftBlock from "@/components/dashboard/cash/ShiftBlock.react-component";
 
 const base = { currency: "MXN", kind: "withdrawal" as const, note: "cambio", created_at: "2026-11-25T09:00:00Z", purpose: "other" as const };
 const view: ShiftView = {

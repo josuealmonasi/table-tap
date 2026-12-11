@@ -14,9 +14,9 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: state.locale }),
   useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor(state.locale), key, vars) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: () => null }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => vi.fn() }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: () => null }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (table: string) => {
   const q: Record<string, unknown> = {};
   for (const key of ["select", "eq", "order"]) q[key] = (...args: unknown[]) => { if (table === "held_sale_resolutions" && key === "eq") state.linkQuery.push(args); return q; };
@@ -24,7 +24,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (tabl
   q.then = (resolve: (v: unknown) => unknown) => Promise.resolve({ data: table === "cash_movements" ? state.movements : state.links, error: null }).then(resolve);
   return q;
 } }) }));
-import ShiftBlock from "@/components/dashboard/cash/ShiftBlock";
+import ShiftBlock from "@/components/dashboard/cash/ShiftBlock.react-component";
 import { shiftWithdrawals } from "@/lib/cash-shift-server";
 
 const withdrawal = { currency: "MXN", kind: "withdrawal" as const, amount: 40, note: null, actor_email: "cashier", created_at: "2026-11-11T09:00:00Z", purpose: "other" as const };
