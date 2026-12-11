@@ -108,7 +108,10 @@ function tableKey(address: string, tableId: string | null | undefined): string {
     // One table, one counter: the database matches a UUID in any case, so an
     // upper-case spelling of the same id opened a second allowance (Codex
     // review bl40, finding 5).
-    .update(`${address}|${tableId?.toLowerCase() || "counter"}`)
+    // A body can carry anything where a table id belongs. A non-string is no
+    // table: it counts against the counter rather than throwing a 500 before
+    // the route has read the body (resilience sweep 2026-12-11).
+    .update(`${address}|${(typeof tableId === "string" && tableId.toLowerCase()) || "counter"}`)
     .digest("hex")
     .slice(0, 20);
 }
