@@ -4497,8 +4497,17 @@ a.tt-btn {
   gap: var(--tt-space-2);
   justify-content: flex-end;
 }
+/* The ⋯ menu opens leftward from its button (`.tt-user-dropdown` is
+   `right: 0`). On a phone the button wraps onto a line of its own, and at the
+   start of that line the menu opened off the left edge of the screen, over
+   the next restaurant. Kept at the end of whatever line it lands on, the
+   menu always opens inward. */
+.tt-admin-row-actions > .tt-user-menu {
+  margin-left: auto;
+}
 .tt-admin-row-menu {
   min-width: 200px;
+  max-width: calc(100vw - 2 * var(--tt-space-4));
 }
 .tt-admin-row-menu .tt-admin-row-menu--danger {
   color: var(--tt-danger);
@@ -9358,3 +9367,16 @@ a.tt-user-plan:hover {
 .tt-weight-400 { font-weight: 400; }
 .tt-weight-600 { font-weight: 600; }
 .tt-weight-700 { font-weight: 700; }
+
+/* Safari on iPhone and iPad zooms the whole page into any field whose text is
+   under 16px, and leaves it zoomed after the keyboard closes. Every text
+   field, select and textarea is 16px on phones and tablets (and on any touch
+   screen), so focusing one never moves the page. `:is()` takes the weight of
+   its strongest selector, so this beats the scoped `.x .tt-input` sizes
+   without !important. Pinch-zoom stays on: the fix is the size, never
+   `maximum-scale`. */
+@media (max-width: 1024px), (pointer: coarse) {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), select, textarea) {
+    font-size: 16px;
+  }
+}
