@@ -309,7 +309,8 @@ export async function POST(req: NextRequest) {
     const written = await writeCardOpening(
       { ...orderRow, ...(cardRetry ? { request_ref: ref, request_scope: cardScope } : {}) }, member, attempt,
       coupon ? { ...couponQuote(coupon, base.subtotal), amount: pricing.couponDiscount } : null, stock,
-      pickup && pickupClient ? { contact: pickup, client: pickupClient } : null);
+      // The language the ready email is written in (order ahead PR 5).
+      pickup && pickupClient ? { contact: pickup, client: pickupClient, locale: await getLocale() } : null);
     if (!written.id || written.error) {
       keepHolds = !written.refusal && !written.short && !written.couponUnavailable && !written.retry
         && !written.pickupRefused && !cardOpeningRolledBack(written.error?.code);

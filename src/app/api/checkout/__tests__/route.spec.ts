@@ -501,7 +501,7 @@ describe("order ahead: a pickup is prepaid, tableless and checked twice", () => 
       p_order: Record<string, unknown>;
     };
     expect(args.rpc).toBe("create_pickup_order_v2");
-    expect(args.p_pickup).toEqual({ name: "Ana López", email: "ana@example.com", phone: "+525512345678" });
+    expect(args.p_pickup).toEqual({ name: "Ana López", email: "ana@example.com", phone: "+525512345678", locale: "es" });
     expect(args.p_client).toBe(`key:${place}`);
     expect(args).not.toHaveProperty("p_member");
     expect(args.p_order).toMatchObject({ table_id: null, session_id: null, customer_name: "Ana López", status: "pending_payment" });

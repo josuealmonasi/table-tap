@@ -3936,5 +3936,21 @@ votes: "Votos",
     recordedRefundPending: "{ref}: no se presentó; el reembolso sigue en proceso en Devoluciones.",
     loadFailed: "No se pudieron cargar los pedidos para recoger.",
     retry: "Reintentar",
+    noticeUncertain: "No sabemos si el aviso llegó",
+  },
+  // The "your order is ready" email (order ahead), and the checkout's words
+  // about the optional email. No checkout screen shows these yet: the
+  // customer's pickup screens arrive with order ahead PR 3.
+  pickupReady: {
+    subject: "Tu pedido {ref} está listo para recoger",
+    heading: "Tu pedido {ref} está listo para recoger",
+    body: "Pasa por él a {restaurant} y di tu referencia en caja.",
+    track: "Ver mi pedido",
+    footer: "Te escribimos solo porque pediste este aviso al hacer tu pedido. No guardamos tu correo para nada más.",
+    emailLabel: "Correo (opcional)",
+    emailHint: "Solo para avisarte cuando tu pedido esté listo. También puedes seguirlo en esta página.",
+    phoneLabel: "Teléfono (opcional)",
+    phoneHint: "Solo para que el restaurante te contacte sobre este pedido. No enviamos mensajes.",
+    privacy: "Borramos tu nombre, correo y teléfono 30 días después de que se entregue o se resuelva el pedido.",
   },
 };
