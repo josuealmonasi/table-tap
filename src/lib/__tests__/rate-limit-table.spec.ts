@@ -74,6 +74,14 @@ describe("a diner's write, counted per table with a ceiling for the room", () =>
     expect(await write("189.203.14.7", null)).toBe(true);
   });
 
+  it("counts a table id that is not a string as the counter instead of throwing", async () => {
+    // A diner's body is untrusted JSON: `{"tableId": {}}` used to throw in the
+    // limiter and answer 500 before the route could answer 400.
+    const odd = { id: "x" } as unknown as string;
+    for (let i = 0; i < 10; i++) expect(await write("189.203.14.7", odd)).toBe(false);
+    expect(await write("189.203.14.7", null)).toBe(true);
+  });
+
   it("writes no address and no table into the rows it opens", async () => {
     await write("189.203.14.7", TABLE(7));
     const buckets = [...hits.keys()];
