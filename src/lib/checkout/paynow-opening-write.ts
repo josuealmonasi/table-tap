@@ -23,7 +23,7 @@ interface CardOpeningStock {
 export async function writeCardOpening(
   order: object, member: string | null, attempt: CardOpening,
   coupon: (CouponQuote & { amount: number }) | null, stock: CardOpeningStock,
-  pickup: { contact: PickupContact; client: string } | null = null,
+  pickup: { contact: PickupContact; client: string; locale: string } | null = null,
 ) {
   const shared = {
     p_restaurant: attempt.restaurant_id, p_order: { ...order, id: attempt.id },
@@ -32,7 +32,8 @@ export async function writeCardOpening(
     p_threshold: stock.threshold, p_revision: stock.catalogRevision,
   };
   const { data, error } = pickup
-    ? await createAdminClient().rpc("create_pickup_order_v2", { ...shared, p_pickup: pickup.contact, p_client: pickup.client })
+    ? await createAdminClient().rpc("create_pickup_order_v2", { ...shared, p_pickup: { ...pickup.contact, locale: pickup.locale },
+      p_client: pickup.client })
     : await createAdminClient().rpc("create_pay_now_order_v1", { ...shared, p_member: member });
   const result = data as {
     orderId?: string; short?: unknown; couponUnavailable?: boolean; retry?: boolean; pickupRefused?: PickupRefusal;

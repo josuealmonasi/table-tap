@@ -22,6 +22,7 @@ import { signedRecoveryAuthorized } from "@/lib/recovery/signed-auth";
 import { schedulerHealth } from "@/lib/recovery/health.mjs";
 import { purgeAccounting } from "@/lib/recovery/accounting-purge";
 import { recoverCheckouts } from "@/lib/recovery/checkouts";
+import { recoverPickupReady } from "@/lib/recovery/pickup-ready";
 import { stripeLiveMode } from "@/lib/diner-checkout";
 import { mailConfigured } from "@/lib/mail";
 
@@ -77,6 +78,8 @@ async function runJobs() {
   const checkouts = isolateJob("checkouts", () => recoverCheckouts(recoveryContext()));
   const digest = isolateJob("daily_digest", () => recoverDailyDigests(recoveryContext()));
   const stockEmail = isolateJob("stock_email", () => recoverStockEmails(recoveryContext()));
+  // A customer is waiting at the counter for this one: alongside, not after.
+  const pickupReady = isolateJob("pickup_ready", () => recoverPickupReady(recoveryContext()));
   const jobs: Record<string, RecoveryJob> = { stock: recoverStock, refunds: recoverRefunds, fees: recoverFees, subscriptions: recoverSubscriptions, disputes: recoverDisputes,
     trial_reminders: recoverTrialReminders };
   const results: Record<string, RecoveryResult> = {};
@@ -102,6 +105,8 @@ async function runJobs() {
   console.info("Scheduled recovery", { job: "stock_email", ...results.stock_email });
   results.checkouts = await checkouts;
   console.info("Scheduled recovery", { job: "checkouts", ...results.checkouts });
+  results.pickup_ready = await pickupReady;
+  console.info("Scheduled recovery", { job: "pickup_ready", ...results.pickup_ready });
   const drained = await tickets;
   console.info("Scheduled recovery", { job: "tickets", ...drained });
   return { results, drained };
@@ -122,6 +127,10 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
     if (typeof refunds !== "number" || !Number.isSafeInteger(refunds) || refunds < 0 ||
         typeof checkouts !== "number" || !Number.isSafeInteger(checkouts) || checkouts < 0) return null;
     if ((await stockEmailWork(db, new Date(), AbortSignal.timeout(1500))).length) return null;
+    // A ready notice is due: run now rather than at the top of the hour. The
+    // contact purge waits for the hourly full run.
+    const { data: notice, error: noticeError } = await db.rpc("pickup_ready_due_v1").abortSignal(AbortSignal.timeout(1500));
+    if (noticeError || notice !== false) return null;
 
     const empty = (age_basis = "created_at"): RecoveryResult => ({
       done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis,
@@ -132,7 +141,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
         subscriptions: empty("restaurant_created_at_upper_bound"), disputes: empty(), trial_reminders: empty(),
         price_recipients: empty(), price_notices: empty(), price_moves: empty(), price_catalogue: empty(),
         accounting: empty("retention_expired_at"), daily_digest: empty("restaurant local 07:00"),
-        stock_email: empty(STOCK_EMAIL_AGE_BASIS),
+        stock_email: empty(STOCK_EMAIL_AGE_BASIS), pickup_ready: empty("next_attempt_at"),
         checkouts: { ...empty(), needs_review: checkouts },
       },
       // The full drain reports missing mail configuration even on an empty queue.

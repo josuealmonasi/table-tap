@@ -172,6 +172,7 @@ const NOT_BOOKS: Record<string, string> = {
   order_pickups: "a pickup's progress; its money is on the order and its payments",
   order_pickup_private: "who collects a pickup, purged 30 days after it is resolved anyway",
   restaurant_pickup_settings: "the order-ahead switch and preparation time, not money",
+  pickup_ready_jobs: "whether a pickup's ready email went out; no contact, deleted with the pickup",
   wallet_passes: "a card's wallet pass token hash, deleted with the card",
   wallet_registrations: "iPhones registered for a pass's updates, deleted with the pass",
   saldo_settings: "the saldo switch and its caps, not money; who changed them is in saldo_audit",

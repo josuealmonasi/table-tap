@@ -46,6 +46,17 @@ drop trigger if exists wallet_pass_touch on loyalty_visits;
 drop table if exists wallet_registrations cascade;
 drop table if exists wallet_passes cascade;
 alter table if exists loyalty_programs drop column if exists wallet_enabled;
+-- Order ahead, PR 5 of 6: the ready email and the contact purge.
+drop function if exists public.purge_pickup_contacts_v1();
+drop function if exists public.pickup_ready_due_v1();
+drop function if exists public.finish_pickup_ready_job_v1(uuid, uuid, text, int, text);
+drop function if exists public.claim_pickup_ready_jobs_v1(int, int);
+drop trigger if exists arm_pickup_contact_purge on order_pickups;
+drop function if exists public.arm_pickup_contact_purge_v1();
+drop trigger if exists enqueue_pickup_ready on order_pickups;
+drop function if exists public.enqueue_pickup_ready_v1();
+drop table if exists pickup_ready_jobs cascade;
+alter table if exists order_pickup_private drop column if exists locale;
 -- Order ahead, PR 4 of 6: kitchen, till handoff and no-show resolution. The
 -- kitchen feed's trigger goes with v3; schema.sql creates it on v2 first.
 drop function if exists public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid);

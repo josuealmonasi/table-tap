@@ -1187,7 +1187,7 @@ Every table has RLS enabled, in groups:
 - **Selling** — `orders`, `payments`, `table_sessions`, `table_session_members`, `restaurant_tables`,
   `service_requests`, `dish_ratings`, `bill_splits`, `bill_split_claims`
 - **Order ahead** — `order_pickups`, `order_pickup_private`,
-  `restaurant_pickup_settings` (server-only; see "Order ahead (pickup)")
+  `restaurant_pickup_settings`, `pickup_ready_jobs` (server-only; see "Order ahead (pickup)")
 - **The pass** — `kitchen_tickets`, `kitchen_requests` (safe live projections)
 - **Paper** — `print_jobs`
 - **Offers** — `promotions`, `promotion_items`, `coupons`, `coupon_redemptions`
@@ -4649,14 +4649,68 @@ Still nothing a customer can reach: intake stays off through PR 5.
   the same, `approve_write_off_request_v2` `'pickup'`; the routes answer 409
   `apiErr.pickupNotOwed`.
 
+Ready email and contact purge (PR 5; section "Order ahead (pickup), PR 5 of 6").
+Still nothing a customer can reach: intake stays off.
+
+- The job. `pickup_ready_jobs` (server-only, RLS on, no anon/authenticated
+  access): one row per order and channel (`email`), with `status` (`pending`,
+  `sending`, `sent`, `failed`, `uncertain`, `skipped`), `attempts` (at most 6),
+  `next_attempt_at`, a lease (`lease_token`, `lease_until`),
+  `first_attempt_at`, `outcome_unknown` and `last_error` (a status or code,
+  never provider text). It holds no contact. `idempotency_key` is
+  `pickup-ready-<order_id>`, checked by the table. The `enqueue_pickup_ready`
+  trigger on `order_pickups` inserts it in the transaction that makes the pickup
+  ready (the board or the last station), only when the private row has an email;
+  `on conflict do nothing`, so a plate sent back and readied again queues nothing new.
+- The worker. `/api/cron/recover` runs `recoverPickupReady`
+  (`src/lib/recovery/pickup-ready.ts`) alongside the other jobs, and the idle
+  probe runs everything when `pickup_ready_due_v1()` says a notice is due.
+  `claim_pickup_ready_jobs_v1(limit, lease_seconds)` locks due jobs (`skip
+  locked`) and answers the address and locale from the private row, the
+  restaurant's name and the handoff reference. A pickup sent back keeps its job
+  waiting; a resolved pickup or a purged contact finishes it `skipped`; an
+  expired lease counts as an unknown outcome. The send goes through `sendMail`
+  with the job's key and `throwOnUncertainDelivery`; then
+  `finish_pickup_ready_job_v1(job, lease, outcome, retry_seconds, error)`, only
+  by the lease that claimed it: `sent`, `retry` (Resend refused and said so,
+  e.g. 429; backoff 1, 2, 4, 8, 16 minutes), `unknown` (a 5xx, a 409, a dropped
+  reply: retried with the same key, which Resend deduplicates for 24 hours) or
+  `failed` (a refusal no retry fixes). An unknown outcome 23 hours after the
+  first attempt, or after six attempts, is `uncertain` and never sent again; the
+  pickup desk shows "No sabemos si el aviso llegó" on that row. Without
+  `RESEND_API_KEY` nothing is claimed, so no attempt is spent. The tracker never
+  depends on the email.
+- The email (`src/lib/recovery/pickup-ready-mail.ts`, `pickupReady.*` keys):
+  "Tu pedido {ref} está listo para recoger", the restaurant's name, a link to
+  `/order/<id>`, in the customer's language (`order_pickup_private.locale`,
+  written by `create_pickup_order_v2` from the checkout's locale), Spanish
+  otherwise. The sender's name is the restaurant's.
+- The purge. Resolving a pickup (handed over, no-show, cancelled) sets
+  `purge_after` to 30 days later (`arm_pickup_contact_purge` trigger; pickups
+  resolved earlier were back-filled from their resolution). Each recovery run
+  calls `purge_pickup_contacts_v1()`: it deletes the private row (name, email,
+  phone, locale) and clears `orders.customer_name` (and so the pass's copy), at
+  most 500 a run, but holds an order while a refund operation on it has not
+  succeeded, a duplicate charge listing it is not returned (`refunds_due`), a
+  dispute on it is open, or its notice is being sent.
+- Copy. The `pickupReady.*` keys also hold the checkout's words for the
+  optional email and phone and the 30-day deletion; no screen uses them yet
+  (the customer's pickup screens are PR 3). The privacy notice does not yet
+  describe pickup contacts; it must before intake is switched on.
+- Checks. `scripts/sql-contracts/pickup-ready.mjs` (one job across ready twice,
+  none without email, claim/lease/reclaim and the stable key, retry and fail,
+  uncertain after the window, cross-tenant, the purge and its holds);
+  `src/lib/recovery/__tests__/pickup-ready.spec.ts` (Resend mocked).
+
 Notes for later PRs.
 
 - PR 6: the demo seed has no pickup yet (`demo-coverage.spec.ts` still lists
-  the pickup tables as unseeded), so the layout, dialog and promise gates see
-  no desk; the end-to-end PR seeds a paid pickup and covers checkout through
-  handoff and a no-show refund against Stripe's sandbox.
-- PR 5: the 30-day purge of `order_pickup_private` also clears the pickup's
-  `orders.customer_name` (it holds the same name), and the privacy text says so.
+  the pickup tables and `pickup_ready_jobs` as unseeded), so the layout, dialog
+  and promise gates see no desk; the end-to-end PR seeds a paid pickup and
+  covers checkout through handoff and a no-show refund against Stripe's sandbox.
+- Before activation: the privacy notice gains a pickup paragraph (name,
+  optional email for the ready notice, optional phone, deleted 30 days after
+  resolution together with the order's copy of the name), with its PDFs.
 
 ## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
 
