@@ -2,6 +2,7 @@ import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { serviceRequestCutoff } from "@/lib/service-requests";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getMembership, MANAGES, MOVES_ORDERS, SETTLES, TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { getPlan } from "@/lib/plan-server";
 import { can, planLabel } from "@/lib/plan";
@@ -18,6 +19,13 @@ import { LIVE_FLOW } from "@/lib/order-flow";
 import { collectedToday } from "@/lib/collected-today";
 
 export const dynamic = "force-dynamic";
+
+/** Paid pickups still being made or waiting at the counter. A failed read keeps the tier's answer. */
+async function hasLivePickups(restaurantId: string): Promise<boolean> {
+  const { count, error } = await createAdminClient().from("orders").select("id", { count: "exact", head: true })
+    .eq("restaurant_id", restaurantId).eq("fulfilment", "pickup").eq("paid", true).in("status", LIVE_FLOW);
+  return !error && (count ?? 0) > 0;
+}
 
 // /dashboard/orders — live kitchen board for the owner AND their staff.
 // The member-scoped client reads tickets for the kitchen and full orders for
@@ -39,7 +47,10 @@ export default async function OrdersPage() {
   // staff "home" sends them here, so it goes on to the register rather than
   // to a lock — the till is what they came to work at.
   const plan = await getPlan(r.id);
-  if (plan && !can(plan.limits, "kitchenBoard")) {
+  // Order-ahead pickups accepted before a move to a tier without the board
+  // (Caja) are still made and handed over: while any is live the board stays
+  // open, and on Caja it holds nothing else.
+  if (plan && !can(plan.limits, "kitchenBoard") && !(await hasLivePickups(r.id))) {
     if (TAKES_COUNTER_ORDERS(membership.role)) redirect("/dashboard/pos");
     // A kitchen or waiter login kept through a move down to Caja. This used to
     // send it to /dashboard, which sends every role that does not manage
@@ -139,6 +150,7 @@ export default async function OrdersPage() {
         showRevenue={showRevenue}
         collectedToday={collected}
         hasStations={(barRes.count ?? 0) > 0}
+        handsOverPickups={TAKES_COUNTER_ORDERS(membership.role)}
       />
     </ConfirmProvider>
   );

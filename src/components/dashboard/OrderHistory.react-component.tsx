@@ -15,6 +15,7 @@ import OrderDetailDialog from "./OrderDetailDialog.react-component";
 import { SEP } from "@/lib/separator";
 import { ambiguousCodes } from "@/lib/order-code";
 import AmbiguousCodeNotice from "./AmbiguousCodeNotice.react-component";
+import { outcomeKey, usePickupOutcomes } from "@/hooks/usePickupOutcomes";
 
 /** What was on the order, short enough to sit on one line. */
 function summarise(order: Order): string {
@@ -53,6 +54,8 @@ export default function OrderHistory({
   const choices = orders
     .filter(o => ambiguous.has(orderCode(o.id)))
     .map(o => ({ key: o.id, code: orderCode(o.id), where: o.table_label ? t("dash.tableN", { label: o.table_label }) : o.customer_name ?? null }));
+  // Handoff, no-show and refund live in order_pickups, read through the server.
+  const pickups = usePickupOutcomes(loading ? [] : orders.filter(o => o.fulfilment === "pickup").map(o => o.id));
   const disputes = useDisputeHistory(restaurantId, canReturn && !loading ? disputableOrders(orders) : []);
 
   return (
@@ -120,6 +123,8 @@ export default function OrderHistory({
                 <span>
                   <strong>{orderCode(order.id)}</strong>
                   {order.table_label && `${SEP}${t("dash.tableN", { label: order.table_label })}`}
+                  {order.fulfilment === "pickup" && `${SEP}${t("orders.pickupBadge")}`}
+                  {outcomeKey(pickups.get(order.id)) && `${SEP}${t(outcomeKey(pickups.get(order.id))!)}`}
                 </span>
               </span>
               <span className="tt-log-detail">

@@ -115,7 +115,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   if (!job) return new NextResponse(null, { status: 404 });
   const { data: order } = await db
     .from("orders")
-    .select("id, items, note, table_label, customer_name, created_at, status")
+    .select("id, items, note, table_label, customer_name, created_at, status, fulfilment")
     .eq("id", job.order_id as string)
     // Belt and braces: the job already named this restaurant, and the order
     // has to agree before a single character is printed.
@@ -137,6 +137,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   if (claimError) return new NextResponse(null, { status: 500 });
   if (!claimed) return new NextResponse(null, { status: 404 });
 
+  // A pickup prints its handoff reference and promise, never its contact.
+  const { data: pickup } = order.fulfilment === "pickup" ? await db.from("order_pickups")
+    .select("handoff_ref, promised_at").eq("order_id", order.id as string)
+    .eq("restaurant_id", printer.restaurantId).maybeSingle() : { data: null };
+
   // A printer carries no cookie, so nothing here can ask the reader what
   // language they want — the ticket has to pick one. It picks the app's own
   // default, which is Spanish for the same reason the menu is: this ships in
@@ -150,6 +155,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
       table_label: order.table_label as string | null,
       customer_name: order.customer_name as string | null,
       created_at: order.created_at as string,
+      pickup: pickup ? { ref: pickup.handoff_ref as string, promisedAt: pickup.promised_at as string } : null,
     },
     { name: printer.name, timeZone: printer.timeZone },
     (key, vars) => translate(messages, key, vars),

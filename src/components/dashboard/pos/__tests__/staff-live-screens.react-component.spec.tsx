@@ -19,6 +19,9 @@ vi.mock("@/lib/supabase/client", () => ({
   },
 }));
 
+// The pickup desk polls its own route; this test is about the till's sales and cash reads.
+vi.mock("@/components/dashboard/pickup/PickupDesk.react-component", () => ({ default: () => null }));
+
 const dish = {
   id: "food", category_id: "menu", name: "Soup", available: true,
   price: 50, modifiers: [], dietary: [], stock: null,

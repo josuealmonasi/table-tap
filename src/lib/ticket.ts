@@ -27,6 +27,8 @@ export interface TicketOrder {
   table_label?: string | null;
   customer_name?: string | null;
   created_at: string;
+  /** An order-ahead pickup: the reference the customer reads out and the time promised. */
+  pickup?: { ref: string; promisedAt: string } | null;
 }
 
 const rule = (ch = "-") => ch.repeat(TICKET_COLUMNS);
@@ -106,13 +108,23 @@ export function kitchenTicket(
 
   // Where it goes, said once and near the top: a runner reads this line and
   // nothing else when they pick the plate up.
-  const where = order.table_label
-    ? t("ticket.table", { label: order.table_label })
-    : order.customer_name
-      ? t("ticket.counterFor", { name: order.customer_name })
-      : t("ticket.counter");
+  const where = order.pickup
+    ? order.customer_name
+      ? t("ticket.pickupFor", { ref: order.pickup.ref, name: order.customer_name })
+      : t("ticket.pickupRef", { ref: order.pickup.ref })
+    : order.table_label
+      ? t("ticket.table", { label: order.table_label })
+      : order.customer_name
+        ? t("ticket.counterFor", { name: order.customer_name })
+        : t("ticket.counter");
   out.push(...wrap(where));
   out.push(when);
+  // A pickup is cooked for a time, not for whoever is waiting at a table.
+  if (order.pickup) {
+    const due = new Intl.DateTimeFormat("es-MX", { timeZone: place.timeZone, hour: "2-digit", minute: "2-digit" })
+      .format(new Date(order.pickup.promisedAt));
+    out.push(...wrap(t("ticket.pickupDue", { time: due })));
+  }
   out.push(rule("="));
 
   // What the kitchen has to make, and what the cashier already put in a bag.

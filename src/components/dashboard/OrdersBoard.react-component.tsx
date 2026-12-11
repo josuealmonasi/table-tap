@@ -24,6 +24,8 @@ import { useBoardStation } from "@/hooks/useBoardStation";
 import { useRefreshWhenPaid } from "@/hooks/useRefreshWhenPaid";
 import { boardOrderCode, hasOrderMoney, isPreparationOrder, type BoardOrder, type BoardRequest } from "@/lib/kitchen-ticket";
 import StationFilter from "./StationFilter.react-component";
+import PickupDesk from "./pickup/PickupDesk.react-component";
+import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import OrdersTakings, { ordersTakingsChanged } from "./OrdersTakings.react-component";
 
 interface OrdersBoardProps {
@@ -57,6 +59,8 @@ interface OrdersBoardProps {
   collectedToday: number;
   /** The menu has a section made at the bar, so the board offers stations. */
   hasStations?: boolean;
+  /** Owner, manager or cashier: hands order-ahead pickups over at the counter. */
+  handsOverPickups?: boolean;
 }
 
 
@@ -85,6 +89,7 @@ export default function OrdersBoard({
   collectedToday,
   hasStations = false,
   kitchen = false,
+  handsOverPickups = false,
 }: OrdersBoardProps) {
   const router = useRouter();
   const t = useT();
@@ -196,6 +201,8 @@ export default function OrdersBoard({
             it sits above the money: the debts aren't going anywhere, and a
             raised hand is the thing that gets answered first. */}
         {hasStations && <StationFilter station={station} onChange={setStation} />}
+
+        {handsOverPickups && <PickupDesk restaurantId={restaurant.id} timeZone={restaurant.timezone ?? DEFAULT_TIME_ZONE} canDecideNoShow={canApprove} />}
 
         {(ordersReadFailed || requestsReadFailed) && <OrdersReadError orders={ordersReadFailed} requests={requestsReadFailed} />}
 

@@ -32,6 +32,8 @@ import OfflineTillBanner from "./OfflineTillBanner.react-component";
 import { useOfflineSales } from "@/hooks/useOfflineSales";
 import PosTicketModal from "./PosTicketModal.react-component";
 import PosPickup from "./PosPickup.react-component";
+import PickupDesk from "@/components/dashboard/pickup/PickupDesk.react-component";
+import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { useToast } from "@/components/ui/Toast.react-component";
 import { useCounterPickup } from "@/hooks/useCounterPickup";
 import { inSale, quickLine } from "@/lib/pos-quick";
@@ -278,6 +280,7 @@ export default function PosScreen({
           {closedNow && <p className="tt-offline-banner">{t("pos.closedNow")}</p>}
 
           <PosPickup ready={pickup.ready} onHandOver={p => void pickup.handOver(p)} />
+          <PickupDesk restaurantId={restaurant.id} timeZone={restaurant.timezone ?? DEFAULT_TIME_ZONE} canDecideNoShow={canRecover} />
 
           <div className="tt-pos">
             <PosMenu

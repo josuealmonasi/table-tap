@@ -11,6 +11,15 @@ import { LIVE_FLOW } from "@/lib/order-flow";
 import { everyRow } from "@/lib/paged";
 import { pollAfterSettle } from "@/lib/poll-after-settle";
 
+/**
+ * A walk-in's order still with the kitchen. Never an order-ahead pickup: it is
+ * prepaid, handed over by its own reference at the pickup desk, and completing
+ * it from this strip is refused by the database (hand_over_pickup_v1).
+ */
+export function isCounterOrder(row: Pick<Order, "table_id" | "status" | "fulfilment">): boolean {
+  return !row.table_id && LIVE_FLOW.includes(row.status) && row.fulfilment !== "pickup";
+}
+
 interface PickupSnapshot {
   restaurantId: string;
   orders: Order[];
@@ -60,7 +69,7 @@ export function useCounterPickup(restaurantId: string, initial: Order[]): {
       try {
         const rows = await everyRow<Order>((from, to) => supabase.from("orders").select("*")
           .eq("restaurant_id", restaurantId).in("status", LIVE_FLOW).is("table_id", null)
-          .order("id").abortSignal(signal).range(from, to), "counter pickups");
+          .eq("fulfilment", "standard").order("id").abortSignal(signal).range(from, to), "counter pickups");
         if (signal.aborted || stopped) return;
         const merged = new Map(rows.map(row => [row.id, row]));
         for (const [id, row] of changes) {
@@ -96,7 +105,7 @@ export function useCounterPickup(restaurantId: string, initial: Order[]): {
               return;
             }
             const row = payload.new as Order;
-            if (row.id) changed(row.id, !row.table_id && LIVE_FLOW.includes(row.status) ? row : null);
+            if (row.id) changed(row.id, isCounterOrder(row) ? row : null);
           },
         )
         .subscribe(status => {
@@ -138,5 +147,5 @@ export function useCounterPickup(restaurantId: string, initial: Order[]): {
     if (!failed) toast(t("pos.pickedUp", { code: pickup.code ?? "" }));
   }
 
-  return { ready: readyToDeliver(orders).filter(r => r.code !== null), handOver };
+  return { ready: readyToDeliver(orders.filter(isCounterOrder)).filter(r => r.code !== null), handOver };
 }
