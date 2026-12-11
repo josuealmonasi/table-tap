@@ -22853,8 +22853,9 @@ begin
     -- later if the diner took longer to pay (confirm_pickup_payment).
     insert into public.order_pickups (order_id, restaurant_id, prep_minutes, promised_at, client_key)
     values (v_order.id, p_restaurant, v_prep, now() + make_interval(mins => v_prep), p_client);
-    insert into public.order_pickup_private (order_id, restaurant_id, customer_name, email, phone)
-    values (v_order.id, p_restaurant, p_pickup->>'name', nullif(p_pickup->>'email', ''), nullif(p_pickup->>'phone', ''));
+    insert into public.order_pickup_private (order_id, restaurant_id, customer_name, email, phone, locale)
+    values (v_order.id, p_restaurant, p_pickup->>'name', nullif(p_pickup->>'email', ''), nullif(p_pickup->>'phone', ''),
+      case when p_pickup->>'locale' in ('es', 'en') then p_pickup->>'locale' end);
   exception when sqlstate 'PT020' then return '{"couponUnavailable":true}'::jsonb;
   end;
   perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
@@ -23201,6 +23202,252 @@ begin
 end; $$;
 revoke all on function public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid) to service_role;
+
+-- ============================================================================
+-- Order ahead (pickup), PR 5 of 6: the optional "your order is ready" email
+-- (owner 2026-12-09). Intake stays off: nothing here lets anybody order.
+--
+-- A customer who left an email gets one notice when the pickup is ready. The
+-- notice is a durable job (`pickup_ready_jobs`), enqueued in the same
+-- transaction that makes the pickup ready, whatever made it ready (the board,
+-- or the last station): the trigger is on `order_pickups` itself. One job per
+-- order and channel, so a plate sent back and readied again sends nothing
+-- twice. The recovery cron claims jobs with a lease, sends through Resend with
+-- one idempotency key per job, and finishes each one. A send whose outcome is
+-- unknown (a 5xx, a dropped reply, a lease that ran out) is retried with the
+-- same key while Resend still deduplicates it; after that window it becomes
+-- `uncertain`, is never resent, and the pickup desk says so. The tracker never
+-- depends on any of this.
+--
+-- The contact (`order_pickup_private`) is purged 30 days after the pickup is
+-- resolved (handed over, no-show decided, cancelled), with the name the order
+-- kept for the counter, unless a refund is still unfinished or a dispute is
+-- open on the order: then it waits until they close.
+-- ============================================================================
+
+-- The customer's language when they ordered, for the notice; null means the
+-- restaurant's (Spanish).
+alter table order_pickup_private add column if not exists locale text
+  check (locale is null or locale in ('es', 'en'));
+
+-- The ready notice. No contact here: the worker reads the address from the
+-- private row when it claims the job, so the purge has nothing to chase.
+-- `outcome_unknown` is set once any attempt may have reached Resend;
+-- `first_attempt_at` opens Resend's 24-hour idempotency window.
+create table if not exists pickup_ready_jobs (
+  id               uuid primary key default gen_random_uuid(),
+  restaurant_id    uuid not null references restaurants(id) on delete cascade,
+  order_id         uuid not null,
+  channel          text not null check (channel in ('email')),
+  status           text not null default 'pending'
+    check (status in ('pending', 'sending', 'sent', 'failed', 'uncertain', 'skipped')),
+  idempotency_key  text not null unique check (idempotency_key = 'pickup-ready-' || order_id::text),
+  attempts         int not null default 0 check (attempts between 0 and 6),
+  next_attempt_at  timestamptz not null default now(),
+  lease_token      uuid,
+  lease_until      timestamptz,
+  first_attempt_at timestamptz,
+  outcome_unknown  boolean not null default false,
+  last_error       text check (last_error is null or char_length(last_error) <= 200),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  finished_at      timestamptz,
+  unique (restaurant_id, order_id, channel),
+  foreign key (restaurant_id, order_id) references order_pickups(restaurant_id, order_id) on delete cascade,
+  constraint pickup_ready_jobs_lease check ((status = 'sending') = (lease_token is not null and lease_until is not null)),
+  constraint pickup_ready_jobs_finished check ((status in ('sent', 'failed', 'uncertain', 'skipped')) = (finished_at is not null))
+);
+create index if not exists pickup_ready_jobs_due on pickup_ready_jobs (next_attempt_at)
+  where status in ('pending', 'sending');
+alter table public.pickup_ready_jobs enable row level security;
+revoke all on pickup_ready_jobs from anon, authenticated, public;
+grant select, insert, update, delete on public.pickup_ready_jobs to service_role;
+
+-- Enqueue when a pickup becomes ready and its customer gave an email. Same
+-- transaction as the status change; a second "ready" finds the job there.
+create or replace function public.enqueue_pickup_ready_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.pickup_ready_jobs (restaurant_id, order_id, channel, idempotency_key)
+  select new.restaurant_id, new.order_id, 'email', 'pickup-ready-' || new.order_id::text
+   where exists (select 1 from public.order_pickup_private v
+     where v.restaurant_id = new.restaurant_id and v.order_id = new.order_id and v.email is not null)
+  on conflict (restaurant_id, order_id, channel) do nothing;
+  return null;
+end; $$;
+revoke all on function public.enqueue_pickup_ready_v1() from public, anon, authenticated;
+create or replace trigger enqueue_pickup_ready after insert or update of status on order_pickups
+  for each row when (new.status = 'ready') execute function public.enqueue_pickup_ready_v1();
+
+-- The purge clock starts when the pickup is resolved, once.
+create or replace function public.arm_pickup_contact_purge_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.order_pickup_private v set purge_after = now() + interval '30 days'
+   where v.restaurant_id = new.restaurant_id and v.order_id = new.order_id and v.purge_after is null;
+  return null;
+end; $$;
+revoke all on function public.arm_pickup_contact_purge_v1() from public, anon, authenticated;
+create or replace trigger arm_pickup_contact_purge after update of status on order_pickups
+  for each row when (new.status in ('picked_up', 'no_show', 'cancelled') and old.status is distinct from new.status)
+  execute function public.arm_pickup_contact_purge_v1();
+-- Pickups resolved before the clock existed start it from their resolution.
+update order_pickup_private v
+   set purge_after = coalesce(p.picked_up_at, p.no_show_at, p.cancelled_at, p.updated_at) + interval '30 days'
+  from order_pickups p
+ where p.restaurant_id = v.restaurant_id and p.order_id = v.order_id
+   and p.status in ('picked_up', 'no_show', 'cancelled') and v.purge_after is null;
+
+-- Claims up to `p_limit` due notices for `p_lease_seconds`, and answers what
+-- the sender needs: the address and language from the private row, the
+-- restaurant's name and the handoff reference. Before claiming it finishes
+-- what must not be sent: a pickup already resolved, a contact gone
+-- ('skipped'), a possibly delivered notice past Resend's window
+-- ('uncertain', with a 1-hour margin), and a sixth attempt ('failed', or
+-- 'uncertain' when one of them may have arrived). A pickup sent back to the
+-- kitchen keeps its job waiting until it is ready again. A lease that ran out
+-- may have sent, so it counts as an unknown outcome.
+create or replace function public.claim_pickup_ready_jobs_v1(p_limit int, p_lease_seconds int)
+returns table (job_id uuid, restaurant_id uuid, order_id uuid, lease_token uuid, attempt int,
+  idempotency_key text, email text, locale text, restaurant_name text, handoff_ref text)
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  j public.pickup_ready_jobs; v_pickup text; v_ref text; v_email text; v_locale text; v_name text;
+  v_unknown boolean; v_end text; v_token uuid;
+begin
+  if p_limit is null or p_limit not between 1 and 100 or p_lease_seconds is null
+    or p_lease_seconds not between 30 and 900 then
+    raise exception 'pickup_ready_claim_invalid';
+  end if;
+  for j in
+    select x.* from public.pickup_ready_jobs x
+      join public.order_pickups p on p.restaurant_id = x.restaurant_id and p.order_id = x.order_id
+     where ((x.status = 'pending' and x.next_attempt_at <= clock_timestamp())
+        or (x.status = 'sending' and x.lease_until <= clock_timestamp()))
+       and p.status in ('ready', 'picked_up', 'no_show', 'cancelled')
+     order by x.next_attempt_at, x.id
+     limit p_limit
+     for update of x skip locked
+  loop
+    v_unknown := j.outcome_unknown or j.status = 'sending';
+    select p.status, p.handoff_ref into v_pickup, v_ref from public.order_pickups p
+     where p.restaurant_id = j.restaurant_id and p.order_id = j.order_id;
+    select v.email, v.locale into v_email, v_locale from public.order_pickup_private v
+     where v.restaurant_id = j.restaurant_id and v.order_id = j.order_id;
+    v_end := case
+      when v_pickup is distinct from 'ready' or v_email is null then
+        case when v_unknown then 'uncertain' else 'skipped' end
+      when v_unknown and j.first_attempt_at <= clock_timestamp() - interval '23 hours' then 'uncertain'
+      when j.attempts >= 6 then case when v_unknown then 'uncertain' else 'failed' end
+    end;
+    if v_end is not null then
+      update public.pickup_ready_jobs x set status = v_end, outcome_unknown = v_unknown,
+        lease_token = null, lease_until = null, finished_at = clock_timestamp(), updated_at = clock_timestamp(),
+        last_error = coalesce(case when v_pickup is distinct from 'ready' then 'pickup_' || coalesce(v_pickup, 'gone')
+          when v_email is null then 'contact_gone' end, x.last_error)
+       where x.id = j.id;
+      continue;
+    end if;
+    v_token := gen_random_uuid();
+    update public.pickup_ready_jobs x set status = 'sending', outcome_unknown = v_unknown,
+      attempts = x.attempts + 1, lease_token = v_token,
+      lease_until = clock_timestamp() + make_interval(secs => p_lease_seconds),
+      first_attempt_at = coalesce(x.first_attempt_at, clock_timestamp()), updated_at = clock_timestamp()
+     where x.id = j.id;
+    select r.name into v_name from public.restaurants r where r.id = j.restaurant_id;
+    job_id := j.id; restaurant_id := j.restaurant_id; order_id := j.order_id; lease_token := v_token;
+    attempt := j.attempts + 1; idempotency_key := j.idempotency_key; email := v_email;
+    locale := v_locale; restaurant_name := v_name; handoff_ref := v_ref;
+    return next;
+  end loop;
+end; $$;
+revoke all on function public.claim_pickup_ready_jobs_v1(int, int) from public, anon, authenticated;
+grant execute on function public.claim_pickup_ready_jobs_v1(int, int) to service_role;
+
+-- Finishes a claimed notice, only by the lease that claimed it: 'sent';
+-- 'retry' (Resend refused it and said so, e.g. a 429: nothing went out);
+-- 'unknown' (it may have gone out: retried with the same key while the window
+-- lasts); 'failed' (a refusal no retry can fix). Answers 'ok', 'lease_lost'
+-- (another run reclaimed it) or 'invalid'.
+create or replace function public.finish_pickup_ready_job_v1(
+  p_job uuid, p_lease uuid, p_outcome text, p_retry_seconds int, p_error text
+) returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_found uuid;
+begin
+  if p_job is null or p_lease is null or p_outcome is null
+    or p_outcome not in ('sent', 'retry', 'unknown', 'failed')
+    or (p_outcome in ('retry', 'unknown') and (p_retry_seconds is null or p_retry_seconds not between 0 and 86400)) then
+    return 'invalid';
+  end if;
+  update public.pickup_ready_jobs x set
+    status = case when p_outcome in ('retry', 'unknown') then 'pending' else p_outcome end,
+    outcome_unknown = x.outcome_unknown or p_outcome = 'unknown',
+    next_attempt_at = case when p_outcome in ('retry', 'unknown')
+      then clock_timestamp() + make_interval(secs => p_retry_seconds) else x.next_attempt_at end,
+    lease_token = null, lease_until = null,
+    finished_at = case when p_outcome in ('sent', 'failed') then clock_timestamp() end,
+    last_error = case when p_outcome = 'sent' then null else left(p_error, 200) end,
+    updated_at = clock_timestamp()
+   where x.id = p_job and x.status = 'sending' and x.lease_token = p_lease
+  returning x.id into v_found;
+  return case when v_found is null then 'lease_lost' else 'ok' end;
+end; $$;
+revoke all on function public.finish_pickup_ready_job_v1(uuid, uuid, text, int, text) from public, anon, authenticated;
+grant execute on function public.finish_pickup_ready_job_v1(uuid, uuid, text, int, text) to service_role;
+
+-- Whether a notice is waiting, for the cron's idle probe: the claim's own
+-- predicate, read only.
+create or replace function public.pickup_ready_due_v1()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.pickup_ready_jobs x
+      join public.order_pickups p on p.restaurant_id = x.restaurant_id and p.order_id = x.order_id
+     where ((x.status = 'pending' and x.next_attempt_at <= clock_timestamp())
+        or (x.status = 'sending' and x.lease_until <= clock_timestamp()))
+       and p.status in ('ready', 'picked_up', 'no_show', 'cancelled'));
+$$;
+revoke all on function public.pickup_ready_due_v1() from public, anon, authenticated;
+grant execute on function public.pickup_ready_due_v1() to service_role;
+
+-- Deletes the contacts whose 30 days are up, at most 500 a run, and clears
+-- the name the order kept for the counter (and with it the pass's copy).
+-- Held while the order has a refund that has not finished, a duplicate charge
+-- not yet returned, an open dispute, or its notice is being sent. Answers how
+-- many were purged.
+create or replace function public.purge_pickup_contacts_v1()
+returns int language plpgsql volatile security definer set search_path = '' as $$
+declare v_count int;
+begin
+  with due as (
+    select v.restaurant_id, v.order_id from public.order_pickup_private v
+      join public.order_pickups p on p.restaurant_id = v.restaurant_id and p.order_id = v.order_id
+     where v.purge_after < clock_timestamp() and p.status in ('picked_up', 'no_show', 'cancelled')
+       and not exists (select 1 from public.refund_operations o
+         join public.order_adjustments a on a.restaurant_id = o.restaurant_id and a.id = o.adjustment_id
+         where a.restaurant_id = v.restaurant_id and a.order_id = v.order_id and o.status <> 'succeeded')
+       and not exists (select 1 from public.refunds_due d
+         where d.restaurant_id = v.restaurant_id and v.order_id = any(d.order_ids) and d.refunded_at is null)
+       and not exists (select 1 from public.stripe_disputes s
+         where s.restaurant_id = v.restaurant_id and s.order_id = v.order_id
+           and s.status not in ('won', 'lost', 'warning_closed'))
+       and not exists (select 1 from public.pickup_ready_jobs x
+         where x.restaurant_id = v.restaurant_id and x.order_id = v.order_id and x.status = 'sending')
+     order by v.purge_after
+     limit 500
+     for update of v skip locked
+  ), gone as (
+    delete from public.order_pickup_private v using due
+     where v.restaurant_id = due.restaurant_id and v.order_id = due.order_id
+    returning v.restaurant_id, v.order_id
+  ), named as (
+    update public.orders o set customer_name = null from gone
+     where o.restaurant_id = gone.restaurant_id and o.id = gone.order_id and o.customer_name is not null
+    returning 1
+  )
+  select count(*) into v_count from gone;
+  return v_count;
+end; $$;
+revoke all on function public.purge_pickup_contacts_v1() from public, anon, authenticated;
+grant execute on function public.purge_pickup_contacts_v1() to service_role;
 
 -- ============================================================================
 -- Saldo, PR 2 of 6: the ledger, caps and lost-card controls (2026-12-10).

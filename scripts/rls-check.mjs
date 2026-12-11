@@ -68,7 +68,7 @@ for (const table of [
   // A customer's RFC and fiscal name, and the factura files: read only through the routes.
   "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations",
   // Order ahead: who collects a pickup, its progress and the switch.
-  "order_pickups", "order_pickup_private", "restaurant_pickup_settings",
+  "order_pickups", "order_pickup_private", "restaurant_pickup_settings", "pickup_ready_jobs",
   // Saldo: prepaid balances, their journal and who approved what. Server only.
   "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
   "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit",
@@ -222,7 +222,7 @@ if (signIn.error || !mine || !theirs) {
   }
   for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"],
     ["cfdi_requests", "id"], ["cfdi_claims", "order_id"], ["cfdi_request_private", "rfc"], ["cfdi_files", "id"], ["cfdi_events", "id"], ["cfdi_purge_queue", "object_key"], ["cfdi_upload_reservations", "object_key"],
-    ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"],
+    ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"], ["pickup_ready_jobs", "order_id"],
     ["wallet_passes", "apple_token_hash"], ["wallet_registrations", "push_token"]]) {
     verdict(`${mine.name} cannot read ${table} with a signed-in session`, await asUser.from(table).select(key).limit(1));
   }

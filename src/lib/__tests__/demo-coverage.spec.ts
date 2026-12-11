@@ -79,6 +79,9 @@ const NOT_DEMO_DATA = new Set([
   // Order ahead PR 1 is schema only and public intake stays off through PR 5;
   // the PR that first shows a pickup on a screen seeds these.
   "order_pickups", "order_pickup_private", "restaurant_pickup_settings",
+  // Order ahead PR 5: queued only when a real pickup becomes ready; a seeded
+  // job would email a demo address.
+  "pickup_ready_jobs",
   // Written only when a real phone adds a pass with the owner's Apple/Google
   // credentials; wallets stay off without them (docs/wallet-setup.md).
   "wallet_passes", "wallet_registrations",

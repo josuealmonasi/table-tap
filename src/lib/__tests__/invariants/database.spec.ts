@@ -541,6 +541,30 @@ describe("order ahead's handoff and no-show decide one order at a time, by the c
     expect(section).toContain("for each row execute function public.sync_kitchen_ticket_v3();");
   });
 
+  it("queues the ready email where the pickup becomes ready, and purges the contact on a clock", () => {
+    const ready = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 5 of 6"));
+    const fn = (name: string) => ready.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+    expect(ready).toContain("alter table public.pickup_ready_jobs enable row level security;");
+    expect(ready).toContain("revoke all on pickup_ready_jobs from anon, authenticated, public;");
+    expect(schema).not.toMatch(/grant [^;]* on (public\.)?pickup_ready_jobs to (anon|authenticated)/);
+    expect(ready).toContain("unique (restaurant_id, order_id, channel)");
+    expect(ready).toContain("check (idempotency_key = 'pickup-ready-' || order_id::text)");
+    // On order_pickups, so every path that makes a pickup ready enqueues.
+    expect(ready).toContain("create or replace trigger enqueue_pickup_ready after insert or update of status on order_pickups");
+    expect(fn("enqueue_pickup_ready_v1")).toContain("v.email is not null");
+    expect(fn("claim_pickup_ready_jobs_v1")).toContain("interval '23 hours'");
+    expect(fn("arm_pickup_contact_purge_v1")).toContain("interval '30 days'");
+    for (const hold of ["refund_operations", "refunds_due", "stripe_disputes"]) expect(fn("purge_pickup_contacts_v1")).toContain(hold);
+    for (const [name, args] of [["claim_pickup_ready_jobs_v1", "int, int"], ["finish_pickup_ready_job_v1", "uuid, uuid, text, int, text"],
+      ["pickup_ready_due_v1", ""], ["purge_pickup_contacts_v1", ""]]) {
+      expect(fn(name)).toContain("security definer set search_path = ''");
+      expect(ready).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(ready).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+    expect(drop).toContain("drop table if exists pickup_ready_jobs cascade;");
+  });
+
   it("refuses a pickup by name on every standard-only money path", () => {
     for (const name of ["account_charge_v2", "write_off_orders", "write_off_remainder_v1", "approve_write_off_request_v2"]) {
       const fn = schema.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
