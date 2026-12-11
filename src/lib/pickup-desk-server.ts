@@ -35,6 +35,11 @@ export async function deskPickups(restaurantId: string): Promise<DeskPickup[]> {
     .eq("restaurant_id", restaurantId).in("id", pickups.map(p => p.order_id));
   if (orderError) throw new Error(`pickup desk orders: ${orderError.message}`);
   const byId = new Map((orders ?? []).map(o => [o.id as string, o]));
+  // A ready email whose outcome nobody knows: the counter should say so.
+  const { data: notices, error: noticeError } = await db.from("pickup_ready_jobs").select("order_id")
+    .eq("restaurant_id", restaurantId).eq("status", "uncertain").in("order_id", pickups.map(p => p.order_id));
+  if (noticeError) throw new Error(`pickup desk notices: ${noticeError.message}`);
+  const uncertain = new Set((notices ?? []).map(n => n.order_id as string));
   return pickups.flatMap(p => {
     const order = byId.get(p.order_id);
     // Only paid pickups are counter work; a confirmed pickup always is.
@@ -42,7 +47,7 @@ export async function deskPickups(restaurantId: string): Promise<DeskPickup[]> {
     return [{
       orderId: p.order_id, ref: p.handoff_ref, name: (order.customer_name as string | null) ?? null,
       status: p.status as DeskPickup["status"], promisedAt: p.promised_at, readyAt: p.ready_at,
-      dishes: dishesIn(order.items as OrderLineItem[] | null),
+      dishes: dishesIn(order.items as OrderLineItem[] | null), noticeUncertain: uncertain.has(p.order_id),
     }];
   }).sort(deskOrder);
 }

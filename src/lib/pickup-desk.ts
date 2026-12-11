@@ -19,6 +19,8 @@ export interface DeskPickup {
   promisedAt: string;
   readyAt: string | null;
   dishes: number;
+  /** The ready email may or may not have arrived, and will not be resent. */
+  noticeUncertain: boolean;
 }
 
 /** How a pickup ended, for history. */

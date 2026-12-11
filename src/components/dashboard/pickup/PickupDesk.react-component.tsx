@@ -84,6 +84,7 @@ export default function PickupDesk({ restaurantId, timeZone, canDecideNoShow = f
                 <span className="tt-muted tt-text-13">
                   {t("pickupDesk.due", { time: time(pickup.promisedAt) })}{SEP}{t("pickupDesk.dishes", { n: pickup.dishes })}
                 </span>
+                {pickup.noticeUncertain && <span className="tt-muted tt-text-13">{t("pickupDesk.noticeUncertain")}</span>}
               </div>
               {ready && (
                 <div className="tt-pickup-desk-actions">

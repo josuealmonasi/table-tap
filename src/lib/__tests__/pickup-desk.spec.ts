@@ -5,7 +5,7 @@ import { outcomeKey } from "@/hooks/usePickupOutcomes";
 import { isCounterOrder } from "@/hooks/useCounterPickup";
 
 const pickup = (over: Partial<DeskPickup>): DeskPickup => ({
-  orderId: "o1", ref: "ACD34", name: "Ana", status: "ready", dishes: 1,
+  orderId: "o1", ref: "ACD34", name: "Ana", status: "ready", dishes: 1, noticeUncertain: false,
   promisedAt: "2026-12-10T13:00:00Z", readyAt: "2026-12-10T12:50:00Z", ...over,
 });
 
