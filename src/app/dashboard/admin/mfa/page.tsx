@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { platformAdminForMfa, platformAdminMfa } from "@/lib/admin";
-import AdminMfa from "@/components/dashboard/admin/AdminMfa";
+import AdminMfa from "@/components/dashboard/admin/AdminMfa.react-component";
 
 export const dynamic = "force-dynamic";
 

@@ -46,5 +46,5 @@ it("a coupon is judged and applied on the dishes alone, on the screen and in the
   const route = fs.readFileSync("src/app/api/bill/pay/route.ts", "utf8");
   expect(route).toContain("couponProblem(coupon, dishes)");
   expect(route).toContain("applyCoupon(toAppliedCoupon(coupon), dishes)");
-  expect(fs.readFileSync("src/components/customer/BillSheet.tsx", "utf8")).toContain("food={Math.max(0, amounts.dishes)}");
+  expect(fs.readFileSync("src/components/customer/BillSheet.react-component.tsx", "utf8")).toContain("food={Math.max(0, amounts.dishes)}");
 });

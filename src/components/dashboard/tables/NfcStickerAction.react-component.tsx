@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Modal } from "@/components/ui/Modal";
-import { useToast } from "@/components/ui/Toast";
+import { Modal } from "@/components/ui/Modal.react-component";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 
 interface NfcStickerActionProps {

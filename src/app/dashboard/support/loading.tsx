@@ -1,4 +1,4 @@
-import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton";
+import { ListSkeleton, Skeleton } from "@/components/ui/Skeleton.react-component";
 
 export default function Loading() {
   return (

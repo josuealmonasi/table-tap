@@ -10,10 +10,10 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/hooks/useCouponOptions", () => ({ useCouponOptions: () => [] }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => mocks.toast }));
-import BillApprovals from "@/components/dashboard/BillApprovals";
-import BillDiscountDialog from "@/components/dashboard/BillDiscountDialog";
-import WriteOffDialog from "@/components/dashboard/WriteOffDialog";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => mocks.toast }));
+import BillApprovals from "@/components/dashboard/BillApprovals.react-component";
+import BillDiscountDialog from "@/components/dashboard/BillDiscountDialog.react-component";
+import WriteOffDialog from "@/components/dashboard/WriteOffDialog.react-component";
 const close = vi.fn();
 
 beforeEach(() => {

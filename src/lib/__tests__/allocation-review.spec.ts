@@ -82,8 +82,8 @@ describe("PR1 schema review regressions", () => {
     expect(definition(schema, "order_component_capacity")).toContain("breakdown_unknown");
   });
   it("uses house filenames and explains the retired duplicate receipt initializer", () => {
-    for (const file of ["src/components/dashboard/OrderRefunds.tsx", "src/components/dashboard/PaymentAttribution.tsx",
-      "src/lib/__tests__/allocation-readers.spec.tsx", "src/lib/refunds/__tests__/operations.spec.tsx"]) expect(existsSync(file), file).toBe(true);
+    for (const file of ["src/components/dashboard/OrderRefunds.react-component.tsx", "src/components/dashboard/PaymentAttribution.react-component.tsx",
+      "src/lib/__tests__/allocation-readers.react-component.spec.tsx", "src/lib/refunds/__tests__/operations.react-component.spec.tsx"]) expect(existsSync(file), file).toBe(true);
     expect(schema).toContain("retired receipt initializer");
     expect(readFileSync("src/lib/i18n/en.ts", "utf8")).not.toMatch(/Historical receipt attribution|Cancelled money/);
   });

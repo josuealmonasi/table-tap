@@ -1,5 +1,5 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like the plan screen: the current-plan card, four usage rows with

@@ -101,7 +101,7 @@ describe("each module sits behind the right guard", () => {
   // can open, and into bills, which a waiter can open. Getting the host
   // right is the whole permission story, and nothing in the types says so.
   const HOSTED_BY = {
-    OrderHistory: "src/components/dashboard/analytics/AnalyticsView.tsx",
+    OrderHistory: "src/components/dashboard/analytics/AnalyticsView.react-component.tsx",
     // The log comes in as children from the page, not from inside the panel.
     UserLogs: "src/app/dashboard/bills/page.tsx",
   };
@@ -114,7 +114,7 @@ describe("each module sits behind the right guard", () => {
     // The activity log must not keep an audience it lost. Returns deliberately
     // put history back on Pedidos, behind its own manager predicate.
     const old = {
-      UserLogs: "src/components/dashboard/staff/StaffPanel.tsx",
+      UserLogs: "src/components/dashboard/staff/StaffPanel.react-component.tsx",
     };
     for (const [mod, file] of Object.entries(old)) {
       expect(read(file), `${file} still renders ${mod}`).not.toMatch(new RegExp(`<${mod}[\\s/>]`));
@@ -122,7 +122,7 @@ describe("each module sits behind the right guard", () => {
   });
 
   it("keeps completed-sale returns behind the board's manager predicate", () => {
-    const board = read("src/components/dashboard/OrdersBoard.tsx");
+    const board = read("src/components/dashboard/OrdersBoard.react-component.tsx");
     expect(board).toMatch(/canApprove && !kitchen && <>\s*<OrderReturnsPanel[^>]*\/>\s*<OrderHistory[^>]*canReturn/);
     expect(read("src/app/dashboard/orders/page.tsx")).toContain("canApprove={MANAGES(membership.role)}");
   });
@@ -190,7 +190,7 @@ describe("a role is known everywhere or nowhere", () => {
     // The options are drawn from one list, and a tier narrows it
     // (`assignableRoles` — Caja has no kitchen board and no tables), so the
     // list itself is what must name every role.
-    const picker = read("src/components/dashboard/staff/StaffPanel.tsx");
+    const picker = read("src/components/dashboard/staff/StaffPanel.react-component.tsx");
     const listed = picker.match(/const ALL_ROLES: StaffRole\[\] = \[([^\]]*)\]/);
     expect(listed, "the team screen no longer draws its roles from one list").toBeTruthy();
     expect(picker, "the invite form must filter and render the roles it was given").toMatch(/inviteRoles = roles\.filter\(offered\)[\s\S]*inviteRoles\.map\(/);

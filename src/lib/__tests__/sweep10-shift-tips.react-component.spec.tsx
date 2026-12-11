@@ -3,11 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { messagesFor, translate } from "@/lib/i18n";
-import ShiftRecord from "@/components/dashboard/cash/ShiftRecord";
+import ShiftRecord from "@/components/dashboard/cash/ShiftRecord.react-component";
 import type { ShiftView } from "@/lib/cash-shift";
 vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => () => {} }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => () => {} }));
 vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: "en" }), useT: () =>
   (key: string, vars?: Record<string, string | number>) => translate(messagesFor("en"), key, vars) }));
 

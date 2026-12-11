@@ -40,15 +40,15 @@ subtotals keep their precision until the discount is rounded.
 ## Attribution checks each order's principal and tip capacity (sweep-bills 9)
 
 The manager's form reads the same component limits the writer checks under
-lock. `attribution.spec.tsx` checks the response and
-`payment-attribution-rows.spec.tsx` checks that Assign stays disabled when
+lock. `attribution.react-component.spec.tsx` checks the response and
+`payment-attribution-rows.react-component.spec.tsx` checks that Assign stays disabled when
 either component exceeds its limit.
 
 ## A partially paid bill cannot move to a customer account (sweep-bills 10)
 
 The account transfer control is disabled when a selected unpaid order retains
 payment coverage. The dialog explains why and leaves collection available.
-`payment-check-screens.spec.tsx` covers the control, the explanation in both
+`payment-check-screens.react-component.spec.tsx` covers the control, the explanation in both
 languages and the account picker for a bill without coverage.
 
 ## Suspended restaurants cannot start a diner checkout
@@ -218,7 +218,7 @@ and that a new party cannot see the previous party's waiting phones.
 | A queued price notice reaches an owner without a subscription | Queue eligibility included restaurants whose notice worker required a subscription |
 | A price notice keeps its message across retries | A changed owner email or subscription price would make a retry conflict with the mail provider key |
 | Suspended restaurants refuse new diner checkouts | Checkout ignored the suspension marker and could start a new order |
-| A held sale offers paper when its one-sale email may be lost | The first request carried the address but replay did not; `card-email-pos.spec.tsx` checks the warning and printable ticket |
+| A held sale offers paper when its one-sale email may be lost | The first request carried the address but replay did not; `card-email-pos.react-component.spec.tsx` checks the warning and printable ticket |
 | Admin usage and returned tips agree | A returned tip must not be deducted from sales; `admin-usage-returns.spec.ts` checks partial pieces |
 | Admin usage and fee currency evidence agree | A fee cannot inherit today's restaurant currency; `admin-usage-read.spec.ts` checks other currencies and missing evidence |
 | Free and test plans respect live Stripe billing | A late webhook could let an admin move a paying restaurant and give away its founding place; `admin-tier.spec.ts` checks both choices |
@@ -226,7 +226,7 @@ and that a new party cannot see the previous party's waiting phones.
 | Scheduled plan prices keep their eligible notice queue | A scheduled price without its recipients could leave an owner without notice; the route and schema specs pin validation and the atomic queue |
 | One-click ticket unsubscribe retries return the same success | A cleared or unknown token returned 404 to mail providers; `ticket-stop-one-click.spec.ts` checks retries, invalid forms and the separate confirmation response |
 |---|---|
-| Dish deal callout and price agree | The hint looked ahead while the selected quantity already saved money; `deal-callout.spec.tsx` checks both together |
+| Dish deal callout and price agree | The hint looked ahead while the selected quantity already saved money; `deal-callout.react-component.spec.tsx` checks both together |
 | The demo stop link and layout paths agree | The gate measured only an invalid link and missed the button overflowing its card; `seed-stop-layout.spec.ts` checks the seed and both paths |
 | Dish choices and the pinned cart button keep their distance | The deal button wrapped beside a scrolling extra; `dish-footer-gap.spec.ts` and the dish detail layout case cover the structure and the rendered spacing |
 | Earlier acceptance rows and the backfill index agree | Relabeling every old row as a backfill could stop schema application; `acceptance-schema.spec.ts` pins the migration |
@@ -245,8 +245,8 @@ and that a new party cannot see the previous party's waiting phones.
 | A refused split cancellation keeps its start reference | A separate disabled check cleared the reference after other errors; `s23-hooks.spec.ts` retries the same start |
 | Historical card reviews do not retry on each bill read | The importer cannot use a log as provider evidence, but the need check kept finding it; `historical-card-import.spec.ts` checks the review marker |
 | The retry schedule must run on the hosting plan and identify its caller | Vercel rejected the five-minute cron on Hobby; `recovery-schedule-platform.spec.ts`, `github-cron-auth.spec.ts` and `recovery-scheduler-client.spec.ts` pin the daily fallback and the exact signed main-branch job |
-| Account email removal matches each caller and the saved address | Staff shared a customer IP limit, and a statement offered removal without an address; `account-email-remove.spec.ts`, `account-credit-public.spec.ts` and `remove-email.spec.tsx` cover the limits, projection and dialog |
-| Account email removal follows the privacy notice | Neither staff nor the code holder could remove a saved address; `account-email-remove.spec.ts`, `remove-email.spec.tsx` and `staff-remove-email.spec.tsx` cover the route and both screens |
+| Account email removal matches each caller and the saved address | Staff shared a customer IP limit, and a statement offered removal without an address; `account-email-remove.spec.ts`, `account-credit-public.spec.ts` and `remove-email.react-component.spec.tsx` cover the limits, projection and dialog |
+| Account email removal follows the privacy notice | Neither staff nor the code holder could remove a saved address; `account-email-remove.spec.ts`, `remove-email.react-component.spec.tsx` and `staff-remove-email.react-component.spec.tsx` cover the route and both screens |
 | Reopened split pages keep the tip and total the diner chose (review F4) | Both saved-principal shares and parts could return an earlier or concurrent page with another amount; route specs check the quote and safe retirement |
 | An old split without a frozen principal accepts exact tips only (review N14) | Gross amount included earlier gratuities, and an open checkout could silently keep a different tip; legacy-split-tip, legacy-split-tip-route and legacy-split-tip-input regression specs cover calculation, request, preview and retry |
 | The account promise opens its own unsplit bill | The first Collect could open another table's divided bill, which correctly offers parts instead of an account charge; `promise-account-bill.spec.ts` checks the target and cleanup |
@@ -266,7 +266,7 @@ and that a new party cannot see the previous party's waiting phones.
 | Repeated card saves keep delivered stop links | A retry rotated the token and left the address subscribed; `shared-address.spec.ts` checks the link and per-card scope |
 | A shared card email saves independently | The generic save answer and rewards read disagreed when another card used the address; `shared-address.spec.ts` compares both paths and stops each card independently |
 | Loyalty card deletion requires the guest's key or a manager of the card's restaurant | The printed QR code was enough to delete the card and its history. `loyalty-owner-secret.spec.ts` checks issuance, saves, guest deletion, and the manager guard. The API gate checks the manager deletion and its audit row together. |
-| Loyalty lookup clears the bearer code from the address bar | An original printed QR still scans. `security-headers.spec.ts` checks the redirect and headers, `card-email-rewards.spec.tsx` checks history cleanup before lookup, and `loyalty-owner-secret.spec.ts` checks body-only requests and owner cookie migration. |
+| Loyalty lookup clears the bearer code from the address bar | An original printed QR still scans. `security-headers.spec.ts` checks the redirect and headers, `card-email-rewards.react-component.spec.tsx` checks history cleanup before lookup, and `loyalty-owner-secret.spec.ts` checks body-only requests and owner cookie migration. |
 | A new card email needs inbox confirmation | A copied card code could redirect tickets. The card-email specs check the owner secret, confirmation, staff audit, and continued delivery to the active address while a replacement is pending. |
 | Ticket retries run before tickets expire (review N10) | Daily recovery missed the backoff window; `ticket-email-schedule.spec.ts` models recovery without payment traffic |
 | A table payment check names the actual table relation (review N3) | `payment-check-route.spec.ts` rejects unknown relations and checks the tenant and table before Stripe |
@@ -280,7 +280,7 @@ and that a new party cannot see the previous party's waiting phones.
 | Cash case tests narrow optional matchers | A runtime assertion did not tell TypeScript which API cases have an error matcher, so the new contract spec broke type checking |
 | Return polling batches SQL progress (SQL read cost 1) | The list needed every outstanding balance, but sent one RPC per refund every 15 seconds |
 | Orders and pass feeds build their allowed restaurant list once per read | History called `has_role` for every order; the same pattern affected service requests and kitchen feeds. `orders-rls-equivalence.spec.ts` pins the old audience, and `probe-orders-rls-equivalence.mjs` compares counts and row identities under real RLS |
-| Every fetch poll waits for its last read and then its full interval | Slow reads stacked requests, or busy guards retried too soon; `poller-cadence.spec.tsx`, `poll-after-settle.spec.ts` and `invariants/polls.spec.ts` cover all nine former exceptions |
+| Every fetch poll waits for its last read and then its full interval | Slow reads stacked requests, or busy guards retried too soon; `poller-cadence.react-component.spec.tsx`, `poll-after-settle.spec.ts` and `invariants/polls.spec.ts` cover all nine former exceptions |
 | Connect onboarding uses the owner and currency from one membership lookup | The guard and route each asked for membership because React cache was assumed to memoise route handlers; `auth-round-trips.spec.ts` counts auth and table reads and refuses every non-owner |
 | The cash API case checks the cashier's own refusal in both languages | Role-specific instructions were correct, but the case still matched the manager's older wording and reported a false failure; `cash-held-api-contract.spec.ts` checks both translations |
 | The cash API contract spec typechecks from a clean checkout | The spec and the inferred case union must agree: some cases have no refusal matcher. A property guard keeps that distinction; a clean `tsc --noEmit` catches an unsafe read |
@@ -295,12 +295,12 @@ and that a new party cannot see the previous party's waiting phones.
 | Receipt emails use the Counter palette | The receipt kept retired colors while the app moved to Counter; `ticket-email-polish.spec.ts` checks ink, muted, line and link colors |
 | A mail provider can stop ticket emails in one click | The header and stop route disagreed about POST forms; `ticket-stop-one-click.spec.ts` checks the public rewrite and card update, and `card-email.spec.ts` checks the header |
 | Restaurant logos use PNG bytes, content type and path, and the bucket accepts PNG | The photo encoder stored WebP logos that the ticket PDF could not print; changing only the encoder would leave a WebP path and a bucket that refused PNG. `image-resize.spec.ts` checks logos and unchanged photo encodings; `images.spec.ts` checks the bucket allowlist |
-| A new card save cannot duplicate today's ticket after a lost reply (card email UI) | The save could commit unseen and both the card outbox and the per-sale sender mailed the same ticket; `card-email-pos.spec.tsx` holds the lost reply and checks skip in the charge and held replay |
-| A new card reader does not reuse another reader's address (card email UI) | A cashier could briefly see an owner's full address from the shared SWR cache; `card-email.spec.tsx` reproduces the flash with a delayed masked reply |
-| Linking a card email asks for fresh consent at every door (card email UI) | Creation, the diner's card and staff editors could otherwise disagree about permission to email; `card-email-create.spec.tsx`, `card-email.spec.tsx`, `card-email-staff.spec.tsx` |
-| Card email reads preserve the audience and distinguish unread from absent (card email UI) | A masked staff address could become an editable address, or an unread card could send a second email; `card-email-rewards.spec.tsx`, `card-email.spec.tsx`, `card-email-pos.spec.tsx` |
-| A declined ticket email follows collection and retry (card email UI) | A visible choice could disappear between the charge sheet, the payment request and offline replay; `card-email-pos.spec.tsx`, `card-email-collection.spec.tsx` |
-| A ticket unsubscribe waits for the diner's button (card email UI) | A mail scanner opening a link could otherwise remove an address; `stop-ticket-email.spec.tsx` |
+| A new card save cannot duplicate today's ticket after a lost reply (card email UI) | The save could commit unseen and both the card outbox and the per-sale sender mailed the same ticket; `card-email-pos.react-component.spec.tsx` holds the lost reply and checks skip in the charge and held replay |
+| A new card reader does not reuse another reader's address (card email UI) | A cashier could briefly see an owner's full address from the shared SWR cache; `card-email.react-component.spec.tsx` reproduces the flash with a delayed masked reply |
+| Linking a card email asks for fresh consent at every door (card email UI) | Creation, the diner's card and staff editors could otherwise disagree about permission to email; `card-email-create.react-component.spec.tsx`, `card-email.react-component.spec.tsx`, `card-email-staff.react-component.spec.tsx` |
+| Card email reads preserve the audience and distinguish unread from absent (card email UI) | A masked staff address could become an editable address, or an unread card could send a second email; `card-email-rewards.react-component.spec.tsx`, `card-email.react-component.spec.tsx`, `card-email-pos.react-component.spec.tsx` |
+| A declined ticket email follows collection and retry (card email UI) | A visible choice could disappear between the charge sheet, the payment request and offline replay; `card-email-pos.react-component.spec.tsx`, `card-email-collection.react-component.spec.tsx` |
+| A ticket unsubscribe waits for the diner's button (card email UI) | A mail scanner opening a link could otherwise remove an address; `stop-ticket-email.react-component.spec.tsx` |
 
 | Layout audits measure cramped text, stranded separators, clipped numbers and undisclosed bar overflow (owner report, 2026-11-10) | iPhone tabs nearly touched and hid the last tab, setup stranded its separator, and menu hours ended in an ellipsis. Shared `AUDIT` checks painted geometry; `layout-audit-selftest.mjs` plants broken/fixed twins and every older fault before the layout gate visits pages |
 | Unpaid counter checkouts share a restaurant ceiling (production attack M1, 2026-11-10) | Rotating client addresses filled the kitchen with unpaid phone orders |
@@ -318,7 +318,7 @@ and that a new party cannot see the previous party's waiting phones.
 | Failed loyalty reads cannot open an empty editor (E2E D7) | A read failure looked like a program that had never existed |
 | Replay waits for the online send and preserves preparation (E2E C5) | Background replay raced a live request and completed food nobody had made |
 | Processing fees keep the payment currency (E2E D4) | A dollar charge used the fixed peso processing fee |
-| Diner menu, cart and bill show the restaurant's legal identity, read through the ticket's server-side path and never the public columns; the pickup-name and receipt-email fields carry the short privacy notice (`invariants/place-identity.spec.ts`, `place-identity.spec.tsx`) | The legal review found diners paying with no restaurant identity, address or notice in sight (LFPC 76 Bis, LFPDPPP 16) |
+| Diner menu, cart and bill show the restaurant's legal identity, read through the ticket's server-side path and never the public columns; the pickup-name and receipt-email fields carry the short privacy notice (`invariants/place-identity.spec.ts`, `place-identity.react-component.spec.tsx`) | The legal review found diners paying with no restaurant identity, address or notice in sight (LFPC 76 Bis, LFPDPPP 16) |
 | An elapsed time goes through `src/lib/elapsed.ts`; no dictionary key outside `elapsed` takes a raw count of minutes, hours or days, and no screen divides by 60 000 itself (`invariants/elapsed.spec.ts`) | The Pedidos board read "hace 1741 min" for a ticket a day and five hours old |
 | Terminal bank movements keep their sign (E2E C7) | A refund-heavy day's bank debit could not be recorded |
 | New owners prove email ownership before their trial starts (E2E E4) | Signup confirmed an address nobody had verified |
@@ -2395,7 +2395,7 @@ attempt flow in `diner-attempt.ts`; its unused definition and four direct
 tests were removed. `diner-attempt.spec.ts` checks persisted idempotency,
 lost replies, reuse of the open session and verified expiry. Split joining
 freezes shares inside `join_bill_split_v2`, not the removed `writeShares`
-helper; `join.spec.tsx` checks that route's transaction boundary.
+helper; `join.react-component.spec.tsx` checks that route's transaction boundary.
 
 A fourth review (Codex) closed the 409, failed-read and cutover findings and
 found one more that was diner money, older than the ledger: two checkouts for
@@ -2513,10 +2513,10 @@ checked only its kitchen status. A collection in between left cancelled food
 paid, without a refund. The read now carries the account hold into SQL, which
 locks the account before the order and compares both the paid state and hold.
 A conflict answers 409. The board fetches a fresh plan and asks for confirmation
-again. `cancel-race.spec.tsx` checks the RPC snapshot and refusal;
-`cancel-dialog.spec.tsx` checks the conflict signal,
-`cancel-board.spec.tsx` verifies the second offer and confirmation, and
-`accounts-sql.spec.tsx` checks the database guards and keeps
+again. `cancel-race.react-component.spec.tsx` checks the RPC snapshot and refusal;
+`cancel-dialog.react-component.spec.tsx` checks the conflict signal,
+`cancel-board.react-component.spec.tsx` verifies the second offer and confirmation, and
+`accounts-sql.react-component.spec.tsx` checks the database guards and keeps
 the stock gate's direct calls on the new guarded signature.
 
 ## W3-4 — waived account food is no longer collectible
@@ -2527,8 +2527,8 @@ account membership so a charge winning the race cannot be waived afterward.
 The statement, staff list, Analytics balance and all account collection SQL
 exclude `written_off`. That includes a checkout opened before the food was
 waived: its excess still follows the existing refund-due path.
-`table-adjustments.spec.tsx`, `accounts-server.spec.tsx`,
-`write-off.spec.ts` and `accounts-sql.spec.tsx` guard both sides.
+`table-adjustments.react-component.spec.tsx`, `accounts-server.react-component.spec.tsx`,
+`write-off.spec.ts` and `accounts-sql.react-component.spec.tsx` guard both sides.
 
 ## W3-5 — a hold belongs to one checkout
 
@@ -2537,7 +2537,7 @@ could lift it. `checkout_id` now names the owner. Open sets it; settlement and
 release clear it only when it matches. Existing holds are backfilled from
 their open checkout. Opening, settlement and release all lock the account
 first, so a late event cannot deadlock against a new checkout.
-`accounts-sql.spec.tsx` guards hold ownership and lock order.
+`accounts-sql.react-component.spec.tsx` guards hold ownership and lock order.
 
 ## W3-6 — settlement pays the state it locked
 
@@ -2546,7 +2546,7 @@ committed between them. Checkout settlement now locks collectible orders in
 ID order before calculating the amount owed. Checkout opening locks its
 snapshot too. Cancellation uses the account-then-order lock order, and table
 adjustments exclude accounts at the write as well as the read.
-`accounts-sql.spec.tsx` checks that the lock precedes the sum.
+`accounts-sql.react-component.spec.tsx` checks that the lock precedes the sum.
 These SQL checks inspect the function definitions; Claude must still run the
 concurrency cases against PostgreSQL after applying the schema.
 
@@ -2557,7 +2557,7 @@ the account boundary disagreed, spreading today's discount onto yesterday's
 debt. Both discount routes exclude account orders, the shared selector agrees,
 and the write rechecks membership. Pending requests contain only table orders;
 old requests are re-read on approval. `staff-discount.spec.ts` verifies the
-MX$30 discount stays on today's MX$50 bill; `table-adjustments.spec.tsx`
+MX$30 discount stays on today's MX$50 bill; `table-adjustments.react-component.spec.tsx`
 checks requests and approvals.
 
 ## W3-10 — account changes share the charge lock
@@ -2567,15 +2567,15 @@ The PATCH route's balance read and account update were separate transactions.
 before changing a ceiling or closing it. A charge first means a 409 if it no
 longer fits; a closure first makes the later charge find a closed account.
 Management still controls ceilings, and the log uses the previous ceiling
-read under the lock. `accounts-route.spec.tsx` checks stale
-reads, refusals and failures; `accounts-sql.spec.tsx` checks the
+read under the lock. `accounts-route.react-component.spec.tsx` checks stale
+reads, refusals and failures; `accounts-sql.react-component.spec.tsx` checks the
 transaction guard and service-only grant.
 
 ## W3-12 — the statement agrees with the whole account
 
 The SQL balance saw every charge, while the statement read stopped at the
 server's row cap. `statementOf` now uses `everyRow`, ordered by the unique order
-ID, and fails if any page fails. `accounts-server.spec.tsx`
+ID, and fails if any page fails. `accounts-server.react-component.spec.tsx`
 checks 1001 charges of MX$100 total MX$100,100 and a failed second page never
 returns a partial statement. The same statement feeds staff, customers and email.
 
@@ -2588,7 +2588,7 @@ sitting could freeze an expensive split, and counting paid seats then erased
 the larger debt. The join transaction now checks all sitting capabilities,
 sums its own locked orders and writes every share before exposing the lock.
 The close transaction checks the sitting's actual unspent ledger credit before
-marking any order paid. `join.spec.tsx` checks the route and
+marking any order paid. `join.react-component.spec.tsx` checks the route and
 SQL contract; `checkout-settle.spec.ts` refuses an underfunded close and keeps
 webhook retries working. Live SQL concurrency checks remain a release gate.
 
@@ -2603,7 +2603,7 @@ mutation needed replacing. It now sends the amount shown to the manager.
 Both approval routes compare that amount with the saved ask and re-derived
 amount. Their transactions lock the request and orders and compare again before
 changing any debt, coupon use or decision. Changed requests are refused and
-keep their original displayed amount. `bill-approval.spec.tsx`
+keep their original displayed amount. `bill-approval.react-component.spec.tsx`
 reproduces forged and stale amounts, transaction refusals, failed reads and
 matching approvals. Claude must verify the effective grants and concurrent
 SQL behavior against the applied schema.
@@ -2620,11 +2620,11 @@ by the board, and the floor hands over ready food. Cancelled, completed,
 pending-payment and written-off tickets cannot move through this route.
 A database trigger also keeps cancelled and written-off status final.
 
-`status.spec.tsx` reproduces revival and cancellation races and
+`status.react-component.spec.tsx` reproduces revival and cancellation races and
 checks the legitimate moves. The offline queue keeps each step and expands
 older collapsed queues on read, so reconnect follows the same allowed path.
 A failed step keeps that ticket's later steps waiting. `offline-queue.spec.ts`
-and `useRestaurantOrders.spec.tsx` cover replay and undo.
+and `useRestaurantOrders.react-component.spec.tsx` cover replay and undo.
 
 ## A till sale filed under the wrong restaurant
 
@@ -2639,7 +2639,7 @@ restaurant its screen was opened for (`restaurantId`, online and in
 restaurant, before reading anything, with `held: true`: the sale stays on the
 device until A signs in again. A till that names no restaurant is one still
 running the code from before this check and is let through as before, so an
-open till is not left holding every sale after a deploy. `pos-atomic.spec.tsx`
+open till is not left holding every sale after a deploy. `pos-atomic.react-component.spec.tsx`
 covers both paths and both exceptions; `offline-sale.spec.ts` the replay body.
 
 ## A private offline page ends with its session (W2)
@@ -2663,8 +2663,8 @@ Sign-out waits for `CLEARED` before ending auth or redirecting, and offers a
 translated retry message if deletion cannot be confirmed.
 
 `service-worker.spec.ts` reproduces the owner's board after a login redirect;
-`service-worker-races.spec.tsx` delays network responses, disk writes and reads
-across invalidation. `sign-out.spec.tsx` withholds the acknowledgement and checks
+`service-worker-races.react-component.spec.tsx` delays network responses, disk writes and reads
+across invalidation. `sign-out.react-component.spec.tsx` withholds the acknowledgement and checks
 that neither auth nor the redirect happens. All use memory, with no live DB.
 
 Claude should run Vitest first. Service workers cannot register in Claude's
@@ -2706,7 +2706,7 @@ arrived, so MX$100 taken before a switch to USD became US$100 in the ledger
 sends it on replay; `ringOffline` refuses a sale whose currency is not the
 restaurant's, with `held: true`, so it stays on the device rather than be
 relabelled. A till from before this sends none and is recorded as before.
-`pos-atomic.spec.tsx` covers the refusal and both ways through.
+`pos-atomic.react-component.spec.tsx` covers the refusal and both ways through.
 
 ## A replayed sale rewritten by today's menu
 
@@ -2718,7 +2718,7 @@ promotion had ended), the till's own lines were kept but lost a combo's parts,
 so stock came off the deal's id and the burger and fries stayed at 10 (Codex
 audit A, finding 14). `ringOffline` now always records the till's lines,
 combos with their parts, and uses today's menu only to measure the drift.
-`offline-sale.spec.ts` checks a combo keeps its parts; `pos-atomic.spec.tsx`
+`offline-sale.spec.ts` checks a combo keeps its parts; `pos-atomic.react-component.spec.tsx`
 that a replay records the price sold and takes each part from stock.
 
 ## An offline sale's difference that never reached the review
@@ -2905,7 +2905,7 @@ checks that requests for the bill and payment still succeed.
 
 The current-tier card disabled purchase even during a trial. `PlanPanel` now
 passes trial status to `PlanTiers`, which leaves that tier's purchase enabled.
-`trial-subscribe.spec.tsx` reproduced the disabled card and checks its markup.
+`trial-subscribe.react-component.spec.tsx` reproduced the disabled card and checks its markup.
 
 ## W6 D13 — The reporting promise
 
@@ -2920,11 +2920,11 @@ and log reads retain their existing behavior and tenant scope.
 | Partial payments and cancellations | Money collected for a cancelled dish was reused as credit for another dish, and a pooled receipt did not identify which collector or charge funded a return. | Transactional allocation probes in `pnpm api`, immutable per-order coverage, durable return reservations, and the allocation section of `pnpm money`. |
 | Frozen split versus later rounds | A split share must never fund or close orders placed after the split froze. | `scripts/allocations-check.mjs` pays both shares with tips, closes the frozen orders, and proves a later order remains unpaid and unallocated. |
 | PR1 overlap writers | Schema-first deployment changed the RPCs still used by main and let allocation triggers reject their writes. | `allocation-review.spec.ts` pins d7a0729 writer bodies; the app calls versioned writers under the shared money lock. |
-| PR1 refund before fee | A fee lookup failure hid a successful customer refund. | `operations.spec.tsx` records the provider outcome before fee work and recovers fee work without rebooking the return. |
+| PR1 refund before fee | A fee lookup failure hid a successful customer refund. | `operations.react-component.spec.tsx` records the provider outcome before fee work and recovers fee work without rebooking the return. |
 | PR1 duplicate refund retries | A confirmed failed duplicate refund reused Stripe's cached failure forever. | `refund-due.spec.ts` checks separately keyed durable failed/canceled retries. |
 | PR1 existing tips | Partial receipt metadata counted only new gratuity and omitted tips already owed. | `allocation-review.spec.ts` checks existing-tip construction in the versioned collector. |
-| PR1 cancelled history | Historical attribution excluded cancelled orders and could never assign the whole original receipt. | `allocation-review.spec.ts` and `attribution.spec.tsx` cover cancelled candidates and imported old handbacks. |
-| PR1 historical currency | Pooled history borrowed today's restaurant currency and could request a return in the wrong money. | `allocation-review.spec.ts` requires evidence; `attribution.spec.tsx` carries currency through manager attribution. |
+| PR1 cancelled history | Historical attribution excluded cancelled orders and could never assign the whole original receipt. | `allocation-review.spec.ts` and `attribution.react-component.spec.tsx` cover cancelled candidates and imported old handbacks. |
+| PR1 historical currency | Pooled history borrowed today's restaurant currency and could request a return in the wrong money. | `allocation-review.spec.ts` requires evidence; `attribution.react-component.spec.tsx` carries currency through manager attribution. |
 | PR1 food versus tip | Gross coverage concealed food/tip swaps. | `allocation-money.spec.ts` rejects swapped components and distinguishes explicitly unknown historical breakdowns. |
 | PR1 shift explanation | Completed typed returns changed drawer cash without appearing in the shift trail. | `shift-return-trail.spec.ts` verifies amount, order, payout actor and completion time, without old-log duplication. |
 | PR1 names and copy | Allocation files and payment explanations did not follow the house conventions. | `allocation-review.spec.ts` checks filenames, retired-initializer explanation and plainer copy. |
@@ -2995,7 +2995,7 @@ actor and order. Imported historical returns retain their original log line.
 
 ## PR1 9 — Names and wording
 
-The allocation components use `OrderRefunds.tsx` and `PaymentAttribution.tsx`;
+The allocation components use `OrderRefunds.react-component.tsx` and `PaymentAttribution.react-component.tsx`;
 specs use `.spec.ts` or `.spec.tsx`. Both languages describe matching old
 payments to orders and confirming money actually returned. The retired receipt
 initializer keeps its explanation about duplicate pooled/account receipts.
@@ -3035,7 +3035,7 @@ The queue returns the saved body after its transaction commits. Compare every
 field before removing the device copy; a matching amount alone says nothing about
 lines or payment method. Retries compare immutable JSON and never overwrite a
 previously received receipt. Settlement still requires matching reference,
-amount, method and currency. `pos-device.spec.tsx` covers lost replies and altered
+amount, method and currency. `pos-device.react-component.spec.tsx` covers lost replies and altered
 queue replies; the SQL shares the restaurant money lock with ordinary POS writers
 so queueing and approval cannot create a second sale.
 
@@ -3047,7 +3047,7 @@ corte, shifts, terminal totals, returns and margins exclude foreign receipts;
 the manager queue, activity log and order history retain their original currency. Price drift is null across different currencies, because those totals cannot
 be subtracted. There is no conversion and no need to change restaurant settings. `offline-currency.spec.ts`
 checks real reader results against mixed-currency mock rows.
-`offline-recovery-ui.spec.tsx` checks original-currency review and log output. Phone and desktop
+`offline-recovery-ui.react-component.spec.tsx` checks original-currency review and log output. Phone and desktop
 checks must also inspect the queue, history and printed receipt.
 
 ## PR2: translated errors do not control retries
@@ -3065,7 +3065,7 @@ could go. POS now mounts upload-only recovery after a downgrade or freeze;
 Held Sales remains in cashier navigation and shows only that device's receipts.
 The upload API only queues money. Queue reads, comparisons and approvals stay
 manager-only. Exact receipt acknowledgement releases the device copy; a lost
-response keeps it. `offline-upload-page.spec.tsx`,
+response keeps it. `offline-upload-page.react-component.spec.tsx`,
 `offline-upload-sign-out.spec.ts` and `offline-exceptions.spec.ts` cover access,
 tenant boundaries, queue-only writes and signing out after successful upload.
 
@@ -3097,7 +3097,7 @@ comparison loads only for the selected, tenant-scoped queued receipt. Missing
 items, failed reads, unknown currency and changed currencies explicitly say
 that comparison is unavailable; the manager can still recover the saved money.
 `offline-comparison.spec.ts` checks real server pricing; the UI assertions in
-`offline-recovery-ui.spec.tsx` cover the breakdown and unavailable state.
+`offline-recovery-ui.react-component.spec.tsx` cover the breakdown and unavailable state.
 
 ## Security review H1: the printer's credential reached every role's browser
 
@@ -3164,7 +3164,7 @@ Like vanished extras, an invalid choice must be corrected before ordering.
 
 Old snapshots need a second defense: the card, detail dialog and kitchen
 ticket share string-only modifier formatting, ignoring non-string values even
-inside arrays. `cart-integrity.spec.ts` and `order-modifiers.spec.tsx` reproduce
+inside arrays. `cart-integrity.spec.ts` and `order-modifiers.react-component.spec.tsx` reproduce
 the forged JSON and render the actual board components and printer text.
 `invariants.spec.ts` discovers order writers and guards verified inputs.
 
@@ -3350,7 +3350,7 @@ and all four loyalty tables already revoke authenticated reads. Those guards
 stay as they were. Menu prices, public offers and the platform's plan catalogue
 remain readable as before; they are not restaurant sales or takings.
 
-Checks: `kitchen-access-invariants.spec.ts`, `kitchen-orders-page.spec.tsx`,
+Checks: `kitchen-access-invariants.spec.ts`, `kitchen-orders-page.react-component.spec.tsx`,
 `kitchen-print.spec.ts`, `kitchen-requests.spec.ts`, `kitchen-station.spec.ts`,
 `kitchen-live.spec.ts` and the order status tests cover policy/source agreement, server props, receipt refusal,
 scoped actions and live updates. `pnpm rls` now calls `scripts/rls-kitchen.mjs`,
@@ -3668,7 +3668,7 @@ item discounts, combos, extras, full discounts and a cent shared three ways.
 Yesterday's MX$100 sale returned today correctly produced a negative drawer,
 but the screen's collection-count check hid it as empty. The screen and print
 button now consider all financial activity, including waived bills, account
-debt, unverified entries and negative online takings. `corte-card.spec.tsx`
+debt, unverified entries and negative online takings. `corte-card.react-component.spec.tsx`
 renders the cash-return-only day and checks the return, cashier and print
 button, plus online returns, each non-collection activity and the truly empty
 day. Claude must check the screen and printed sheet in both languages at
@@ -3777,7 +3777,7 @@ cash separate and count only the shift currency. Selling and closing remain
 available; the next shift uses the new menu currency.
 
 `cash-shift-review.spec.ts`, `cash-shift-schema.spec.ts` and
-`cash-shift-ui.spec.tsx` cover the currency switch, calculation contract and
+`cash-shift-ui.react-component.spec.tsx` cover the currency switch, calculation contract and
 rendered labels in the till and manager view. Check Spanish and English on
 screen at 360px, 390px, 820px and 1280px, including the close dialog and print
 sheet; browser and database gates are left to the release runner.
@@ -3977,7 +3977,7 @@ show the original currency or an explicit unverified amount, never today's
 menu currency. The refund log still omits `method`: this money never entered
 the corte and must not be deducted from it.
 
-`refunds-due.spec.tsx` checks original-currency display and confirmation,
+`refunds-due.react-component.spec.tsx` checks original-currency display and confirmation,
 unverified legacy rows and activity, and the fee retry button.
 `refund-due.spec.ts` checks the logged currency; `refund-due-recovery.spec.ts`
 checks verified backfill and unavailable evidence. Release checks must apply
@@ -4124,7 +4124,7 @@ until a definite refusal or a settled ticket returns. A network error, 5xx or
 unreadable success keeps it; editing the cart cannot change the retry.
 `ring_pos_account_v2` already deduplicates that reference before taking stock
 or approving credit. `s20-pos-retry.spec.ts` reproduces the changed-reference
-bug; `pos-atomic.spec.tsx` checks the existing server replay.
+bug; `pos-atomic.react-component.spec.tsx` checks the existing server replay.
 
 ## S20 K4 — the retry and the kitchen agree on one order
 
@@ -4174,11 +4174,11 @@ The calculator uses `applyPayment`, the same ceiling as the server. MX$10 with
 MX$50 typed as a tip shows the MX$20 ceiling and refuses collection until the
 tip is corrected. A frozen MX$50 share with a ten-percent tip now offers
 MX$55, matching its card charge; its tip is shown on the split card too.
-`collection-currency.spec.tsx` reproduced the MX$50 button before this fix,
+`collection-currency.react-component.spec.tsx` reproduced the MX$50 button before this fix,
 and `diner-currency.spec.ts` verifies the MX$55 charge. The shared tip picker keeps an oversized entry open with an
 English or Spanish explanation. Success shows the amount and tip returned by
 the receipt, including on a retry, rather than repeating what was typed.
-`collection-currency.spec.tsx` and `part-payment-route.spec.ts` reproduced the
+`collection-currency.react-component.spec.tsx` and `part-payment-route.spec.ts` reproduced the
 MX$60 offer and the route's silent reduction before the fix.
 
 ## S21 K1 — the reviewed balance and the locked balance agree
@@ -4200,8 +4200,8 @@ orders. It is written for Claude's isolated release run, not run here.
 
 ## S21 K2 — the debt and every currency label agree
 
-`collection-currency.spec.tsx` reproduced a USD debt on an MXN menu, and
-`accounts-server.spec.tsx` reproduced the missing currency on its statement.
+`collection-currency.react-component.spec.tsx` reproduced a USD debt on an MXN menu, and
+`accounts-server.react-component.spec.tsx` reproduced the missing currency on its statement.
 Bills, table collection, account lists, statements, emailed/printed statements,
 tips and collection confirmations now carry saved currencies. Different
 currencies have separate balances and separate payment choices; their numbers
@@ -4293,9 +4293,9 @@ action offered while it is pending: its account, original amount and food are
 shown before another cash or card choice can appear. A retry remains available
 when a menu closes or ordering pauses after the first send.
 
-`pending-forms.spec.tsx` reproduces all five forms with lost replies, remounts,
+`pending-forms.react-component.spec.tsx` reproduces all five forms with lost replies, remounts,
 locked edits and fresh forms after success or definite refusal.
-`pending-orders.spec.tsx` reproduces the waiter, diner and POS, including food
+`pending-orders.react-component.spec.tsx` reproduces the waiter, diner and POS, including food
 added after the first send. The existing S20 transport tests still protect
 unknown replies, rate limits, settled refusals and unchanged request bodies.
 
@@ -4388,7 +4388,7 @@ ask finished. Replacing the single resolver left the first caller waiting
 forever. A newer question now cancels the older one, and provider unmount
 cancels its pending answer. The confirmation contains keyboard and programmatic
 focus, restores it on close, and sits above a menu form's portal. The guard
-checks saving and mounting again after the answer. `s23b-confirm.spec.tsx`
+checks saving and mounting again after the answer. `s23b-confirm.react-component.spec.tsx`
 exercises the real provider, including the MX$80 to MX$100 draft, replacement,
 unmount, a save overtaking discard, and Tab in both directions.
 
@@ -4399,7 +4399,7 @@ Retry was outside a disabled fieldset, but behind its modal. Menu dialogs now
 keep a stable portal outside that fieldset, put the same retry notice inside
 the dialog, and disable only its form after a failed read. The portal and form
 wrapper stay mounted through failure and recovery, preserving the draft.
-`s23b-retry.spec.tsx` checks that recovery stays outside the disabled draft.
+`s23b-retry.react-component.spec.tsx` checks that recovery stays outside the disabled draft.
 The writer's separate J17 readiness check still refuses every mutation until
 the latest read holds the complete menu; `menu-load.spec.ts` checks that rule.
 
@@ -4948,8 +4948,8 @@ The runnable inventory remains 303 cases with identical names and order.
 
 | Rule | The bug it came from | What checks it |
 |---|---|---|
-| Restaurant takings refresh independently of paid order ids | Another till's partial collection, a split share or a return left today's figure unchanged | `orders-live-takings.spec.tsx`, `orders-money-actions.spec.tsx`, `orders-takings-route.spec.ts`; manager success and three `expectError` refusals in `api-cases/orders.mjs` |
-| Snapshots repair missed events without discarding newer work | A missed ticket or station move stayed missing after refresh; replacing the list instead erased intervening realtime events | `orders-snapshot-recovery.spec.tsx`; audit N's existing `orders-takings.react-component.spec.tsx` |
+| Restaurant takings refresh independently of paid order ids | Another till's partial collection, a split share or a return left today's figure unchanged | `orders-live-takings.react-component.spec.tsx`, `orders-money-actions.react-component.spec.tsx`, `orders-takings-route.spec.ts`; manager success and three `expectError` refusals in `api-cases/orders.mjs` |
+| Snapshots repair missed events without discarding newer work | A missed ticket or station move stayed missing after refresh; replacing the list instead erased intervening realtime events | `orders-snapshot-recovery.react-component.spec.tsx`; audit N's existing `orders-takings.react-component.spec.tsx` |
 
 ### Finding 3: the board and the ledger need an independent refresh
 
@@ -4973,8 +4973,8 @@ undo newer ones. In-flight optimistic moves stay protected until their requests
 finish; saved offline paths keep their final visible step. No per-order reads
 are added. A failed snapshot query cannot erase the current list.
 
-Both findings failed first in `orders-live-takings.spec.tsx` and
-`orders-snapshot-recovery.spec.tsx` (12 failures). Claude owns shared database
+Both findings failed first in `orders-live-takings.react-component.spec.tsx` and
+`orders-snapshot-recovery.react-component.spec.tsx` (12 failures). Claude owns shared database
 gates and integration; this worker uses only local mocked/unit checks.
 
 ### Audit P (Codex): a refund failure could be overwritten, replayed or verified against stale evidence
@@ -4990,9 +4990,9 @@ gates and integration; this worker uses only local mocked/unit checks.
 
 | Rule | The bug it came from | What checks it |
 |---|---|---|
-| Takings identify the restaurant and currency that earned them | A membership change let B's US$250 appear as A's MX$250 | `orders-takings-identity.spec.tsx`, `orders-takings-response.spec.ts` |
+| Takings identify the restaurant and currency that earned them | A membership change let B's US$250 appear as A's MX$250 | `orders-takings-identity.react-component.spec.tsx`, `orders-takings-response.spec.ts` |
 | Remembered order timestamps only increase | A delayed HTTP reply lowered a newer realtime timestamp and let a stale snapshot erase ready | `orders-snapshot-watermark.spec.ts` |
-| Successful moves repair the local ticket even without their final realtime event | Received → preparing → ready replay emptied the queue but left preparing visible | `orders-move-ack.spec.tsx` |
+| Successful moves repair the local ticket even without their final realtime event | Received → preparing → ready replay emptied the queue but left preparing visible | `orders-move-ack.react-component.spec.tsx` |
 | Every API case resolves to an API path without arranging live fixtures | A cloudprnt case requested `undefined?token=undefined&code=OK` in inventory while other cases hid the coverage hole | `invariants/gates.spec.ts`, `print-delivery-path.spec.ts` |
 
 ### Finding 3: the response and the mounted board name the same money
@@ -5148,17 +5148,17 @@ release gates. These local tests do not apply or validate the deployed schema.
 
 | Rule | The bug it came from | What checks it |
 |---|---|---|
-| A scanned URL opens collection once, independently of later bill snapshots | A bill refresh reopened the collection the cashier had dismissed | `bills-scan.spec.tsx` |
-| Failed history reads retain the last rows and offer retry | A failed page read replaced successful sales with an empty list | `sections-read-errors.spec.tsx` |
-| Staff and profile read failures remain errors, with the previous team retained | A failed staff read looked like an empty team; a failed profile read erased names | `sections-read-errors.spec.tsx` |
-| A part-paid bill is never written off, directly or by approval | MX$80 of a MX$100 bill collected; a manager wrote it off and the log said MX$100 lost | `table-adjustments.spec.tsx` (route + SQL text), dev probe of `write_off_orders` |
+| A scanned URL opens collection once, independently of later bill snapshots | A bill refresh reopened the collection the cashier had dismissed | `bills-scan.react-component.spec.tsx` |
+| Failed history reads retain the last rows and offer retry | A failed page read replaced successful sales with an empty list | `sections-read-errors.react-component.spec.tsx` |
+| Staff and profile read failures remain errors, with the previous team retained | A failed staff read looked like an empty team; a failed profile read erased names | `sections-read-errors.react-component.spec.tsx` |
+| A part-paid bill is never written off, directly or by approval | MX$80 of a MX$100 bill collected; a manager wrote it off and the log said MX$100 lost | `table-adjustments.react-component.spec.tsx` (route + SQL text), dev probe of `write_off_orders` |
 | A locked plan freezes every table the menu editor writes directly | Sections, extras, icon palettes and dietary tags stayed editable on a locked plan | `invariants/database.spec.ts` (every "manages" policy has a freeze trigger), dev probe |
 | A shift opened during a close starts after it | An open waiting on a close kept its transaction-start time, so one sale fell in both shifts | `cash-shift-open.spec.ts`, dev probe of `open_cash_shift` |
-| A staff discount lands whole or not at all, and never under collected money | Totals written with no lock, failed writes ignored, redemption logged anyway; a part-paid bill cut below what it had paid | `table-adjustments.spec.tsx`, dev probe of `apply_bill_discount` |
+| A staff discount lands whole or not at all, and never under collected money | Totals written with no lock, failed writes ignored, redemption logged anyway; a part-paid bill cut below what it had paid | `table-adjustments.react-component.spec.tsx`, dev probe of `apply_bill_discount` |
 | Repricing service decides and writes under the money lock | A collection between the read and the write; the stale write lowered a total with money against it | `service-reprice.spec.ts` (rules in the SQL), dev probe of `reprice_open_service` |
 | The allocation guard checks every order writer, not only those that opt in | Three direct writers lowered or forgave covered orders past an opt-in guard | `allocation-review.spec.ts`, `allocations-check.mjs` (non-opted-in writes refused; a status move allowed) |
 | A refund made by hand in Stripe counts toward the due, and the rest is asked for capped | MX$40 returned by hand; every retry asked for MX$100 and answered 502 for ever | `refund-due-partial.spec.ts` (MX$ and US$), `refund-due-manual-schema.spec.ts`, dev replay |
-| Failed activity reads retain the last page and offer retry; search text stays inside its filter | A timeout erased activity behind "no activity"; a comma or parenthesis broke the raw search filter | `user-logs-read-errors.spec.tsx` |
+| Failed activity reads retain the last page and offer retry; search text stays inside its filter | A timeout erased activity behind "no activity"; a comma or parenthesis broke the raw search filter | `user-logs-read-errors.react-component.spec.tsx` |
 
 ### A scanned collection and a refreshed bill list have separate lifetimes
 
@@ -5202,10 +5202,10 @@ existing tests/documentation remain because `plan.ts` belongs to other work.
 
 | Rule | The bug it prevents | What checks it |
 |---|---|---|
-| Shelf searches retain typed counts and prioritise unknown/negative stock | A filter hid an unfinished count or changed the count submitted after a lost reply | `stock-count-search.spec.tsx`, existing `pending-forms.spec.tsx` and `costs-counts.spec.ts` |
-| Coupon filters share the server's exact date boundaries | A code refused at its end time still appeared active, or a future code vanished from expired | `coupon-search-filters.spec.tsx`, existing coupon service tests |
-| Pending sales and approved history have separate reads and caches | History buried unapproved money, inflated the pending badge or reloaded every 30 seconds | `held-sales-history-route.spec.ts`, `held-sales-pending.spec.tsx`, existing offline recovery/upload tests |
-| Print/save uses the same receipt renderer as email and POS | A saved document changed the currency/discount/tip or falsely recorded an email as sent | `receipt-print-route.spec.ts`, `receipt-print-prompt.spec.tsx`, existing receipt/print/POS tests |
+| Shelf searches retain typed counts and prioritise unknown/negative stock | A filter hid an unfinished count or changed the count submitted after a lost reply | `stock-count-search.react-component.spec.tsx`, existing `pending-forms.react-component.spec.tsx` and `costs-counts.spec.ts` |
+| Coupon filters share the server's exact date boundaries | A code refused at its end time still appeared active, or a future code vanished from expired | `coupon-search-filters.react-component.spec.tsx`, existing coupon service tests |
+| Pending sales and approved history have separate reads and caches | History buried unapproved money, inflated the pending badge or reloaded every 30 seconds | `held-sales-history-route.spec.ts`, `held-sales-pending.react-component.spec.tsx`, existing offline recovery/upload tests |
+| Print/save uses the same receipt renderer as email and POS | A saved document changed the currency/discount/tip or falsely recorded an email as sent | `receipt-print-route.spec.ts`, `receipt-print-prompt.react-component.spec.tsx`, existing receipt/print/POS tests |
 | An emailed receipt never adds two currencies | MX$100 and US$10 from one restaurant were sent as MX$110 | `receipt-print-route.spec.ts` |
 
 ### Stock and count search
@@ -5262,8 +5262,8 @@ gates and makes no schema changes.
 
 | Rule | The bug it prevents | What checks it |
 |---|---|---|
-| An unread Connect account stays an error, and only an empty account field may be filled | A read failure or two onboarding calls replaced the merchant and stranded open diner checkouts; Settings called a failed status read disconnected | `stripe-connect-read.spec.ts`, `stripe-connect-payments.spec.tsx`, `stripe-connect.spec.ts` |
-| A part-paid walkout writes off only what nobody paid | #564 refused it outright, so a table that paid MX$80 of MX$100 and left could not be closed | `table-adjustments.spec.tsx`, `write-off-remainder-schema.spec.ts`, api case, dev replay |
+| An unread Connect account stays an error, and only an empty account field may be filled | A read failure or two onboarding calls replaced the merchant and stranded open diner checkouts; Settings called a failed status read disconnected | `stripe-connect-read.spec.ts`, `stripe-connect-payments.react-component.spec.tsx`, `stripe-connect.spec.ts` |
+| A part-paid walkout writes off only what nobody paid | #564 refused it outright, so a table that paid MX$80 of MX$100 and left could not be closed | `table-adjustments.react-component.spec.tsx`, `write-off-remainder-schema.spec.ts`, api case, dev replay |
 
 `readConnect` throws on a failed read before asking Stripe for another account.
 The first account is saved only while `stripe_account_id` is null, with returned
@@ -5382,7 +5382,7 @@ newer read. A successful empty result still shows the normal empty message.
 Activity search now uses order history's `filterValue` helper: commas,
 parentheses, quotes and backslashes belong to the searched value, not extra
 PostgREST conditions. Existing English and Spanish network-error and retry
-copy is reused. `user-logs-read-errors.spec.tsx` checks these cases with mocked
+copy is reused. `user-logs-read-errors.react-component.spec.tsx` checks these cases with mocked
 reads; Claude checks the owner activity screen and shared gates at integration.
 The hook keeps its existing fetching approach in this fix. A later SWR
 migration would align its caching and revalidation with the other readers.
@@ -5452,13 +5452,13 @@ receipt-based log and passes in `split-slots-collect-route.spec.ts`.
 
 | Check | Two places that had to agree | Regression coverage |
 |---|---|---|
-| New splits count people, not phones | The server created immediate parts, but the card capped people by devices and started legacy claims | `split-slots-screen.spec.tsx`, `split-slots-client.spec.tsx`, `split-slots-payment-options.spec.ts` |
-| A coupon promise survives the choice to divide | A coupon chosen for whole-bill checkout had not changed the stored bill that a new split freezes | `split-slots-coupon.spec.tsx` |
-| A displayed part is the part being paid | The route accepted grouped free parts, but the card described legacy joining and had no honest minimum or held/paid choices | `split-slots-screen.spec.tsx`, `bill-slot-payment.spec.ts` |
-| Both staff doors collect parts | The slot writer refused whole-bill collection, but the staff reader and sheets knew only orders | `split-slots-staff-read.spec.ts`, `split-slots-collection-screen.spec.tsx` |
-| Bills show what remains, in the right currency and sitting | The ledger covered half the bill while the row/totals showed the full amount and read only legacy claims or the first sitting | `split-slots-bills.spec.ts`, `split-slots-bill-row.spec.tsx`; browser gate fixtures |
-| A retry keeps its reference on every supported phone | A lost start reply generated a new reference, and HTTP phones lacked randomUUID | `split-slots-client.spec.tsx`; the collection-screen spec also preserves cash retry bodies |
-| A live split stays payable when its surrounding screen changes | A switch or a second currency hid existing parts; an unread split could expose a second whole-bill card offer | `split-slots-bill-sheet.spec.tsx` |
+| New splits count people, not phones | The server created immediate parts, but the card capped people by devices and started legacy claims | `split-slots-screen.react-component.spec.tsx`, `split-slots-client.react-component.spec.tsx`, `split-slots-payment-options.spec.ts` |
+| A coupon promise survives the choice to divide | A coupon chosen for whole-bill checkout had not changed the stored bill that a new split freezes | `split-slots-coupon.react-component.spec.tsx` |
+| A displayed part is the part being paid | The route accepted grouped free parts, but the card described legacy joining and had no honest minimum or held/paid choices | `split-slots-screen.react-component.spec.tsx`, `bill-slot-payment.spec.ts` |
+| Both staff doors collect parts | The slot writer refused whole-bill collection, but the staff reader and sheets knew only orders | `split-slots-staff-read.spec.ts`, `split-slots-collection-screen.react-component.spec.tsx` |
+| Bills show what remains, in the right currency and sitting | The ledger covered half the bill while the row/totals showed the full amount and read only legacy claims or the first sitting | `split-slots-bills.spec.ts`, `split-slots-bill-row.react-component.spec.tsx`; browser gate fixtures |
+| A retry keeps its reference on every supported phone | A lost start reply generated a new reference, and HTTP phones lacked randomUUID | `split-slots-client.react-component.spec.tsx`; the collection-screen spec also preserves cash retry bodies |
+| A live split stays payable when its surrounding screen changes | A switch or a second currency hid existing parts; an unread split could expose a second whole-bill card offer | `split-slots-bill-sheet.react-component.spec.tsx` |
 | A refusal speaks to the person collecting or paying | A grouped paid-slot refusal said the cashier's own share was paid | `split-slots-outcome-copy.spec.ts`, `bill-slot-payment.spec.ts` |
 
 ### New splits count people, not phones
@@ -5540,7 +5540,7 @@ Starting a split at that point would silently lose the promised discount. The
 screen now keeps online coupon payment available and asks the waiter to put
 the coupon on the bill before dividing. If another phone divides meanwhile,
 it says the coupon is not included instead of pretending it was applied.
-`split-slots-coupon.spec.tsx` failed before that screen guard was added.
+`split-slots-coupon.react-component.spec.tsx` failed before that screen guard was added.
 
 ### A refused split attempt gives everything back together
 
@@ -5560,7 +5560,7 @@ held part was disabled even on the phone that owned it. The approved member's
 poll now includes only its own open attempts' parts and frozen tip. Continue
 payment sends that exact selection through the existing durable scope, without
 another fee or a changed tip. Other phones and staff still see held parts.
-`split-slots-resume.spec.tsx` transpiles the real payment, attempt, polling and
+`split-slots-resume.react-component.spec.tsx` transpiles the real payment, attempt, polling and
 React modules against an in-memory database. It failed before the fix and now
 checks both missing and open provider pages in English and Spanish.
 
@@ -5637,8 +5637,8 @@ out as MX$110. Both deliveries now refuse it, and a failed order read answers
 | Rule | Two places that had to agree | Regression coverage |
 |---|---|---|
 | A forgiven receipt explains the original bill and what was paid | The order total came down while email and paper kept the original dishes without the loss | `receipt-forgiveness-route.spec.ts`, `receipt-forgiveness.spec.ts` |
-| Reprinting keeps the financial version that was issued | A later forgiveness silently changed the receipt read from live orders | `receipt-forgiveness-route.spec.ts`, `receipt-version-prompt.spec.tsx` |
-| A slot receipt confirms its payment | One person's parts and tip could be replaced by the whole table's bill | `receipt-forgiveness-route.spec.ts`, `receipt-version-prompt.spec.tsx` |
+| Reprinting keeps the financial version that was issued | A later forgiveness silently changed the receipt read from live orders | `receipt-forgiveness-route.spec.ts`, `receipt-version-prompt.react-component.spec.tsx` |
+| A slot receipt confirms its payment | One person's parts and tip could be replaced by the whole table's bill | `receipt-forgiveness-route.spec.ts`, `receipt-version-prompt.react-component.spec.tsx` |
 | The money check reconciles forgiveness and its single loss event | Coverage at a reduced total passed without checking the adjustment or the operation's whole-order losses | `forgiveness-money.spec.ts`, existing `allocation-money.spec.ts` |
 
 ### A forgiven receipt explains the original bill
@@ -5704,7 +5704,7 @@ Existing collection and write-off writers are outside this receipt/checker fix.
 
 | Rule | Two places that had to agree | Regression coverage |
 |---|---|---|
-| A paid part offers its own receipt once | Checkout and staff collection created payment receipts, but the phone watched only whole-order settlement | `slot-receipt-offer.spec.tsx`, `slot-receipt-payments-route.spec.ts` |
+| A paid part offers its own receipt once | Checkout and staff collection created payment receipts, but the phone watched only whole-order settlement | `slot-receipt-offer.react-component.spec.tsx`, `slot-receipt-payments-route.spec.ts` |
 | Staff paper includes the restaurant's forgiveness | The diner reader explained the loss, but staff reprints read the reduced order alone | `staff-receipt-reprint.spec.ts`, existing `kitchen-print.spec.ts` |
 | Staff can reprint a paid group of parts | The receipt renderer accepted payments, but the staff route required an order | `staff-receipt-reprint.spec.ts` |
 | A query names a column its table has | The slot-receipt readers filtered `bill_splits` by `table_id`, which it never had; mocked tests passed and every approved phone's receipt list answered 503 | `invariants/database.spec.ts` ("a query names only columns its table has"), `pnpm api` |
@@ -5774,7 +5774,7 @@ Claude owns the SQL and transaction gates.
 
 The reviewed snapshot and its retry have to agree even when the first answer
 was lost. `returns-references.spec.ts` checks identical and conflicting refs,
-stale distinct refs and replay after zero. `order-return.spec.tsx` checks the
+stale distinct refs and replay after zero. `order-return.react-component.spec.tsx` checks the
 reason requirement and an unchanged body/reference after a lost reply. Closing
 the dialog does not discard its request; an explicit discard remains available.
 
@@ -5821,7 +5821,7 @@ The first receipt and its reprint have to agree even after another return or a
 provider failure. A signed financial version preserves the issued amounts and
 outcomes; the reader verifies restaurant, receipt identity and currency.
 `returns-receipt-source.spec.ts` rejects tampering and cross-tenant reuse.
-`return-reprint.spec.tsx` reproduces the staff dialog dropping its version and
+`return-reprint.react-component.spec.tsx` reproduces the staff dialog dropping its version and
 checks that it resends the issued copy, resetting it only for a different order.
 
 ## Completed-sale return action (Returns 7b)
@@ -5829,7 +5829,7 @@ checks that it resends the issued copy, resetting it only for a different order.
 The role that can see a return and the role that can authorize it have to agree.
 Only owners/managers get completed history and returns on Pedidos; cashiers,
 waiters and kitchen cannot prepare, attribute or finish through the API.
-`order-return.spec.tsx`, `returns-boundary.spec.ts` and the updated access
+`order-return.react-component.spec.tsx`, `returns-boundary.spec.ts` and the updated access
 invariant cover the screen and server boundary. The API cases prepare/replay a
 private completed cash/terminal sale and confirm its payout twice. The layout
 list names both return dialogs; Claude runs it and inspects 390/1280 screenshots.
@@ -5886,7 +5886,7 @@ with this reader. Mocked replay tests are not database proof.
 
 | Rule | Two places that had to agree | Regression coverage |
 |---|---|---|
-| Total paid stays the amount the diner paid | Return preparation lowered the order while the tracker kept its paid label | `tracker-return-source.spec.ts`, `tracker-returns.spec.tsx` |
+| Total paid stays the amount the diner paid | Return preparation lowered the order while the tracker kept its paid label | `tracker-return-source.spec.ts`, `tracker-returns.react-component.spec.tsx` |
 
 The tracker and receipt had to agree about money already returned and still to
 return. The tracker now reads the receipt's verified coverage, restores the
@@ -5978,7 +5978,7 @@ connection that never answered kept `running` true forever. Both membership
 pollers now abort a read after twenty seconds, including its response body,
 and cancel it on teardown. The serialized diner reader also releases its
 queue, and waiting for another tab’s Web Lock has the same deadline. Other interval hooks have no matching running latch.
-`membership-timeout.spec.tsx` stalls each reader, checks cancellation and the
+`membership-timeout.react-component.spec.tsx` stalls each reader, checks cancellation and the
 next poll, and checks teardown; the existing membership tests retain slow-read
 serialization and last-good data coverage.
 
@@ -5990,7 +5990,7 @@ there was an answer. Supabase returned an error, but Pedidos discarded it and
 painted empty lists. Both kitchen and floor feeds now carry their failure to
 the board, which offers Retry in both languages and never claims there are no
 live orders while either feed has failed. Available tickets remain usable; a
-failed calls refresh keeps the last good list. `kitchen-orders-page.spec.tsx`
+failed calls refresh keeps the last good list. `kitchen-orders-page.react-component.spec.tsx`
 refuses each initial feed; `inactive-orders.react-component.spec.tsx` checks the
 error, retry click and successful recovery.
 
@@ -6004,7 +6004,7 @@ Both now use `serviceRequestCutoff`; the live calls list also ages out every
 thirty seconds, including late realtime inserts. The existing eight-hour
 window stays the same and never prevents a fresh call.
 `service-request-expiry.spec.ts` checks one millisecond before, at and after
-the cutoff; `service-request-expiry.spec.tsx` keeps a board open across it.
+the cutoff; `service-request-expiry.react-component.spec.tsx` keeps a board open across it.
 
 
 ## Listo before the food was ready (Sweep 1 #7)
@@ -6013,7 +6013,7 @@ The stage badge and the footer had to agree about the food. A waiter cannot
 start preparation, so the missing button fell through to a green “Listo”.
 That fallback now uses the same stage label and colour as the badge. Existing
 English and Spanish stage names cover it; ready tickets still offer delivery
-and kitchen tickets still offer preparation. `order-card-stage.spec.tsx`
+and kitchen tickets still offer preparation. `order-card-stage.react-component.spec.tsx`
 renders both languages and checks those permissions as well as the footer.
 
 
@@ -6105,7 +6105,7 @@ The phone's retry reference and the split's lifetime had to agree. A successful
 cancellation retires the reference even if the next read fails; a fresh read
 with no live split retires it too. Lost replies and failed reads keep it, so
 retrying uncertain work still names the same operation. The failing cases in
-`split-slots-client.spec.tsx` now pass for cancellation and a later empty read.
+`split-slots-client.react-component.spec.tsx` now pass for cancellation and a later empty read.
 
 ### Paid and held parts freeze both readers (#574-4)
 
@@ -6119,7 +6119,7 @@ failing paid-only and held-only cases in `split-slots-state.spec.ts` and
 
 The open-bill row and its write-off confirmation had to agree. The promotion
 dialog now passes `remainingBill(bill)`, with the existing collection shown as
-money that stays paid. `bill-discount-574.spec.tsx` first reproduced MX$100
+money that stays paid. `bill-discount-574.react-component.spec.tsx` first reproduced MX$100
 shown for an MX$20 remainder, then passed with the MX$80 retained explanation
 in both languages. The request and manager paths use the same confirmation.
 
@@ -6129,14 +6129,14 @@ The older promotion form and the split guard had to agree. Cuentas abiertas
 now reads proposed as well as locked divisions. A live split or an existing
 collection replaces the promotion picker and its apply/request button with a
 plain explanation. Write-off remains reachable, including on discounted bills.
-`bill-discount-574.spec.tsx` reproduced both forbidden offers before the fix;
+`bill-discount-574.react-component.spec.tsx` reproduced both forbidden offers before the fix;
 it now checks that neither role can submit one and that write-off still opens.
 
 ### A pending card receipt does not swallow another payment (#574-7)
 
 The list of seen payments and the receipt queue had to agree. Newly observed
 payments now enter the queue whether or not the returning card payment has
-arrived. `slot-receipt-offer.spec.tsx` reproduced a cash receipt lost while
+arrived. `slot-receipt-offer.react-component.spec.tsx` reproduced a cash receipt lost while
 waiting for a webhook; the cash receipt and later card receipt now each get
 one turn without replacing the receipt already visible.
 
@@ -6146,7 +6146,7 @@ The receipt poll and the orders just paid had to agree. The endpoint returns
 the order ids covered by divisions, including completed ones. The ordinary
 receipt offer excludes those orders rather than suppressing a whole sitting
 forever. It waits through a failed discovery read before deciding. The failing
-later-round case in `slot-receipt-offer.spec.tsx` now passes, alongside a mixed
+later-round case in `slot-receipt-offer.react-component.spec.tsx` now passes, alongside a mixed
 bill, split-only closure and delayed discovery. `slot-receipt-payments-route.spec.ts`
 checks the completed split's order ids and preserves approved-sitting scoping.
 
@@ -6157,7 +6157,7 @@ Both staff doors keep the receipt after the live split disappears and expose
 “Print this part” with its charged amount, through the payment reprint route.
 The existing activity read supplies the original payment id on duplicate
 retries, even if logging later fails; activity still cannot block collection.
-`split-slots-collection-screen.spec.tsx` first failed without the control and
+`split-slots-collection-screen.react-component.spec.tsx` first failed without the control and
 now checks both doors and languages, disappearance of the split and a tip
 counted once. `split-slots-collect-route.spec.ts` reproduced the retry's missing
 id and now verifies it. Layout and dialog lists include these receipt states,
@@ -6185,7 +6185,7 @@ checks the reviewed cents and uses the remainder writer even before a first
 payment, including when a manager approves a request. Proposals, partial
 split selections, online payments and changed amounts keep their refusal.
 
-`split-write-off.spec.tsx`, `split-write-off-route.spec.ts` and
+`split-write-off.react-component.spec.tsx`, `split-write-off-route.spec.ts` and
 `split-slots-staff-read.spec.ts` reproduced the absent control, missing order
 identities and old zero-payment writer before the fixes. They cover both doors,
 roles, states, reviewed request bodies and visible refusals in both languages.
@@ -6202,7 +6202,7 @@ parts. A failed later read left that old answer usable too. Discovery now
 belongs to the current settlement decision and is cleared when a read starts.
 A late answer begun before closure cannot decide the ordinary receipt; a new
 read follows it. The payment queue keeps its last successful observation.
-`slot-receipt-offer.spec.tsx` first failed all three sequences, then passed
+`slot-receipt-offer.react-component.spec.tsx` first failed all three sequences, then passed
 alongside mixed bills, later ordinary rounds and ordinary cash/card receipts.
 
 
@@ -6219,7 +6219,7 @@ The existing `owedCents` calculation and its explanatory comment now live in
 a pure module shared by the server and confirmations. Collection math stays
 as it was. No new copy or SQL is needed.
 
-`split-write-off.spec.tsx` and `bill-discount-574.spec.tsx` failed the old
+`split-write-off.react-component.spec.tsx` and `bill-discount-574.react-component.spec.tsx` failed the old
 quotes first. They now verify decimal cents through both collection doors and
 in both languages, including the split request's reviewed cents.
 `open-bills.spec.ts` covers grouping order and excess coverage;
@@ -6244,7 +6244,7 @@ to agree with who is signed in now (sweep 3). The kitchen board's offline
 queue replayed the last person's stored moves under the next login's cookies,
 and a flush wrote back its own snapshot, erasing any move queued while it
 waited; moves now carry their user, another login's are dropped unsent, and a
-flush removes exactly what it handled (`useRestaurantOrders.spec.tsx`).
+flush removes exactly what it handled (`useRestaurantOrders.react-component.spec.tsx`).
 Signing out in one tab retired the navigation's cache but left the page
 itself mounted in the others, account statement included; a dashboard tab now
 leaves for the sign-in screen, or reloads for a fresh check of a new login.
@@ -6253,9 +6253,9 @@ Deleting a visit card left its code saved on the phone, so the menu's
 (`loyalty-device.spec.ts`). A token refresh renewed the offline window from
 the page's own restaurant and role, so a demoted manager's pages stayed
 renewable while the tab was open; the server now reads the membership again
-(`service-worker-registrar.spec.tsx`). And a cashier moved to the kitchen with
+(`service-worker-registrar.react-component.spec.tsx`). And a cashier moved to the kitchen with
 sales held could neither send them nor sign out; a login that cannot send them
-now signs out and leaves them for a manager (`sign-out.spec.tsx`).
+now signs out and leaves them for a manager (`sign-out.react-component.spec.tsx`).
 What a receipt, a corte or a printer says had to agree with the money behind
 it (sweep 4). A paid order cancelled and refunded in full still printed
 "Total MX$100.00": a fresh receipt read returns and forgiveness but not a
@@ -6273,7 +6273,7 @@ fetch refuses it (`cloudprnt-delivery.spec.ts`).
 
 | Rule | Two places that had to agree | Regression coverage |
 |---|---|---|
-| A slow receipt read keeps its click and cannot undo a sale (print sweep 4, finding 5) | The browser popup and the completed sale | `pos-receipt-popup.spec.tsx`, `return-reprint.spec.tsx` |
+| A slow receipt read keeps its click and cannot undo a sale (print sweep 4, finding 5) | The browser popup and the completed sale | `pos-receipt-popup.react-component.spec.tsx`, `return-reprint.react-component.spec.tsx` |
 | Statement mail includes payments, returns and zero debt (print sweep 4, finding 6) | The statement screen and the emailed copy | `account-mail.spec.ts` |
 | Kitchen paper keeps whole graphemes and strips commands (print sweep 4, finding 7) | A person's name or note and the printer's text boundary | `ticket.spec.ts` |
 
@@ -6308,7 +6308,7 @@ interrupt a completed sale or turn it back into a held sale. The order stays
 reprintable. Declining a receipt reserves no window, and kitchen printing
 continues through the configured printer without a browser popup.
 
-`pos-receipt-popup.spec.tsx` and `return-reprint.spec.tsx` first failed the
+`pos-receipt-popup.react-component.spec.tsx` and `return-reprint.react-component.spec.tsx` first failed the
 slow-response and failure paths. They now check the reservation, cleanup,
 email fallback, reprint version and sale result, including English/Spanish
 failure copy and offline sales. The product choice is to finish selling even
@@ -6342,7 +6342,7 @@ that fresh collection at minute 36 changes no ledger or order before the webhook
 The deadline and the provider's result had to agree, but only the clock was read.
 `account-checkout-state.spec.ts` covers an open account row, an open linked diner
 attempt, tenant isolation, pagination below the requested page size, and failed
-reads. `unresolved-account-picker.spec.tsx` first fails against the old picker:
+reads. `unresolved-account-picker.react-component.spec.tsx` first fails against the old picker:
 an old timestamp hides an unresolved page. The new sale remains selectable and
 the public card action remains available to resume its original saved request.
 `unresolved-account-routes.spec.ts` covers both account collection and opening,
@@ -6352,9 +6352,9 @@ including each currency variant, unchanged quotes, and unconfirmed refusals.
 
 The account's timestamp and its saved payment page had to agree. They did not:
 an old deadline let a cancellation through, and a future deadline refused an
-already-expired page. `cancel-read.spec.tsx` verifies that unresolved rows block
+already-expired page. `cancel-read.react-component.spec.tsx` verifies that unresolved rows block
 even when both old hold fields are absent, and confirmed expiry rebuilds the
-cancellation plan before the writer checks it. `cancel-race.spec.tsx` keeps the
+cancellation plan before the writer checks it. `cancel-race.react-component.spec.tsx` keeps the
 snapshot and provider refund ordering covered. SQL remains authoritative when
 another payment wins after the preview.
 
@@ -6410,13 +6410,13 @@ They never reopen an unbound page or record a paid page themselves: the verified
 webhook owns that money. Missing identity asks for a manager; it does not impose
 a new deadline or disable another way to pay or sell.
 
-`split-slots-collection-screen.spec.tsx` first fails because both collection
-doors have no Check payment button. `payment-check-screens.spec.tsx` covers
+`split-slots-collection-screen.react-component.spec.tsx` first fails because both collection
+doors have no Check payment button. `payment-check-screens.react-component.spec.tsx` covers
 collection, account transfer and settlement, discounts, write-offs and both
-approvals in both languages. `cancel-payment-check.spec.tsx` and
-`orders-money-actions.spec.tsx` cover the cancellation preview and POST refusal.
+approvals in both languages. `cancel-payment-check.react-component.spec.tsx` and
+`orders-money-actions.react-component.spec.tsx` cover the cancellation preview and POST refusal.
 `payment-check-route.spec.ts` covers all four answers, roles, mixed-tenant
-identities, currency and selected parts. `check-payment.spec.tsx` checks both
+identities, currency and selected parts. `check-payment.react-component.spec.tsx` checks both
 languages, failed reads and duplicate taps. Both layout and dialog sweeps
 register every outcome through Pedidos and Cuentas for every floor role;
 their browser responses are held, so those visits never collect or query Stripe.
@@ -6464,7 +6464,7 @@ or account, and clears it after success so an intentional resend is new.
 The route requires that reference and passes an account-scoped key to Resend's
 `Idempotency-Key` header. All existing rate limits still apply, including to
 retries. Resend retains keys for 24 hours; this is provider deduplication within
-that window, not a permanent sent-mail record. `statement-mail.spec.tsx`,
+that window, not a permanent sent-mail record. `statement-mail.react-component.spec.tsx`,
 `account-mail-limits.spec.ts` and `mail-idempotency.spec.ts` cover both ends.
 
 ## Restaurant-local bell timestamps (notify sweep 5-8)
@@ -6472,7 +6472,7 @@ that window, not a permanent sent-mail record. `statement-mail.spec.tsx`,
 The restaurant clock and its bell must agree. A manager in another time zone
 saw a warning on the wrong day. The authorized bell response now includes the
 restaurant's time zone, with the same default used for receipts, and the menu
-uses it for both date and time. `notifications-menu.spec.tsx` checks English and
+uses it for both date and time. `notifications-menu.react-component.spec.tsx` checks English and
 Spanish across midnight; the pagination spec checks the API supplies the zone.
 ## A saved provider refund must not wait for a page (Recovery R6-3)
 
@@ -6569,7 +6569,7 @@ which settled a US$100 debt against a MX$100 screen after the restaurant
 switched; the route now refreshes such a screen instead (an api case pins it).
 And the statement's payment history used the phone's day while its charges
 used the restaurant's, so a 00:30 payment showed under the day before
-(`collection-currency.spec.tsx`). A credit ceiling stored only a number, so
+(`collection-currency.react-component.spec.tsx`). A credit ceiling stored only a number, so
 a MX$500 ceiling allowed US$500 once the old debt was paid and the
 restaurant had switched; ceilings now keep the currency they were approved
 in, a charge in another one is refused until a manager sets a new ceiling,
@@ -6581,7 +6581,7 @@ and accounts from before take the currency of their last charge
 The bill stores one combo line; the cook needs each component's choices and
 extras. `OrderLineAdditions` keeps those together on the card and in the detail,
 without repeating the parent's flattened extras. Older parent-only extras stay
-visible. `combo-details.spec.tsx` checks both views and both snapshot shapes.
+visible. `combo-details.react-component.spec.tsx` checks both views and both snapshot shapes.
 
 ## E2E D1 — deleting one warning
 
@@ -6594,14 +6594,14 @@ unlink, and pins the private SQL writer. Claude must probe the actual transactio
 
 Option groups are keyed by label. The editor and product route reject repeated
 labels after Unicode normalization, whitespace folding and case folding, before
-saving. `ProductForm.spec.tsx` and `form-feedback.spec.ts` cover the editor and
+saving. `ProductForm.react-component.spec.tsx` and `form-feedback.spec.ts` cover the editor and
 server refusal, including full-width letters.
 
 ## E2E B8 — a plate returned to preparation
 
 An order's stage and station completion marks must move together. `orderMovePatch`
 clears the marks on backward moves in the route's conditional write and in the
-board's optimistic update. Refused writes restore both. `status.spec.tsx` checks
+board's optimistic update. Refused writes restore both. `status.react-component.spec.tsx` checks
 backward and forward moves without clearing a forward completion.
 
 ## E2E B7 — one meal, several stations
@@ -6616,14 +6616,14 @@ only their own extras; manager recovery preserves saved preparation facts.
 
 The stored cancellation and the diner's screen must agree. The tracker names the
 cancellation and hides the preparation timeline, payment code and loyalty offer.
-Its historical total does not claim money is due. `cancelled-tracker.spec.tsx`
+Its historical total does not claim money is due. `cancelled-tracker.react-component.spec.tsx`
 checks paid and unpaid cancellations.
 
 ## E2E D7 — an unread program is not an absent program
 
 The loyalty editor requires a successful program read before showing either
 saved settings or empty defaults. A failure offers refresh, including on plans
-that still owe earned rewards. `loyalty-program-read.spec.tsx` checks those states
+that still owe earned rewards. `loyalty-program-read.react-component.spec.tsx` checks those states
 and resolves the retry explanation from both real language dictionaries.
 
 ## E2E C5 — collected money and unfinished food
@@ -6632,7 +6632,7 @@ The online send and background replay share a reference latch in the current tab
 An interrupted send keeps a preparation flag with the held sale; ordinary offline
 sales retain their fulfilled behavior. The recovery writer and nested money writer
 preserve that stage under the same lock, and report whether food was handed over.
-Caja still finishes at the till. `pos-online-replay.spec.tsx` and
+Caja still finishes at the till. `pos-online-replay.react-component.spec.tsx` and
 `offline-exceptions.spec.ts` check the race, stored request, recovery and SQL pins.
 A rolled-back database probe must verify the final order stage and payment once.
 
@@ -6661,7 +6661,7 @@ completion writer checks the confirmed address against the accepted-terms email.
 The 30-day Servicio trial starts on first completion and cannot restart on retry.
 Existing staff and restaurants keep their plans. Resend is limited and gives one
 conditional answer for unknown, pending and verified addresses.
-`signup-verification.spec.ts` and `signup-completion.spec.tsx` cover provisioning,
+`signup-verification.spec.ts` and `signup-completion.react-component.spec.tsx` cover provisioning,
 resend, retries and the SQL contract. Claude must also check a real confirmation
 email and the Supabase server-side token-hash template and redirect allowlist.
 
@@ -6741,7 +6741,7 @@ excludes `customer_name`. No name is stored per order on the device, so the
 tracker renders none; the current cart's name is not evidence for an older order.
 
 `tracker-privacy.spec.ts` checks the selected columns and `/api/order-status`
-response; `cancelled-tracker.spec.tsx` also checks that the component never
+response; `cancelled-tracker.react-component.spec.tsx` also checks that the component never
 renders a remote name. `/api/order-qr` and `/order/[orderId]` use the same reader.
 The public `/api/receipt` print/email reader and `/api/account` statement reader
 already exclude order customer names. `/api/ratings/pending` also selects no
@@ -6941,7 +6941,7 @@ currency: while this UTC month has card fees (not released, not fully
 returned), the currency changes from the 1st of next month.
 `guard_fee_month_currency` refuses the change in the database, the settings
 route answers it by name (409 `currencyLockedMonth`), and Settings disables the
-currency with the date it frees up. `fee-month-currency.spec.tsx` covers all
+currency with the date it frees up. `fee-month-currency.react-component.spec.tsx` covers all
 three, each sabotage-tested.
 
 ## Sweep 11 — absent fees and terminal return rates
@@ -7136,7 +7136,7 @@ before PNG as `logo.webp` stayed public after the owner removed it, and a
 replacement left it beside the new file (review of #621). `LogoCard` now
 deletes the path read from the stored URL (`ownLogoPathFromUrl`), only after
 the new reference is saved, only when it differs from the new path, and never
-outside the restaurant's own folder. `logo-card-cleanup.spec.tsx` replaces and
+outside the restaurant's own folder. `logo-card-cleanup.react-component.spec.tsx` replaces and
 removes WebP and PNG logos, a failed save, another restaurant's URL, a `..`
 path and a foreign host; six of its eight cases fail on the old card.
 ## The service charge is gone (owner's decision, 2026-11-11)
@@ -7195,7 +7195,7 @@ cover these cases without a database or dev server.
 The unsubscribe page and the POST have to agree about who asked. Rendering
 the page, including a Strict Mode mount, never posts. Only the button sends
 the token, a 404 does not claim success, and a network failure keeps retry
-available. `stop-ticket-email.spec.tsx` checks each case.
+available. `stop-ticket-email.react-component.spec.tsx` checks each case.
 
 
 ## Card email: a new reader gets a fresh role check
@@ -7205,7 +7205,7 @@ A code-only SWR key briefly displayed the previous reader's full address while
 the masked request was still on its way. Card email and attachment reads now
 start with a separate key per mounted reader. Saving asks other mounted
 readers to fetch their own server-filtered answers rather than broadcasting
-an address. `card-email.spec.tsx` holds the cashier's reply open and proves
+an address. `card-email.react-component.spec.tsx` holds the cashier's reply open and proves
 that the owner's full address never appears, then checks sibling refresh.
 
 
@@ -7355,7 +7355,7 @@ history no longer re-reads on the dashboard's 30 s clock; it re-reads when the
 live board sees an order close.
 
 What catches it:
-- `pending-phones-cadence.spec.tsx`: a read slower than the interval, with
+- `pending-phones-cadence.react-component.spec.tsx`: a read slower than the interval, with
   fake timers — one in flight at most, the next one at least 5 s after the
   last settled, failed or not, and nothing scheduled after unmount.
 - `invariants/polls.spec.ts`: no `setInterval` in `src/hooks` or
@@ -7365,7 +7365,7 @@ What catches it:
 - `auth-round-trips.spec.ts`: one `auth.getUser` and one membership lookup per
   floor poll and per takings read, and a limited or refused caller still
   refused before any phone is read.
-- `progress-reads.spec.ts` and `order-history-refresh.spec.tsx`: bounded
+- `progress-reads.spec.ts` and `order-history-refresh.react-component.spec.tsx`: bounded
   progress reads with no fee recovery from the polled list, and history that
   does not refresh on a timer but does when an order closes.
 - `browser-ready.mjs` now names the requests still in flight when readiness
@@ -7613,7 +7613,7 @@ gate scripts that borrow a fake account give a second restaurant its own
 used the UTC month, so in Mexico City both rolled at 18:00 on the last day.
 `fee_month(restaurant)` reads the restaurant's timezone and is the only month
 `reserve_platform_fee`, `record_session_fee` and `currency_locked_until` use.
-`fee-month-currency.spec.tsx`.
+`fee-month-currency.react-component.spec.tsx`.
 
 **access1, a table member could take over the sitting's card.** Removing a
 card took its code; replacing it took nothing, so one phone could redirect the
@@ -7625,7 +7625,7 @@ refuses a diner replacing a different card without that card's code
 answers `submitted` whether the address was linked or already on another
 card, in the card-email route and in card creation, and is limited per network
 address as well as per card. Staff still learn which card holds it. The diner
-screen notes what `submitted` means. `diner-answer.spec.ts`, `card-email.spec.tsx`.
+screen notes what `submitted` means. `diner-answer.spec.ts`, `card-email.react-component.spec.tsx`.
 
 **access3, a far history page read the whole history.** The held-sales
 history page is clamped to the last page there is before reading. That first
@@ -7636,7 +7636,7 @@ with one indexed decision clock. `held-sales-history-route.spec.ts`.
 page's chargebacks once (`useDisputeHistory`), only for orders a card could
 have paid, shows one alert when that fails and no per-row loading line, so the
 skeleton is unchanged. CardEmail says a failed read once.
-`order-history-disputes.spec.tsx`, `card-email.spec.tsx`.
+`order-history-disputes.react-component.spec.tsx`, `card-email.react-component.spec.tsx`.
 
 **M4, a legacy split under-tipped later shares.** A v1 split locked before
 `food_principal` read what its orders still owed, which shrank as shares were
@@ -7756,7 +7756,7 @@ before scheduling its next timeout, even on failure. Each keeps its interval,
 first-read timing, visibility rules and stop conditions. Held-sale retries join
 the active send rather than mistaking a busy guard for a completed upload.
 
-`poller-cadence.spec.tsx` fails against all nine original pollers and checks slow
+`poller-cadence.react-component.spec.tsx` fails against all nine original pollers and checks slow
 reads, the full wait after completion, teardown and hidden tabs.
 Focus and visibility events also join an unfinished read. Stop-condition checks
 keep the connection probe and closed-table recheck stopped, while the tracker
@@ -7896,7 +7896,7 @@ counter on a 5 s interval that re-ran its fetching effect, and
 `pollAfterSettle` now, and `invariants/polls.spec.ts` flags a setter chain and
 `router.refresh` as well as `fetch`; its sabotage cases are the two old shapes.
 A read that never answers is aborted after `max(2 × interval, 15 s)` and the
-poll goes on (`poll-after-settle.spec.ts`, `poller-cadence.spec.tsx`).
+poll goes on (`poll-after-settle.spec.ts`, `poller-cadence.react-component.spec.tsx`).
 
 ## Audit of #648 — Smaller agreements
 
@@ -8200,7 +8200,7 @@ shared answer. The POS case is two places that must agree: refusing every POS
 request would also have refused a sale the till had already collected offline,
 and the device would have discarded money that is in the drawer. A collected
 sale from before the suspension is recorded; one from after is kept on the
-device as held. Checks: `pos-atomic.spec.tsx` (both collected cases),
+device as held. Checks: `pos-atomic.react-component.spec.tsx` (both collected cases),
 `cart-quantity-routes.spec.ts` (all three routes refuse and write nothing; the
 table-order case fails without its check), `admin-suspend.spec.ts`.
 ## A held POS sale offers a ticket when email is uncertain
@@ -8208,7 +8208,7 @@ table-order case fails without its check), `admin-suspend.spec.ts`.
 The one-sale email and the held sale's replay disagreed: replay kept the card
 email skip but had no one-sale address. The first request may already have
 sent the email, so the held ticket tells the cashier it may not arrive and
-offers the printable receipt. `card-email-pos.spec.tsx` checks a lost reply,
+offers the printable receipt. `card-email-pos.react-component.spec.tsx` checks a lost reply,
 a sale taken offline and a sale without a one-sale address.
 ## A zero-balance retry keeps the collector's ticket choice
 
@@ -8236,7 +8236,7 @@ clears the id. Checks: `billing-assigned.spec.ts`, `admin-tier.spec.ts`.
 The deal hint and the add-to-cart price must describe the same selection. The
 hint looked for the next deal even when the chosen quantity already earned one.
 Both now use the selected line's price and saving, including other cart lines;
-`deal-callout.spec.tsx` renders quantities one through three in both languages.
+`deal-callout.react-component.spec.tsx` renders quantities one through three in both languages.
 
 ## A price move must not depend on when the job runs (2026-11-18)
 
@@ -8465,7 +8465,7 @@ The layout read `session.user` to label the offline cache, and Supabase logs a
 warning every time that unverified object is touched on the server: 85 of 157
 production log lines in half an hour, burying anything real. The label now
 takes the user id from the token's own `sub` and is refused unless it matches
-the user `getUser()` verified. Check: `service-worker-registrar.spec.tsx`.
+the user `getUser()` verified. Check: `service-worker-registrar.react-component.spec.tsx`.
 
 ## An owner who owed a payment was told "free trial" (2026-11-19)
 
@@ -8526,7 +8526,7 @@ leaves the return in review and records the reason on the saved attempt. A
 failed final listing aborts the request. A manager can use Check to retire the
 attempt after 24 hours if a fresh listing still shows no refund for it, then
 attribute the manual refund. A Stripe refund made after the final listing can
-still race the POST. Check: `src/lib/refunds/__tests__/operations.spec.tsx`.
+still race the POST. Check: `src/lib/refunds/__tests__/operations.react-component.spec.tsx`.
 ## Signup waited for email after creating the account (2026-11-24)
 
 An unverified signup reserved the address and created a restaurant. Anyone
@@ -8562,7 +8562,7 @@ could date a new sale early. The offline intake did not check suspension at
 all and rang sales straight through. Now a pre-suspension date counts only with
 the server's own queue row from before the suspension (otherwise the sale is
 held), and offline sales during a suspension wait in the manager review queue.
-Check: `pos-atomic.spec.tsx`, `sweep-1124-suspension.spec.ts`.
+Check: `pos-atomic.react-component.spec.tsx`, `sweep-1124-suspension.spec.ts`.
 ### Requests that could be repeated without end (security sweep 2026-11-24)
 
 A waiter could tap "ask for a discount" or "ask for a write-off" over and over,
@@ -8770,7 +8770,7 @@ stops at `MAX_TILL_LINES` (100, `cart-limits.ts`, the same constant intake
 uses) before payment is asked, with `pos.tooManyLines`; a receipt already held
 with more is queued whole for manager review (`apiErr.offlineTooManyLines`)
 and an approval records every line, up to `MAX_CART_LINES`. Check:
-`pos-charge-reload.spec.tsx`, `pos-cart-charging.spec.ts`,
+`pos-charge-reload.react-component.spec.tsx`, `pos-cart-charging.spec.ts`,
 `held-intake.spec.ts`.
 ### Promotions price the same on the till and the phone (2026-11-25)
 
@@ -8790,7 +8790,7 @@ and deal callout. Third, the quantity charged and the quantity discounted: the
 charge read the 99-unit cap and the deal maths the raw quantity, so a 100-unit
 line was charged MX$990 and discounted MX$1,000; every step now reads one
 capped `lineQty`. Check: `promo-selection.spec.ts`, `item-quote.spec.ts`,
-`deal-callout.spec.tsx`.
+`deal-callout.react-component.spec.tsx`.
 ### Daily digest eligibility, retries and stop links (2026-11-25)
 
 A removed manager or stopped outside address could remain in a queued batch.
@@ -8928,7 +8928,7 @@ currency (or the restaurant's when it owes nothing) under the money lock
 `account_charge_v3`/`ring_pos_account_v3` refuse an unconfirmed legacy ceiling
 (`limit_unapproved`, 409 `apiErr.accountLimitUnapproved`) until a manager saves
 it again. Check: `backlog35-account-money.spec.ts`,
-`settle-account-review.spec.tsx`, the api gate's account cases.
+`settle-account-review.react-component.spec.tsx`, the api gate's account cases.
 ### A waiter's round, an expired card page and a stale station "done" (2026-11-25)
 
 ### Table admission and waiter calls (2026-11-25)
@@ -8963,19 +8963,19 @@ provider account as a Stripe refund, while `prepare_order_refund` recorded it
 for review and sent nothing. `cancelSummary` now classifies coverage exactly
 like the writer (currency, allocation quality, provider account) and the
 dialog shows the amount needing review (`orders.reviewCancelMsg`). Check:
-`cancel-plan.spec.ts`, `cancel-read.spec.tsx`, `cancel-wording.spec.ts`.
+`cancel-plan.spec.ts`, `cancel-read.react-component.spec.tsx`, `cancel-wording.spec.ts`.
 
 A kitchen reprint of a cancelled order re-armed its job and answered
 `queued: true`; the printer then skipped it. `rearm_kitchen_print_v1` takes the
 order row lock that cancellation takes, refuses a cancelled order and the
 route answers `queued: false` (`orders.kitchenCopyNotQueued`). Check:
-`cloudprnt-delivery.spec.ts`, `kitchen-print.spec.ts`, `return-reprint.spec.tsx`,
+`cloudprnt-delivery.spec.ts`, `kitchen-print.spec.ts`, `return-reprint.react-component.spec.tsx`,
 `allocation-review.spec.ts`.
 
 Cancelling the order that took the last portion restored stock, but the
 public menu stayed cached for up to 30 seconds. The cancel route now
 invalidates the restaurant's public menu tag after the writer commits. Check:
-`cancel-race.spec.tsx`.
+`cancel-race.react-component.spec.tsx`.
 
 Replacing or removing a dish photo deleted the stored object at once, which
 broke a duplicated dish sharing the URL, and the saved dish too when the form
@@ -8992,7 +8992,7 @@ Check: `menu-import.spec.ts`, `s23b-writes.spec.ts`,
 An account statement read unpaid orders and payment history in two queries,
 so a settlement between them showed MX$100 as both owed and paid.
 `account_statement_v1` returns both from one SQL statement, so one snapshot.
-Check: `accounts-server.spec.tsx`, `invariants/account-debt.spec.ts`.
+Check: `accounts-server.react-component.spec.tsx`, `invariants/account-debt.spec.ts`.
 Three pairs that had to agree (Codex review bl33, findings 1-3). First, the
 sitting a waiter's round joins and the cashier closing it: the route opened the
 sitting, then inserted the order in a second call, so a sitting closed in
@@ -9013,7 +9013,7 @@ new cycle, and one fresh completion then called the order ready. A backward
 move now bumps `orders.prep_revision` (trigger `orders_bump_prep_revision`,
 copied to `kitchen_tickets`), the board sends the revision it rendered, and
 `mark_station_ready_v2` refuses another under the order lock (409
-`apiErr.stationStale`). Check: `open-sitting.spec.ts`, `cancel-race.spec.tsx`,
+`apiErr.stationStale`). Check: `open-sitting.spec.ts`, `cancel-race.react-component.spec.tsx`,
 `kitchen-station.spec.ts`.
 
 ### Cash shifts: collecting shift, offline prices and retries (2026-11-25)
@@ -9148,7 +9148,7 @@ approval records it in. `cash_shift_totals` counts a bound row by
 bound sale past the close and out of every shift. Receipts from older tills
 carry no shift and keep their device time; `record_offline_sale_v2` stays for
 the deployed route. Check: `offline-shift-binding.spec.ts`,
-`pos-offline-shift.spec.tsx`.
+`pos-offline-shift.react-component.spec.tsx`.
 ### Signup squatting, the mail ceiling's spelling, recovery enumeration and the name limit (2026-11-26)
 
 Four pairs that had to agree. First, what Auth holds and what signup counts as
@@ -9371,7 +9371,7 @@ tarjeta" and "Registrar retiro" — while Lealtad drew the same act as a
 bordered button with a camera. Two looks for one action. Every scan entry
 point (till, Cuentas por cobrar, Cuentas abiertas, the waiter's table, the
 loyalty card at a sale and on a bill, card lookup, the diner's menu header)
-now renders `ScanButton` (`src/components/ui/ScanButton.tsx`): an outlined
+now renders `ScanButton` (`src/components/ui/ScanButton.react-component.tsx`): an outlined
 button with the camera icon, or the round header control on the diner's
 menu. The till's sibling actions and the stamp button moved from ghost to
 outline so the row reads as one set of buttons. `invariants/browser.spec.ts`
@@ -9467,7 +9467,7 @@ happened:
 
 The Connect webhook still has to be configured on production. This job is a
 backstop: without the webhook, a payment waits for the next recovery run.
-Checks: `receipt-card-settling.spec.ts`, `paid-tracker.spec.tsx`,
+Checks: `receipt-card-settling.spec.ts`, `paid-tracker.react-component.spec.tsx`,
 `recovery/__tests__/checkouts.spec.ts`, and the api gate's "print a paid
 order" and "a card payment Stripe has not confirmed yet" cases.
 ## Staff changes use current owner authority
@@ -9553,7 +9553,7 @@ gap was a code printed in one place and searched for in another.
   demo sale `breakdown_unknown`, and money-check filled with REVIEW lines. Both
   seed inserts now copy the order's tip.
 
-Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.spec.tsx`,
+Checks: `ticket-search.spec.ts` (one block per gap), `bills-scan.react-component.spec.tsx`,
 and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
 
 ## Billing and restaurant state review (bl61)
@@ -9579,7 +9579,7 @@ and the `/api/orders/by-payment` api cases in `scripts/api-cases/orders.mjs`.
   insert now shares a row lock with suspension, with a path for retained
   receipts validated by the existing manager approval transaction. Late
   refusals preserve collected receipts for review. Checks are in
-  `pos-atomic.spec.tsx` and `billing-review-schema.spec.ts`.
+  `pos-atomic.react-component.spec.tsx` and `billing-review-schema.spec.ts`.
 - A manager could overwrite a cover while the restaurant was locked,
   suspended or closing. Storage checks restaurant state for menu insert,
   update and delete. Checks are in `billing-review-schema.spec.ts`.
@@ -9641,7 +9641,7 @@ switch `ADMIN_MFA_REQUIRED=1` now makes "not-enrolled" refuse like "needs-code"
 never locked out. Off (the default) nothing changes. The console banner shows
 which way it is set. Checks: `admin-mfa-required.spec.ts` (both states, enrol
 page reachable, aal2 admin unaffected, non-admin gets plain "forbidden"),
-`admin-mfa-policy.spec.tsx`.
+`admin-mfa-policy.react-component.spec.tsx`.
 ## A menu quote must still be valid when the order is saved
 
 Diner card and pay-later orders, waiter rounds and online till sales now check
@@ -9706,8 +9706,8 @@ for buy-N deals. The promotion route and schema specs cover these rules.
   Stripe" and "a failed charge gives back what it reserved" cases.
 - Board and pickup moves compare the status and preparation revision in the
   write. A queued handoff can't complete a later preparation cycle. Older queue
-  entries can apply only in the first cycle. Checks in `status.spec.tsx` and
-  `useRestaurantOrders.spec.tsx`.
+  entries can apply only in the first cycle. Checks in `status.react-component.spec.tsx` and
+  `useRestaurantOrders.react-component.spec.tsx`.
 - Front of house can issue a five-minute, one-use code for an open sitting from
   the waiter pad. The diner can redeem it even when all five waiting slots are
   occupied. Redemption consumes the hash for the locked sitting before it
@@ -9738,7 +9738,7 @@ by.
   and table, as buttons. Nothing opens the first match. The till's scan reads a
   full uuid from the QR, so it is never ambiguous.
 
-Checks: `order-code-length.spec.tsx` (display length, 4/5/6-character search,
+Checks: `order-code-length.react-component.spec.tsx` (display length, 4/5/6-character search,
 the ambiguity list, PAY- codes, thermal header width at 32 columns), and in
 `invariants/orders.spec.ts` "one order, one code": no `ORD-`/`PAY-` literal
 outside `order-code.ts` anywhere in `src`, no order id sliced into a label by
@@ -9786,7 +9786,7 @@ pagination, empty recovery batches, accounting, and the GitHub fallback.
   status read with a separate room limit. It resumes delivery once the payment
   is ready. Dismissing the prompt cancels the pending email request and its
   retry timer. Checks are in `receipt-card-settling.spec.ts` and
-  `receipt-version-prompt.spec.tsx`.
+  `receipt-version-prompt.react-component.spec.tsx`.
 - The GitHub backup treats a failed or missing checkout recovery result as a
   failed check even when the endpoint returns HTTP 200. Check in
   `recovery-scheduler-client.spec.ts`.
@@ -9910,14 +9910,14 @@ Waste accepted fractional dishes and ingredient amounts above the API ceiling.
 The form checks the same whole-dish rule and converts the shared ingredient
 ceiling to kg, litres or pieces for the field. A pending retry shows the
 saved values as text and resends the original request.
-Checks are in `waste-recorder.spec.tsx` and `pending-forms.spec.tsx`.
+Checks are in `waste-recorder.react-component.spec.tsx` and `pending-forms.react-component.spec.tsx`.
 
 ## Purchase totals must be positive (bl104 finding 8)
 
 A delivery costing zero showed a zero-price preview and could be submitted.
 The form uses the route's total validator for the preview and Record action.
 The total field explains that a delivery sets the ingredient's price.
-Checks are in `pending-forms.spec.tsx` and `purchase-limits.spec.ts`.
+Checks are in `pending-forms.react-component.spec.tsx` and `purchase-limits.spec.ts`.
 
 ## Recipe lines show validation before Save (bl104 finding 9)
 
@@ -9956,7 +9956,7 @@ Start and resize offered part counts the database would refuse for small bills.
 Both use the route's share bounds and cap the count at the amount in cents.
 Start uses the current balance, and resize uses the amount saved on the split.
 A one-cent balance explains why it cannot be divided. A two-cent balance shows
-the fixed count in plain text. Check in `split-slots-screen.spec.tsx`.
+the fixed count in plain text. Check in `split-slots-screen.react-component.spec.tsx`.
 
 ## The Equipo page crashed on a Support member (backlog 114–116)
 
@@ -9976,7 +9976,7 @@ the account; the database refused it with `limit_currency`. The picker now
 checks the sale currency against the ceiling's own currency the same way the
 SQL does (`credit_currency`, then the debt's currency, then the restaurant's).
 It shows the ceiling in that currency and says why the account is not offered.
-Check in `account-picker-currency.spec.tsx`.
+Check in `account-picker-currency.react-component.spec.tsx`.
 
 ## Equipo offered Owner past the owner cap (bl104 #10)
 
@@ -9984,7 +9984,7 @@ The role menus offered Owner at three owners and the `staff_owner_cap` trigger
 refused it. The screen now reads `MAX_STAFF_OWNERS` from the same module as the
 route's cap check. It counts the founding owner, removes Owner from new invites
 and other rows at the cap, and says why. An existing owner's row keeps its role.
-Check in `staff-owner-cap.spec.tsx`.
+Check in `staff-owner-cap.react-component.spec.tsx`.
 
 ## Payment attribution could be sent with no row or a tip above its row (bl104 #12)
 
@@ -9992,14 +9992,14 @@ Assign was enabled with every amount empty, and a tip larger than its row's
 amount was sent. A tip typed on a row with no amount was dropped silently.
 Each case got a bare "invalid request". The route and the screen now share
 `payment-attribution-rules.ts`. Assign waits for at least one positive row, and
-each bad row names its problem. Check in `payment-attribution-rows.spec.tsx`.
+each bad row names its problem. Check in `payment-attribution-rows.react-component.spec.tsx`.
 
 ## Recovery forms showed fixed values as greyed-out inputs (bl104 #13)
 
 A recovered or held sale with a known collector or currency showed them as
 disabled fields, which read as "locked until something else is done". They are
 now plain text (`FixedField`). Fields stay editable when the value is unknown.
-Check in `offline-recovery-ui.spec.tsx`.
+Check in `offline-recovery-ui.react-component.spec.tsx`.
 
 ## A withdrawal typed for one shift was sent to the next (sweep-live 2)
 
@@ -10009,7 +10009,7 @@ shift B sent it against B without seeing that. The form now remembers the
 shift and currency it opened for. If either changes, the first press keeps the
 typed amount and says which shift and currency it now goes to; the second
 press sends it. A pending retry still sends its frozen body unchanged. Check in
-`pending-forms.spec.tsx`.
+`pending-forms.react-component.spec.tsx`.
 
 ## Account picker guessed a legacy ceiling's currency (sweep-live 6)
 
@@ -10019,7 +10019,7 @@ off, and refuses a never-charged legacy ceiling outright
 (`limit_unapproved`). The accounts list now carries `limitCurrency`, worked
 out by the same rule (`account-limit-currency.ts`). The picker refuses a
 null limit currency and says a manager must set the limit again. Check in
-`account-picker-currency.spec.tsx` and `account-limit-currency.spec.ts`.
+`account-picker-currency.react-component.spec.tsx` and `account-limit-currency.spec.ts`.
 ## Inventory email trusted Auth's verified flag, and kept old stop links (sweep-stock 1, 5, 6)
 
 `add_stock_email_recipient_v1` confirmed any team login that Auth marked as
@@ -10066,7 +10066,7 @@ shrank (14, now keyset on created_at, id). Each screen now reads the same
 helper as its route. Checks in `support-queue.spec.ts`,
 `support-queue-read.spec.ts`, `support-queue.react-component.spec.tsx`,
 `support-decisions.spec.ts`, `staff-seat-limit.spec.ts`,
-`support-records.spec.tsx` and `operations.spec.tsx`.
+`support-records.react-component.spec.tsx` and `operations.react-component.spec.tsx`.
 
 ## A reissued mailbox showed the previous login's history (sweep-support 15)
 
@@ -10091,7 +10091,7 @@ that did not hold the confirmed time; `record_offline_sale` answers
 with the reason, and preselects only one that fits. In the resolution form, a
 withdrawal recorded after the form opened stayed missing until the form was
 reopened, losing the typed reason; "Check withdrawals again" reloads them in
-place. Checks in `pos-offline-shift.spec.tsx` and
+place. Checks in `pos-offline-shift.react-component.spec.tsx` and
 `held-resolution-reload.react-component.spec.tsx`.
 ## Receipt attribution offered Assign for part of a receipt (sweep-live 10)
 
@@ -10102,7 +10102,7 @@ route now sends the receipt's remaining amount and tip and each order's room
 (total less every earlier allocation, as SQL counts it); the form adds up in
 cents, names the gap and any order over its room, hides full orders, and keeps
 Assign off until the rows make the whole receipt. Check in
-`payment-attribution-rows.spec.tsx`.
+`payment-attribution-rows.react-component.spec.tsx`.
 
 ## Tables & QR showed the whole debt after a part payment (sweep-live 5)
 

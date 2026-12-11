@@ -1,8 +1,8 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
-import OrderingApp from "@/components/customer/OrderingApp";
-import MenuSkeleton from "@/components/customer/MenuSkeleton";
+import OrderingApp from "@/components/customer/OrderingApp.react-component";
+import MenuSkeleton from "@/components/customer/MenuSkeleton.react-component";
 import { loadPlaceIdentity } from "@/lib/place-identity";
 import { menuShowsLoyalty, loadCoverState, loadOrderingData, unwrap } from "@/lib/ordering-data";
 import { can } from "@/lib/plan";

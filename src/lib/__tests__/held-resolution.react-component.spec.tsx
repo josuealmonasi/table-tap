@@ -6,10 +6,10 @@ import { SWRConfig } from "swr";
 import { messagesFor, translate, type Locale } from "@/lib/i18n";
 const state = vi.hoisted(() => ({ fetch: vi.fn(), method: "cash", resolved: false, shiftCurrency: "MXN", shiftId: "open", withdrawals: true, locale: "keys" as "keys" | Locale, links: {} as Record<string, string | null> }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) => state.locale === "keys" ? key : translate(messagesFor(state.locale), key, vars), useLocale: () => ({ locale: state.locale === "keys" ? "en" : state.locale }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useOfflineSales", () => ({ useOfflineSales: () => ({ held: [], flush: vi.fn() }) }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div> }));
-import HeldSales from "@/components/dashboard/pos/HeldSales";
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div> }));
+import HeldSales from "@/components/dashboard/pos/HeldSales.react-component";
 const restaurantId = "11111111-1111-4111-8111-111111111111", posRef = "22222222-2222-4222-8222-222222222222", link = "33333333-3333-4333-8333-333333333333";
 const collectedAt = "2026-11-10T12:00:00.000Z";
 const row = () => ({ pos_ref: posRef, collector: "cashier@test.dev", currency: "MXN", approved_at: null, resolved_at: state.resolved ? collectedAt : null,

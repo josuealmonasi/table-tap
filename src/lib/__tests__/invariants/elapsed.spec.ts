@@ -66,9 +66,9 @@ describe("an elapsed time never reads as a pile of minutes", () => {
 
   it("routes every screen that shows a wait through the formatter", () => {
     for (const file of [
-      "src/components/dashboard/TicketWait.tsx",
-      "src/components/dashboard/ServiceRequestsBar.tsx",
-      "src/components/dashboard/OpenBillRow.tsx",
+      "src/components/dashboard/TicketWait.react-component.tsx",
+      "src/components/dashboard/ServiceRequestsBar.react-component.tsx",
+      "src/components/dashboard/OpenBillRow.react-component.tsx",
     ]) {
       expect(read(file), file).toMatch(/from "@\/lib\/elapsed"/);
     }

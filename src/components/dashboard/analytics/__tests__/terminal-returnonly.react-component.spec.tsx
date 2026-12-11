@@ -7,17 +7,17 @@ import { depositDays, type DepositRecord, type TerminalPayment } from "@/lib/ter
 import { mark, nextDay, returned, returnDay, sale } from "@/lib/__tests__/terminal-returnonly-fixtures";
 import { formatMoney } from "@/lib/format";
 import { messagesFor, translate, type Locale } from "@/lib/i18n";
-import TerminalDeposits from "../TerminalDeposits";
+import TerminalDeposits from "../TerminalDeposits.react-component";
 
 const state = vi.hoisted(() => ({ send: vi.fn(), locale: "es" as Locale }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) =>
   translate(messagesFor(state.locale), key, vars) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => vi.fn() }));
 vi.mock("@/hooks/useCostsSend", () => ({ useCostsSend: () => state.send }));
 vi.mock("@/hooks/useWhen", () => ({ useDayLabel: () => (d: string) => d, useTimeLabel: () => (d: string) => d }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? children : null }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? children : null }));
 
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {

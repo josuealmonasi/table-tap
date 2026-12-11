@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const component = readFileSync("src/components/customer/ItemDetailScreen.tsx", "utf8");
+const component = readFileSync("src/components/customer/ItemDetailScreen.react-component.tsx", "utf8");
 const css = readFileSync("src/app/globals.css", "utf8");
 
 describe("dish footer separation", () => {

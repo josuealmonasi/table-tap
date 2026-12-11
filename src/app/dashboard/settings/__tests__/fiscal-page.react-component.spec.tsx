@@ -17,8 +17,8 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
 } }) }) }));
 vi.mock("@/lib/ordering-data", async () => await import("@/lib/unwrap"));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null, allPlans: async () => [] }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ ConfirmProvider: () => null }));
-vi.mock("@/components/dashboard/settings/SettingsForm", () => ({ default: () => null }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ ConfirmProvider: () => null }));
+vi.mock("@/components/dashboard/settings/SettingsForm.react-component", () => ({ default: () => null }));
 import SettingsPage from "../page";
 beforeEach(() => { vi.stubGlobal("React", React); state.role = "owner"; state.columns = []; state.ids = []; state.error = false; state.missing = false; });
 afterEach(() => vi.unstubAllGlobals());

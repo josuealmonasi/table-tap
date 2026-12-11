@@ -2,8 +2,8 @@ import { redirect } from "next/navigation";
 import { getMembership } from "@/lib/membership";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allPlans, getPlan } from "@/lib/plan-server";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import PlanPanel from "@/components/dashboard/plan/PlanPanel";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import PlanPanel from "@/components/dashboard/plan/PlanPanel.react-component";
 
 export const dynamic = "force-dynamic";
 

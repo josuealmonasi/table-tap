@@ -7,7 +7,7 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
   useCallback: (fn: unknown) => fn, useEffect: () => {}, useMemo: (fn: () => unknown) => fn(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
-import RateDishesSheet from "@/components/customer/RateDishesSheet";
+import RateDishesSheet from "@/components/customer/RateDishesSheet.react-component";
 const close = vi.fn();
 
 beforeEach(() => {

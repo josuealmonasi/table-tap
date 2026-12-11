@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import LoginForm from "@/components/auth/LoginForm";
+import LoginForm from "@/components/auth/LoginForm.react-component";
 import { currentUser } from "@/lib/current-user";
 import { safeLoginNext } from "@/lib/login-next";
 

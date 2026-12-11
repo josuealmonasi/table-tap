@@ -4,11 +4,11 @@ import { SUPPORTS } from "@/lib/membership";
 import { readSupportQueue } from "@/lib/support-queue-read";
 import { readSupportRecords } from "@/lib/support-records-read";
 import { currentUser } from "@/lib/current-user";
-import Breadcrumb from "@/components/layout/Breadcrumb";
-import SupportQueue from "@/components/dashboard/SupportQueue";
-import SupportRecords from "@/components/dashboard/SupportRecords";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import CardLookup from "@/components/dashboard/loyalty/CardLookup";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import SupportQueue from "@/components/dashboard/SupportQueue.react-component";
+import SupportRecords from "@/components/dashboard/SupportRecords.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import CardLookup from "@/components/dashboard/loyalty/CardLookup.react-component";
 import { getPlan } from "@/lib/plan-server";
 import { loyaltyOn } from "@/lib/loyalty/server";
 

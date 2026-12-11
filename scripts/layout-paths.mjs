@@ -137,7 +137,7 @@ export const PUBLIC = [
  * Pages that only send a person on and never draw a screen of their own, so
  * no width can measure them. /signup/complete finishes an owner's sign-up and
  * redirects; its one drawn state, the completion error, is held by
- * signup-completion.spec.tsx and wears the login card /login is measured in.
+ * signup-completion.react-component.spec.tsx and wears the login card /login is measured in.
  * Listed so the invariant still sees every page.
  */
 export const REDIRECT_ONLY = ["/signup/complete"];

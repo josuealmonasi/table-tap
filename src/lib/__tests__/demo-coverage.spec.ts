@@ -34,6 +34,8 @@ const NOT_DEMO_DATA = new Set([
   "trial_rfcs", // written only when an owner saves an RFC after a trial; seeding one would fake a used trial
   "webhook_heartbeats", // written only by Stripe's signed calls; a seeded one would show health as fine
   "restaurant_accounting_records", // only real deletions retain books; the demo stays live
+  "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
+  "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", // Saldo is off by default and has no screen yet (PR 2 of 6); stored value is never fabricated
   "terms_acceptances", // the seeded restaurant acceptance fills this through its trigger
   "profiles", // created with the logins
   "rate_limits", // throttling counters

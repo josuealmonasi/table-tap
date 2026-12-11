@@ -4,14 +4,14 @@ import { withReturnComponents } from "@/lib/return-components";
 import { getLocale } from "@/lib/i18n/server";
 import { dateLocale } from "@/lib/format";
 import { requireManager } from "@/lib/page-guard";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { readAnalyticsOrders, readCortePayments } from "@/lib/analytics-read";
 import {
   computeAnalytics,
   normalisePeriod,
   periodRange,
 } from "@/lib/analytics";
-import AnalyticsView, { type RatedDish } from "@/components/dashboard/analytics/AnalyticsView";
+import AnalyticsView, { type RatedDish } from "@/components/dashboard/analytics/AnalyticsView.react-component";
 import { saleReturnSummary } from "@/lib/refunds/reporting";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { unwrap } from "@/lib/ordering-data";
@@ -28,7 +28,7 @@ import { todaysShiftViews } from "@/lib/cash-shift-server";
 import { readTerminalReport } from "@/lib/terminal-report";
 import { everyRow } from "@/lib/paged";
 import { OFFLINE_MAX_AGE_DAYS } from "@/lib/offline-sale";
-import type { OfflineSaleRow } from "@/components/dashboard/analytics/OfflineSalesCard";
+import type { OfflineSaleRow } from "@/components/dashboard/analytics/OfflineSalesCard.react-component";
 
 /** How long a sale rung offline stays in the review after the last day it could arrive. */
 const OFFLINE_REVIEW_DAYS = 14;

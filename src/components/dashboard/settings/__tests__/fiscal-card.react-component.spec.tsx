@@ -7,24 +7,24 @@ import { messagesFor, translate, type Locale } from "@/lib/i18n";
 import { FISCAL_KEYS, type FiscalSettings } from "@/lib/fiscal-settings";
 import type { Restaurant } from "@/lib/types";
 import type { Role } from "@/lib/membership";
-import SettingsForm from "../SettingsForm";
+import SettingsForm from "../SettingsForm.react-component";
 import FiscalCard from "../fiscal-card.react-component";
 
 const save = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/hooks/useSettings", () => ({ useSettings: () => ({ saving: false, save }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 // Loads its own list over the network; these tests are about the fiscal card.
-vi.mock("../DigestRecipientsCard", () => ({ default: () => null }));
-vi.mock("@/components/layout/Breadcrumb", () => ({ default: () => null }));
-vi.mock("../PaymentsCard", () => ({ default: () => null }));
-vi.mock("../CoverCard", () => ({ default: () => null }));
-vi.mock("../InventoryCard", () => ({ default: () => null }));
-vi.mock("../TicketTimesCard", () => ({ default: () => null }));
-vi.mock("../PrintingCard", () => ({ default: () => null }));
-vi.mock("../LogoCard", () => ({ default: () => null }));
-vi.mock("../RestaurantCard", () => ({ default: () => null }));
-vi.mock("../TaxCard", () => ({ default: () => null }));
-vi.mock("../OrderingCard", () => ({ default: () => null }));
+vi.mock("../DigestRecipientsCard.react-component", () => ({ default: () => null }));
+vi.mock("@/components/layout/Breadcrumb.react-component", () => ({ default: () => null }));
+vi.mock("../PaymentsCard.react-component", () => ({ default: () => null }));
+vi.mock("../CoverCard.react-component", () => ({ default: () => null }));
+vi.mock("../InventoryCard.react-component", () => ({ default: () => null }));
+vi.mock("../TicketTimesCard.react-component", () => ({ default: () => null }));
+vi.mock("../PrintingCard.react-component", () => ({ default: () => null }));
+vi.mock("../LogoCard.react-component", () => ({ default: () => null }));
+vi.mock("../RestaurantCard.react-component", () => ({ default: () => null }));
+vi.mock("../TaxCard.react-component", () => ({ default: () => null }));
+vi.mock("../OrderingCard.react-component", () => ({ default: () => null }));
 const empty = Object.fromEntries(FISCAL_KEYS.map(field => [field, null])) as FiscalSettings;
 const restaurant: Restaurant = { id: "r", name: "Cafe", logo: null, tagline: null, currency: "MXN", service_pct: 0,
   service_enabled: false, accepting_orders: true, tax_pct: 0, tax_show_breakdown: false };

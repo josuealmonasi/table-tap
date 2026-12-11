@@ -235,7 +235,7 @@ describe("no screen offers a refund the till cannot give", () => {
     // Two places guessing from `pay_method` agreed only about cash. Now there
     // is one place: the route's GET and POST both read the plan through
     // `readCancel`, and the board words its offer from what the GET answers.
-    const board = read("src/components/dashboard/OrdersBoard.tsx");
+    const board = read("src/components/dashboard/OrdersBoard.react-component.tsx");
     const cancel = board.slice(board.indexOf("async function handleCancel"));
     // Code only: the comment explaining why it must not read pay_method names it.
     const code = (src: string) => src.replace(/\/\/.*$/gm, "");

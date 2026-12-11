@@ -69,6 +69,9 @@ for (const table of [
   "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations",
   // Order ahead: who collects a pickup, its progress and the switch.
   "order_pickups", "order_pickup_private", "restaurant_pickup_settings",
+  // Saldo: prepaid balances, their journal and who approved what. Server only.
+  "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
+  "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit",
   "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
   "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
   // A customer's name and what they owe: read only through the routes.

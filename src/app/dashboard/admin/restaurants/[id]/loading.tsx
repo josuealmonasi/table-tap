@@ -1,5 +1,5 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /** Shaped like the owner view: a note, a facts card, then cards of two-sided rows. */
 export default function AdminOwnerViewLoading() {

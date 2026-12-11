@@ -5,7 +5,7 @@ import { billAmounts } from "@/lib/bill-amounts";
 import { tableBill } from "@/lib/table-bill";
 import { ivaSplit } from "@/lib/money";
 import type { Order, Restaurant } from "@/lib/types";
-import BillTotals from "@/components/customer/BillTotals";
+import BillTotals from "@/components/customer/BillTotals.react-component";
 
 vi.stubGlobal("React", React);
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ""}` }));

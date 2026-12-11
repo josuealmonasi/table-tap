@@ -3,19 +3,19 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import SaleBreakdown from "@/components/dashboard/pos/SaleBreakdown";
-import HeldSales from "@/components/dashboard/pos/HeldSales";
+import SaleBreakdown from "@/components/dashboard/pos/SaleBreakdown.react-component";
+import HeldSales from "@/components/dashboard/pos/HeldSales.react-component";
 import { reviewSale, type QueuedOfflineSale } from "@/lib/offline-review";
 import type { OrderLineItem } from "@/lib/types";
 import type { OfflineCharge } from "@/lib/offline-sale";
 
 const state = vi.hoisted(() => ({ rows: [] as QueuedOfflineSale[] }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "en" }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useOfflineSales", () => ({ useOfflineSales: () => ({ held: [], flush: vi.fn() }) }));
 vi.mock("@/hooks/useHeldSales", () => ({ useHeldSales: () => ({ rows: state.rows, pendingCount: state.rows.length }) }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div> }));
-vi.mock("@/components/dashboard/pos/RecoveryReview", async () => ({ default: (await import("@/components/dashboard/pos/RecoveryForm")).default }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div> }));
+vi.mock("@/components/dashboard/pos/RecoveryReview.react-component", async () => ({ default: (await import("@/components/dashboard/pos/RecoveryForm.react-component")).default }));
 
 const line = { itemId: "soup", name: "Soup", price: 12.5, qty: 1, mods: {} };
 const charge = { subtotal: 12.5, serviceFee: 0, tip: 0, discount: 0, total: 12.5 };

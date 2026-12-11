@@ -104,6 +104,6 @@ it("bumps the cycle on every rewind and checks it under the order lock", async (
   expect(fn("sync_kitchen_ticket_v2")).toContain("prep_revision = excluded.prep_revision");
   expect(schema).toContain("for each row execute function public.sync_kitchen_ticket_v2();");
   // And the board sends back the cycle it rendered.
-  expect(readFileSync("src/components/dashboard/OrdersBoard.tsx", "utf8"))
+  expect(readFileSync("src/components/dashboard/OrdersBoard.react-component.tsx", "utf8"))
     .toContain("revision: byId.get(id)?.prep_revision ?? 0");
 });

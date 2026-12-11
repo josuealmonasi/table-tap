@@ -8,8 +8,8 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
 vi.mock("@/hooks/useDirtyClose", () => ({ useDirtyClose: (_dirty: boolean, close: () => void) => close }));
-import ComboForm from "@/components/dashboard/promotions/ComboForm";
-import QuantityForm from "@/components/dashboard/promotions/QuantityForm";
+import ComboForm from "@/components/dashboard/promotions/ComboForm.react-component";
+import QuantityForm from "@/components/dashboard/promotions/QuantityForm.react-component";
 
 beforeEach(() => {
   vi.stubGlobal("React", React);

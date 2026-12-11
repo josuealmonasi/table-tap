@@ -7,7 +7,7 @@ import { formatMoney } from "@/lib/format";
 import { screenTakesExactTipOnly, splitTipBase, tipFromPercent } from "@/lib/tip-base";
 import { applyPayment } from "@/lib/table-balance";
 import { SEP } from "@/lib/separator";
-import TipPicker from "./TipPicker";
+import TipPicker from "./TipPicker.react-component";
 
 interface Props {
   split: SplitState;

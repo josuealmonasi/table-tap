@@ -1,6 +1,6 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 import { navItemsFor } from "@/lib/nav";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 export default function DashboardLoading() {
   return (

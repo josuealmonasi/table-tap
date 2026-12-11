@@ -8,11 +8,11 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
   useCallback: (fn: unknown) => fn, useEffect: () => {}, useMemo: (fn: () => unknown) => fn(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => mocks.toast }));
-import AddSectionForm from "@/components/dashboard/menu/AddSectionForm";
-import AddonsPanel from "@/components/dashboard/menu/AddonsPanel";
-import AddonForm from "@/components/dashboard/menu/AddonForm";
-import ScheduleDialog from "@/components/dashboard/menu/ScheduleDialog";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => mocks.toast }));
+import AddSectionForm from "@/components/dashboard/menu/AddSectionForm.react-component";
+import AddonsPanel from "@/components/dashboard/menu/AddonsPanel.react-component";
+import AddonForm from "@/components/dashboard/menu/AddonForm.react-component";
+import ScheduleDialog from "@/components/dashboard/menu/ScheduleDialog.react-component";
 import type { ReactNode } from "react";
 const close = vi.fn();
 

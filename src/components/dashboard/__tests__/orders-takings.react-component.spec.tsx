@@ -16,11 +16,11 @@ vi.mock("@/lib/i18n/context", () => ({ useT: () => state.t }));
 vi.mock("@/hooks/useBadges", () => ({ badgesChanged: vi.fn() }));
 vi.mock("@/hooks/useOnline", () => ({ useOnline: () => ({ online: true, markOffline: vi.fn() }) }));
 vi.mock("@/hooks/useBoardStation", () => ({ useBoardStation: () => [null, vi.fn()] }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
-vi.mock("@/components/layout/Breadcrumb", () => ({ default: () => null }));
-vi.mock("../ServiceRequestsBar", () => ({ default: () => null }));
-vi.mock("../OrderCard", () => ({ default: (props: {
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => vi.fn() }));
+vi.mock("@/components/layout/Breadcrumb.react-component", () => ({ default: () => null }));
+vi.mock("../ServiceRequestsBar.react-component", () => ({ default: () => null }));
+vi.mock("../OrderCard.react-component", () => ({ default: (props: {
   order: BoardOrder; onAdvance: (id: string, status: OrderStatus) => Promise<void>;
   onStationReady: (id: string, station: "bar") => void;
 }) => <div data-order={props.order.id}>
@@ -36,7 +36,7 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => {
   return { auth: { getSession: async () => ({ data: { session: null } }) },
     channel: () => channel, removeChannel: vi.fn() };
 } }));
-import OrdersBoard from "../OrdersBoard";
+import OrdersBoard from "../OrdersBoard.react-component";
 import { PAID_REFRESH_MS } from "@/hooks/useRefreshWhenPaid";
 
 // Audit N findings 3 and 4. The board's "today" is the server's ledger figure,

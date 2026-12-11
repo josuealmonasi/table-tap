@@ -118,9 +118,9 @@ describe("finding 1: the database checks the sale", () => {
   });
 
   it("the till passes the sale it just charged; a waiter with none is told a manager can stamp", () => {
-    expect(read("src/components/dashboard/loyalty/StampCard.tsx")).toContain('kind === "stamp" && saleId ? { code, saleId } : { code }');
-    expect(read("src/components/dashboard/loyalty/StampCard.tsx")).toContain('t("loyalty.needsSale")');
-    expect(read("src/components/dashboard/pos/PosScreen.tsx")).toContain("saleId={stampSale}");
+    expect(read("src/components/dashboard/loyalty/StampCard.react-component.tsx")).toContain('kind === "stamp" && saleId ? { code, saleId } : { code }');
+    expect(read("src/components/dashboard/loyalty/StampCard.react-component.tsx")).toContain('t("loyalty.needsSale")');
+    expect(read("src/components/dashboard/pos/PosScreen.react-component.tsx")).toContain("saleId={stampSale}");
     expect(read("src/hooks/usePosCharge.ts")).toContain("orderId: !data.onAccount");
   });
 });

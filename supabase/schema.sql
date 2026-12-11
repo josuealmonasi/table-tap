@@ -12227,6 +12227,11 @@ begin
       and created_at > clock_timestamp() - interval '35 minutes') then
     return jsonb_build_object('outcome', 'provider');
   end if;
+  -- Saldo is what the restaurant owes its customers: a balance, a pending
+  -- load or a live hold keeps it (Saldo PR 2). The delete trigger refuses too.
+  if public.saldo_outstanding_v1(p_restaurant, null) then
+    return jsonb_build_object('outcome', 'saldo');
+  end if;
   if p_check_only is distinct from false then return jsonb_build_object('outcome', 'ready'); end if;
   -- Invoice documents live in storage, not in rows: queue every key this
   -- restaurant could have written before its requests cascade away.
@@ -12255,7 +12260,10 @@ begin
     -- returned, discounts and losses someone approved, coupons and rewards
     -- given as money off, and how a bill was divided (review bg8).
     'fee_returns', 'coupon_redemptions', 'write_off_requests', 'discount_requests',
-    'loyalty_redemptions', 'bill_splits', 'terms_acceptances'
+    'loyalty_redemptions', 'bill_splits', 'terms_acceptances',
+    -- Saldo's books: the journal, its lots and draws, and who approved what.
+    'saldo_accounts', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_holds',
+    'saldo_load_reservations', 'saldo_terms_acceptances', 'saldo_audit'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -22868,3 +22876,1003 @@ revoke all on function public.confirm_pickup_payment_v1() from public, anon, aut
 create or replace trigger confirm_pickup_payment after update of paid on orders
   for each row when (new.fulfilment = 'pickup' and new.paid and not old.paid)
   execute function public.confirm_pickup_payment_v1();
+
+-- ============================================================================
+-- Saldo, PR 2 of 6: the ledger, caps and lost-card controls (2026-12-10).
+--
+-- A prepaid balance in MXN that the issuing restaurant accepts for its own
+-- sales. Off by default twice over: the tier must carry it
+-- (`plan_limits.allows_saldo`: Servicio, Casa and Grupo) and the owner must
+-- switch it on (`saldo_settings.enabled`). This PR adds no top-up, no spend
+-- path and no screen: only the tables and the primitives PR 3 (loads) and
+-- PR 4 (spend) call. See docs/SPEC.md, "Saldo".
+--
+-- Money is integer centavos, MXN only. The balance is never a stored number:
+-- it is the sum of `saldo_entries`, an append-only journal. Every credit opens
+-- a funding lot (`saldo_lots`, paid or bonus); every debit draws from lots,
+-- bonus first, oldest first (`saldo_lot_draws`). Available = posted − active
+-- holds. Pending loads (`saldo_load_reservations`) reserve cap headroom until
+-- they post, are cancelled, or expire.
+--
+-- The loyalty card's QR is the bearer credential (owner decision 2026-12-08).
+-- An account is linked to one card; deleting the card unlinks it and keeps
+-- every money row, and is refused while a balance or an unsettled operation
+-- remains. A lost card is frozen by a manager or owner; reissuing its QR onto
+-- the same account needs a second, different manager or owner and a funding
+-- evidence reference, and revokes the old code in the same transaction.
+--
+-- Every write is a SECURITY DEFINER function, server-only, that takes
+-- lock_restaurant_money first, is scoped by restaurant, and is idempotent on a
+-- client key: a replay with the same details answers the first result, a
+-- replay with other details is refused. Refusals raise
+-- 'saldo_refused:<code>' (src/lib/saldo/refusal.ts reads them).
+--
+-- Primitives for later PRs (all service_role only):
+--   saldo_available_v1(restaurant)                       may new value be issued here now?
+--   saldo_open_account_v1(restaurant, card)              one account per card
+--   saldo_accept_terms_v1(restaurant, account, version, text_hash, key)
+--   saldo_reserve_load_v1(restaurant, account, amount, channel, cashier, expires_at, key)
+--   saldo_post_load_v1(restaurant, reservation, source_type, source_ref, actor, key)
+--   saldo_cancel_load_v1(restaurant, reservation, reason)
+--   saldo_post_bonus_v1(restaurant, account, amount, source_type, source_ref, actor, key)
+--   saldo_place_hold_v1(restaurant, account, digest, amount, expires_at, source_type, source_ref, key)
+--   saldo_release_hold_v1(restaurant, hold)
+--   saldo_debit_v1(restaurant, account, digest, amount, hold, source_type, source_ref, actor, key)
+--   saldo_balance_v1(restaurant, account)
+--   saldo_freeze_v1(restaurant, account, actor_user, reason, key)
+--   saldo_unfreeze_v1(restaurant, account, actor_user, approver_user, reason, key)
+--   saldo_reissue_card_v1(restaurant, account, actor_user, approver_user, evidence_ref, reason, key)
+--   saldo_configure_v1(restaurant, actor_user, enabled, caps, key)
+-- ============================================================================
+
+-- The tier flag, named by tier and never by rank.
+alter table plan_limits add column if not exists allows_saldo boolean not null default false;
+update plan_limits set allows_saldo = (plan in ('servicio', 'casa', 'grupo'))
+  where allows_saldo is distinct from (plan in ('servicio', 'casa', 'grupo'));
+
+-- The key an account's card hangs from: a card of the account's restaurant.
+create unique index if not exists loyalty_cards_restaurant_card on loyalty_cards(restaurant_id, id);
+
+-- The venue switch and its caps. No row means off. The per-card caps may be
+-- lowered but never raised past the pilot's (MX$1,000 a load, MX$2,000 held,
+-- MX$2,000 loaded per card in any 24 hours). The venue and cashier caps are
+-- the restaurant's own, inside wide bounds.
+create table if not exists saldo_settings (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  enabled boolean not null default false,
+  max_load_cents bigint not null default 100000 check (max_load_cents between 100 and 100000),
+  max_balance_cents bigint not null default 200000 check (max_balance_cents between 100 and 200000),
+  max_card_loads_24h_cents bigint not null default 200000 check (max_card_loads_24h_cents between 100 and 200000),
+  venue_max_exposure_cents bigint not null default 5000000 check (venue_max_exposure_cents between 100 and 100000000),
+  venue_max_loads_24h_cents bigint not null default 2000000 check (venue_max_loads_24h_cents between 100 and 50000000),
+  cashier_max_loads_24h_cents bigint not null default 500000 check (cashier_max_loads_24h_cents between 100 and 5000000),
+  cashier_max_loads_24h_count int not null default 20 check (cashier_max_loads_24h_count between 1 and 500),
+  updated_by uuid,
+  updated_at timestamptz not null default now(),
+  constraint saldo_settings_load_fits check (max_load_cents <= max_balance_cents)
+);
+
+create table if not exists saldo_accounts (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  card_id uuid,
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  status text not null default 'active' check (status in ('active', 'frozen')),
+  frozen_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, id),
+  -- Deleting the card unlinks it; the account and its journal stay.
+  foreign key (restaurant_id, card_id) references loyalty_cards(restaurant_id, id) on delete set null (card_id),
+  constraint saldo_accounts_frozen check ((status = 'frozen') = (frozen_at is not null))
+);
+create unique index if not exists saldo_accounts_one_per_card on saldo_accounts(card_id) where card_id is not null;
+
+create table if not exists saldo_terms_acceptances (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  version text not null check (char_length(btrim(version)) between 1 and 100),
+  text_hash text not null check (text_hash ~ '^[a-f0-9]{64}$'),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  accepted_at timestamptz not null default now(),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id)
+);
+
+-- A load that is coming: it reserves cap headroom until it posts, is
+-- cancelled, or expires. A cash or terminal load names its cashier.
+create table if not exists saldo_load_reservations (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  channel text not null check (channel in ('online', 'cash', 'terminal')),
+  cashier_id uuid,
+  status text not null default 'pending' check (status in ('pending', 'posted', 'cancelled')),
+  expires_at timestamptz not null,
+  posted_at timestamptz,
+  cancelled_at timestamptz,
+  cancel_reason text check (cancel_reason is null or char_length(cancel_reason) <= 500),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  constraint saldo_load_reservations_cashier check ((channel = 'online') = (cashier_id is null)),
+  constraint saldo_load_reservations_state check (
+    (status = 'pending' and posted_at is null and cancelled_at is null)
+    or (status = 'posted' and posted_at is not null and cancelled_at is null)
+    or (status = 'cancelled' and cancelled_at is not null and posted_at is null))
+);
+create index if not exists saldo_load_reservations_window on saldo_load_reservations(restaurant_id, status, created_at);
+
+-- Funds set aside for one sale: available drops, posted does not.
+create table if not exists saldo_holds (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  status text not null default 'active' check (status in ('active', 'released', 'captured')),
+  expires_at timestamptz not null,
+  source_type text not null check (char_length(source_type) between 1 and 40),
+  source_ref text not null check (char_length(source_ref) between 1 and 200),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default now(),
+  settled_at timestamptz,
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  constraint saldo_holds_settled check ((status = 'active') = (settled_at is null))
+);
+create index if not exists saldo_holds_active on saldo_holds(account_id) where status = 'active';
+
+-- The journal. delta_cents moves the posted balance; paid_delta_cents and
+-- bonus_delta_cents split it between the two kinds of value.
+create table if not exists saldo_entries (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  kind text not null check (kind in ('load', 'bonus', 'spend')),
+  amount_cents bigint not null check (amount_cents > 0),
+  delta_cents bigint not null,
+  paid_delta_cents bigint not null,
+  bonus_delta_cents bigint not null,
+  source_type text not null check (char_length(source_type) between 1 and 40),
+  source_ref text not null check (char_length(source_ref) between 1 and 200),
+  reservation_id uuid,
+  hold_id uuid,
+  actor text check (actor is null or char_length(actor) <= 320),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, account_id, reservation_id) references saldo_load_reservations(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, hold_id) references saldo_holds(restaurant_id, account_id, id),
+  constraint saldo_entries_shape check (
+    (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+      and reservation_id is not null and hold_id is null)
+    or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+      and reservation_id is null and hold_id is null)
+    or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+      and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null))
+);
+create unique index if not exists saldo_entries_load_once on saldo_entries(reservation_id) where kind = 'load';
+create unique index if not exists saldo_entries_hold_once on saldo_entries(hold_id) where hold_id is not null;
+-- One entry per source and kind: a funding receipt credits once, a payment debits once.
+create unique index if not exists saldo_entries_source_once on saldo_entries(restaurant_id, kind, source_type, source_ref);
+create index if not exists saldo_entries_account on saldo_entries(account_id, created_at, id);
+
+-- What each credit funded, and what each debit drew from it.
+create table if not exists saldo_lots (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  entry_id uuid not null unique,
+  kind text not null check (kind in ('paid', 'bonus')),
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id)
+);
+create index if not exists saldo_lots_account on saldo_lots(account_id, kind, created_at, id);
+
+create table if not exists saldo_lot_draws (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  entry_id uuid not null,
+  lot_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  unique (entry_id, lot_id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id)
+);
+create index if not exists saldo_lot_draws_lot on saldo_lot_draws(lot_id);
+
+-- Every staff decision: the switch, a freeze, an unfreeze, a reissue.
+create table if not exists saldo_audit (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid,
+  action text not null check (action in ('configure', 'freeze', 'unfreeze', 'reissue')),
+  actor_id uuid not null,
+  actor_role text not null check (actor_role in ('owner', 'manager')),
+  approver_id uuid,
+  approver_role text check (approver_role is null or approver_role in ('owner', 'manager')),
+  evidence_ref text check (evidence_ref is null or char_length(btrim(evidence_ref)) between 3 and 200),
+  reason text check (reason is null or char_length(reason) <= 500),
+  detail jsonb not null default '{}'::jsonb,
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  constraint saldo_audit_account check ((action = 'configure') = (account_id is null)),
+  -- Unfreezing and reissuing each need a second, different manager or owner.
+  constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
+    or (approver_id is not null and approver_id <> actor_id and approver_role is not null)),
+  constraint saldo_audit_reissue check (action <> 'reissue' or evidence_ref is not null)
+);
+create index if not exists saldo_audit_account on saldo_audit(account_id, created_at);
+
+-- Server only, and read only for the server: every write is a function below.
+alter table saldo_settings enable row level security;
+alter table saldo_accounts enable row level security;
+alter table saldo_terms_acceptances enable row level security;
+alter table saldo_load_reservations enable row level security;
+alter table saldo_holds enable row level security;
+alter table saldo_entries enable row level security;
+alter table saldo_lots enable row level security;
+alter table saldo_lot_draws enable row level security;
+alter table saldo_audit enable row level security;
+revoke all on saldo_settings from anon;
+revoke all on saldo_accounts from anon;
+revoke all on saldo_terms_acceptances from anon;
+revoke all on saldo_load_reservations from anon;
+revoke all on saldo_holds from anon;
+revoke all on saldo_entries from anon;
+revoke all on saldo_lots from anon;
+revoke all on saldo_lot_draws from anon;
+revoke all on saldo_audit from anon;
+do $$ declare t text; begin
+  foreach t in array array['saldo_settings', 'saldo_accounts', 'saldo_terms_acceptances', 'saldo_load_reservations',
+    'saldo_holds', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit'] loop
+    execute format('revoke all on public.%I from public, anon, authenticated, service_role', t);
+    execute format('grant select on public.%I to service_role', t);
+  end loop;
+end $$;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- The journal, its lots, their draws, the audit and the terms are written once.
+-- A restaurant's own deletion cascades through them (and is refused while a
+-- balance remains, below); nothing else may change or remove a row.
+create or replace function public.saldo_guard_immutable_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' and pg_catalog.pg_trigger_depth() > 1
+    and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+  raise exception 'saldo ledger rows are immutable';
+end $$;
+revoke all on function public.saldo_guard_immutable_v1() from public, anon, authenticated, service_role;
+do $$ declare t text; begin
+  foreach t in array array['saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_terms_acceptances'] loop
+    execute format('drop trigger if exists saldo_guard_immutable on public.%I', t);
+    execute format('create trigger saldo_guard_immutable before update or delete on public.%I
+      for each row execute function public.saldo_guard_immutable_v1()', t);
+  end loop;
+end $$;
+
+-- Accounts, reservations and holds change state only forward, and nothing
+-- else about them ever changes. An account loses its card only when the card
+-- is deleted (the foreign key sets it null).
+create or replace function public.saldo_guard_state_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if tg_table_name = 'saldo_accounts' then
+    if (new.id, new.restaurant_id, new.currency, new.created_at) is distinct from
+       (old.id, old.restaurant_id, old.currency, old.created_at)
+      or (new.card_id is distinct from old.card_id and new.card_id is not null) then
+      raise exception 'saldo account identity is immutable';
+    end if;
+  elsif tg_table_name = 'saldo_load_reservations' then
+    if old.status <> 'pending' or (to_jsonb(new) - array['status', 'posted_at', 'cancelled_at', 'cancel_reason'])
+      is distinct from (to_jsonb(old) - array['status', 'posted_at', 'cancelled_at', 'cancel_reason']) then
+      raise exception 'a settled saldo load reservation is immutable';
+    end if;
+  elsif tg_table_name = 'saldo_holds' then
+    if old.status <> 'active' or (to_jsonb(new) - array['status', 'settled_at'])
+      is distinct from (to_jsonb(old) - array['status', 'settled_at']) then
+      raise exception 'a settled saldo hold is immutable';
+    end if;
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_state_v1() from public, anon, authenticated, service_role;
+do $$ declare t text; begin
+  foreach t in array array['saldo_accounts', 'saldo_load_reservations', 'saldo_holds'] loop
+    execute format('drop trigger if exists saldo_guard_state on public.%I', t);
+    execute format('create trigger saldo_guard_state before update or delete on public.%I
+      for each row execute function public.saldo_guard_state_v1()', t);
+  end loop;
+end $$;
+
+-- An account's figures, in centavos. Posted is the journal; held is active,
+-- unexpired holds; pending is pending, unexpired loads. Internal: callers hold
+-- the money lock.
+create or replace function public.saldo_figures_v1(p_account uuid)
+returns table (posted_cents bigint, paid_cents bigint, bonus_cents bigint, held_cents bigint, pending_cents bigint)
+language sql stable security definer set search_path = '' as $$
+  select coalesce(sum(e.delta_cents), 0)::bigint, coalesce(sum(e.paid_delta_cents), 0)::bigint,
+         coalesce(sum(e.bonus_delta_cents), 0)::bigint,
+         coalesce((select sum(h.amount_cents) from public.saldo_holds h
+           where h.account_id = p_account and h.status = 'active' and h.expires_at > pg_catalog.now()), 0)::bigint,
+         coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+           where r.account_id = p_account and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)::bigint
+    from public.saldo_entries e where e.account_id = p_account;
+$$;
+revoke all on function public.saldo_figures_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Whether a balance or an unsettled operation remains: any posted value, any
+-- pending load (expired or not: a late capture can still arrive), any active,
+-- unexpired hold. For one card, or (p_card null) the whole restaurant.
+create or replace function public.saldo_outstanding_v1(p_restaurant uuid, p_card uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.saldo_accounts a
+     where a.restaurant_id = p_restaurant and (p_card is null or a.card_id = p_card)
+       and ((select coalesce(sum(e.delta_cents), 0) from public.saldo_entries e where e.account_id = a.id) <> 0
+         or exists (select 1 from public.saldo_load_reservations r where r.account_id = a.id and r.status = 'pending')
+         or exists (select 1 from public.saldo_holds h where h.account_id = a.id and h.status = 'active'
+           and h.expires_at > pg_catalog.now())));
+$$;
+revoke all on function public.saldo_outstanding_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_outstanding_v1(uuid, uuid) to service_role;
+
+-- A card or a restaurant that still owes saldo cannot be deleted, by any path.
+create or replace function public.saldo_block_delete_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_table_name = 'restaurants' then
+    if public.saldo_outstanding_v1(old.id, null) then raise exception 'saldo_refused:restaurant_has_balance'; end if;
+  elsif public.saldo_outstanding_v1(old.restaurant_id, old.id) then
+    raise exception 'saldo_refused:card_has_balance';
+  end if;
+  return old;
+end $$;
+revoke all on function public.saldo_block_delete_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_block_delete on restaurants;
+create trigger saldo_block_delete before delete on restaurants
+  for each row execute function public.saldo_block_delete_v1();
+drop trigger if exists saldo_block_delete on loyalty_cards;
+create trigger saldo_block_delete before delete on loyalty_cards
+  for each row execute function public.saldo_block_delete_v1();
+
+-- Whether new value may be issued here now: the tier carries saldo (an
+-- expired trial counts as Carta), the owner switched it on, the subscription
+-- is not locked, the restaurant is not closing, and it sells in MXN.
+-- Spending, holds and posting an already-reserved load do not ask: a
+-- downgrade or a pause stops new loads, never what a customer already holds.
+create or replace function public.saldo_available_v1(p_restaurant uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.plan_limits l
+      where l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_saldo)
+    and coalesce((select s.enabled from public.saldo_settings s where s.restaurant_id = p_restaurant), false)
+    and exists (select 1 from public.restaurants r where r.id = p_restaurant
+      and r.plan_status is distinct from 'locked' and r.closing_at is null and r.currency = 'MXN');
+$$;
+revoke all on function public.saldo_available_v1(uuid) from public, anon, authenticated;
+grant execute on function public.saldo_available_v1(uuid) to service_role;
+
+-- The role a login holds here, if it is one of p_roles: the restaurant's
+-- owner, or a staff row. The row is held FOR SHARE until the caller commits,
+-- so a removal cannot slip between the check and the write. Internal.
+create or replace function public.saldo_staff_role_v1(p_restaurant uuid, p_user uuid, p_roles text[])
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_role text;
+begin
+  if p_user is null then return null; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
+  if found and 'owner' = any(p_roles) then return 'owner'; end if;
+  select st.role into v_role from public.staff st
+   where st.restaurant_id = p_restaurant and st.user_id = p_user and st.role = any(p_roles) for share;
+  return v_role;
+end $$;
+revoke all on function public.saldo_staff_role_v1(uuid, uuid, text[]) from public, anon, authenticated, service_role;
+
+-- A client key is the caller's idempotency key: 8 to 200 characters.
+create or replace function public.saldo_check_key_v1(p_client_key text)
+returns void language plpgsql immutable security definer set search_path = '' as $$
+begin
+  if p_client_key is null or char_length(p_client_key) not between 8 and 200 then
+    raise exception 'saldo_refused:client_key';
+  end if;
+end $$;
+revoke all on function public.saldo_check_key_v1(text) from public, anon, authenticated, service_role;
+
+-- An account as its callers see it, in centavos. Null when the account is not
+-- this restaurant's. Read-only and lock-free: a screen's view, never a
+-- writer's check (writers re-read under the lock).
+create or replace function public.saldo_balance_v1(p_restaurant uuid, p_account uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('account_id', a.id, 'card_id', a.card_id, 'status', a.status, 'currency', a.currency,
+      'posted_cents', f.posted_cents, 'paid_cents', f.paid_cents, 'bonus_cents', f.bonus_cents,
+      'held_cents', f.held_cents, 'pending_cents', f.pending_cents,
+      'available_cents', f.posted_cents - f.held_cents)
+    from public.saldo_accounts a cross join lateral public.saldo_figures_v1(a.id) f
+   where a.restaurant_id = p_restaurant and a.id = p_account;
+$$;
+revoke all on function public.saldo_balance_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_balance_v1(uuid, uuid) to service_role;
+
+-- One account per card, opened only where saldo can be issued. Asking again
+-- answers the same account.
+create or replace function public.saldo_open_account_v1(p_restaurant uuid, p_card uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.loyalty_cards c where c.restaurant_id = p_restaurant and c.id = p_card for share;
+  if not found then raise exception 'saldo_refused:card'; end if;
+  select a.id into v_id from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.card_id = p_card;
+  if v_id is not null then return jsonb_build_object('account_id', v_id, 'created', false); end if;
+  if not public.saldo_available_v1(p_restaurant) then raise exception 'saldo_refused:unavailable'; end if;
+  insert into public.saldo_accounts (restaurant_id, card_id) values (p_restaurant, p_card) returning id into v_id;
+  return jsonb_build_object('account_id', v_id, 'created', true);
+end $$;
+revoke all on function public.saldo_open_account_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_open_account_v1(uuid, uuid) to service_role;
+
+-- The terms a customer accepted before funding: their version and the hash of
+-- the exact text shown. A load needs one on the account.
+create or replace function public.saldo_accept_terms_v1(p_restaurant uuid, p_account uuid, p_version text,
+  p_text_hash text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_row public.saldo_terms_acceptances;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'version', p_version, 'text', p_text_hash)::text);
+  select * into v_row from public.saldo_terms_acceptances t where t.restaurant_id = p_restaurant and t.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('acceptance_id', v_row.id, 'replayed', true);
+  end if;
+  perform 1 from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  insert into public.saldo_terms_acceptances (restaurant_id, account_id, version, text_hash, client_key, request_hash)
+    values (p_restaurant, p_account, p_version, p_text_hash, p_client_key, v_hash) returning * into v_row;
+  return jsonb_build_object('acceptance_id', v_row.id, 'replayed', false);
+end $$;
+revoke all on function public.saldo_accept_terms_v1(uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_accept_terms_v1(uuid, uuid, text, text, text) to service_role;
+
+-- Reserve room for a load before the money is taken. Every cap is checked
+-- here, under the lock, counting other pending loads:
+--   per load        amount <= max_load_cents
+--   balance         posted + pending + amount <= max_balance_cents
+--   card, 24 hours  loads posted in the last 24 hours + pending + amount <= max_card_loads_24h_cents
+--   venue exposure  every account's posted + pending + amount <= venue_max_exposure_cents
+--   venue, 24 hours the same 24-hour sum over the restaurant <= venue_max_loads_24h_cents
+--   cashier         a cash or terminal load: the cashier's 24-hour sum and count
+-- A pending load stops reserving when it expires; posting it later re-checks
+-- the balance cap (PR 3 turns a refusal there into a same-source refund).
+create or replace function public.saldo_reserve_load_v1(p_restaurant uuid, p_account uuid, p_amount_cents bigint,
+  p_channel text, p_cashier uuid, p_expires_at timestamptz, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_row public.saldo_load_reservations; v_account public.saldo_accounts;
+  v_caps public.saldo_settings; v_fig record; v_since timestamptz := pg_catalog.now() - interval '24 hours';
+  v_sum bigint; v_count int;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'amount', p_amount_cents, 'channel', p_channel,
+    'cashier', p_cashier, 'expires', p_expires_at)::text);
+  select * into v_row from public.saldo_load_reservations r where r.restaurant_id = p_restaurant and r.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('reservation_id', v_row.id, 'status', v_row.status, 'amount_cents', v_row.amount_cents,
+      'expires_at', v_row.expires_at, 'replayed', true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  if not public.saldo_available_v1(p_restaurant) then raise exception 'saldo_refused:unavailable'; end if;
+  if not exists (select 1 from public.saldo_terms_acceptances t where t.account_id = v_account.id) then
+    raise exception 'saldo_refused:terms';
+  end if;
+  if p_channel is null or p_channel not in ('online', 'cash', 'terminal') then raise exception 'saldo_refused:channel'; end if;
+  if (p_channel = 'online') <> (p_cashier is null) then raise exception 'saldo_refused:cashier'; end if;
+  if p_cashier is not null and public.saldo_staff_role_v1(p_restaurant, p_cashier, array['owner', 'manager', 'cashier']) is null then
+    raise exception 'saldo_refused:cashier';
+  end if;
+  if p_expires_at is null or p_expires_at <= pg_catalog.now() or p_expires_at > pg_catalog.now() + interval '24 hours' then
+    raise exception 'saldo_refused:expiry';
+  end if;
+  select * into v_caps from public.saldo_settings s where s.restaurant_id = p_restaurant;
+  if p_amount_cents is null or p_amount_cents <= 0 or p_amount_cents > v_caps.max_load_cents then
+    raise exception 'saldo_refused:cap_load';
+  end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if v_fig.posted_cents + v_fig.pending_cents + p_amount_cents > v_caps.max_balance_cents then
+    raise exception 'saldo_refused:cap_balance';
+  end if;
+  -- Gross loads in a rolling 24 hours: posted ones by when they posted, and
+  -- every pending one still reserving.
+  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+   where r.account_id = v_account.id and ((r.status = 'posted' and r.posted_at > v_since)
+     or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+  if v_sum + p_amount_cents > v_caps.max_card_loads_24h_cents then raise exception 'saldo_refused:cap_card_24h'; end if;
+  select coalesce(sum(e.delta_cents), 0) + coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+      where r.restaurant_id = p_restaurant and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)
+    into v_sum from public.saldo_entries e where e.restaurant_id = p_restaurant;
+  if v_sum + p_amount_cents > v_caps.venue_max_exposure_cents then raise exception 'saldo_refused:cap_venue_exposure'; end if;
+  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+   where r.restaurant_id = p_restaurant and ((r.status = 'posted' and r.posted_at > v_since)
+     or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+  if v_sum + p_amount_cents > v_caps.venue_max_loads_24h_cents then raise exception 'saldo_refused:cap_venue_24h'; end if;
+  if p_cashier is not null then
+    select coalesce(sum(r.amount_cents), 0), count(*) into v_sum, v_count from public.saldo_load_reservations r
+     where r.restaurant_id = p_restaurant and r.cashier_id = p_cashier and r.created_at > v_since and r.status <> 'cancelled';
+    if v_sum + p_amount_cents > v_caps.cashier_max_loads_24h_cents or v_count + 1 > v_caps.cashier_max_loads_24h_count then
+      raise exception 'saldo_refused:cap_cashier';
+    end if;
+  end if;
+  insert into public.saldo_load_reservations (restaurant_id, account_id, amount_cents, channel, cashier_id, expires_at,
+      client_key, request_hash)
+    values (p_restaurant, v_account.id, p_amount_cents, p_channel, p_cashier, p_expires_at, p_client_key, v_hash)
+    returning * into v_row;
+  return jsonb_build_object('reservation_id', v_row.id, 'status', v_row.status, 'amount_cents', v_row.amount_cents,
+    'expires_at', v_row.expires_at, 'replayed', false);
+end $$;
+revoke all on function public.saldo_reserve_load_v1(uuid, uuid, bigint, text, uuid, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.saldo_reserve_load_v1(uuid, uuid, bigint, text, uuid, timestamptz, text) to service_role;
+
+-- An entry as every writer answers it.
+create or replace function public.saldo_entry_result_v1(p_entry public.saldo_entries, p_replayed boolean)
+returns jsonb language sql immutable security definer set search_path = '' as $$
+  select jsonb_build_object('entry_id', p_entry.id, 'account_id', p_entry.account_id, 'kind', p_entry.kind,
+    'amount_cents', p_entry.amount_cents, 'paid_cents', p_entry.paid_delta_cents, 'bonus_cents', p_entry.bonus_delta_cents,
+    'replayed', p_replayed);
+$$;
+revoke all on function public.saldo_entry_result_v1(public.saldo_entries, boolean) from public, anon, authenticated, service_role;
+
+-- Post a reserved load once its money is proven (PR 3: a verified Stripe
+-- capture, a terminal reference, or cash against an open shift). Opens one
+-- paid lot. The funding source credits once: (source_type, source_ref) is
+-- unique, and a reservation posts once. Posting does not ask whether saldo is
+-- still offered, nor whether the account was frozen since: the money was
+-- already received and belongs on the account (a frozen account cannot spend
+-- it). It does re-check the balance cap, which an expired reservation no
+-- longer held.
+create or replace function public.saldo_post_load_v1(p_restaurant uuid, p_reservation uuid, p_source_type text,
+  p_source_ref text, p_actor text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_entry public.saldo_entries; v_res public.saldo_load_reservations;
+  v_caps public.saldo_settings; v_fig record;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'load', 'reservation', p_reservation, 'source_type', p_source_type,
+    'source_ref', p_source_ref, 'actor', p_actor)::text);
+  select * into v_entry from public.saldo_entries e where e.restaurant_id = p_restaurant and e.client_key = p_client_key;
+  if found then
+    if v_entry.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_entry_result_v1(v_entry, true);
+  end if;
+  select * into v_res from public.saldo_load_reservations r where r.restaurant_id = p_restaurant and r.id = p_reservation;
+  if not found then raise exception 'saldo_refused:reservation'; end if;
+  perform 1 from public.saldo_accounts a where a.id = v_res.account_id for update;
+  select * into v_res from public.saldo_load_reservations r where r.id = p_reservation for update;
+  if v_res.status = 'cancelled' then raise exception 'saldo_refused:reservation_cancelled'; end if;
+  if v_res.status = 'posted' then raise exception 'saldo_refused:already_posted'; end if;
+  select * into v_caps from public.saldo_settings s where s.restaurant_id = p_restaurant;
+  if v_caps.restaurant_id is null then raise exception 'saldo_refused:unavailable'; end if;
+  select * into v_fig from public.saldo_figures_v1(v_res.account_id);
+  if v_fig.posted_cents + v_res.amount_cents > v_caps.max_balance_cents then raise exception 'saldo_refused:cap_balance'; end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, reservation_id, actor, client_key, request_hash)
+    values (p_restaurant, v_res.account_id, 'load', v_res.amount_cents, v_res.amount_cents, v_res.amount_cents, 0,
+      p_source_type, p_source_ref, v_res.id, p_actor, p_client_key, v_hash)
+    returning * into v_entry;
+  insert into public.saldo_lots (restaurant_id, account_id, entry_id, kind, amount_cents)
+    values (p_restaurant, v_res.account_id, v_entry.id, 'paid', v_res.amount_cents);
+  update public.saldo_load_reservations set status = 'posted', posted_at = pg_catalog.now() where id = v_res.id;
+  return public.saldo_entry_result_v1(v_entry, false);
+end $$;
+revoke all on function public.saldo_post_load_v1(uuid, uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_post_load_v1(uuid, uuid, text, text, text, text) to service_role;
+
+-- A load that will not happen: its headroom returns at once. Cancelling one
+-- already cancelled answers the same; one already posted is refused.
+create or replace function public.saldo_cancel_load_v1(p_restaurant uuid, p_reservation uuid, p_reason text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_res public.saldo_load_reservations;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_res from public.saldo_load_reservations r
+   where r.restaurant_id = p_restaurant and r.id = p_reservation for update;
+  if not found then raise exception 'saldo_refused:reservation'; end if;
+  if v_res.status = 'posted' then raise exception 'saldo_refused:already_posted'; end if;
+  if v_res.status = 'pending' then
+    update public.saldo_load_reservations set status = 'cancelled', cancelled_at = pg_catalog.now(),
+      cancel_reason = left(p_reason, 500) where id = v_res.id;
+  end if;
+  return jsonb_build_object('reservation_id', v_res.id, 'status', 'cancelled');
+end $$;
+revoke all on function public.saldo_cancel_load_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.saldo_cancel_load_v1(uuid, uuid, text) to service_role;
+
+-- Promotion credit: no cash value, spent first. Only where saldo is offered,
+-- on an active account, inside the balance and venue exposure caps. It is not
+-- money in, so the 24-hour load caps do not count it.
+create or replace function public.saldo_post_bonus_v1(p_restaurant uuid, p_account uuid, p_amount_cents bigint,
+  p_source_type text, p_source_ref text, p_actor text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_entry public.saldo_entries; v_account public.saldo_accounts;
+  v_caps public.saldo_settings; v_fig record; v_sum bigint;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'bonus', 'account', p_account, 'amount', p_amount_cents,
+    'source_type', p_source_type, 'source_ref', p_source_ref, 'actor', p_actor)::text);
+  select * into v_entry from public.saldo_entries e where e.restaurant_id = p_restaurant and e.client_key = p_client_key;
+  if found then
+    if v_entry.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_entry_result_v1(v_entry, true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  if not public.saldo_available_v1(p_restaurant) then raise exception 'saldo_refused:unavailable'; end if;
+  select * into v_caps from public.saldo_settings s where s.restaurant_id = p_restaurant;
+  if p_amount_cents is null or p_amount_cents <= 0 or p_amount_cents > v_caps.max_load_cents then
+    raise exception 'saldo_refused:cap_load';
+  end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if v_fig.posted_cents + v_fig.pending_cents + p_amount_cents > v_caps.max_balance_cents then
+    raise exception 'saldo_refused:cap_balance';
+  end if;
+  select coalesce(sum(e.delta_cents), 0) + coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+      where r.restaurant_id = p_restaurant and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)
+    into v_sum from public.saldo_entries e where e.restaurant_id = p_restaurant;
+  if v_sum + p_amount_cents > v_caps.venue_max_exposure_cents then raise exception 'saldo_refused:cap_venue_exposure'; end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, actor, client_key, request_hash)
+    values (p_restaurant, v_account.id, 'bonus', p_amount_cents, p_amount_cents, 0, p_amount_cents,
+      p_source_type, p_source_ref, p_actor, p_client_key, v_hash)
+    returning * into v_entry;
+  insert into public.saldo_lots (restaurant_id, account_id, entry_id, kind, amount_cents)
+    values (p_restaurant, v_account.id, v_entry.id, 'bonus', p_amount_cents);
+  return public.saldo_entry_result_v1(v_entry, false);
+end $$;
+revoke all on function public.saldo_post_bonus_v1(uuid, uuid, bigint, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_post_bonus_v1(uuid, uuid, bigint, text, text, text, text) to service_role;
+
+-- The card's current code is the credential. Checked under the lock with the
+-- card row held FOR SHARE, so a reissue committing first revokes the old code
+-- for this write too.
+create or replace function public.saldo_check_credential_v1(p_account public.saldo_accounts, p_digest text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_digest text;
+begin
+  select c.credential_digest into v_digest from public.loyalty_cards c
+   where c.restaurant_id = p_account.restaurant_id and c.id = p_account.card_id for share;
+  if v_digest is null or p_digest is null or v_digest <> p_digest then raise exception 'saldo_refused:credential'; end if;
+end $$;
+revoke all on function public.saldo_check_credential_v1(public.saldo_accounts, text) from public, anon, authenticated, service_role;
+
+-- Set funds aside for one sale for up to two hours (PR 4: mixed tender while
+-- the card remainder is collected). Needs the card's credential and an active
+-- account; lowers available, never posted.
+create or replace function public.saldo_place_hold_v1(p_restaurant uuid, p_account uuid, p_digest text,
+  p_amount_cents bigint, p_expires_at timestamptz, p_source_type text, p_source_ref text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_hold public.saldo_holds; v_account public.saldo_accounts; v_fig record;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'amount', p_amount_cents, 'expires', p_expires_at,
+    'source_type', p_source_type, 'source_ref', p_source_ref)::text);
+  select * into v_hold from public.saldo_holds h where h.restaurant_id = p_restaurant and h.client_key = p_client_key;
+  if found then
+    if v_hold.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('hold_id', v_hold.id, 'status', v_hold.status, 'amount_cents', v_hold.amount_cents,
+      'expires_at', v_hold.expires_at, 'replayed', true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'saldo_refused:amount'; end if;
+  if p_expires_at is null or p_expires_at <= pg_catalog.now() or p_expires_at > pg_catalog.now() + interval '2 hours' then
+    raise exception 'saldo_refused:expiry';
+  end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if v_fig.posted_cents - v_fig.held_cents < p_amount_cents then raise exception 'saldo_refused:insufficient'; end if;
+  insert into public.saldo_holds (restaurant_id, account_id, amount_cents, expires_at, source_type, source_ref,
+      client_key, request_hash)
+    values (p_restaurant, v_account.id, p_amount_cents, p_expires_at, p_source_type, p_source_ref, p_client_key, v_hash)
+    returning * into v_hold;
+  return jsonb_build_object('hold_id', v_hold.id, 'status', v_hold.status, 'amount_cents', v_hold.amount_cents,
+    'expires_at', v_hold.expires_at, 'replayed', false);
+end $$;
+revoke all on function public.saldo_place_hold_v1(uuid, uuid, text, bigint, timestamptz, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_place_hold_v1(uuid, uuid, text, bigint, timestamptz, text, text, text) to service_role;
+
+-- Give held funds back. Releasing one already released answers the same; a
+-- captured hold reports so and changes nothing. Works on a frozen account.
+create or replace function public.saldo_release_hold_v1(p_restaurant uuid, p_hold uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hold public.saldo_holds;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_hold from public.saldo_holds h where h.restaurant_id = p_restaurant and h.id = p_hold for update;
+  if not found then raise exception 'saldo_refused:hold'; end if;
+  if v_hold.status = 'active' then
+    update public.saldo_holds set status = 'released', settled_at = pg_catalog.now() where id = v_hold.id
+      returning * into v_hold;
+  end if;
+  return jsonb_build_object('hold_id', v_hold.id, 'status', v_hold.status);
+end $$;
+revoke all on function public.saldo_release_hold_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_release_hold_v1(uuid, uuid) to service_role;
+
+-- Spend: one debit for one sale (PR 4 links it to its payment through
+-- source_type/source_ref, unique per kind). Needs the card's credential and
+-- an active account. With p_hold, captures that active, unexpired hold of
+-- exactly this amount; without, needs the amount available. Draws bonus lots
+-- first, then paid, each oldest first.
+create or replace function public.saldo_debit_v1(p_restaurant uuid, p_account uuid, p_digest text, p_amount_cents bigint,
+  p_hold uuid, p_source_type text, p_source_ref text, p_actor text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_entry public.saldo_entries; v_account public.saldo_accounts; v_hold public.saldo_holds;
+  v_fig record; v_lot record; v_left bigint; v_take bigint; v_paid bigint := 0; v_bonus bigint := 0;
+  v_lots uuid[] := '{}'; v_takes bigint[] := '{}';
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'spend', 'account', p_account, 'amount', p_amount_cents, 'hold', p_hold,
+    'source_type', p_source_type, 'source_ref', p_source_ref, 'actor', p_actor)::text);
+  select * into v_entry from public.saldo_entries e where e.restaurant_id = p_restaurant and e.client_key = p_client_key;
+  if found then
+    if v_entry.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_entry_result_v1(v_entry, true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'saldo_refused:amount'; end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if p_hold is not null then
+    select * into v_hold from public.saldo_holds h where h.restaurant_id = p_restaurant and h.account_id = v_account.id
+      and h.id = p_hold for update;
+    if not found or v_hold.status <> 'active' then raise exception 'saldo_refused:hold'; end if;
+    if v_hold.expires_at <= pg_catalog.now() then raise exception 'saldo_refused:hold_expired'; end if;
+    if v_hold.amount_cents <> p_amount_cents then raise exception 'saldo_refused:hold_amount'; end if;
+    -- The hold is counted in held; capturing it frees exactly its own amount.
+    if v_fig.posted_cents - (v_fig.held_cents - v_hold.amount_cents) < p_amount_cents then
+      raise exception 'saldo_refused:insufficient';
+    end if;
+  elsif v_fig.posted_cents - v_fig.held_cents < p_amount_cents then
+    raise exception 'saldo_refused:insufficient';
+  end if;
+  v_left := p_amount_cents;
+  for v_lot in
+    select l.id, l.kind, l.amount_cents - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d
+        where d.lot_id = l.id), 0) as left_cents
+      from public.saldo_lots l where l.account_id = v_account.id
+     order by (l.kind = 'paid'), l.created_at, l.id
+  loop
+    exit when v_left = 0;
+    continue when v_lot.left_cents <= 0;
+    v_take := least(v_left, v_lot.left_cents);
+    v_lots := v_lots || v_lot.id;
+    v_takes := v_takes || v_take;
+    if v_lot.kind = 'bonus' then v_bonus := v_bonus + v_take; else v_paid := v_paid + v_take; end if;
+    v_left := v_left - v_take;
+  end loop;
+  if v_left <> 0 then raise exception 'saldo lots disagree with the journal'; end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, hold_id, actor, client_key, request_hash)
+    values (p_restaurant, v_account.id, 'spend', p_amount_cents, -p_amount_cents, -v_paid, -v_bonus,
+      p_source_type, p_source_ref, p_hold, p_actor, p_client_key, v_hash)
+    returning * into v_entry;
+  insert into public.saldo_lot_draws (restaurant_id, account_id, entry_id, lot_id, amount_cents)
+    select p_restaurant, v_account.id, v_entry.id, d.lot, d.take from unnest(v_lots, v_takes) d(lot, take);
+  if p_hold is not null then
+    update public.saldo_holds set status = 'captured', settled_at = pg_catalog.now() where id = p_hold;
+  end if;
+  return public.saldo_entry_result_v1(v_entry, false);
+end $$;
+revoke all on function public.saldo_debit_v1(uuid, uuid, text, bigint, uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_debit_v1(uuid, uuid, text, bigint, uuid, text, text, text, text) to service_role;
+
+-- A lost card: a manager or owner freezes its account on the customer's
+-- report. A frozen account cannot load, receive bonus, hold or spend; holds
+-- can still be released and already-reserved loads can still post.
+-- Unfreezing is for a card that turned up again, and needs a second,
+-- different manager or owner (p_approver; null when freezing): one person
+-- alone could otherwise thaw a card its customer reported lost. A card that
+-- did not turn up is reissued (below). Each answers its first result on replay.
+-- The first draft (never shipped) had no approver; drop its signatures.
+drop function if exists public.saldo_unfreeze_v1(uuid, uuid, uuid, text, text);
+drop function if exists public.saldo_set_frozen_v1(uuid, uuid, uuid, text, text, boolean);
+create or replace function public.saldo_set_frozen_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
+  p_approver uuid, p_reason text, p_client_key text, p_frozen boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_action text := case when p_frozen then 'freeze' else 'unfreeze' end;
+  v_hash text; v_audit public.saldo_audit; v_account public.saldo_accounts; v_role text; v_approver_role text;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', v_action, 'account', p_account, 'actor', p_actor,
+    'approver', p_approver, 'reason', p_reason)::text);
+  select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
+  if found then
+    if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('account_id', v_audit.account_id, 'status',
+      case when v_action = 'freeze' then 'frozen' else 'active' end, 'replayed', true);
+  end if;
+  if not p_frozen and (p_actor is null or p_approver is null or p_actor = p_approver) then
+    raise exception 'saldo_refused:same_approver';
+  end if;
+  v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
+  if v_role is null then raise exception 'saldo_refused:role'; end if;
+  if not p_frozen then
+    v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
+    if v_approver_role is null then raise exception 'saldo_refused:role'; end if;
+  end if;
+  if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if (v_account.status = 'frozen') = p_frozen then raise exception 'saldo_refused:already_%', v_account.status; end if;
+  update public.saldo_accounts set status = case when p_frozen then 'frozen' else 'active' end,
+    frozen_at = case when p_frozen then pg_catalog.now() end where id = v_account.id;
+  insert into public.saldo_audit (restaurant_id, account_id, action, actor_id, actor_role, approver_id, approver_role,
+      reason, client_key, request_hash)
+    values (p_restaurant, v_account.id, v_action, p_actor, v_role, case when p_frozen then null else p_approver end,
+      v_approver_role, btrim(p_reason), p_client_key, v_hash);
+  return jsonb_build_object('account_id', v_account.id, 'status', case when p_frozen then 'frozen' else 'active' end,
+    'replayed', false);
+end $$;
+revoke all on function public.saldo_set_frozen_v1(uuid, uuid, uuid, uuid, text, text, boolean) from public, anon, authenticated, service_role;
+
+create or replace function public.saldo_freeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_reason text, p_client_key text)
+returns jsonb language sql security definer set search_path = '' as $$
+  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, null, p_reason, p_client_key, true);
+$$;
+revoke all on function public.saldo_freeze_v1(uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_freeze_v1(uuid, uuid, uuid, text, text) to service_role;
+
+create or replace function public.saldo_unfreeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_approver uuid,
+  p_reason text, p_client_key text)
+returns jsonb language sql security definer set search_path = '' as $$
+  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, p_approver, p_reason, p_client_key, false);
+$$;
+revoke all on function public.saldo_unfreeze_v1(uuid, uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_unfreeze_v1(uuid, uuid, uuid, uuid, text, text) to service_role;
+
+-- A lost card that did not turn up: give the same account a new QR. The
+-- account must be frozen first. Two different people approve it, each a
+-- manager or the owner, and the funding evidence that proved the claimant
+-- paid in (a receipt folio, a terminal reference) is recorded. The card keeps
+-- its id, so the account, its journal, its lots and its 24-hour load history
+-- are untouched; only the code changes, which revokes the old one (and its
+-- Wallet pass) in this transaction. The account is active again afterwards.
+-- The new code is answered once, to the server; a replay answers the card's
+-- current code, never a stored copy.
+create or replace function public.saldo_reissue_card_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
+  p_approver uuid, p_evidence_ref text, p_reason text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_audit public.saldo_audit; v_account public.saldo_accounts;
+  v_actor_role text; v_approver_role text; v_code text;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'reissue', 'account', p_account, 'actor', p_actor,
+    'approver', p_approver, 'evidence', p_evidence_ref, 'reason', p_reason)::text);
+  select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
+  if found then
+    if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    select c.code into v_code from public.loyalty_cards c
+     where c.restaurant_id = p_restaurant and c.id = (v_audit.detail->>'card_id')::uuid;
+    return jsonb_build_object('account_id', v_audit.account_id, 'card_id', v_audit.detail->>'card_id',
+      'code', v_code, 'replayed', true);
+  end if;
+  if p_actor is null or p_approver is null or p_actor = p_approver then raise exception 'saldo_refused:same_approver'; end if;
+  v_actor_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
+  v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
+  if v_actor_role is null or v_approver_role is null then raise exception 'saldo_refused:role'; end if;
+  if p_evidence_ref is null or char_length(btrim(p_evidence_ref)) not between 3 and 200 then
+    raise exception 'saldo_refused:evidence';
+  end if;
+  if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'frozen' then raise exception 'saldo_refused:not_frozen'; end if;
+  if v_account.card_id is null then raise exception 'saldo_refused:card'; end if;
+  update public.loyalty_cards set code = pg_catalog.upper(pg_catalog.encode(extensions.gen_random_bytes(16), 'hex'))
+   where restaurant_id = p_restaurant and id = v_account.card_id returning code into v_code;
+  update public.saldo_accounts set status = 'active', frozen_at = null where id = v_account.id;
+  insert into public.saldo_audit (restaurant_id, account_id, action, actor_id, actor_role, approver_id, approver_role,
+      evidence_ref, reason, detail, client_key, request_hash)
+    values (p_restaurant, v_account.id, 'reissue', p_actor, v_actor_role, p_approver, v_approver_role,
+      btrim(p_evidence_ref), btrim(p_reason), jsonb_build_object('card_id', v_account.card_id), p_client_key, v_hash);
+  return jsonb_build_object('account_id', v_account.id, 'card_id', v_account.card_id, 'code', v_code, 'replayed', false);
+end $$;
+revoke all on function public.saldo_reissue_card_v1(uuid, uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_reissue_card_v1(uuid, uuid, uuid, uuid, text, text, text) to service_role;
+
+-- The owner's switch and caps. p_caps names only the caps to change (any of
+-- the saldo_settings *_cents / *_count columns); the table's checks bound
+-- them. Switching on needs the tier and MXN; switching off always works and
+-- stops new value only.
+create or replace function public.saldo_configure_v1(p_restaurant uuid, p_actor uuid, p_enabled boolean,
+  p_caps jsonb, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_audit public.saldo_audit; v_role text; v_row public.saldo_settings; v_key text;
+  v_known text[] := array['max_load_cents', 'max_balance_cents', 'max_card_loads_24h_cents', 'venue_max_exposure_cents',
+    'venue_max_loads_24h_cents', 'cashier_max_loads_24h_cents', 'cashier_max_loads_24h_count'];
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'configure', 'actor', p_actor, 'enabled', p_enabled,
+    'caps', p_caps)::text);
+  select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
+  if found then
+    if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('settings', v_audit.detail, 'replayed', true);
+  end if;
+  v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner']);
+  if v_role is null then raise exception 'saldo_refused:role'; end if;
+  if p_enabled is null then raise exception 'saldo_refused:enabled'; end if;
+  if p_caps is not null then
+    if jsonb_typeof(p_caps) <> 'object' then raise exception 'saldo_refused:caps'; end if;
+    for v_key in select jsonb_object_keys(p_caps) loop
+      if not (v_key = any(v_known)) or jsonb_typeof(p_caps->v_key) <> 'number'
+        or (p_caps->>v_key) !~ '^[0-9]{1,12}$' then raise exception 'saldo_refused:caps'; end if;
+    end loop;
+  end if;
+  if p_enabled and not exists (select 1 from public.plan_limits l join public.restaurants r on r.id = p_restaurant
+      where l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_saldo and r.currency = 'MXN') then
+    raise exception 'saldo_refused:plan';
+  end if;
+  insert into public.saldo_settings (restaurant_id) values (p_restaurant) on conflict (restaurant_id) do nothing;
+  update public.saldo_settings s set enabled = p_enabled,
+      max_load_cents = coalesce((p_caps->>'max_load_cents')::bigint, s.max_load_cents),
+      max_balance_cents = coalesce((p_caps->>'max_balance_cents')::bigint, s.max_balance_cents),
+      max_card_loads_24h_cents = coalesce((p_caps->>'max_card_loads_24h_cents')::bigint, s.max_card_loads_24h_cents),
+      venue_max_exposure_cents = coalesce((p_caps->>'venue_max_exposure_cents')::bigint, s.venue_max_exposure_cents),
+      venue_max_loads_24h_cents = coalesce((p_caps->>'venue_max_loads_24h_cents')::bigint, s.venue_max_loads_24h_cents),
+      cashier_max_loads_24h_cents = coalesce((p_caps->>'cashier_max_loads_24h_cents')::bigint, s.cashier_max_loads_24h_cents),
+      cashier_max_loads_24h_count = coalesce((p_caps->>'cashier_max_loads_24h_count')::int, s.cashier_max_loads_24h_count),
+      updated_by = p_actor, updated_at = pg_catalog.now()
+   where s.restaurant_id = p_restaurant returning * into v_row;
+  insert into public.saldo_audit (restaurant_id, action, actor_id, actor_role, detail, client_key, request_hash)
+    values (p_restaurant, 'configure', p_actor, v_role,
+      to_jsonb(v_row) - array['restaurant_id', 'updated_by', 'updated_at'], p_client_key, v_hash);
+  return jsonb_build_object('settings', to_jsonb(v_row) - array['restaurant_id', 'updated_by', 'updated_at'],
+    'replayed', false);
+end $$;
+revoke all on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, text) from public, anon, authenticated;
+grant execute on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, text) to service_role;

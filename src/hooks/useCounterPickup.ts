@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { liveUpdatesEnabled } from "@/lib/supabase/live-updates";
 import { useT } from "@/lib/i18n/context";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { readyToDeliver, type ReadyTable } from "@/lib/ready-tables";
 import { orderCode, type Order } from "@/lib/types";
 import { LIVE_FLOW } from "@/lib/order-flow";

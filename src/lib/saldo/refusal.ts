@@ -1,0 +1,54 @@
+/**
+ * Why a Saldo primitive said no. Every writer in schema.sql ("Saldo, PR 2 of
+ * 6") raises `saldo_refused:<code>`; this is the list of codes, so a route
+ * can map each to its own message instead of a 500.
+ */
+export const SALDO_REFUSALS = [
+  "client_key", // the idempotency key is missing or not 8 to 200 characters
+  "key_reused", // the same key arrived with different details
+  "unavailable", // the tier, the switch, a locked plan, closing, or not MXN
+  "plan", // switching on a tier that does not include saldo
+  "role", // the login is not a manager or owner (the owner, for configure)
+  "card", // the card is not this restaurant's, or the account has none
+  "account", // the account is not this restaurant's
+  "terms", // no accepted terms on the account before a load
+  "channel",
+  "cashier", // a till load without an allowed cashier, or an online one with one
+  "expiry", // a reservation or hold that expires in the past or too far ahead
+  "amount",
+  "frozen", // the account is frozen: no load, bonus, hold or spend
+  "credential", // the QR's digest is not the card's current one
+  "insufficient", // not enough available (posted minus active holds)
+  "hold",
+  "hold_expired",
+  "hold_amount",
+  "reservation",
+  "reservation_cancelled",
+  "already_posted",
+  "already_frozen",
+  "already_active",
+  "not_frozen", // a reissue needs the account frozen first
+  "same_approver", // a reissue needs two different people
+  "evidence", // a reissue needs a funding evidence reference
+  "reason",
+  "enabled",
+  "caps",
+  "cap_load", // over the per-load cap
+  "cap_balance", // posted + pending + amount over the balance cap
+  "cap_card_24h", // over the card's gross loads in a rolling 24 hours
+  "cap_venue_exposure", // over the restaurant's total outstanding saldo
+  "cap_venue_24h", // over the restaurant's loads in a rolling 24 hours
+  "cap_cashier", // over one cashier's loads in a rolling 24 hours
+  "card_has_balance", // deleting a card that still holds saldo
+  "restaurant_has_balance",
+] as const;
+
+export type SaldoRefusal = (typeof SALDO_REFUSALS)[number];
+
+const PATTERN = /saldo_refused:([a-z_0-9]+)/;
+
+/** The refusal a database error carries, or null when it is some other failure. */
+export function saldoRefusal(error: { message?: string } | null | undefined): SaldoRefusal | null {
+  const code = error?.message?.match(PATTERN)?.[1];
+  return code && (SALDO_REFUSALS as readonly string[]).includes(code) ? (code as SaldoRefusal) : null;
+}

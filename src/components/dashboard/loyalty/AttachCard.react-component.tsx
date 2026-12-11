@@ -4,7 +4,7 @@ import AttachedCardEmail from "./AttachedCardEmail.react-component";
 import { useState } from "react";
 import { useLoyaltyAttachment, type LoyaltyAttachmentReader } from "@/hooks/useLoyaltyAttachment";
 import { useT } from "@/lib/i18n/context";
-import QrScanner from "@/components/dashboard/QrScanner";
+import QrScanner from "@/components/dashboard/QrScanner.react-component";
 import { codeFromScan, normalizeCode } from "@/lib/loyalty/code";
 import type { AttachedCard } from "@/lib/loyalty/attachment";
 

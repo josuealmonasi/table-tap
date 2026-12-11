@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useT } from "@/lib/i18n/context";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { signOutEverywhere } from "@/lib/sign-out";
 import type { Role } from "@/lib/membership";
 
@@ -13,7 +13,7 @@ import type { Role } from "@/lib/membership";
 /**
  * Who can send sales held offline: `TAKES_COUNTER_ORDERS`. Restated here
  * because `membership.ts` reads the server's session and cannot be imported by
- * the navbar; importing it 500'd every page (Train A gate). `sign-out.spec.tsx`
+ * the navbar; importing it 500'd every page (Train A gate). `sign-out.react-component.spec.tsx`
  * holds the two equal for every role.
  */
 export const sendsHeldSales = (role: Role | "admin"): boolean =>

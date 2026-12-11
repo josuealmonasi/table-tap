@@ -18,7 +18,7 @@ vi.mock("react", () => ({
   },
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 
 import { useCounterPickup } from "@/hooks/useCounterPickup";
