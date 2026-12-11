@@ -15,6 +15,7 @@ import { CARD_COLUMNS, cardState, type CardRow } from "@/lib/loyalty/server";
 import { ladderOf, sameLadder } from "@/lib/loyalty/ladder";
 import { walletOffer } from "@/lib/loyalty/wallet/card";
 import { anyWallet } from "@/lib/loyalty/wallet/config";
+import { saldoBlocksCardDelete } from "@/lib/saldo/delete-refusal";
 
 export const runtime = "nodejs";
 
@@ -149,7 +150,7 @@ async function ownerWrite(req: NextRequest, remove: boolean) {
   const { data: written, error: writeError } = await db.rpc("loyalty_owner_write_by_card", {
     p_card: card.id, p_owner_hash: hashOwnerSecret(secret), p_remove: remove,
   });
-  if (writeError) return await apiError("apiErr.generic", 500);
+  if (writeError) return (await saldoBlocksCardDelete(writeError, "diner")) ?? await apiError("apiErr.generic", 500);
   if (!written) return await apiError("rewards.notFound", 404);
   const forgotDevice = remove && (await readDeviceCard(req, card.restaurant_id))?.id === card.id;
   const response = NextResponse.json(remove ? { ok: true, forgotDevice } : { ok: true, saved: true });

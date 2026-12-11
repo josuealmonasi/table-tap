@@ -174,6 +174,7 @@ const NOT_BOOKS: Record<string, string> = {
   restaurant_pickup_settings: "the order-ahead switch and preparation time, not money",
   wallet_passes: "a card's wallet pass token hash, deleted with the card",
   wallet_registrations: "iPhones registered for a pass's updates, deleted with the pass",
+  saldo_settings: "the saldo switch and its caps, not money; who changed them is in saldo_audit",
 };
 
 it("bg8: archives every cascading table that is not named as outside the books", () => {

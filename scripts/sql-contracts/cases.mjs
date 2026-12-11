@@ -10,6 +10,8 @@ import { cases as facturaCases } from "./facturas.mjs";
 import { loyaltyCredentialCases } from "./loyalty.mjs";
 import { cases as pickupCases } from "./pickup.mjs";
 import { walletCases } from "./wallet.mjs";
+import { saldoLedgerCases } from "./saldo.mjs";
+import { saldoControlCases } from "./saldo-controls.mjs";
 
 export const cases = [
   ...allocationCases,
@@ -29,4 +31,6 @@ export const cases = [
   ...facturaCases,
   ...pickupCases,
   ...walletCases,
+  ...saldoLedgerCases,
+  ...saldoControlCases,
 ];

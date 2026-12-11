@@ -1,0 +1,112 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { SALDO_REFUSALS } from "@/lib/saldo/refusal";
+import { SALDO_PILOT_CAPS } from "@/lib/saldo/types";
+
+// Saldo, PR 2 of 6: what the SQL promises and the places that must agree with
+// it. The behaviour itself is proven against Postgres by `pnpm sql`
+// (scripts/sql-contracts/saldo*.mjs); these keep the shape from drifting.
+const schema = readFileSync("supabase/schema.sql", "utf8");
+const drop = readFileSync("supabase/drop.sql", "utf8");
+const section = schema.slice(schema.indexOf("-- Saldo, PR 2 of 6"));
+const body = (name: string) => section.split(`create or replace function public.${name}(`)[1]?.split("$$;")[0] ?? "";
+
+const SERVER_FUNCTIONS: [string, string][] = [
+  ["saldo_available_v1", "uuid"],
+  ["saldo_outstanding_v1", "uuid, uuid"],
+  ["saldo_balance_v1", "uuid, uuid"],
+  ["saldo_open_account_v1", "uuid, uuid"],
+  ["saldo_accept_terms_v1", "uuid, uuid, text, text, text"],
+  ["saldo_reserve_load_v1", "uuid, uuid, bigint, text, uuid, timestamptz, text"],
+  ["saldo_post_load_v1", "uuid, uuid, text, text, text, text"],
+  ["saldo_cancel_load_v1", "uuid, uuid, text"],
+  ["saldo_post_bonus_v1", "uuid, uuid, bigint, text, text, text, text"],
+  ["saldo_place_hold_v1", "uuid, uuid, text, bigint, timestamptz, text, text, text"],
+  ["saldo_release_hold_v1", "uuid, uuid"],
+  ["saldo_debit_v1", "uuid, uuid, text, bigint, uuid, text, text, text, text"],
+  ["saldo_freeze_v1", "uuid, uuid, uuid, text, text"],
+  ["saldo_unfreeze_v1", "uuid, uuid, uuid, uuid, text, text"],
+  ["saldo_reissue_card_v1", "uuid, uuid, uuid, uuid, text, text, text"],
+  ["saldo_configure_v1", "uuid, uuid, boolean, jsonb, text"],
+];
+const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
+  "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit"];
+
+describe("saldo's SQL is server-only and torn down", () => {
+  it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
+    for (const [name, args] of SERVER_FUNCTIONS) {
+      expect(body(name), name).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+  });
+
+  it("gives every helper no grant at all, and every function an empty search path", () => {
+    const all = [...section.matchAll(/create or replace function public\.(saldo_\w+)\(/g)].map(m => m[1]);
+    const served = new Set(SERVER_FUNCTIONS.map(([name]) => name));
+    for (const name of all) {
+      expect(body(name), name).toContain("set search_path = ''");
+      if (!served.has(name)) expect(section, name).not.toMatch(new RegExp(`grant execute on function public\\.${name}\\(`));
+      expect(drop, name).toMatch(new RegExp(`drop function if exists public\\.${name}\\(`));
+    }
+  });
+
+  it("locks the restaurant's money before anything else in every writer", () => {
+    for (const name of ["saldo_open_account_v1", "saldo_accept_terms_v1", "saldo_reserve_load_v1", "saldo_post_load_v1",
+      "saldo_cancel_load_v1", "saldo_post_bonus_v1", "saldo_place_hold_v1", "saldo_release_hold_v1", "saldo_debit_v1",
+      "saldo_set_frozen_v1", "saldo_reissue_card_v1", "saldo_configure_v1"]) {
+      const fn = body(name);
+      const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
+      expect(lock, name).toBeGreaterThan(0);
+      expect(fn.slice(0, lock), name).not.toMatch(/select \* into|insert into|update public/);
+    }
+  });
+
+  it("revokes client access to every table, keeps RLS on, lets the server only read, and drops each one", () => {
+    for (const table of TABLES) {
+      expect(section).toContain(`alter table ${table} enable row level security;`);
+      expect(section).toContain(`revoke all on ${table} from anon;`);
+      expect(drop).toContain(`drop table if exists ${table} cascade;`);
+    }
+    expect(section).toContain("execute format('grant select on public.%I to service_role', t);");
+    expect(section).not.toMatch(/grant (insert|update|delete)[^;]* on (public\.)?saldo_/);
+  });
+
+  it("makes the journal, lots, draws, audit and terms immutable, and archives them on deletion", () => {
+    expect(section).toMatch(/array\['saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_terms_acceptances'\]/);
+    const deletion = schema.split("create or replace function public.admin_delete_restaurant(")[1].split("$$;")[0];
+    for (const table of TABLES.filter(t => t !== "saldo_settings")) expect(deletion).toContain(`'${table}'`);
+    expect(deletion).toContain("public.saldo_outstanding_v1(p_restaurant, null)");
+    expect(readFileSync("src/app/api/admin/restaurants/route.ts", "utf8")).toContain('saldo: "apiErr.restaurantDeleteSaldo"');
+  });
+});
+
+describe("saldo's two sides agree", () => {
+  it("lists every refusal the SQL raises, and raises every refusal it lists", () => {
+    const raised = new Set([...schema.matchAll(/saldo_refused:([a-z_0-9%]+)/g)].map(m => m[1]));
+    raised.delete("already_%");
+    raised.add("already_frozen").add("already_active");
+    expect([...raised].sort()).toEqual([...SALDO_REFUSALS].sort());
+  });
+
+  it("starts every restaurant with the pilot's caps, which a restaurant may lower but never raise", () => {
+    const table = section.split("create table if not exists saldo_settings (")[1].split("\n);")[0];
+    expect(table).toContain("enabled boolean not null default false");
+    for (const [column, cents] of Object.entries(SALDO_PILOT_CAPS)) {
+      expect(table, column).toMatch(new RegExp(`${column} (bigint|int) not null default ${cents} `));
+    }
+    for (const column of ["max_load_cents", "max_balance_cents", "max_card_loads_24h_cents"]) {
+      const cents = SALDO_PILOT_CAPS[column as keyof typeof SALDO_PILOT_CAPS];
+      expect(table, column).toContain(`check (${column} between 100 and ${cents})`);
+    }
+  });
+
+  it("offers saldo on Servicio, Casa and Grupo only, and asks the tier and the switch", () => {
+    expect(section).toContain("update plan_limits set allows_saldo = (plan in ('servicio', 'casa', 'grupo'))");
+    const available = body("saldo_available_v1");
+    expect(available).toContain("public.effective_restaurant_plan(p_restaurant) and l.allows_saldo");
+    expect(available).toContain("s.enabled");
+    expect(drop).toContain("alter table if exists plan_limits drop column if exists allows_saldo;");
+  });
+});

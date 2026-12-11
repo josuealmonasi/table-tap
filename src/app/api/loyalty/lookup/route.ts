@@ -9,6 +9,7 @@ import { standing } from "@/lib/loyalty/standing";
 import { allowedStampAdjustments } from "@/lib/loyalty/adjust-limits";
 import { localToday } from "@/lib/loyalty/day";
 import { CARD_COLUMNS, cardState, programOf, type CardRow } from "@/lib/loyalty/server";
+import { saldoBlocksCardDelete } from "@/lib/saldo/delete-refusal";
 
 export const runtime = "nodejs";
 
@@ -91,6 +92,8 @@ export async function DELETE(req: NextRequest) {
     p_restaurant: actor.restaurantId, p_card: cardId, p_actor: actor.email,
   });
   if (error) {
+    const saldo = await saldoBlocksCardDelete(error, "staff");
+    if (saldo) return saldo;
     console.error("loyalty: manager card delete failed");
     return await apiError("apiErr.generic", 500);
   }

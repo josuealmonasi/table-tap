@@ -16,6 +16,7 @@ import { checkAllocations } from "./money-allocations.mjs";
 import { checkStockReturns } from "./money-stock.mjs";
 import { checkDrawer } from "./money-drawer.mjs";
 import { checkPickups } from "./money-pickup.mjs";
+import { checkSaldo } from "./money-saldo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { join } from "node:path";
 
@@ -411,6 +412,7 @@ await checkStockReturns(db, { ok, bad });
 await checkDisputes(db, all, { ok, bad });
 await checkDrawer(db, all, { ok, bad });
 await checkPickups(db, { ok, bad });
+await checkSaldo(db, all, { ok, bad });
 
 console.log(
   failed === 0
