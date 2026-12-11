@@ -30,6 +30,15 @@ export const LIVE_CLOCK = /hace\s+\d|\d+\s*(?:min|h)\s*ago/i;
 const REVEALS = label => `[...document.querySelectorAll("[role=tab], [aria-expanded], [aria-haspopup]")]
   .some(x => ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)})`;
 
+/** Every open menu that runs past either side of the screen, as a sentence. */
+export const MENUS_OFF_SCREEN = `
+  [...document.querySelectorAll("[role=menu], [role=listbox]")]
+    .filter(m => m.getClientRects().length > 0)
+    .map(m => ({ m, r: m.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && (r.left < -1 || r.right > innerWidth + 1))
+    .map(({ m, r }) => "menu off screen: «" + (m.textContent || "").trim().slice(0, 40) + "» spans " + Math.round(r.left) + "–" + Math.round(r.right) + "px of " + innerWidth + "px")
+`;
+
 /**
  * Nothing here may hang.
  *
@@ -213,6 +222,11 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
         // buttons (each one adds a cart line with its own buttons) grow the
         // queue until the visit timed out at ten minutes.
         if (samePage(tab.url(), url) && (await tab.evaluate(REVEALS(label)))) {
+          // A menu is an overlay too, and was measured by nothing: the admin
+          // row's ⋯ menu opened 110px off the left edge of a phone, over the
+          // next restaurant, and every run passed (owner's iPhone, 2026-12-10).
+          const offScreen = await tab.evaluate(MENUS_OFF_SCREEN);
+          if (offScreen.length) bad(`${role} · ${path} → «${label}» (menu)`, offScreen);
           for (const more of await tab.evaluate(LABELS)) {
             if (seen.has(more) || queue.includes(more)) continue;
             queue.push(more);
