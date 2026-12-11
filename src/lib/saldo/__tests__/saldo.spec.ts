@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SaldoDb } from "../call";
 import { callSaldo } from "../call";
-import { configureSaldo, freezeAccount, reissueCard } from "../controls";
+import { configureSaldo, freezeAccount, reissueCard, unfreezeAccount } from "../controls";
 import { debit, reserveLoad, saldoAvailable } from "../ledger";
 import { saldoRefusal } from "../refusal";
 import { can, type PlanLimits } from "@/lib/plan";
@@ -60,6 +60,9 @@ describe("the adapters send every parameter the SQL signature requires", () => {
     await freezeAccount(db, "rest", "acc", "mgr", "lost", "key-12345");
     expect(rpc).toHaveBeenLastCalledWith("saldo_freeze_v1", { p_restaurant: "rest", p_account: "acc", p_actor: "mgr",
       p_reason: "lost", p_client_key: "key-12345" });
+    await unfreezeAccount(db, "rest", "acc", "mgr", "own", "found", "key-12345");
+    expect(rpc).toHaveBeenLastCalledWith("saldo_unfreeze_v1", { p_restaurant: "rest", p_account: "acc", p_actor: "mgr",
+      p_approver: "own", p_reason: "found", p_client_key: "key-12345" });
     await reissueCard(db, "rest", { accountId: "acc", actorId: "mgr", approverId: "own", evidenceRef: "F-1",
       reason: "lost" }, "key-12345");
     expect(rpc).toHaveBeenLastCalledWith("saldo_reissue_card_v1", { p_restaurant: "rest", p_account: "acc",

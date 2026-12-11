@@ -71,7 +71,7 @@ export const saldoControlCases = [
     await refused(db, "saldo_refused:cap_venue_24h", () => reserve(db, busy, d.id, 60000));
   }],
   ["saldo_frozen_account_refuses_and_needs_a_manager", async db => {
-    const { id: tenant } = await venue(db);
+    const { id: tenant, owner } = await venue(db);
     const a = await account(db, tenant);
     await load(db, tenant, a.id, 50000);
     const h = await hold(db, tenant, a.id, a.digest, 1000);
@@ -88,11 +88,25 @@ export const saldoControlCases = [
     await refused(db, "saldo_refused:frozen", () => debit(db, tenant, a.id, a.digest, 100));
     await refused(db, "saldo_refused:frozen", () => debit(db, tenant, a.id, a.digest, 1000, { hold: h.hold_id }));
     assert.equal((await value(db, "select saldo_release_hold_v1($1, $2) as value", [tenant, h.hold_id])).status, "released");
-    await value(db, "select saldo_unfreeze_v1($1, $2, $3, 'Card found by the customer', $4) as value",
-      [tenant, a.id, manager, key()]);
+    // Unfreezing needs two different people, each a manager or owner.
+    const unfreeze = (actor, approver, clientKey = key()) =>
+      value(db, "select saldo_unfreeze_v1($1, $2, $3, $4, 'Card found by the customer', $5) as value",
+        [tenant, a.id, actor, approver, clientKey]);
+    await refused(db, "saldo_refused:same_approver", () => unfreeze(manager, manager));
+    await refused(db, "saldo_refused:same_approver", () => unfreeze(manager, null));
+    await refused(db, "saldo_refused:role", () => unfreeze(manager, cashier));
+    await refused(db, "saldo_refused:role", () => unfreeze(cashier, manager));
+    await refused(db, "saldo_refused:frozen", () => debit(db, tenant, a.id, a.digest, 100));
+    const unfreezeKey = key();
+    assert.equal((await unfreeze(manager, owner, unfreezeKey)).status, "active");
+    assert.equal((await unfreeze(manager, owner, unfreezeKey)).replayed, true);
+    await refused(db, "saldo_refused:key_reused", () => unfreeze(owner, manager, unfreezeKey));
     assert.equal((await debit(db, tenant, a.id, a.digest, 100)).amount_cents, 100);
-    assert.deepEqual((await db.query("select action from saldo_audit where account_id = $1 order by created_at", [a.id]))
-      .rows.map(r => r.action), ["freeze", "unfreeze"]);
+    assert.deepEqual((await db.query(`select action, actor_id, approver_id from saldo_audit where account_id = $1
+      order by created_at`, [a.id])).rows, [
+      { action: "freeze", actor_id: manager, approver_id: null },
+      { action: "unfreeze", actor_id: manager, approver_id: owner },
+    ]);
   }],
   ["saldo_reissue_needs_a_second_approver_and_keeps_the_journal", async db => {
     const { id: tenant, owner } = await venue(db);

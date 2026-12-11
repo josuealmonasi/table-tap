@@ -25,7 +25,7 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_release_hold_v1", "uuid, uuid"],
   ["saldo_debit_v1", "uuid, uuid, text, bigint, uuid, text, text, text, text"],
   ["saldo_freeze_v1", "uuid, uuid, uuid, text, text"],
-  ["saldo_unfreeze_v1", "uuid, uuid, uuid, text, text"],
+  ["saldo_unfreeze_v1", "uuid, uuid, uuid, uuid, text, text"],
   ["saldo_reissue_card_v1", "uuid, uuid, uuid, uuid, text, text, text"],
   ["saldo_configure_v1", "uuid, uuid, boolean, jsonb, text"],
 ];

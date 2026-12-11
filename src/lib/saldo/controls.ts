@@ -20,11 +20,14 @@ export function freezeAccount(db: SaldoDb, restaurantId: string, accountId: stri
     p_reason: reason, p_client_key: clientKey });
 }
 
-/** For a card that turned up again. A card that did not is reissued instead. */
+/**
+ * For a card that turned up again. Needs a second, different manager or owner
+ * (`approverId`). A card that did not turn up is reissued instead.
+ */
 export function unfreezeAccount(db: SaldoDb, restaurantId: string, accountId: string, actorId: string,
-  reason: string, clientKey: string): Promise<SaldoResult<Frozen>> {
+  approverId: string, reason: string, clientKey: string): Promise<SaldoResult<Frozen>> {
   return callSaldo(db, "saldo_unfreeze_v1", { p_restaurant: restaurantId, p_account: accountId, p_actor: actorId,
-    p_reason: reason, p_client_key: clientKey });
+    p_approver: approverId, p_reason: reason, p_client_key: clientKey });
 }
 
 export interface Reissue {

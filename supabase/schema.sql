@@ -22919,7 +22919,8 @@ create or replace trigger confirm_pickup_payment after update of paid on orders
 --   saldo_release_hold_v1(restaurant, hold)
 --   saldo_debit_v1(restaurant, account, digest, amount, hold, source_type, source_ref, actor, key)
 --   saldo_balance_v1(restaurant, account)
---   saldo_freeze_v1 / saldo_unfreeze_v1(restaurant, account, actor_user, reason, key)
+--   saldo_freeze_v1(restaurant, account, actor_user, reason, key)
+--   saldo_unfreeze_v1(restaurant, account, actor_user, approver_user, reason, key)
 --   saldo_reissue_card_v1(restaurant, account, actor_user, approver_user, evidence_ref, reason, key)
 --   saldo_configure_v1(restaurant, actor_user, enabled, caps, key)
 -- ============================================================================
@@ -23114,8 +23115,10 @@ create table if not exists saldo_audit (
   unique (restaurant_id, client_key),
   foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
   constraint saldo_audit_account check ((action = 'configure') = (account_id is null)),
-  constraint saldo_audit_reissue check (action <> 'reissue' or (approver_id is not null and approver_id <> actor_id
-    and approver_role is not null and evidence_ref is not null))
+  -- Unfreezing and reissuing each need a second, different manager or owner.
+  constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
+    or (approver_id is not null and approver_id <> actor_id and approver_role is not null)),
+  constraint saldo_audit_reissue check (action <> 'reissue' or evidence_ref is not null)
 );
 create index if not exists saldo_audit_account on saldo_audit(account_id, created_at);
 
@@ -23704,53 +23707,68 @@ grant execute on function public.saldo_debit_v1(uuid, uuid, text, bigint, uuid, 
 -- A lost card: a manager or owner freezes its account on the customer's
 -- report. A frozen account cannot load, receive bonus, hold or spend; holds
 -- can still be released and already-reserved loads can still post.
--- Unfreezing is for a card that turned up again; a card that did not is
--- reissued (below). Each answers its first result on replay.
+-- Unfreezing is for a card that turned up again, and needs a second,
+-- different manager or owner (p_approver; null when freezing): one person
+-- alone could otherwise thaw a card its customer reported lost. A card that
+-- did not turn up is reissued (below). Each answers its first result on replay.
+-- The first draft (never shipped) had no approver; drop its signatures.
+drop function if exists public.saldo_unfreeze_v1(uuid, uuid, uuid, text, text);
+drop function if exists public.saldo_set_frozen_v1(uuid, uuid, uuid, text, text, boolean);
 create or replace function public.saldo_set_frozen_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
-  p_reason text, p_client_key text, p_frozen boolean)
+  p_approver uuid, p_reason text, p_client_key text, p_frozen boolean)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_action text := case when p_frozen then 'freeze' else 'unfreeze' end;
-  v_hash text; v_audit public.saldo_audit; v_account public.saldo_accounts; v_role text;
+  v_hash text; v_audit public.saldo_audit; v_account public.saldo_accounts; v_role text; v_approver_role text;
 begin
   perform public.saldo_check_key_v1(p_client_key);
   perform public.lock_restaurant_money(p_restaurant);
   v_hash := pg_catalog.md5(jsonb_build_object('op', v_action, 'account', p_account, 'actor', p_actor,
-    'reason', p_reason)::text);
+    'approver', p_approver, 'reason', p_reason)::text);
   select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
   if found then
     if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
     return jsonb_build_object('account_id', v_audit.account_id, 'status',
       case when v_action = 'freeze' then 'frozen' else 'active' end, 'replayed', true);
   end if;
+  if not p_frozen and (p_actor is null or p_approver is null or p_actor = p_approver) then
+    raise exception 'saldo_refused:same_approver';
+  end if;
   v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
   if v_role is null then raise exception 'saldo_refused:role'; end if;
+  if not p_frozen then
+    v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
+    if v_approver_role is null then raise exception 'saldo_refused:role'; end if;
+  end if;
   if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
   select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
   if not found then raise exception 'saldo_refused:account'; end if;
   if (v_account.status = 'frozen') = p_frozen then raise exception 'saldo_refused:already_%', v_account.status; end if;
   update public.saldo_accounts set status = case when p_frozen then 'frozen' else 'active' end,
     frozen_at = case when p_frozen then pg_catalog.now() end where id = v_account.id;
-  insert into public.saldo_audit (restaurant_id, account_id, action, actor_id, actor_role, reason, client_key, request_hash)
-    values (p_restaurant, v_account.id, v_action, p_actor, v_role, btrim(p_reason), p_client_key, v_hash);
+  insert into public.saldo_audit (restaurant_id, account_id, action, actor_id, actor_role, approver_id, approver_role,
+      reason, client_key, request_hash)
+    values (p_restaurant, v_account.id, v_action, p_actor, v_role, case when p_frozen then null else p_approver end,
+      v_approver_role, btrim(p_reason), p_client_key, v_hash);
   return jsonb_build_object('account_id', v_account.id, 'status', case when p_frozen then 'frozen' else 'active' end,
     'replayed', false);
 end $$;
-revoke all on function public.saldo_set_frozen_v1(uuid, uuid, uuid, text, text, boolean) from public, anon, authenticated, service_role;
+revoke all on function public.saldo_set_frozen_v1(uuid, uuid, uuid, uuid, text, text, boolean) from public, anon, authenticated, service_role;
 
 create or replace function public.saldo_freeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_reason text, p_client_key text)
 returns jsonb language sql security definer set search_path = '' as $$
-  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, p_reason, p_client_key, true);
+  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, null, p_reason, p_client_key, true);
 $$;
 revoke all on function public.saldo_freeze_v1(uuid, uuid, uuid, text, text) from public, anon, authenticated;
 grant execute on function public.saldo_freeze_v1(uuid, uuid, uuid, text, text) to service_role;
 
-create or replace function public.saldo_unfreeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_reason text, p_client_key text)
+create or replace function public.saldo_unfreeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_approver uuid,
+  p_reason text, p_client_key text)
 returns jsonb language sql security definer set search_path = '' as $$
-  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, p_reason, p_client_key, false);
+  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, p_approver, p_reason, p_client_key, false);
 $$;
-revoke all on function public.saldo_unfreeze_v1(uuid, uuid, uuid, text, text) from public, anon, authenticated;
-grant execute on function public.saldo_unfreeze_v1(uuid, uuid, uuid, text, text) to service_role;
+revoke all on function public.saldo_unfreeze_v1(uuid, uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_unfreeze_v1(uuid, uuid, uuid, uuid, text, text) to service_role;
 
 -- A lost card that did not turn up: give the same account a new QR. The
 -- account must be frozen first. Two different people approve it, each a
