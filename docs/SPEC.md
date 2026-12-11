@@ -4626,7 +4626,10 @@ foreign key sets `card_id` null) and keeps every money row. Deleting a card
 or a restaurant is refused by trigger while a balance, a pending load (even
 expired: a late capture may arrive) or a live hold remains;
 `admin_delete_restaurant` answers `saldo` for it and archives the saldo
-tables with the other books.
+tables with the other books. The two routes that delete a card — the manager's
+`DELETE /api/loyalty/lookup` and the diner's `DELETE /api/rewards` — answer
+that refusal with a 409 and a message for each (`saldoBlocksCardDelete`,
+`src/lib/saldo/delete-refusal.ts`), not a 500.
 
 **Caps**, checked under the lock when a load is reserved, counting other
 pending loads. Stored per restaurant in `saldo_settings`; the per-card caps
@@ -4648,7 +4651,8 @@ balance cap, because an expired reservation no longer held its headroom.
 **Lost card.** A manager or owner freezes the account
 (`saldo_freeze_v1`). A frozen account refuses loads, bonus, holds and spends;
 holds can still be released and an already-reserved load can still post (its
-money was received). A card that turns up is unfrozen; one that does not is
+money was received). A card that turns up is unfrozen, which needs a second, different manager or
+owner (one person alone could thaw a card its customer reported lost); one that does not is
 reissued with `saldo_reissue_card_v1`: the account must be frozen, two
 different people approve (each a manager or owner), and a funding-evidence
 reference is recorded. The card keeps its id and gets a new random code, so
@@ -4663,7 +4667,8 @@ other details it is refused. A source (`source_type`, `source_ref`) credits
 or debits once per kind, a reservation posts once and a hold is captured once.
 The tables have RLS on, no policies, and service_role may only read them; the
 journal, lots, draws, audit and terms are immutable by trigger. Staff
-decisions (configure, freeze, unfreeze, reissue) write `saldo_audit`; money
+decisions (configure, freeze, unfreeze, reissue) write `saldo_audit`, with the
+second approver for unfreeze and reissue; money
 movements carry their actor on the entry, and till loads their cashier.
 Refusals raise `saldo_refused:<code>`; `src/lib/saldo/refusal.ts` lists them
 and a spec keeps the two lists equal.
@@ -4681,7 +4686,8 @@ and a spec keeps the two lists equal.
 | `saldo_place_hold_v1(restaurant, account, digest, amount, expires_at, source_type, source_ref, key)` | PR 4, mixed tender; ≤ 2 h |
 | `saldo_release_hold_v1(restaurant, hold)` | PR 4 |
 | `saldo_debit_v1(restaurant, account, digest, amount, hold, source_type, source_ref, actor, key)` | PR 4, one debit per sale |
-| `saldo_freeze_v1` / `saldo_unfreeze_v1(restaurant, account, actor_user, reason, key)` | lost card |
+| `saldo_freeze_v1(restaurant, account, actor_user, reason, key)` | lost card |
+| `saldo_unfreeze_v1(restaurant, account, actor_user, approver_user, reason, key)` | card found, second approver |
 | `saldo_reissue_card_v1(restaurant, account, actor_user, approver_user, evidence_ref, reason, key)` | lost card, second approver |
 | `saldo_configure_v1(restaurant, owner_user, enabled, caps, key)` | the switch and caps, owner only |
 
