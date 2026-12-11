@@ -1,4 +1,4 @@
-import ResetPasswordForm from "@/components/auth/ResetPasswordForm";
+import ResetPasswordForm from "@/components/auth/ResetPasswordForm.react-component";
 
 export const dynamic = "force-dynamic";
 

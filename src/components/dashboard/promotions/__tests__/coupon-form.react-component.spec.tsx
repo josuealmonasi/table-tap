@@ -9,8 +9,8 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
 import type { Coupon } from "@/hooks/useCoupons";
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => mocks.toast }));
-import CouponForm from "@/components/dashboard/promotions/CouponForm";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => mocks.toast }));
+import CouponForm from "@/components/dashboard/promotions/CouponForm.react-component";
 const close = vi.fn();
 const coupon = { id: "c", code: "ABCD-1234", kind: "percent", value: 20, min_subtotal: 0,
   max_uses: null, starts_at: "2026-10-22T18:00:00Z", ends_at: null } as Coupon;

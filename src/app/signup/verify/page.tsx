@@ -1,4 +1,4 @@
-import SignupVerification from "@/components/auth/SignupVerification";
+import SignupVerification from "@/components/auth/SignupVerification.react-component";
 
 export default async function VerifySignupPage({ searchParams }: {
   searchParams: Promise<{ error?: string }>;

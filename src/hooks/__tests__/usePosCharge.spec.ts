@@ -3,7 +3,7 @@ const state = vi.hoisted(() => ({ fetch: vi.fn(), clear: vi.fn() }));
 vi.mock("react", () => ({ useState: (v: unknown) => [v, vi.fn()], useRef: (v: unknown) => ({ current: v }), useEffect: () => {} }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (k: string) => k, useLocale: () => ({ locale: "en" }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/lib/pos-last-sale", () => ({ rememberLastSale: vi.fn() }));
 const { usePosCharge } = await import("@/hooks/usePosCharge");
 beforeEach(() => { state.fetch.mockReset(); vi.stubGlobal("fetch", state.fetch); vi.stubGlobal("navigator", { onLine: true }); });

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useT } from "@/lib/i18n/context";
 import { codeFromScan, normalizeCode } from "@/lib/loyalty/code";
 import CardEmail from "@/components/loyalty/CardEmail.react-component";
-import QrScanner from "../QrScanner";
+import QrScanner from "../QrScanner.react-component";
 
 interface AttachedCardEmailProps {
   suffix: string;

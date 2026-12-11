@@ -1,5 +1,5 @@
-import { FormSkeleton, SectionSkeletonCard } from "@/components/ui/DashSkeletons";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { FormSkeleton, SectionSkeletonCard } from "@/components/ui/DashSkeletons.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like Your profile: the name card, then email, then password — three

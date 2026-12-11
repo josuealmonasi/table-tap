@@ -45,7 +45,7 @@ vi.mock("next/navigation", () => ({
   redirect: (to: string) => { throw new Error(`redirect:${to}`); },
   notFound: () => { throw new Error("notFound"); },
 }));
-vi.mock("@/components/dashboard/admin/AdminMfa", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/admin/AdminMfa.react-component", () => ({ default: () => null }));
 
 const { adminMfaRequired, getPlatformAdmin, pendingPlatformAdmin } = await import("@/lib/admin");
 const { adminForbidden } = await import("@/lib/admin-refusal");

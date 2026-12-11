@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 const page = readFileSync("src/app/dashboard/admin/restaurants/[id]/page.tsx", "utf8");
-const view = readFileSync("src/components/dashboard/admin/AdminOwnerView.tsx", "utf8");
+const view = readFileSync("src/components/dashboard/admin/AdminOwnerView.react-component.tsx", "utf8");
 const read = readFileSync("src/lib/admin-owner-view.ts", "utf8");
 const sql = readFileSync("supabase/schema.sql", "utf8");
 

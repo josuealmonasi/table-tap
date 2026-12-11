@@ -115,7 +115,7 @@ describe("what a stylesheet change reaches", () => {
 
   it("finds the components that spell a class, and gives up on one nobody spells", () => {
     const files = walk("src").filter(f => /\.tsx?$/.test(f) && !f.includes("__tests__"));
-    expect([...classUsers(new Set(["tt-admin-role"]), files)]).toContain("src/components/dashboard/admin/AdminUsersTable.tsx");
+    expect([...classUsers(new Set(["tt-admin-role"]), files)]).toContain("src/components/dashboard/admin/AdminUsersTable.react-component.tsx");
     expect(classUsers(new Set(["tt-no-component-spells-this"]), files)).toBe("*");
   });
 });

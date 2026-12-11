@@ -2,14 +2,14 @@
 import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import IngredientDialog from "../IngredientDialog";
+import IngredientDialog from "../IngredientDialog.react-component";
 import type { Ingredient } from "@/lib/costs/recipe-cost";
 
 const send = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: ReactNode }) => children }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: ReactNode }) => children }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useCostsSend", () => ({ useCostsSend: () => send }));
 
 const milk: Ingredient = {

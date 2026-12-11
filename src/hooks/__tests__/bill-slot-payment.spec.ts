@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock("react", () => ({ useState: (value: unknown) => [value, vi.fn()] }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
 vi.mock("@/hooks/useReceiptOffer", () => ({ rememberSettling: vi.fn() }));
 import { useBillPayment } from "../useBillPayment";
 beforeEach(() => { vi.clearAllMocks(); });

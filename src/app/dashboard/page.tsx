@@ -2,15 +2,15 @@ import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { getMembership, MANAGES } from "@/lib/membership";
 import { getPlatformAdmin, pendingPlatformAdmin } from "@/lib/admin";
-import DashboardHome from "@/components/dashboard/DashboardHome";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import DashboardHome from "@/components/dashboard/DashboardHome.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { getLocale } from "@/lib/i18n/server";
 import { messagesFor, translate } from "@/lib/i18n";
 import { currentUser } from "@/lib/current-user";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
 import { restaurantSetup } from "@/lib/setup-steps-server";
-import TrialWelcome from "@/components/dashboard/plan/TrialWelcome";
+import TrialWelcome from "@/components/dashboard/plan/TrialWelcome.react-component";
 import { trialNotice } from "@/lib/trial-notice";
 
 export const dynamic = "force-dynamic";

@@ -10,8 +10,8 @@ vi.mock("@/lib/page-guard", () => ({ requireManager: async () => ({ restaurant: 
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null }));
 vi.mock("@/lib/cash-shift-server", () => ({ todaysShiftViews: state.todaysShiftViews }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ ConfirmProvider: () => null }));
-vi.mock("@/components/dashboard/analytics/AnalyticsView", () => ({ default: () => null }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ ConfirmProvider: () => null }));
+vi.mock("@/components/dashboard/analytics/AnalyticsView.react-component", () => ({ default: () => null }));
 
 function rpc(name: string, args: { p_restaurant: string; p_currency: string | null; p_from: string; p_to: string }) {
   if (name === "analytics_sales_v1") return query("orders", state.afterSalesRead)

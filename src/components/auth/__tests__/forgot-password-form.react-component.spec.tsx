@@ -9,7 +9,7 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { resetPasswordForEmail: mocks.auth } }) }));
-import ForgotPasswordForm from "@/components/auth/ForgotPasswordForm";
+import ForgotPasswordForm from "@/components/auth/ForgotPasswordForm.react-component";
 
 beforeEach(() => {
   vi.stubGlobal("React", React);

@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useT } from "@/lib/i18n/context";
 import { INGREDIENT_UNITS, ingredientName, packPrice, packSize, packUnitsFor, quantityRefusal, type IngredientUnit, type PackUnit } from "@/lib/costs/input";
-import type { RecipeIngredient } from "./RecipeLineRow";
+import type { RecipeIngredient } from "./RecipeLineRow.react-component";
 
 interface RecipeIngredientFormProps {
   currency: string;

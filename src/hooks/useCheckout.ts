@@ -5,7 +5,7 @@ import { refusalSettles, useRetryIntent } from "@/hooks/useRetryIntent";
 import type { RestaurantTable } from "@/lib/types";
 import type { AppliedCoupon } from "@/lib/pricing";
 import type { CartItem, useCart } from "@/hooks/useCart";
-import type { PendingOrderDetails } from "@/components/ui/PendingOrder";
+import type { PendingOrderDetails } from "@/components/ui/PendingOrder.react-component";
 import { useT } from "@/lib/i18n/context";
 import { rememberUsual } from "@/lib/usual";
 import { rememberCardLines } from "@/lib/card-checkout-lines";

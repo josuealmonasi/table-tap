@@ -1,5 +1,5 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /** Loading state shaped like the admin view: two tables of rows, not menus. */
 export default function AdminLoading() {

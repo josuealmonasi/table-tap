@@ -8,9 +8,9 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
   useState: (v: unknown) => state.ui.useState(v), useRef: (v: unknown) => state.ui.useRef(v),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (k: string) => translate(messagesFor("en"), k) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? children : null }));
-import CashMovementDialog from "@/components/dashboard/cash/CashMovementDialog";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? children : null }));
+import CashMovementDialog from "@/components/dashboard/cash/CashMovementDialog.react-component";
 
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("fetch", state.fetch);

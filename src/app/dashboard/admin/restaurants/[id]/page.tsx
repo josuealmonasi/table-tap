@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { getPlatformAdmin, pendingPlatformAdmin } from "@/lib/admin";
 import { auditedOwnerView } from "@/lib/admin-owner-view";
-import AdminOwnerView from "@/components/dashboard/admin/AdminOwnerView";
+import AdminOwnerView from "@/components/dashboard/admin/AdminOwnerView.react-component";
 import { getLocale } from "@/lib/i18n/server";
 import { messagesFor, translate } from "@/lib/i18n";
 

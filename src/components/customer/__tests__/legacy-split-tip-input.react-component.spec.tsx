@@ -7,12 +7,12 @@ import type { SplitState } from "@/hooks/useSplit";
 import { messagesFor, translate } from "@/lib/i18n";
 import { EXACT_TIP_CASES, EXACT_TIP_ORDERS } from "@/lib/__tests__/exact-tip-cases";
 import { screenTakesExactTipOnly, splitTipPrincipal } from "@/lib/tip-base";
-import SplitBillCard from "../SplitBillCard";
+import SplitBillCard from "../SplitBillCard.react-component";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es" }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) =>
   translate(messagesFor(locale.value), key, vars) }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div>{children}</div> : null }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div>{children}</div> : null }));
 
 let root: Root, host: HTMLDivElement;
 const pay = vi.fn();

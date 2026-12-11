@@ -3,8 +3,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MenuItem, Restaurant } from "@/lib/types";
-import PosScreen from "../PosScreen";
-import TableOrderScreen from "../../waiter/TableOrderScreen";
+import PosScreen from "../PosScreen.react-component";
+import TableOrderScreen from "../../waiter/TableOrderScreen.react-component";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));

@@ -15,7 +15,7 @@ export const mocks = state;
 const client = { from: state.from };
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => client }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => mocks.t }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => mocks.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/lib/menu-data", async original => ({ ...await original<typeof import("@/lib/menu-data")>(), fetchMenuData: state.read }));
 import { useMenuEditor } from "@/hooks/useMenuEditor";
 

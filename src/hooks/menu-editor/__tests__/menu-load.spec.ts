@@ -16,7 +16,7 @@ vi.mock("react", () => ({
   },
 }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ from: state.from }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/lib/menu-data", () => ({ fetchMenuData: state.read }));
 const { useMenuEditor } = await import("../../useMenuEditor");

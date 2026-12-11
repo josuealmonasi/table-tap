@@ -9,10 +9,10 @@ vi.mock("@/lib/i18n/context", () => ({
   useT: () => (key: string, vars?: Record<string, string | number>) => translate(es, key, vars),
   useLocale: () => ({ locale: "es" }),
 }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
-import TableRow from "@/components/dashboard/tables/TableRow";
-import PhoneRequest from "@/components/table-membership/phone-request";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => vi.fn() }));
+import TableRow from "@/components/dashboard/tables/TableRow.react-component";
+import PhoneRequest from "@/components/table-membership/phone-request.react-component";
 
 const row = (waiting: boolean) => renderToStaticMarkup(
   <TableRow table={{ id: "t", label: "1" } as never} qr={{ url: "u", svg: "" }} status={{ free: true, owed: 0, orders: 0 }}

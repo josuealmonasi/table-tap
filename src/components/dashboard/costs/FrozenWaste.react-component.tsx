@@ -4,7 +4,7 @@ import { inShown } from "@/lib/costs/display";
 import type { Choices } from "@/lib/costs/recipe-cost";
 import type { WasteReason } from "@/lib/costs/usage";
 import { useT } from "@/lib/i18n/context";
-import type { WasteChoice } from "./WasteRecorder";
+import type { WasteChoice } from "./WasteRecorder.react-component";
 
 export interface FrozenWasteEntry {
   ingredientId?: string;

@@ -4,7 +4,7 @@ import type { EditorContext } from "@/hooks/menu-editor/types";
 const mocks = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), toast: vi.fn(), refresh: vi.fn() }));
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), ...await import("./s23b-hook-harness").then(h => ({ useState: h.useState })) }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ from: mocks.from }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => mocks.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
 import { makeWriter } from "@/hooks/menu-editor/writer";

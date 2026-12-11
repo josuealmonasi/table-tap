@@ -103,7 +103,7 @@ it("refuses a malformed address without contacting Auth", async () => {
 });
 
 it("is what the form calls, and the reset email keeps its token in the fragment", () => {
-  const form = readFileSync("src/components/auth/ForgotPasswordForm.tsx", "utf8");
+  const form = readFileSync("src/components/auth/ForgotPasswordForm.react-component.tsx", "utf8");
   expect(form).toContain('fetch("/api/password-reset"');
   expect(form).not.toContain("resetPasswordForEmail");
   const template = readFileSync("docs/auth-email-templates/reset-password.html", "utf8");

@@ -7,7 +7,7 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
   useCallback: (fn: unknown) => fn, useEffect: () => {}, useMemo: (fn: () => unknown) => fn(),
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "es" }) }));
-import PosAsk from "@/components/dashboard/pos/PosAsk";
+import PosAsk from "@/components/dashboard/pos/PosAsk.react-component";
 
 beforeEach(() => {
   vi.stubGlobal("React", React);

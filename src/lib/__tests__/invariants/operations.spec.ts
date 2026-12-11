@@ -185,7 +185,7 @@ describe("the stamp button and the stamp are one decision", () => {
       .toMatch(/function loyaltyOn\([^\n]*\n\s*return \(await activeProgramOf\(/);
     expect(read("src/lib/ordering-data.ts"), "the menu builds its offer some other way").toMatch(/await offeredProgram\(/);
     expect(read("src/app/api/loyalty/card/route.ts"), "the card route no longer asks loyaltyOn").toMatch(/await loyaltyOn\(/);
-    for (const screen of ["src/components/dashboard/BillsPanel.tsx", "src/components/dashboard/pos/PosScreen.tsx"]) {
+    for (const screen of ["src/components/dashboard/BillsPanel.react-component.tsx", "src/components/dashboard/pos/PosScreen.react-component.tsx"]) {
       expect(read(screen), `${screen} shows the scanner without being told to`).toMatch(/\{loyalty &&[^}]*<StampCard/);
     }
   });
@@ -318,7 +318,7 @@ describe("a visit card is made only from inside the restaurant", () => {
     expect(read("src/app/api/table-membership/route.ts")).toContain('state.status === "approved"');
     expect(read("src/app/api/table-membership/route.ts")).toContain('issueVisitPass(restaurantId, { table: tableId, session: state.sessionId })');
     expect(read("src/app/order/[orderId]/page.tsx")).toMatch(/offerAt\(data\.loyalty, \{ order: /);
-    expect(read("src/components/customer/LoyaltyOffer.tsx")).toMatch(/pass: offer\.pass/);
+    expect(read("src/components/customer/LoyaltyOffer.react-component.tsx")).toMatch(/pass: offer\.pass/);
   });
 });
 

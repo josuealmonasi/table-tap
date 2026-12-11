@@ -11,15 +11,15 @@ vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<s
   useLocale: () => ({ locale: state.locale }) }));
 vi.mock("swr", () => ({ default: () => ({ data: { order: state.rows }, error: state.error }) }));
 
-vi.mock("@/components/dashboard/costs/FeeCard", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/costs/ProductMargins", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/costs/RecipeDialog", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/analytics/CorteCard", () => ({ default: () => <div>DRAWER</div> }));
-vi.mock("@/components/dashboard/OrderHistory", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/costs/FeeCard.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/costs/ProductMargins.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/costs/RecipeDialog.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/analytics/CorteCard.react-component", () => ({ default: () => <div>DRAWER</div> }));
+vi.mock("@/components/dashboard/OrderHistory.react-component", () => ({ default: () => null }));
 import Summary from "../DisputeSummary.react-component";
 import History from "../DisputeHistory.react-component";
-import MarginsPanel from "@/components/dashboard/costs/MarginsPanel";
-import AnalyticsView from "@/components/dashboard/analytics/AnalyticsView";
+import MarginsPanel from "@/components/dashboard/costs/MarginsPanel.react-component";
+import AnalyticsView from "@/components/dashboard/analytics/AnalyticsView.react-component";
 const report = disputeReport([dispute], [movement], "2026-11-01", "2026-12-01", 0, 0);
 const view: CostsView = { disputes: report, ingredients: [], recipes: [], products: [], margins: [], rises: [], unverifiedFees: 0,
   fees: { rate: 0, fees: 0, takings: 0, cash: 0, online: 0, terminal: 0 }, terminalFeePct: 0, taxPct: 0,
@@ -73,7 +73,7 @@ it("all dispute statuses and reporting labels have English and Spanish copy", ()
 });
 it("manager order history mounts the shared-charge lines for the current page", async () => {
   const { readFileSync } = await import("node:fs");
-  expect(readFileSync("src/components/dashboard/OrderHistory.tsx", "utf8"))
+  expect(readFileSync("src/components/dashboard/OrderHistory.react-component.tsx", "utf8"))
     .toContain("{canReturn && <DisputeHistoryLines disputes={disputes.data?.[order.id] ?? []} />}");
 });
 it("a case set aside for review is its own count and state, in both languages, never pending", () => {

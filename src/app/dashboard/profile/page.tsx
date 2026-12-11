@@ -3,7 +3,7 @@ import { unwrap } from "@/lib/ordering-data";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import ProfileForm from "@/components/dashboard/profile/ProfileForm";
+import ProfileForm from "@/components/dashboard/profile/ProfileForm.react-component";
 import { getMember, MANAGES } from "@/lib/membership";
 import { digestEnabled } from "@/lib/digest-preference";
 import { saveDigestPreference } from "./digest-actions";

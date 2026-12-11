@@ -3,14 +3,14 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { messagesFor, translate } from "@/lib/i18n";
-import SupportQueue from "../SupportQueue";
+import SupportQueue from "../SupportQueue.react-component";
 
 const { toast, refresh } = vi.hoisted(() => ({ toast: vi.fn(), refresh: vi.fn() }));
 const t = (key: string, vars?: Record<string, string | number>) => translate(messagesFor("en"), key, vars);
 vi.mock("@/lib/i18n/context", () => ({ useT: () => t, useLocale: () => ({ locale: "en" }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => toast }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => async () => true }));
 
 it("shows the pending return result when the refund has yet to complete", async () => {
   vi.stubGlobal("React", React);

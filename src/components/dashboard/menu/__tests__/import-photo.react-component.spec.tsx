@@ -3,14 +3,14 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MAX_IMPORT_BYTES, MAX_IMPORT_ROWS } from "@/lib/menu-import";
-import DishPhotoField from "../DishPhotoField";
-import ImportMenuDialog from "../ImportMenuDialog";
+import DishPhotoField from "../DishPhotoField.react-component";
+import ImportMenuDialog from "../ImportMenuDialog.react-component";
 
 const { upload, remove } = vi.hoisted(() => ({ upload: vi.fn(), remove: vi.fn() }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock("@/components/customer/DishImage", () => ({ default: () => null }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("@/components/customer/DishImage.react-component", () => ({ default: () => null }));
 vi.mock("@/lib/image-resize", () => ({ preparePhoto: async () => ({
   blob: new Blob(), ext: "webp", contentType: "image/webp", sourceWidth: 800,
 }) }));

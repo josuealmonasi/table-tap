@@ -1,6 +1,6 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import { SectionSkeletonCard } from "@/components/ui/DashSkeletons";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import { SectionSkeletonCard } from "@/components/ui/DashSkeletons.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like Open bills: the search pill, then a row per bill.

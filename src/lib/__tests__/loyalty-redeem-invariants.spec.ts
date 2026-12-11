@@ -37,8 +37,8 @@ it("S15 both staff screens use saved request identity and receive the displayed 
   // One lifecycle for both screens (useLoyaltyCommand), each passing the round
   // and step it shows.
   expect(read("src/hooks/useLoyaltyCommand.ts")).toContain("request = await redeemRequest(code, round, step);");
-  expect(read("src/components/dashboard/loyalty/StampCard.tsx")).toContain("redeem: { code, round, step }");
-  expect(read("src/components/dashboard/loyalty/CardLookupResult.tsx")).toContain("{ code, round: card.round, step: card.standing.next.visits }");
+  expect(read("src/components/dashboard/loyalty/StampCard.react-component.tsx")).toContain("redeem: { code, round, step }");
+  expect(read("src/components/dashboard/loyalty/CardLookupResult.react-component.tsx")).toContain("{ code, round: card.round, step: card.standing.next.visits }");
   expect(read("src/lib/loyalty/server.ts")).toContain("round: card.round_no");
   expect(read("src/app/api/loyalty/lookup/route.ts")).toContain("round: card.round_no");
   for (const messages of [en, es]) {

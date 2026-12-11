@@ -20,7 +20,7 @@ vi.mock("react", async original => ({ ...await original<typeof React>(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key, useLocale: () => ({ locale: "en", setLocale: () => {} }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/hooks/useLiveOrders", async () => {
   const { useTransition } = await import("react");
   return { useLiveOrders: () => {
@@ -31,15 +31,15 @@ vi.mock("@/hooks/useLiveOrders", async () => {
 vi.mock("@/hooks/usePaymentCodeOrders", () => ({ usePaymentCodeOrders: () => null }));
 vi.mock("@/hooks/usePendingPhones", () => ({ usePendingPhones: () => ({ pending: [] }) }));
 vi.mock("@/hooks/useServiceRequests", () => ({ useServiceRequests: () => ({ requests: state.requests, markDone: state.markDone }) }));
-vi.mock("@/components/dashboard/SettleTableDialog", () => ({ default: (props: typeof state.dialog) => { state.dialog = props; return null; } }));
-vi.mock("@/components/dashboard/BillDiscountDialog", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/BillApprovals", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/ScanToCollect", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/loyalty/StampCard", () => ({ default: () => null }));
-vi.mock("@/components/layout/Breadcrumb", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/SettleTableDialog.react-component", () => ({ default: (props: typeof state.dialog) => { state.dialog = props; return null; } }));
+vi.mock("@/components/dashboard/BillDiscountDialog.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/BillApprovals.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/ScanToCollect.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/loyalty/StampCard.react-component", () => ({ default: () => null }));
+vi.mock("@/components/layout/Breadcrumb.react-component", () => ({ default: () => null }));
 
-import BillsPanel from "@/components/dashboard/BillsPanel";
-import ServiceRequestsBar from "@/components/dashboard/ServiceRequestsBar";
+import BillsPanel from "@/components/dashboard/BillsPanel.react-component";
+import ServiceRequestsBar from "@/components/dashboard/ServiceRequestsBar.react-component";
 const bill = (table: string): OpenBill => ({
   key: `${table}:MXN`, tableId: table, tableLabel: table, currency: "MXN", code: null, codes: [],
   customerName: null, orderIds: [`order-${table}`], items: [], total: 100,

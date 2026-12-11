@@ -3,8 +3,8 @@ import { getMembership, KEEPS_ACCOUNTS, MANAGES } from "@/lib/membership";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import AccountsPanel from "@/components/dashboard/accounts/AccountsPanel";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import AccountsPanel from "@/components/dashboard/accounts/AccountsPanel.react-component";
 
 export const dynamic = "force-dynamic";
 

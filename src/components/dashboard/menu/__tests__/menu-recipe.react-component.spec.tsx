@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/lib/i18n/context";
 import type { Restaurant } from "@/lib/types";
-import MenuEditor from "../MenuEditor";
+import MenuEditor from "../MenuEditor.react-component";
 
 const { edit, add, openRecipe } = vi.hoisted(() => ({ edit: vi.fn(), add: vi.fn(), openRecipe: vi.fn() }));
 const dish = { id: "dish", name: "Café", price: 30, discount_pct: 0, emoji: null, modifiers: [], is_addon: false,
@@ -19,9 +19,9 @@ const router = { refresh: vi.fn(), replace: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/hooks/useMenuEditor", () => ({ useMenuEditor: () => menu }));
 vi.mock("@/lib/costs/menu-recipe-client", () => ({ openMenuRecipe: openRecipe }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
-vi.mock("../DishPhotoField", () => ({ default: () => null }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => vi.fn() }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("../DishPhotoField.react-component", () => ({ default: () => null }));
 
 let host: HTMLDivElement;
 let root: Root;

@@ -1,10 +1,10 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 import {
   FormSkeleton,
   ListSkeletonCard,
   SectionSkeletonCard,
-} from "@/components/ui/DashSkeletons";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+} from "@/components/ui/DashSkeletons.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like Settings: Restaurant, Payments, Coupons, Tax and Ordering cards

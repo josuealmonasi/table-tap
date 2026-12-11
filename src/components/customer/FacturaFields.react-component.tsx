@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { CFDI_INVOICE_USES, CFDI_REGIMES } from "@/lib/cfdi-catalogs";
 import { useT } from "@/lib/i18n/context";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 
 export const facturaStack = { display: "grid", gap: "var(--tt-space-3)", minWidth: 0 };
 
