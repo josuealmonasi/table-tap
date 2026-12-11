@@ -604,7 +604,9 @@ dishes on a bill the restaurant has just cancelled.
   feature flags: dine-in, menu schedules, deferred payment, promotions,
   coupons, staff discounts, inventory, the counter till, waiter service, the
   visit card, ordering from the diner's phone, the kitchen board, and order
-  ahead (`allows_pickup`: Servicio, Casa and Grupo; not Carta or Caja).
+  ahead (`allows_pickup`: Servicio, Casa and Grupo; not Carta or Caja), and
+  Saldo, the prepaid balance (`allows_saldo`: Servicio, Casa and Grupo; see
+  "Saldo" below).
   `can(limits, feature)` is the only way to ask; the last two read as on unless
   a row says otherwise, because every tier before Caja had them.
 - **Caja is the register on its own.** Cash or the restaurant's own card
@@ -4588,3 +4590,105 @@ Notes for later PRs.
 - PR 5: the 30-day purge of `order_pickup_private` also clears the pickup's
   `orders.customer_name` (it holds the same name), and the privacy text says so.
 
+## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
+
+Saldo is a prepaid balance in MXN that the issuing restaurant accepts for its
+own sales. The restaurant receives the money and owes the balance. This PR is
+the ledger only: no top-up, no spending, no screen. PR 3 (loads) and PR 4
+(spend) call the primitives below; PR 5 adds returns and the money
+reconciliation; PR 6 adds terms, reporting and the switch on screen. Build
+plan: `loop/codex/saldoplan-answer.md`.
+
+**Off by default, twice.** The tier must carry it (`plan_limits.allows_saldo`:
+Servicio, Casa and Grupo; `can(limits, "saldo")`) and the owner must switch it
+on (`saldo_settings.enabled`, no row = off). `saldo_available_v1` also needs
+the subscription not locked, the restaurant not closing and its currency MXN.
+Only new value asks: a downgrade, a lock or switching off stops loads and
+bonus, never spending what a customer already holds.
+
+**Money.** Integer centavos, MXN only. No expiry, no fees, no transfers, no
+cash-out, spendable only at the issuing restaurant (Grupo too: per
+restaurant). The balance is never stored: it is the sum of `saldo_entries`,
+an append-only journal (`load`, `bonus`, `spend`). Every credit opens a
+funding lot (`saldo_lots`, `paid` or `bonus`); every spend draws from lots
+(`saldo_lot_draws`), **bonus first**, oldest first, and records its paid and
+bonus parts on the entry. Available = posted − active, unexpired holds
+(`saldo_holds`). A pending load (`saldo_load_reservations`) reserves cap
+headroom until it posts, is cancelled, or expires.
+
+**The card is the credential.** An account (`saldo_accounts`) belongs to one
+restaurant and one loyalty card; the card's printed QR is a bearer credential
+(owner decision 2026-12-08). Holds and spends take the keyed digest of the QR
+shown and compare it with the card's current `credential_digest` under the
+lock, with the card row held FOR SHARE, so a reissue that commits first
+revokes the old code for that write too. Deleting the card unlinks it (the
+foreign key sets `card_id` null) and keeps every money row. Deleting a card
+or a restaurant is refused by trigger while a balance, a pending load (even
+expired: a late capture may arrive) or a live hold remains;
+`admin_delete_restaurant` answers `saldo` for it and archives the saldo
+tables with the other books.
+
+**Caps**, checked under the lock when a load is reserved, counting other
+pending loads. Stored per restaurant in `saldo_settings`; the per-card caps
+may be lowered but never raised past the pilot's.
+
+| Cap | Default | Column |
+| --- | --- | --- |
+| One load | MX$1,000 | `max_load_cents` (≤ 100000) |
+| Posted + pending balance | MX$2,000 | `max_balance_cents` (≤ 200000) |
+| Gross loads per card, rolling 24 h (posted by posting time + pending) | MX$2,000 | `max_card_loads_24h_cents` (≤ 200000) |
+| Restaurant's outstanding saldo + pending | MX$50,000 | `venue_max_exposure_cents` |
+| Restaurant's loads, rolling 24 h | MX$20,000 | `venue_max_loads_24h_cents` |
+| One cashier's till loads, rolling 24 h | MX$5,000 and 20 loads | `cashier_max_loads_24h_cents`, `_count` |
+
+Bonus credit counts toward the balance and venue exposure caps, not the 24-hour
+load caps (it is not money in). Posting a reservation re-checks only the
+balance cap, because an expired reservation no longer held its headroom.
+
+**Lost card.** A manager or owner freezes the account
+(`saldo_freeze_v1`). A frozen account refuses loads, bonus, holds and spends;
+holds can still be released and an already-reserved load can still post (its
+money was received). A card that turns up is unfrozen; one that does not is
+reissued with `saldo_reissue_card_v1`: the account must be frozen, two
+different people approve (each a manager or owner), and a funding-evidence
+reference is recorded. The card keeps its id and gets a new random code, so
+the old QR (and its Wallet pass) stops working in the same transaction; the
+journal, lots and 24-hour history are untouched; the account is active again.
+
+**Every write** is a SECURITY DEFINER function with an empty search path,
+service_role only, that takes `lock_restaurant_money` first and is scoped by
+restaurant. Each is idempotent on a client key (8–200 characters): the same
+key with the same details answers the first result (`replayed: true`), with
+other details it is refused. A source (`source_type`, `source_ref`) credits
+or debits once per kind, a reservation posts once and a hold is captured once.
+The tables have RLS on, no policies, and service_role may only read them; the
+journal, lots, draws, audit and terms are immutable by trigger. Staff
+decisions (configure, freeze, unfreeze, reissue) write `saldo_audit`; money
+movements carry their actor on the entry, and till loads their cashier.
+Refusals raise `saldo_refused:<code>`; `src/lib/saldo/refusal.ts` lists them
+and a spec keeps the two lists equal.
+
+| Primitive | For |
+| --- | --- |
+| `saldo_available_v1(restaurant)` | may new value be issued here now |
+| `saldo_balance_v1(restaurant, account)` | posted, paid, bonus, held, pending, available |
+| `saldo_open_account_v1(restaurant, card)` | one account per card |
+| `saldo_accept_terms_v1(restaurant, account, version, text_hash, key)` | needed before any load |
+| `saldo_reserve_load_v1(restaurant, account, amount, channel, cashier, expires_at, key)` | PR 3, before the money is taken; `channel` online, cash or terminal; a till load names its cashier; ≤ 24 h |
+| `saldo_post_load_v1(restaurant, reservation, source_type, source_ref, actor, key)` | PR 3, once the money is proven |
+| `saldo_cancel_load_v1(restaurant, reservation, reason)` | PR 3, money that will not come |
+| `saldo_post_bonus_v1(restaurant, account, amount, source_type, source_ref, actor, key)` | promotion credit |
+| `saldo_place_hold_v1(restaurant, account, digest, amount, expires_at, source_type, source_ref, key)` | PR 4, mixed tender; ≤ 2 h |
+| `saldo_release_hold_v1(restaurant, hold)` | PR 4 |
+| `saldo_debit_v1(restaurant, account, digest, amount, hold, source_type, source_ref, actor, key)` | PR 4, one debit per sale |
+| `saldo_freeze_v1` / `saldo_unfreeze_v1(restaurant, account, actor_user, reason, key)` | lost card |
+| `saldo_reissue_card_v1(restaurant, account, actor_user, approver_user, evidence_ref, reason, key)` | lost card, second approver |
+| `saldo_configure_v1(restaurant, owner_user, enabled, caps, key)` | the switch and caps, owner only |
+
+The TypeScript adapters are in `src/lib/saldo/` (`ledger.ts`, `controls.ts`).
+Checked by `pnpm sql` (`scripts/sql-contracts/saldo*.mjs`: caps, bonus-first,
+holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
+`pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
+drew its amount, journal = lots per account and kind, holds ≤ balance).
+Still to come: lookup throttles on the routes that read a QR (PR 3/4), spend
+restoration and funding reversals (PR 5), the liability rollforward (PR 5).
