@@ -7,6 +7,13 @@ import { MANAGES, SERVES } from "@/lib/membership";
 
 export const dynamic = "force-dynamic";
 
+/** Food on the pass. A waiter never carries a pickup out, so their count leaves pickups out. */
+function readyOrders(db: ReturnType<typeof createAdminClient>, restaurantId: string, waiter: boolean) {
+  const query = db.from("orders").select("id", { count: "exact", head: true })
+    .eq("restaurant_id", restaurantId).eq("written_off", false).eq("status", "ready");
+  return waiter ? query.eq("fulfilment", "standard") : query;
+}
+
 /**
  * GET /api/badges — what this person's sections are waiting on.
  *
@@ -35,12 +42,7 @@ export async function GET(): Promise<NextResponse> {
       .eq("restaurant_id", actor.restaurantId)
       .eq("written_off", false)
       .in("status", ["received", "preparing"]) : unused,
-    manages || SERVES(actor.role) ? db
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .eq("restaurant_id", actor.restaurantId)
-      .eq("written_off", false)
-      .eq("status", "ready") : unused,
+    manages || SERVES(actor.role) ? readyOrders(db, actor.restaurantId, actor.role === "waiter") : unused,
     manages ? db
       .from("discount_requests")
       .select("id", { count: "exact", head: true })

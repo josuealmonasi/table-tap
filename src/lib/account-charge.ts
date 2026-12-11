@@ -9,7 +9,7 @@ export type ChargeResult =
   | { outcome: "charged"; amount: number; owed: number }
   | { outcome: "limit"; owed: number; limit: number; currency?: string }
   | { outcome: "limit_currency"; limit: number; limitCurrency: string; currency: string }
-  | { outcome: "closed" | "stale" | "partly_paid" | "paying" | "mixed_currency" | "limit_unapproved" };
+  | { outcome: "closed" | "stale" | "partly_paid" | "paying" | "mixed_currency" | "limit_unapproved" | "pickup" };
 
 /**
  * Puts orders on an account, under the account's lock in the database. Shared
@@ -37,7 +37,7 @@ export async function chargeAccount(
   if (r.outcome === "limit_currency") {
     return { outcome: "limit_currency", limit: Number(r.limit), limitCurrency: String(r.limit_currency), currency: String(r.currency) };
   }
-  return { outcome: r.outcome as "closed" | "stale" | "partly_paid" | "paying" | "mixed_currency" | "limit_unapproved" };
+  return { outcome: r.outcome as "closed" | "stale" | "partly_paid" | "paying" | "mixed_currency" | "limit_unapproved" | "pickup" };
 }
 
 /** The sentence for a charge the database turned down — each one says what to do. */
@@ -69,6 +69,9 @@ export async function chargeRefusal(
       return await apiError("apiErr.accountPartlyPaid", 409);
     case "paying":
       return await apiError("apiErr.accountBillPaying", 409);
+    case "pickup":
+      // A pickup is prepaid online (account_charge_v2 says so by name).
+      return await apiError("apiErr.pickupNotOwed", 409);
     default:
       return await apiError("apiErr.accountBillChanged", 409);
   }

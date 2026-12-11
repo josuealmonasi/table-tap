@@ -1,5 +1,5 @@
 import { isFacturasOnlyRole } from "@/lib/facturas-access";
-import { getMember, MANAGES, type Role } from "@/lib/membership";
+import { getMember, MANAGES, TAKES_COUNTER_ORDERS, type Role } from "@/lib/membership";
 import type { Restaurant } from "@/lib/types";
 export { withinDecisionLimit } from "@/lib/support-queue";
 
@@ -75,6 +75,15 @@ export async function actingFrontOfHouse(): Promise<Actor | null> {
 export async function actingCardKeeper(): Promise<Actor | null> {
   const actor = await resolve();
   return actor && (MANAGES(actor.role) || actor.role === "support") ? actor : null;
+}
+
+/**
+ * Who hands a pickup over at the counter: owner, manager, cashier. With the
+ * user id, so the database rereads the role as the handoff commits.
+ */
+export async function actingCounter(): Promise<OwnerActor | null> {
+  const found = await member();
+  return found && TAKES_COUNTER_ORDERS(found.actor.role) ? { ...found.actor, userId: found.userId } : null;
 }
 
 /** Owner or manager: menus, promotions, settings, refunds. */
