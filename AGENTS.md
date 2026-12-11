@@ -27,8 +27,8 @@ the simpler one.
 
 ## File & folder naming
 
-- **React component:** `<name>.tsx`
-- **Test:** `<name>.spec.tsx`, inside a `__tests__/` folder
+- **React component:** `<name>.react-component.tsx`
+- **Test:** `<name>.react-component.spec.tsx`, inside a `__tests__/` folder
 - **Storybook story:** inside a `__stories__/` folder
 
 ## Writing components
