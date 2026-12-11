@@ -13,7 +13,7 @@ import { login, openPickup, writePickup } from "./pickup.mjs";
 const LINE = [{ name: "Taco", qty: 2, emoji: "🌮" }];
 
 /** A pickup written by the checkout's writer and paid by the card settlement. */
-async function paidPickup(db, tenant, account, options = {}) {
+export async function paidPickup(db, tenant, account, options = {}) {
   const { id } = await writePickup(db, tenant, account, { items: LINE, ...options });
   const session = `cs_${code()}`;
   const intent = `pi_${code()}`;
@@ -26,7 +26,7 @@ async function paidPickup(db, tenant, account, options = {}) {
 }
 
 /** Ready on the pass, as the kitchen's last station leaves it. */
-async function readyPickup(db, tenant, account, options) {
+export async function readyPickup(db, tenant, account, options) {
   const id = await paidPickup(db, tenant, account, options);
   await db.query("update orders set status = 'preparing' where id = $1", [id]);
   await db.query("update orders set status = 'ready' where id = $1", [id]);

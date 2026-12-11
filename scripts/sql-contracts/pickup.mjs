@@ -202,6 +202,7 @@ export async function openPickup(db, tenant, { charges = true } = {}) {
 /** The route's call to create_pickup_order_v2, for a MX$100 pickup. */
 export async function writePickup(db, tenant, account, {
   otherOrder = false, total = 100, client = clientKey(), items = [], demand = [], inventory = false,
+  contact = { name: "Ana", email: "ana@example.invalid", phone: null },
 } = {}) {
   const id = randomUUID();
   const revision = await value(db, `select coalesce((select revision::text from order_catalog_revisions
@@ -211,7 +212,7 @@ export async function writePickup(db, tenant, account, {
   const attempt = { id, restaurant_id: tenant, stripe_account_id: account, livemode: false, currency: "MXN",
     amount_cents: Math.round(total * 100), metadata, order_ids: [id], idempotency_key: `checkout-${id}`, stripe_params: {} };
   const result = await value(db, `select public.create_pickup_order_v2($1, $2, $3, null, $7::jsonb, $8, 0, $4, $5, $6)
-    as value`, [tenant, order, attempt, revision, { name: "Ana", email: "ana@example.invalid", phone: null }, client,
+    as value`, [tenant, order, attempt, revision, contact, client,
     JSON.stringify(demand), inventory]);
   return { id, result };
 }
