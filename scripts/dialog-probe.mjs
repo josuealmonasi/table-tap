@@ -34,7 +34,11 @@ const REVEALS = label => `[...document.querySelectorAll("[role=tab], [aria-expan
 export const MENUS_OFF_SCREEN = `
   [...document.querySelectorAll("[role=menu], [role=listbox]")]
     .filter(m => m.getClientRects().length > 0)
-    .map(m => ({ m, r: m.getBoundingClientRect() }))
+    // Scrolled to first, as a person would: a click on a card in a board
+    // column scrolled out of view opens its menu out of view too, and that is
+    // the column, not the menu. Nothing scrolls a page left of its own edge,
+    // so a menu that opens past the left side is still reported.
+    .map(m => (m.scrollIntoView({ block: "nearest", inline: "nearest" }), { m, r: m.getBoundingClientRect() }))
     .filter(({ r }) => r.width > 0 && (r.left < -1 || r.right > innerWidth + 1))
     .map(({ m, r }) => "menu off screen: «" + (m.textContent || "").trim().slice(0, 40) + "» spans " + Math.round(r.left) + "–" + Math.round(r.right) + "px of " + innerWidth + "px")
 `;
