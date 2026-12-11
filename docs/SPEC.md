@@ -4578,15 +4578,83 @@ Still nothing offers it: the customer, settings and tracker screens are PR 3.
   own (`scripts/money-pickup.mjs`). Every reader of `orders.paid` sees a paid
   pickup exactly as a paid counter card order: revenue, receipts and the
   ledger count it, and no bill, split, account or collection path reaches it.
-  Until PR 4, a paid pickup shows on the board and the till's ready strip as
-  a counter order.
+
+Kitchen, handoff and no-shows (PR 4; section "Order ahead (pickup), PR 4 of 6").
+Still nothing a customer can reach: intake stays off through PR 5.
+
+- Handoff reference. Every `order_pickups` row gets `handoff_ref`, five
+  characters from `ACDEFHJKMNPRTUVWXY34679` (`assign_pickup_ref` trigger),
+  unique among the restaurant's unresolved pickups (`order_pickups_active_ref`).
+  It is random, not derived from the order id, which is the customer's tracker
+  credential. The tracker (PR 3) shows it; the counter matches it.
+- The pass. `kitchen_tickets` carries `fulfilment`, `pickup_ref` and
+  `pickup_promised_at` (`sync_kitchen_ticket_v3`, which replaces v2 on the
+  `orders_sync_kitchen_ticket` trigger). An unpaid pickup never gets a ticket
+  (and `orders_pickup_prepaid` already keeps one out of the live statuses).
+  The board card says "Para recoger", the reference and "Para las HH:MM" on the
+  kitchen's feed; the staff feed (`orders`) has only the label. A ready pickup
+  card offers no "Entregado": it reads "Se entrega en caja". The printed kitchen
+  ticket prints "Para recoger · ref · name" and "Para las HH:MM", never a contact.
+- Status. `sync_pickup_status` follows the order: `ready` when the order is
+  ready (the board, or the last station through `mark_station_ready_v2`), back
+  to `confirmed` (ready_at cleared) when a plate is sent back, `cancelled` when
+  the order is cancelled (its refund is the cancellation's, through
+  `prepare_order_refund_manager_v1`). Completion is written only by the two
+  functions below: `guard_pickup_completion` refuses `status = 'completed'` on a
+  pickup unless the transaction names it in `tabletap.pickup_writer`, so the
+  board's PATCH (which also answers `apiErr.pickupHandoffOnly` first), a
+  waiter's delivery and `complete_when_paid` (now standard orders only) never
+  complete one. A return on a picked-up pickup leaves its status alone; the
+  refund is in `order_adjustments`.
+- Handoff. `POST /api/pickups { ref }` (owner, manager, cashier:
+  `actingCounter`) calls `hand_over_pickup_v1(restaurant, user, actor, ref)`:
+  money lock, the role reread (`pickup_staff_role_v1`, restaurant row FOR
+  SHARE), then the order and pickup rows FOR UPDATE — the order every
+  cancellation and return takes, so a handoff and a refund never both win.
+  Only a paid, ready pickup: `picked_up`, `picked_up_at`, `picked_up_by`, the
+  order `completed`, a `picked_up` user log. A repeat answers `handed` with
+  `replay: true`; a cancelled one `inactive`, a no-show `resolved`, one still
+  cooking `not_ready`, an unknown reference 404. No plan check.
+- No-show. `POST /api/pickups/no-show { orderId, decision: refund|keep,
+  reason, ref }` (owner or manager) calls `resolve_pickup_no_show_v1`: same
+  locks; only a paid, ready pickup, 30 minutes after the later of
+  `promised_at` and `ready_at` (`early` with `dueAt` before). The order is
+  completed and the decision recorded apart from the status
+  (`no_show_by`, `no_show_decision`, `no_show_reason`, `no_show_at`,
+  `no_show_adjustment`; constraints `order_pickups_no_show_decided` and
+  `_refund`). A refund is a full `return_on_order_v1` (reason `no_show: …`,
+  `ref` as its operation reference, so a retry is the same request): the
+  Connect refund obligations every return creates, sent by the route with
+  `executeOrderRefund`; one Stripe could not finish stays in Pedidos' returns.
+  A return never restocks, so the prepared food stays consumed (a
+  cancellation, by contrast, gives reserved stock back). The same decision
+  again replays; the other one answers `decided`.
+- The desk (`PickupDesk`). Paid pickups being made or ready, from
+  `GET /api/pickups` (server-only table; polled every 15 s): reference, name,
+  status, "Para las HH:MM", items, "Entregar" on a ready one, and for an owner
+  or manager "No se presentó" once the grace is over (dialog: keep or refund,
+  a required reason). Shown on the till (also when the subscription is locked
+  or the tier has no till) and on the board for owner, manager and cashier.
+  On a tier without the board (Caja) the board stays open while a paid pickup
+  is live, so accepted orders are still made. History labels a pickup and how
+  it ended (`GET /api/pickups?orders=`).
+- The till's counter strip (`useCounterPickup`, `/dashboard/pos`) and the
+  waiter's ready strip (`readyToDeliver`) leave pickups out on purpose: a
+  pickup is handed over at the desk by reference, and their "handed over" is a
+  board completion the database refuses for a pickup. The waiter's ready badge
+  counts standard orders only.
+- Standard-only money paths refuse a pickup by name instead of the raw
+  `orders_pickup_*` check violation: `account_charge_v2` (so v1 and v3) and
+  `write_off_orders` answer `{outcome: 'pickup'}`, `write_off_remainder_v1`
+  the same, `approve_write_off_request_v2` `'pickup'`; the routes answer 409
+  `apiErr.pickupNotOwed`.
 
 Notes for later PRs.
 
-- PR 4: cancelling or refunding a paid pickup must move `order_pickups.status`
-  with it, under the same lock (today only payment moves it, through
-  `confirm_pickup_payment`). A cancelled order whose pickup still says
-  `confirmed` is the drift `pnpm money` reports.
+- PR 6: the demo seed has no pickup yet (`demo-coverage.spec.ts` still lists
+  the pickup tables as unseeded), so the layout, dialog and promise gates see
+  no desk; the end-to-end PR seeds a paid pickup and covers checkout through
+  handoff and a no-show refund against Stripe's sandbox.
 - PR 5: the 30-day purge of `order_pickup_private` also clears the pickup's
   `orders.customer_name` (it holds the same name), and the privacy text says so.
 
