@@ -74,6 +74,7 @@ async function deletionRefusal(data: { outcome: string; unlock_at?: unknown }): 
     refundFeeVerification: "apiErr.restaurantDeleteRefundFeeVerification",
     accountsOwed: "apiErr.restaurantDeleteAccountsOwed",
     ordersOwed: "apiErr.restaurantDeleteOrdersOwed",
+    saldo: "apiErr.restaurantDeleteSaldo",
     billingBusy: "apiErr.billingBusy",
   };
   if (errors[data.outcome]) return await apiError(errors[data.outcome], 409);

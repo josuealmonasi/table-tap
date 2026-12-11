@@ -1158,6 +1158,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
       openAccounts: "Las cuentas de clientes vienen con {plan}.",
       costs: "Los costos y márgenes vienen con {plan}.",
       pickup: "Pedir para recoger viene con {plan}.",
+      saldo: "El saldo prepagado en la tarjeta de visitas viene con {plan}.",
     },
   },
   // The printed ticket (80 mm PDF).
@@ -2232,6 +2233,7 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     restaurantDeleteRefundFee: "Todavía falta devolverle a este restaurante su parte de la comisión de pagos reembolsados. Termina de devolverla antes de eliminarlo.",
     restaurantDeleteAccountsOwed: "Hay clientes que todavía deben en cuentas abiertas de este restaurante. Que el restaurante cobre o cancele esos saldos antes de eliminarlo.",
     restaurantDeleteOrdersOwed: "Hay clientes que todavía deben por pedidos. Que el restaurante cobre o cancele esas cuentas antes de eliminarlo.",
+    restaurantDeleteSaldo: "Hay clientes con saldo prepagado en este restaurante, o una recarga o un pago con saldo sigue en curso. Liquida todos los saldos antes de eliminarlo.",
     restaurantDeleteRefundFeeVerification: "Falta revisar si hay comisiones de pagos reembolsados que debamos devolverle a este restaurante. Abre Cuentas y termina de revisar los reembolsos antes de eliminarlo.",
     retryConflict: "Esto ya se había enviado antes con otros datos, así que no se registró de nuevo. Revisa lo que quedó registrado antes de volver a empezar.",
     checkoutOpening: "Tu pago ya se está preparando. Espera unos segundos e inténtalo de nuevo.",

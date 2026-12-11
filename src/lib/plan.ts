@@ -65,6 +65,11 @@ export interface PlanLimits {
    * (`restaurant_pickup_settings`, off by default).
    */
   allows_pickup?: boolean;
+  /**
+   * Saldo: a prepaid balance on the loyalty card, spent only here. Servicio,
+   * Casa and Grupo. Off until the owner switches it on (`saldo_settings`).
+   */
+  allows_saldo?: boolean;
   allows_staff_discounts: boolean;
   /** A configured Stripe Price; otherwise checkout creates and registers one
    *  from monthly_price so a tier is buyable with no setup in Stripe. */
@@ -86,7 +91,8 @@ export type PlanFeature =
   | "kitchenBoard"
   | "openAccounts"
   | "costs"
-  | "pickup";
+  | "pickup"
+  | "saldo";
 
 const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   dineIn: "allows_dine_in",
@@ -104,6 +110,7 @@ const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   openAccounts: "allows_open_accounts",
   costs: "allows_costs",
   pickup: "allows_pickup",
+  saldo: "allows_saldo",
 };
 
 /**
