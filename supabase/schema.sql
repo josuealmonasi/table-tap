@@ -3525,7 +3525,8 @@ revoke all on function public.enqueue_kitchen_ticket() from public, anon, authen
 create or replace function public.complete_when_paid()
 returns trigger language plpgsql set search_path = public as $$
 begin
-  if new.paid and not old.paid and old.status = 'ready' and new.status = 'ready' then
+  -- Never a pickup: it is completed only by its handoff (order ahead PR 4).
+  if new.paid and not old.paid and old.status = 'ready' and new.status = 'ready' and new.fulfilment = 'standard' then
     new.status := 'completed';
   end if;
   return new;
@@ -8895,6 +8896,13 @@ begin
   perform set_config('tabletap.allocation_writer', 'v1', true);
   if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
   perform set_config('tabletap.allocation_scope', '', true);
+  -- A pickup is prepaid online and never owed: it is not put on an account.
+  -- Said here rather than left to orders_pickup_shape, which answered a raw
+  -- check violation (order ahead PR 1 review).
+  if exists (select 1 from orders where restaurant_id = p_restaurant and id = any(p_orders)
+    and fulfilment <> 'standard') then
+    return jsonb_build_object('outcome', 'pickup');
+  end if;
   select * into v_account from customer_accounts
    where id = p_account and restaurant_id = p_restaurant for update;
   if v_account.id is null or v_account.status <> 'open' then
@@ -9413,6 +9421,9 @@ begin
   select * into v_request from write_off_requests
    where id = p_request and restaurant_id = p_restaurant for update;
   if not found or v_request.status <> 'pending' then return 'gone'; end if;
+  -- A pickup is prepaid and never owed, so never written off (order ahead).
+  if exists (select 1 from orders where restaurant_id = p_restaurant and id = any(v_request.order_ids)
+    and fulfilment <> 'standard') then return 'pickup'; end if;
   if p_amount is null or p_amount <= 0 or v_request.amount <> p_amount then return 'changed'; end if;
   perform 1 from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
    order by id for update;
@@ -9469,6 +9480,9 @@ begin
   perform public.backfill_payment_allocations(p_restaurant);
   perform set_config('tabletap.allocation_scope', '', true);
   perform 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant order by id for update;
+  -- A pickup is prepaid and never owed, so never written off (order ahead).
+  if exists (select 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant
+    and fulfilment <> 'standard') then return jsonb_build_object('outcome', 'pickup'); end if;
   select coalesce(sum(public.retained_order_coverage(p_restaurant, id)), 0) into v_paid
     from orders where id = any(p_orders) and restaurant_id = p_restaurant;
   if v_paid > 0 then return jsonb_build_object('outcome', 'part_paid', 'paid', round(v_paid, 2)); end if;
@@ -15317,6 +15331,9 @@ begin
     return jsonb_build_object('outcome', 'repeat', 'forgiven_cents',
       coalesce((select round(sum(forgiven) * 100) from order_adjustments where restaurant_id = p_restaurant and operation_ref = p_ref), 0));
   end if;
+  -- A pickup is prepaid and never owed, so never forgiven (order ahead).
+  if exists (select 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant
+    and fulfilment <> 'standard') then return jsonb_build_object('outcome', 'pickup'); end if;
 
   -- An approval decides its request first, under a lock: a request another
   -- manager rejected meanwhile forgives nothing (audit #1). Same orders, same
@@ -22876,6 +22893,314 @@ revoke all on function public.confirm_pickup_payment_v1() from public, anon, aut
 create or replace trigger confirm_pickup_payment after update of paid on orders
   for each row when (new.fulfilment = 'pickup' and new.paid and not old.paid)
   execute function public.confirm_pickup_payment_v1();
+
+-- ============================================================================
+-- Order ahead (pickup), PR 4 of 6: kitchen, till handoff and no-show
+-- resolution (owner 2026-12-09). Only a paid pickup reaches the pass; the
+-- kitchen sees it as "Para recoger" with its handoff reference and promised
+-- time. A cashier, manager or owner hands a ready pickup over by that
+-- reference (never the order id, which is the customer's tracker credential);
+-- nobody else completes one, the board and the waiter's delivery included.
+-- After a 30-minute grace from the later of the promise and readiness, a
+-- manager or owner records a no-show and decides whether to refund it. The
+-- handoff, the no-show and every refund take the restaurant's money lock and
+-- then the order row, so no two of them decide one order at once.
+-- ============================================================================
+
+-- The handoff reference: five characters from an alphabet with no look-alikes,
+-- unique among the restaurant's unresolved pickups, so the cashier matches one
+-- order however many are waiting. It is not derived from the order id.
+alter table order_pickups add column if not exists handoff_ref text
+  check (handoff_ref is null or handoff_ref ~ '^[ACDEFHJKMNPRTUVWXY34679]{5}$');
+create unique index if not exists order_pickups_active_ref on order_pickups (restaurant_id, handoff_ref)
+  where status in ('awaiting_payment', 'confirmed', 'ready');
+
+-- The no-show decision, recorded apart from the status: who decided, whether
+-- the money goes back, why, and the return that carries the refund.
+alter table order_pickups add column if not exists no_show_by text
+  check (no_show_by is null or char_length(no_show_by) between 1 and 200);
+alter table order_pickups add column if not exists no_show_decision text
+  check (no_show_decision is null or no_show_decision in ('refund', 'keep'));
+alter table order_pickups add column if not exists no_show_reason text
+  check (no_show_reason is null or char_length(btrim(no_show_reason)) between 1 and 500);
+alter table order_pickups add column if not exists no_show_adjustment uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'order_pickups_no_show_decided') then
+    alter table order_pickups add constraint order_pickups_no_show_decided check ((status = 'no_show')
+      = (no_show_by is not null and no_show_decision is not null and no_show_reason is not null));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'order_pickups_no_show_refund') then
+    alter table order_pickups add constraint order_pickups_no_show_refund check (
+      (no_show_decision = 'refund') = (no_show_adjustment is not null));
+  end if;
+end $$;
+
+create or replace function public.pickup_new_ref_v1()
+returns text language sql volatile security definer set search_path = '' as $$
+  select string_agg(substr('ACDEFHJKMNPRTUVWXY34679', 1 + (get_byte(b, i) % 23), 1), '' order by i)
+    from (select decode(replace(gen_random_uuid()::text, '-', ''), 'hex') as b) x, generate_series(0, 4) i;
+$$;
+revoke all on function public.pickup_new_ref_v1() from public, anon, authenticated;
+
+create or replace function public.assign_pickup_ref_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_try int := 0;
+begin
+  if new.handoff_ref is not null then return new; end if;
+  loop
+    new.handoff_ref := public.pickup_new_ref_v1();
+    exit when not exists (select 1 from public.order_pickups p where p.restaurant_id = new.restaurant_id
+      and p.handoff_ref = new.handoff_ref and p.status in ('awaiting_payment', 'confirmed', 'ready'));
+    v_try := v_try + 1;
+    if v_try >= 20 then raise exception 'pickup_ref_exhausted'; end if;
+  end loop;
+  return new;
+end; $$;
+revoke all on function public.assign_pickup_ref_v1() from public, anon, authenticated;
+create or replace trigger assign_pickup_ref before insert on order_pickups
+  for each row execute function public.assign_pickup_ref_v1();
+-- Pickups written before the reference existed get one; the unique index
+-- above is checked row by row, so each one is drawn against the ones before.
+do $$ declare r record; v_ref text; begin
+  for r in select order_id, restaurant_id from order_pickups where handoff_ref is null loop
+    loop
+      v_ref := public.pickup_new_ref_v1();
+      exit when not exists (select 1 from order_pickups p where p.restaurant_id = r.restaurant_id
+        and p.handoff_ref = v_ref and p.status in ('awaiting_payment', 'confirmed', 'ready'));
+    end loop;
+    update order_pickups set handoff_ref = v_ref where order_id = r.order_id;
+  end loop;
+end $$;
+alter table order_pickups alter column handoff_ref set not null;
+
+-- Who may hand a pickup over and who may decide a no-show: the role as it is
+-- when the decision commits. The restaurant row is held FOR SHARE (an owner's
+-- change to a role waits), as prepare_order_refund_manager_v1 does, and in the
+-- same order: money lock, restaurant, order.
+create or replace function public.pickup_staff_role_v1(p_restaurant uuid, p_user uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_owner uuid; v_role text;
+begin
+  if p_user is null then return null; end if;
+  select r.owner_id into v_owner from public.restaurants r where r.id = p_restaurant for share;
+  if not found then return null; end if;
+  if v_owner = p_user then return 'owner'; end if;
+  select st.role into v_role from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user;
+  return v_role;
+end; $$;
+revoke all on function public.pickup_staff_role_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.pickup_staff_role_v1(uuid, uuid) to service_role;
+
+-- A pickup is completed by its handoff or its no-show, and by nothing else:
+-- not the board's "Entregado", not a waiter's delivery, not the paid-and-ready
+-- trigger. The two writers name the order in a transaction-local setting.
+create or replace function public.guard_pickup_completion_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.fulfilment = 'pickup' and new.status = 'completed' and old.status is distinct from 'completed'
+    and current_setting('tabletap.pickup_writer', true) is distinct from new.id::text then
+    raise exception 'pickup_handoff_required';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.guard_pickup_completion_v1() from public, anon, authenticated;
+create or replace trigger guard_pickup_completion before update of status on orders
+  for each row when (new.fulfilment = 'pickup') execute function public.guard_pickup_completion_v1();
+
+-- A pickup's progress follows its order: ready when the kitchen (or the last
+-- station) calls it ready, back to confirmed when a plate is sent back, and
+-- cancelled with the order (its refund is the cancellation's). Completion is
+-- written by the handoff and the no-show themselves.
+create or replace function public.sync_pickup_status_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status = 'ready' then
+    update public.order_pickups p set status = 'ready', ready_at = now(), updated_at = now()
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id and p.status = 'confirmed';
+  elsif new.status in ('received', 'preparing') then
+    update public.order_pickups p set status = 'confirmed', ready_at = null, updated_at = now()
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id and p.status = 'ready';
+  elsif new.status = 'cancelled' then
+    update public.order_pickups p set status = 'cancelled', cancelled_at = now(), updated_at = now()
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id
+       and p.status in ('awaiting_payment', 'confirmed', 'ready');
+  end if;
+  return null;
+end; $$;
+revoke all on function public.sync_pickup_status_v1() from public, anon, authenticated;
+create or replace trigger sync_pickup_status after update of status on orders
+  for each row when (new.fulfilment = 'pickup' and new.status is distinct from old.status)
+  execute function public.sync_pickup_status_v1();
+
+-- The pass's copy says what a pickup is: its fulfilment, the reference the
+-- customer reads out and the time it was promised for. Never the contact.
+alter table kitchen_tickets add column if not exists fulfilment text not null default 'standard'
+  check (fulfilment in ('standard', 'pickup'));
+alter table kitchen_tickets add column if not exists pickup_ref text;
+alter table kitchen_tickets add column if not exists pickup_promised_at timestamptz;
+
+-- sync_kitchen_ticket_v2 plus the pickup's fields, and an unpaid pickup never
+-- reaches the pass (orders_pickup_prepaid already refuses one that is live;
+-- this says it where the pass is fed).
+create or replace function public.sync_kitchen_ticket_v3()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_ref text; v_promised timestamptz;
+begin
+  if new.status = 'pending_payment' then return new; end if;
+  if new.fulfilment = 'pickup' then
+    if not new.paid and not exists (select 1 from public.kitchen_tickets k where k.id = new.kitchen_ticket_id) then
+      return new;
+    end if;
+    select p.handoff_ref, p.promised_at into v_ref, v_promised from public.order_pickups p
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id;
+  end if;
+  insert into public.kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
+    status, stations_ready, prep_revision, items, note, created_at, fulfilment, pickup_ref, pickup_promised_at)
+  values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
+    new.table_label, new.customer_name,
+    case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
+    new.prep_revision, public.kitchen_items(new.items), new.note, new.created_at,
+    new.fulfilment, v_ref, v_promised)
+  on conflict (id) do update set restaurant_id = excluded.restaurant_id,
+    code = excluded.code, table_label = excluded.table_label, customer_name = excluded.customer_name,
+    status = excluded.status, stations_ready = excluded.stations_ready,
+    prep_revision = excluded.prep_revision,
+    items = excluded.items, note = excluded.note, created_at = excluded.created_at,
+    fulfilment = excluded.fulfilment, pickup_ref = excluded.pickup_ref,
+    pickup_promised_at = excluded.pickup_promised_at;
+  return new;
+end; $$;
+revoke all on function public.sync_kitchen_ticket_v3() from public, anon, authenticated;
+grant execute on function public.sync_kitchen_ticket_v3() to service_role;
+drop trigger if exists orders_sync_kitchen_ticket on orders;
+create trigger orders_sync_kitchen_ticket after insert or update on orders
+  for each row execute function public.sync_kitchen_ticket_v3();
+-- Tickets of pickups already on the pass get their fields.
+update kitchen_tickets k set fulfilment = 'pickup', pickup_ref = p.handoff_ref, pickup_promised_at = p.promised_at
+  from orders o join order_pickups p on p.restaurant_id = o.restaurant_id and p.order_id = o.id
+ where k.id = o.kitchen_ticket_id and o.fulfilment = 'pickup'
+   and (k.fulfilment, k.pickup_ref, k.pickup_promised_at) is distinct from ('pickup', p.handoff_ref, p.promised_at);
+
+-- The handoff: a cashier, manager or owner gives a ready, paid pickup to the
+-- customer who reads out its reference. Under the money lock and the order's
+-- row lock, the same as a cancellation or a return, so a handoff and a refund
+-- never both win. Answers {"outcome": ...}: 'handed' (with "replay": true
+-- when it was already handed over, so a double tap changes nothing),
+-- 'forbidden', 'missing' (no unresolved pickup with that reference),
+-- 'not_ready', 'resolved' (recorded as a no-show) or 'inactive' (cancelled).
+-- No plan check: an accepted, paid order is handed over after a downgrade or
+-- a subscription lock too.
+create or replace function public.hand_over_pickup_v1(
+  p_restaurant uuid, p_actor_user uuid, p_actor text, p_ref text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_role text; v_order uuid; o public.orders; p public.order_pickups;
+begin
+  if nullif(btrim(p_actor), '') is null or p_ref is null then return '{"outcome":"invalid"}'::jsonb; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  v_role := public.pickup_staff_role_v1(p_restaurant, p_actor_user);
+  if v_role is null or v_role not in ('owner', 'manager', 'cashier') then
+    return '{"outcome":"forbidden"}'::jsonb;
+  end if;
+  -- An unresolved pickup first; otherwise the one most recently handed over
+  -- with that reference, so a repeated tap is answered as done.
+  select p2.order_id into v_order from public.order_pickups p2
+   where p2.restaurant_id = p_restaurant and p2.handoff_ref = upper(btrim(p_ref))
+   order by (p2.status in ('awaiting_payment', 'confirmed', 'ready')) desc, p2.updated_at desc limit 1;
+  if v_order is null then return '{"outcome":"missing"}'::jsonb; end if;
+  select * into o from public.orders x where x.restaurant_id = p_restaurant and x.id = v_order for update;
+  select * into p from public.order_pickups x where x.restaurant_id = p_restaurant and x.order_id = v_order for update;
+  if p.status = 'picked_up' then
+    return jsonb_build_object('outcome', 'handed', 'replay', true, 'orderId', o.id, 'ref', p.handoff_ref);
+  end if;
+  if p.status = 'no_show' then return jsonb_build_object('outcome', 'resolved', 'orderId', o.id); end if;
+  if p.status = 'cancelled' or o.status = 'cancelled' or o.written_off then
+    return jsonb_build_object('outcome', 'inactive', 'orderId', o.id);
+  end if;
+  if p.status <> 'ready' or o.status <> 'ready' or not o.paid then
+    return jsonb_build_object('outcome', 'not_ready', 'orderId', o.id);
+  end if;
+  perform set_config('tabletap.pickup_writer', o.id::text, true);
+  update public.orders set status = 'completed' where restaurant_id = p_restaurant and id = o.id;
+  perform set_config('tabletap.pickup_writer', '', true);
+  update public.order_pickups set status = 'picked_up', picked_up_at = now(), picked_up_by = left(p_actor, 200),
+    updated_at = now() where restaurant_id = p_restaurant and order_id = o.id;
+  insert into public.user_logs(restaurant_id, actor_email, entity, action, detail)
+    values (p_restaurant, p_actor, 'order', 'picked_up', 'order=' || left(o.id::text, 8) || ' ref=' || p.handoff_ref);
+  return jsonb_build_object('outcome', 'handed', 'replay', false, 'orderId', o.id, 'ref', p.handoff_ref);
+end; $$;
+revoke all on function public.hand_over_pickup_v1(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.hand_over_pickup_v1(uuid, uuid, text, text) to service_role;
+
+-- A no-show: the customer did not come within 30 minutes of the later of the
+-- promise and readiness. A manager or owner records it with a reason and
+-- decides: 'keep' (the order is completed and the money stays) or 'refund'
+-- (completed, then returned in full through return_on_order_v1, the same
+-- Connect refund obligations any return creates; the route sends them). A
+-- return never restocks, so the prepared food stays consumed. Answers
+-- 'resolved' ("replay": true for the same decision again), 'decided' (a
+-- different decision was already recorded), 'early' (with "dueAt"),
+-- 'forbidden', 'missing', 'handed', 'inactive', 'not_ready', 'invalid', or
+-- 'refund_<outcome>' when the return refuses (nothing is recorded then).
+create or replace function public.resolve_pickup_no_show_v1(
+  p_restaurant uuid, p_actor_user uuid, p_actor text, p_order uuid,
+  p_decision text, p_reason text, p_ref uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_role text; o public.orders; p public.order_pickups; v_due timestamptz; v_return jsonb; v_adjustment uuid;
+begin
+  if nullif(btrim(p_actor), '') is null or p_decision is null or p_decision not in ('refund', 'keep')
+    or nullif(btrim(p_reason), '') is null or char_length(btrim(p_reason)) > 500
+    or (p_decision = 'refund' and p_ref is null) then
+    return '{"outcome":"invalid"}'::jsonb;
+  end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  v_role := public.pickup_staff_role_v1(p_restaurant, p_actor_user);
+  if v_role is null or v_role not in ('owner', 'manager') then return '{"outcome":"forbidden"}'::jsonb; end if;
+  select * into o from public.orders x where x.restaurant_id = p_restaurant and x.id = p_order for update;
+  if o.id is null or o.fulfilment <> 'pickup' then return '{"outcome":"missing"}'::jsonb; end if;
+  select * into p from public.order_pickups x where x.restaurant_id = p_restaurant and x.order_id = o.id for update;
+  if p.order_id is null then return '{"outcome":"missing"}'::jsonb; end if;
+  if p.status = 'no_show' then
+    if p.no_show_decision = p_decision then
+      return jsonb_build_object('outcome', 'resolved', 'replay', true, 'decision', p.no_show_decision,
+        'adjustment', p.no_show_adjustment);
+    end if;
+    return jsonb_build_object('outcome', 'decided', 'decision', p.no_show_decision);
+  end if;
+  if p.status = 'picked_up' then return '{"outcome":"handed"}'::jsonb; end if;
+  if p.status = 'cancelled' or o.status = 'cancelled' or o.written_off then return '{"outcome":"inactive"}'::jsonb; end if;
+  if p.status <> 'ready' or o.status <> 'ready' or not o.paid then return '{"outcome":"not_ready"}'::jsonb; end if;
+  v_due := greatest(p.promised_at, p.ready_at) + interval '30 minutes';
+  if clock_timestamp() < v_due then return jsonb_build_object('outcome', 'early', 'dueAt', v_due); end if;
+
+  begin
+    perform set_config('tabletap.pickup_writer', o.id::text, true);
+    update public.orders set status = 'completed' where restaurant_id = p_restaurant and id = o.id;
+    perform set_config('tabletap.pickup_writer', '', true);
+    if p_decision = 'refund' then
+      v_return := public.return_on_order_v1(p_restaurant, o.id, round(o.total * 100)::int, p_actor,
+        'no_show: ' || btrim(p_reason), '', p_ref, round(o.total * 100)::int, round(o.tip * 100)::int,
+        round(coalesce(o.service_fee, 0) * 100)::int);
+      if v_return->>'outcome' is distinct from 'prepared' then
+        raise exception using errcode = 'PT041', message = coalesce(v_return->>'outcome', 'failed');
+      end if;
+      v_adjustment := (v_return->>'adjustment')::uuid;
+    end if;
+    update public.order_pickups set status = 'no_show', no_show_at = now(), no_show_by = left(p_actor, 200),
+      no_show_decision = p_decision, no_show_reason = btrim(p_reason), no_show_adjustment = v_adjustment,
+      updated_at = now()
+     where restaurant_id = p_restaurant and order_id = o.id;
+  exception when sqlstate 'PT041' then
+    return jsonb_build_object('outcome', 'refund_' || sqlerrm);
+  end;
+  insert into public.user_logs(restaurant_id, actor_email, entity, action, detail)
+    values (p_restaurant, p_actor, 'order', 'no_show',
+      'order=' || left(o.id::text, 8) || ' decision=' || p_decision);
+  return jsonb_build_object('outcome', 'resolved', 'replay', false, 'decision', p_decision,
+    'adjustment', v_adjustment);
+end; $$;
+revoke all on function public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid) to service_role;
 
 -- ============================================================================
 -- Saldo, PR 2 of 6: the ledger, caps and lost-card controls (2026-12-10).

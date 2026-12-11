@@ -9,6 +9,7 @@ import { loyaltyCase, kitchenCases } from "./orders.mjs";
 import { cases as facturaCases } from "./facturas.mjs";
 import { loyaltyCredentialCases } from "./loyalty.mjs";
 import { cases as pickupCases } from "./pickup.mjs";
+import { handoffCases as pickupHandoffCases } from "./pickup-handoff.mjs";
 import { walletCases } from "./wallet.mjs";
 import { saldoLedgerCases } from "./saldo.mjs";
 import { saldoControlCases } from "./saldo-controls.mjs";
@@ -30,6 +31,7 @@ export const cases = [
   ...kitchenCases,
   ...facturaCases,
   ...pickupCases,
+  ...pickupHandoffCases,
   ...walletCases,
   ...saldoLedgerCases,
   ...saldoControlCases,

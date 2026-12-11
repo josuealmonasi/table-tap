@@ -1151,6 +1151,68 @@ a.tt-btn {
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
 }
+/* Order-ahead pickups at the counter (PickupDesk): one row per paid pickup,
+   its reference first, the actions at the end of the row or under it. */
+.tt-pickup-desk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
+  margin: 0 0 var(--tt-space-4);
+  padding: var(--tt-space-3);
+  border: 1px solid var(--tt-accent);
+  border-radius: 12px;
+  background: var(--tt-accent-wash);
+}
+.tt-pickup-desk-title {
+  font-size: 14px;
+}
+.tt-pickup-desk-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tt-pickup-desk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tt-space-2) var(--tt-space-3);
+  padding: var(--tt-space-2) var(--tt-space-3);
+  border: 1px solid var(--tt-line);
+  border-radius: 10px;
+  background: var(--tt-white);
+}
+.tt-pickup-desk-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tt-space-1) var(--tt-space-2);
+  min-width: 0;
+}
+.tt-pickup-desk-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tt-pickup-desk-actions,
+.tt-pickup-noshow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--tt-space-2);
+}
+.tt-pickup-ready {
+  color: var(--tt-success);
+  background: var(--tt-success-wash);
+}
+@media (max-width: 640px) {
+  .tt-pickup-desk .tt-btn,
+  .tt-pickup-noshow-actions .tt-btn {
+    min-height: 44px;
+  }
+}
 .tt-pos-tile:hover:not(:disabled) {
   border-color: var(--tt-accent);
 }
@@ -8314,6 +8376,19 @@ a.tt-user-plan:hover {
 .tt-account-badge {
   color: var(--tt-warning);
   background: var(--tt-warning-wash);
+}
+/* An order-ahead pickup on the board: prepaid, handed over at the counter. */
+.tt-pickup-badge {
+  color: var(--tt-accent);
+  background: var(--tt-accent-wash);
+}
+.tt-order-pickup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tt-space-1) var(--tt-space-2);
+  margin-top: var(--tt-space-1);
+  min-width: 0;
 }
 .tt-account-list,
 .tt-account-picker-list {

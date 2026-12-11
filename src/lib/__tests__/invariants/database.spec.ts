@@ -482,3 +482,69 @@ describe("order ahead's checkout asks one evaluator twice and confirms with the 
     expect(read("src/lib/pickup-settings.ts")).toContain("hasLiveSchedule(hours)");
   });
 });
+
+describe("order ahead's handoff and no-show decide one order at a time, by the counter", () => {
+  const section = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 4 of 6"));
+  const body = (name: string) => section.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+  const drop = read("supabase/drop.sql");
+  const FUNCTIONS = [
+    ["hand_over_pickup_v1", "uuid, uuid, text, text"],
+    ["resolve_pickup_no_show_v1", "uuid, uuid, text, uuid, text, text, uuid"],
+    ["pickup_staff_role_v1", "uuid, uuid"],
+  ];
+
+  it("makes every new function a server-only definer with an empty search path, dropped by drop.sql", () => {
+    expect(section.length).toBeGreaterThan(1000);
+    for (const [name, args] of FUNCTIONS) {
+      expect(body(name)).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+    for (const name of ["guard_pickup_completion_v1", "sync_pickup_status_v1", "assign_pickup_ref_v1", "sync_kitchen_ticket_v3"]) {
+      expect(body(name)).toContain("security definer set search_path = ''");
+      expect(drop).toContain(`drop function if exists public.${name}();`);
+    }
+  });
+
+  it("takes the money lock, then the role, then the order row, as every cancellation and return does", () => {
+    for (const name of ["hand_over_pickup_v1", "resolve_pickup_no_show_v1"]) {
+      const fn = body(name);
+      const lock = fn.indexOf("public.lock_restaurant_money(p_restaurant)");
+      expect(lock).toBeGreaterThan(0);
+      expect(lock).toBeLessThan(fn.indexOf("public.pickup_staff_role_v1("));
+      expect(fn.indexOf("public.pickup_staff_role_v1(")).toBeLessThan(fn.indexOf("for update"));
+    }
+    expect(body("hand_over_pickup_v1")).toContain("v_role not in ('owner', 'manager', 'cashier')");
+    expect(body("resolve_pickup_no_show_v1")).toContain("v_role not in ('owner', 'manager')");
+    expect(body("resolve_pickup_no_show_v1")).toContain("greatest(p.promised_at, p.ready_at) + interval '30 minutes'");
+    // The grace the screen offers is the one the database enforces.
+    expect(read("src/lib/pickup-desk.ts")).toContain("NO_SHOW_GRACE_MINUTES = 30");
+  });
+
+  it("completes a pickup only through its handoff or its no-show", () => {
+    expect(section).toContain("create or replace trigger guard_pickup_completion before update of status on orders");
+    expect(body("guard_pickup_completion_v1")).toContain("current_setting('tabletap.pickup_writer', true)");
+    // complete_when_paid sets the status itself, which a column trigger never sees.
+    const paid = schema.split("create or replace function public.complete_when_paid()")[1].split("end; $$;")[0];
+    expect(paid).toContain("new.fulfilment = 'standard'");
+    // A no-show refund is a return, which never restocks; never a cancellation.
+    const noShow = body("resolve_pickup_no_show_v1");
+    expect(noShow).toContain("public.return_on_order_v1(");
+    expect(noShow).not.toMatch(/prepare_order_refund|cancel_order/);
+  });
+
+  it("feeds the pass only paid pickups, with the reference and the promise and never the contact", () => {
+    const sync = body("sync_kitchen_ticket_v3");
+    expect(sync).toContain("if not new.paid and not exists");
+    expect(sync).not.toMatch(/order_pickup_private|email|phone/);
+    expect(section).toContain("for each row execute function public.sync_kitchen_ticket_v3();");
+  });
+
+  it("refuses a pickup by name on every standard-only money path", () => {
+    for (const name of ["account_charge_v2", "write_off_orders", "write_off_remainder_v1", "approve_write_off_request_v2"]) {
+      const fn = schema.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+      expect(fn, name).toContain("fulfilment <> 'standard'");
+    }
+  });
+});

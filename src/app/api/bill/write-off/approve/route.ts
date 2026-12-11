@@ -138,6 +138,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (outcome === "paying") return await apiError("apiErr.writeOffPaying", 409);
   if (outcome === "part_paid") return await apiError("apiErr.writeOffPartPaidLater", 409);
   if (outcome === "split") return await apiError("apiErr.writeOffSplit", 409);
+  if (outcome === "pickup") return await apiError("apiErr.pickupNotOwed", 409);
   if (outcome !== "approved") return await apiError("apiErr.approvalChanged", 409);
   await closeSessionsFor(orders, "written_off");
 

@@ -39,7 +39,7 @@ export async function PATCH(req: NextRequest) {
   // to move it — the move must be one the board itself would offer.
   const readOrder = () => createAdminClient()
     .from("orders")
-    .select("id, status, written_off, prep_revision")
+    .select("id, status, written_off, prep_revision, fulfilment")
     .eq(actor.role === "kitchen" ? "kitchen_ticket_id" : "id", id)
     .eq("restaurant_id", actor.restaurantId)
     .maybeSingle();
@@ -49,6 +49,11 @@ export async function PATCH(req: NextRequest) {
 
   if (order.written_off || ["cancelled", "completed", "pending_payment"].includes(order.status)) {
     return await apiError("apiErr.orderInactive", 409, undefined, { inactive: true });
+  }
+  // A pickup leaves by its handoff at the counter (POST /api/pickups), never
+  // from the board or a waiter's delivery; the database refuses it too.
+  if (order.fulfilment === "pickup" && status === "completed") {
+    return await apiError("apiErr.pickupHandoffOnly", 409);
   }
   if (revision !== (order.prep_revision ?? 0) || (from !== undefined && from !== order.status) ||
       !canMoveOrder(order.status, status, MOVES_ORDERS(actor.role))) {

@@ -20,7 +20,7 @@ async function rejectsCheck(db, name, write) {
   await db.query(`rollback to savepoint ${name}`);
 }
 
-async function login(db, tenant, role) {
+export async function login(db, tenant, role) {
   const id = randomUUID();
   await db.query("insert into auth.users(id, email, aud, role) values ($1, $2, 'authenticated', 'authenticated')",
     [id, `contract-${id}@example.invalid`]);
@@ -193,23 +193,26 @@ export const cases = [
 ];
 
 /** Pickup switched on with all-day hours, on a restaurant that takes cards. */
-async function openPickup(db, tenant, { charges = true } = {}) {
+export async function openPickup(db, tenant, { charges = true } = {}) {
   await db.query("update restaurants set stripe_charges_enabled = $2 where id = $1", [tenant, charges]);
   await db.query(`insert into restaurant_pickup_settings (restaurant_id, enabled, hours) values ($1, true,
     '{"enabled": true, "rules": [{"days": [0, 1, 2, 3, 4, 5, 6], "allDay": true}]}')`, [tenant]);
 }
 
 /** The route's call to create_pickup_order_v2, for a MX$100 pickup. */
-async function writePickup(db, tenant, account, { otherOrder = false, total = 100, client = clientKey() } = {}) {
+export async function writePickup(db, tenant, account, {
+  otherOrder = false, total = 100, client = clientKey(), items = [], demand = [], inventory = false,
+} = {}) {
   const id = randomUUID();
   const revision = await value(db, `select coalesce((select revision::text from order_catalog_revisions
     where restaurant_id = $1), 'initial') as value`, [tenant]);
-  const order = { id, subtotal: total, service_fee: 0, tip: 0, tax_pct: 0, discount: 0, total, currency: "MXN", items: [] };
+  const order = { id, subtotal: total, service_fee: 0, tip: 0, tax_pct: 0, discount: 0, total, currency: "MXN", items };
   const metadata = { restaurant_id: tenant, order_id: otherOrder ? randomUUID() : id };
   const attempt = { id, restaurant_id: tenant, stripe_account_id: account, livemode: false, currency: "MXN",
     amount_cents: Math.round(total * 100), metadata, order_ids: [id], idempotency_key: `checkout-${id}`, stripe_params: {} };
-  const result = await value(db, `select public.create_pickup_order_v2($1, $2, $3, null, '[]'::jsonb, false, 0, $4, $5, $6)
-    as value`, [tenant, order, attempt, revision, { name: "Ana", email: "ana@example.invalid", phone: null }, client]);
+  const result = await value(db, `select public.create_pickup_order_v2($1, $2, $3, null, $7::jsonb, $8, 0, $4, $5, $6)
+    as value`, [tenant, order, attempt, revision, { name: "Ana", email: "ana@example.invalid", phone: null }, client,
+    JSON.stringify(demand), inventory]);
   return { id, result };
 }
 

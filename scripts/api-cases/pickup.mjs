@@ -182,3 +182,34 @@ export function pickupSettingsCases(fx) {
       arrange: restore, body: { pickup_enabled: false }, expect: [200] },
   ];
 }
+
+// Order ahead (PR 4): the counter's pickup desk, the handoff by reference and
+// a manager's no-show decision. The demo restaurant has no pickup waiting, so
+// these prove who is let in and which refusal comes back; the SQL contracts
+// (`pnpm sql`, pickup-handoff.mjs) hand real pickups over and decide no-shows.
+export function pickupDeskCases() {
+  const nobody = "00000000-0000-4000-8000-000000000000";
+  return [
+    { name: "GET /api/pickups (cashier reads the desk)", as: "cashier", method: "GET", path: "/api/pickups",
+      expect: [200], check: d => Array.isArray(d.pickups) || "no pickups list" },
+    { name: "GET /api/pickups (outcomes for history)", as: "manager", method: "GET", path: `/api/pickups?orders=${nobody}`,
+      expect: [200], check: d => (Array.isArray(d.outcomes) && d.outcomes.length === 0) || `answered ${JSON.stringify(d)}` },
+    { name: "GET /api/pickups (waiter does not hand pickups over)", as: "waiter", method: "GET", path: "/api/pickups",
+      expect: [403] },
+    { name: "GET /api/pickups (kitchen does not hand pickups over)", as: "kitchen", method: "GET", path: "/api/pickups",
+      expect: [403] },
+    { name: "POST /api/pickups (a reference nobody holds)", as: "cashier", method: "POST", path: "/api/pickups",
+      body: { ref: "AAAAA" }, expect: [404], expectError: /esa referencia|has that reference/i },
+    { name: "POST /api/pickups (not a reference)", as: "cashier", method: "POST", path: "/api/pickups",
+      body: { ref: "order-1" }, expect: [400] },
+    { name: "POST /api/pickups (waiter cannot hand over)", as: "waiter", method: "POST", path: "/api/pickups",
+      body: { ref: "AAAAA" }, expect: [403] },
+    { name: "POST /api/pickups/no-show (cashier cannot decide)", as: "cashier", method: "POST", path: "/api/pickups/no-show",
+      body: { orderId: nobody, decision: "keep", reason: "Never came", ref: nobody }, expect: [403] },
+    { name: "POST /api/pickups/no-show (no reason)", as: "manager", method: "POST", path: "/api/pickups/no-show",
+      body: { orderId: nobody, decision: "refund", reason: " ", ref: nobody }, expect: [400] },
+    { name: "POST /api/pickups/no-show (an order that is not a pickup)", as: "manager", method: "POST",
+      path: "/api/pickups/no-show", body: { orderId: nobody, decision: "keep", reason: "Never came", ref: nobody },
+      expect: [404] },
+  ];
+}

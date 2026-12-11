@@ -5,7 +5,7 @@ import { formatMoney, dateLocale } from "@/lib/format";
 import { backwardOptions } from "@/lib/order-flow";
 import { MoveToIcon, OrderNoteIcon } from "@/components/ui/icons.react-component";
 import { type Order, type OrderStatus } from "@/lib/types";
-import { boardOrderCode, hasOrderMoney, type BoardOrder, type KitchenLine } from "@/lib/kitchen-ticket";
+import { boardOrderCode, hasOrderMoney, pickupLabel, type BoardOrder, type KitchenLine } from "@/lib/kitchen-ticket";
 import OrderDetailDialog from "./OrderDetailDialog.react-component";
 import OrderLineAdditions from "./OrderLineAdditions.react-component";
 import TicketWait from "./TicketWait.react-component";
@@ -73,7 +73,9 @@ export default function OrderCard({
   const money = hasOrderMoney(order) ? order : null;
   const { locale } = useLocale();
   const meta = statusMeta(order.status);
-  const action = nextAction(order.status);
+  const pickup = pickupLabel(order);
+  // A pickup leaves by its handoff at the counter, never from the board.
+  const action = pickup && order.status === "ready" ? null : nextAction(order.status);
   // A waiter closes out a handed-over order and nothing else; the kitchen
   // owns every other stage change.
   const moveBack = canMove ? backwardOptions(order.status) : [];
@@ -144,7 +146,7 @@ export default function OrderCard({
                 it is precisely that there is no table to carry it to. */}
             {order.table_label
               ? t("dash.tableN", { label: order.table_label })
-              : (order.customer_name ?? t("dash.billsToGo"))}
+              : (order.customer_name ?? t(pickup ? "orders.pickupBadge" : "dash.billsToGo"))}
           </strong>
           <span className="tt-order-code">{boardOrderCode(order)}</span>
         </div>
@@ -157,6 +159,9 @@ export default function OrderCard({
                 leaves with nobody having collected. */}
             {/* On an account it is owed, but not here: nobody collects it
                 at the pass, so it does not say "unpaid". */}
+            {pickup && (
+              <span className="tt-status-badge tt-pickup-badge">{t("orders.pickupBadge")}</span>
+            )}
             {money && !money.paid && (
               <span className={`tt-status-badge ${money.account_id ? "tt-account-badge" : "tt-unpaid-badge"}`}>
                 {t(money.account_id ? "orders.onAccount" : "orders.notPaid")}
@@ -171,6 +176,19 @@ export default function OrderCard({
           </span>
         </div>
       </div>
+
+      {pickup && (pickup.ref || pickup.promisedAt) && (
+        <div className="tt-order-pickup tt-text-12">
+          {pickup.ref && <strong className="tt-order-code">{pickup.ref}</strong>}
+          {pickup.promisedAt && (
+            <span className="tt-muted">
+              {t("orders.pickupDue", {
+                time: new Date(pickup.promisedAt).toLocaleTimeString(dateLocale(locale), { hour: "2-digit", minute: "2-digit", timeZone }),
+              })}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="tt-order-items">
         {lines.map((item, i) => (
@@ -291,6 +309,8 @@ export default function OrderCard({
             >
               {t(action.labelKey)}
             </button>
+          ) : pickup && order.status === "ready" ? (
+            <span className="tt-muted tt-text-13 tt-weight-600">{t("orders.pickupAtCounter")}</span>
           ) : order.status === "cancelled" ? (
             <span className="tt-muted tt-text-13 tt-weight-700">
               {t("orders.cancelledLabel")}

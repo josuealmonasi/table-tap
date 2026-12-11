@@ -28,6 +28,12 @@ export interface KitchenTicket {
   items: KitchenLine[];
   note: string | null;
   created_at: string;
+  /** 'pickup' for an order-ahead pickup (kitchen_tickets.fulfilment). */
+  fulfilment?: "standard" | "pickup";
+  /** The reference the customer reads out at the counter; pickups only. */
+  pickup_ref?: string | null;
+  /** When the pickup was promised for; pickups only. */
+  pickup_promised_at?: string | null;
 }
 
 export type BoardOrder = Order | KitchenTicket;
@@ -40,3 +46,14 @@ export const boardOrderCode = (order: BoardOrder): string => orderCode("code" in
 /** A write-off ends preparation without rewriting the original order status. */
 export const isPreparationOrder = (order: BoardOrder): boolean =>
   LIVE_FLOW.includes(order.status) && !("written_off" in order && order.written_off);
+
+/** Whether this board order is an order-ahead pickup, from either feed. */
+export const isPickupOrder = (order: BoardOrder): boolean => order.fulfilment === "pickup";
+
+/** A pickup's reference and promise, where the feed carries them (the pass's). */
+export function pickupLabel(order: BoardOrder): { ref: string | null; promisedAt: string | null } | null {
+  if (!isPickupOrder(order)) return null;
+  return "pickup_ref" in order
+    ? { ref: order.pickup_ref ?? null, promisedAt: order.pickup_promised_at ?? null }
+    : { ref: null, promisedAt: null };
+}

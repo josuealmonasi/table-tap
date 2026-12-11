@@ -105,11 +105,13 @@ it("executes only the badge counts each role uses, preserving all five response 
   const count = (table: string, eq: unknown[][], inside: unknown[][] = []) => ({ table,
     select: [["id", { count: "exact", head: true }]], eq: [["restaurant_id", "r1"], ...eq], in: inside });
   const ready = count("orders", [["written_off", false], ["status", "ready"]]);
+  // A waiter never carries a pickup out, so their ready count leaves pickups out.
+  const waiterReady = count("orders", [["written_off", false], ["status", "ready"], ["fulfilment", "standard"]]);
   const cooking = count("orders", [["written_off", false]], [["status", ["received", "preparing"]]]);
   const approvals = ["discount_requests", "write_off_requests"].map(table => count(table, [["status", "pending"]]));
   expect(results).toEqual(roles.map(role => ({ role, status: 200,
     body: { badges: role === "owner" || role === "manager" ? { "/dashboard/orders": 14, "/dashboard/bills": 14 } : { "/dashboard/orders": 7 } },
-    queries: role === "owner" || role === "manager" ? [cooking, ready, ...approvals] : [role === "kitchen" ? cooking : ready],
+    queries: role === "owner" || role === "manager" ? [cooking, ready, ...approvals] : [role === "kitchen" ? cooking : role === "waiter" ? waiterReady : ready],
   })));
 });
 
