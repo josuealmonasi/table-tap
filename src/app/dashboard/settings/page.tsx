@@ -6,6 +6,8 @@ import { can, cheapestWith } from "@/lib/plan";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import SettingsForm from "@/components/dashboard/settings/SettingsForm.react-component";
+import type { MenuSchedule } from "@/lib/menu-schedule";
+import { PICKUP_PREP_DEFAULT } from "@/lib/pickup-limits";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +72,22 @@ export default async function SettingsPage() {
 
   if (membership.role === "owner" && !fiscal) throw new Error("Missing restaurant fiscal settings");
 
+  // Order ahead lives in its own server-only table; no row means off. Read
+  // on every tier, so a switch left on after a downgrade can still be seen
+  // and turned off. A failed read throws rather than showing it off.
+  const pickupAllowed = plan ? can(plan.limits, "pickup") : false;
+  const pickupUnlocksWith = pickupAllowed
+    ? "servicio"
+    : (cheapestWith(await allPlans(), "pickup", plan?.limits)?.plan ?? "servicio");
+  const pickupRow = await createAdminClient().from("restaurant_pickup_settings")
+    .select("enabled, prep_minutes, hours").eq("restaurant_id", membership.restaurant.id).maybeSingle();
+  if (pickupRow.error) throw new Error(`Could not read the pickup settings: ${pickupRow.error.message}`);
+  const pickup = {
+    enabled: pickupRow.data?.enabled === true,
+    prepMinutes: Number(pickupRow.data?.prep_minutes) || PICKUP_PREP_DEFAULT,
+    hours: (pickupRow.data?.hours as MenuSchedule | null | undefined) ?? null,
+  };
+
   // ConfirmProvider so the coupons panel can ask before deleting a code.
   return (
     <ConfirmProvider>
@@ -84,6 +102,9 @@ export default async function SettingsPage() {
         cardsEnabled={cardsEnabled}
         printerConfigured={printerConfigured}
         currencyLockedUntil={currencyLockedUntil}
+        pickup={pickup}
+        pickupAllowed={pickupAllowed}
+        pickupUnlocksWith={pickupUnlocksWith}
       />
     </ConfirmProvider>
   );

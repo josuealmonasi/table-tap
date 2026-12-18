@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 import type { FiscalSettings } from "@/lib/fiscal-settings";
 import type { Restaurant } from "@/lib/types";
+import type { MenuSchedule } from "@/lib/menu-schedule";
 
 /** The restaurant fields editable from Settings (server enforces per role). */
 export type SettingsInput = Pick<
@@ -35,7 +36,12 @@ export type SettingsInput = Pick<
   | "auto_print_kitchen"
   | "ticket_font"
   | "print_ticket_at_till"
-> & FiscalSettings;
+> & FiscalSettings & {
+  /** Order ahead, saved in `restaurant_pickup_settings` (`pickup-settings.ts`). */
+  pickup_enabled: boolean;
+  pickup_prep_minutes: number;
+  pickup_hours: MenuSchedule | null;
+};
 
 /**
  * Saves restaurant settings through the role-checked /api/settings route

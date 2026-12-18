@@ -22,6 +22,7 @@ import LogoCard from "./LogoCard.react-component";
 import RestaurantCard from "./RestaurantCard.react-component";
 import TaxCard from "./TaxCard.react-component";
 import OrderingCard from "./OrderingCard.react-component";
+import PickupCard, { type PickupSettingsView } from "./PickupCard.react-component";
 import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard.react-component";
 
 interface SettingsFormProps {
@@ -42,6 +43,12 @@ interface SettingsFormProps {
   printerConfigured?: boolean;
   /** The 1st of next month while this month has card fees; null when free to change. */
   currencyLockedUntil?: string | null;
+  /** Order ahead's saved settings; absent leaves the card out. */
+  pickup?: PickupSettingsView;
+  /** Whether the plan includes order ahead. */
+  pickupAllowed?: boolean;
+  /** The cheapest plan with order ahead, when this one lacks it. */
+  pickupUnlocksWith?: string;
 }
 
 /** Dashboard Settings: identity + service charge (owner), tax + pausing (owner + manager). */
@@ -56,6 +63,9 @@ export default function SettingsForm({
   cardsEnabled = false,
   printerConfigured = false,
   currencyLockedUntil = null,
+  pickup,
+  pickupAllowed = false,
+  pickupUnlocksWith = "servicio",
 }: SettingsFormProps) {
   const { saving, save } = useSettings();
   const t = useT();
@@ -89,6 +99,18 @@ export default function SettingsForm({
             saving={saving}
             save={save}
           />
+
+          {/* Order ahead: the owner's hours, the floor's switch and time. */}
+          {pickup && (
+            <PickupCard
+              settings={pickup}
+              isOwner={isOwner}
+              allowed={pickupAllowed}
+              unlocksWith={pickupUnlocksWith}
+              saving={saving}
+              save={save}
+            />
+          )}
 
           {/* The floor's: how long the kitchen should take before a ticket
               warns, on the board everyone in the kitchen is watching. */}
