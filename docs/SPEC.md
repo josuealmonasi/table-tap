@@ -4613,9 +4613,10 @@ Customer and settings screens (PR 3; no schema).
 - Checks. `pickup-mode.spec.ts`, `useCheckout-pickup.spec.ts`,
   `cart-pickup.react-component.spec.tsx`, `pickup-role-split.spec.ts`. The PR 6
   development mock seed enables all-day pickup with the default 20-minute
-  preparation time, and marks its fake Stripe account charge-ready so
-  `pickup_intake_v1` answers open for the browser gates. Production mock seeding
-  keeps intake off. Two paid, card-backed demo pickups (ready and picked up)
+  preparation time. The demo has no card processor, so `pickup_intake_v1` still
+  answers off; `layout`, `promises` and `api` lend it a fake account for the
+  checks that need intake open and take it back. Production mock seeding keeps
+  pickup off. Two paid, card-backed demo pickups (ready and picked up)
   have obviously fake private contacts; the ready progress row is inserted
   before its private contact, so it cannot enqueue a demo ready email.
 
@@ -4758,7 +4759,7 @@ Notes for later PRs.
   checks the pickup tracker projection. `pnpm money` reconciles the seeded
   pickups against their card payments.
 - Not covered by any gate yet: a paid pickup run end to end against Stripe's
-  sandbox (checkout through handoff, and a no-show refund). The seeded account
+  sandbox (checkout through handoff, and a no-show refund). The lent account
   is fake, so Stripe refuses its charges.
 - Done (2026-12-18): the privacy notice's pickup paragraph and its PDFs.
 

@@ -21,7 +21,7 @@ function pickupClientKey(address, restaurantId) {
 }
 
 // Order ahead: a pickup through the diner's checkout, and the owner's switch.
-// The development seed starts open; refusal cases switch it off explicitly.
+// The development seed switches it on; refusal cases switch it off explicitly.
 
 const ALL_DAY = { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] };
 
@@ -193,7 +193,8 @@ export function pickupSettingsCases(fx) {
           || `saved ${JSON.stringify(data)}`;
       } },
     { name: "POST /api/settings (manager cannot set pickup hours)", as: "manager", method: "POST", path: "/api/settings",
-      body: { pickup_hours: ALL_DAY }, expect: [403], expectError: /forbidden|sin permiso/i },
+      body: { pickup_hours: ALL_DAY }, expect: [403],
+      expectError: /no puedes cambiar ese ajuste|can.t change that setting/i },
     { name: "POST /api/settings (manager switches pickup off)", as: "manager", method: "POST", path: "/api/settings",
       arrange: restore, body: { pickup_enabled: false }, expect: [200] },
   ];

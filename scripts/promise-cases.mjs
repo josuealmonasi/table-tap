@@ -4,6 +4,7 @@
 // Split from the runner for the same reason layout-paths is: this is the list
 // and that is the work. Adding a state means touching this file only.
 // ============================================================================
+import { LENT_ACCOUNT_PREFIX } from "./lent-stripe-account.mjs";
 
 /**
  * What is measured inside each section, in the page.
@@ -126,6 +127,20 @@ const kept = {};
 const uprootCombo = (admin, c) =>
   admin.from("promotions").delete().eq("restaurant_id", c.restaurantId).eq("name", AUDIT_COMBO);
 const pickupMenu = (_admin, c) => `/r/${c.restaurantId}`;
+// Intake also needs card payments, which the demo has not got. Lent to the
+// closed cases too, or they would pass for the wrong reason. The audit puts
+// the restaurant's own account back after every state.
+const lendCards = async (admin, c, more = {}) => {
+  const { error } = await admin.from("restaurants")
+    .update({ stripe_account_id: LENT_ACCOUNT_PREFIX, stripe_charges_enabled: true, ...more }).eq("id", c.restaurantId);
+  if (error) throw new Error(`could not lend the demo card payments: ${error.message}`);
+};
+const setPickupHours = async (admin, c, hours) => {
+  const { error } = await admin.from("restaurant_pickup_settings").update({ enabled: true, hours })
+    .eq("restaurant_id", c.restaurantId);
+  if (error) throw new Error(`could not set the pickup hours: ${error.message}`);
+};
+const ALL_DAY = { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] };
 const closedPickupHours = async (admin, c) => {
   const { data: restaurant } = await admin.from("restaurants").select("timezone").eq("id", c.restaurantId).single();
   const today = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -137,23 +152,21 @@ export const STATES = [
   {
     name: "pickup open · cart choice",
     as: "diner", path: pickupMenu, prepareCart: true,
-    apply: async (admin, c) => admin.from("restaurant_pickup_settings").update({ enabled: true,
-      hours: { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] } }).eq("restaurant_id", c.restaurantId),
+    apply: async (admin, c) => { await lendCards(admin, c); await setPickupHours(admin, c, ALL_DAY); },
     says: /¿Cómo lo quieres\?|How do you want it/i,
     keeps: /Para recoger|For pickup/i,
   },
   {
     name: "pickup paused · no cart choice",
     as: "diner", path: pickupMenu, prepareCart: true,
-    apply: (admin, c) => admin.from("restaurants").update({ accepting_orders: false }).eq("id", c.restaurantId),
+    apply: (admin, c) => lendCards(admin, c, { accepting_orders: false }),
     says: /Total/i,
     offers: /Para recoger|For pickup/i,
   },
   {
     name: "pickup hours closed · no cart choice",
     as: "diner", path: pickupMenu, prepareCart: true,
-    apply: async (admin, c) => admin.from("restaurant_pickup_settings")
-      .update({ hours: await closedPickupHours(admin, c) }).eq("restaurant_id", c.restaurantId),
+    apply: async (admin, c) => { await lendCards(admin, c); await setPickupHours(admin, c, await closedPickupHours(admin, c)); },
     says: /Total/i,
     offers: /Para recoger|For pickup/i,
   },
@@ -166,9 +179,8 @@ export const STATES = [
   {
     name: "pickup settings · manager cannot edit hours",
     as: "manager", path: "/dashboard/settings",
-    says: /Recoger en el local|Pickup/i,
+    says: /Solo el dueño cambia el horario|Only the owner changes the hours/i,
     offers: /Editar horario|Edit hours/i,
-    keeps: /Solo el dueño cambia el horario|Only the owner changes the hours/i,
   },
   {
     name: "a divided bill with a paid slot offers parts, not the whole bill",

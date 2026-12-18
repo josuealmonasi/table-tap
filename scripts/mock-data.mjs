@@ -259,18 +259,12 @@ async function seedDemo(pg, production) {
       [rid, keptStripe.stripe_account_id, keptStripe.stripe_charges_enabled],
     );
     console.log(`  Stripe link kept: ${keptStripe.stripe_account_id}`);
-  } else if (!production) {
-    // The browser gates need intake to answer open, but development has no
-    // connected Stripe account. This deliberately fake account only lets the
-    // seeded gate reach checkout; Stripe itself still refuses the charge.
-    await pg.query(
-      "update restaurants set stripe_account_id = 'acct_api_check', stripe_charges_enabled = true where id = $1",
-      [rid],
-    );
   }
 
-  // Public pickup intake is open only in the development mock seed consumed
-  // by the gates. Production seeding always leaves it switched off.
+  // Pickup is switched on only in the development seed; production seeding
+  // leaves it off. The demo has no card processor, so intake still answers
+  // "off": a gate that needs it open lends a fake account for that check and
+  // takes it back (scripts/lent-stripe-account.mjs says why it must not stay).
   if (!production) {
     await pg.query(
       `insert into restaurant_pickup_settings (restaurant_id, enabled, prep_minutes, hours)
@@ -522,7 +516,8 @@ async function seedDemo(pg, production) {
 
   // One ready pickup exercises the counter desk; one completed handoff makes
   // the tracker and order history show the resolved state. Contacts are fake
-  // and live only in the server-only private table.
+  // and live only in the server-only private table. Their payments come from
+  // the ledger step below, which writes one for every paid order.
   if (!production) {
     const pickupDish = products[0];
     const pickupLines = [{ itemId: pickupDish.id, name: pickupDish.name, price: Number(pickupDish.price),
@@ -551,11 +546,6 @@ async function seedDemo(pg, production) {
         `insert into order_pickup_private (order_id, restaurant_id, customer_name, email)
          values ($1, $2, $3, $4)`,
         [id, rid, pickedUp ? "Cliente Demo" : "Ana Demo", "cliente@example.com"],
-      );
-      await pg.query(
-        `insert into payments (restaurant_id, order_id, amount, tip, method, created_at, recorded_at)
-         values ($1, $2, $3, 0, 'card', $4, $4)`,
-        [rid, id, total, at],
       );
     }
   }
