@@ -35,6 +35,7 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_expire_online_load_v1", "uuid, uuid, text, text, boolean, text"],
   ["saldo_till_load_v1", "uuid, uuid, text, bigint, text, uuid, text, text"],
   ["saldo_finish_refund_obligation_v1", "uuid, uuid, text, text, bigint"],
+  ["saldo_fail_refund_obligation_v1", "uuid, uuid, text, text, boolean, bigint"],
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
   "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
@@ -64,6 +65,7 @@ describe("saldo's SQL is server-only and torn down", () => {
     for (const name of ["saldo_open_account_v1", "saldo_accept_terms_v1", "saldo_reserve_load_v1", "saldo_post_load_v1",
       "saldo_cancel_load_v1", "saldo_post_bonus_v1", "saldo_place_hold_v1", "saldo_release_hold_v1", "saldo_debit_v1",
       "saldo_set_frozen_v1", "saldo_reissue_card_v1", "saldo_configure_v1", "saldo_open_online_load_v1",
+      "saldo_fail_refund_obligation_v1",
       "saldo_bind_online_load_v1", "saldo_credit_online_load_v1", "saldo_expire_online_load_v1", "saldo_till_load_v1",
       "saldo_finish_refund_obligation_v1"]) {
       const fn = body(name);
@@ -80,7 +82,13 @@ describe("saldo's SQL is server-only and torn down", () => {
       expect(drop).toContain(`drop table if exists ${table} cascade;`);
     }
     expect(section).toContain("execute format('grant select on public.%I to service_role', t);");
-    expect(section).not.toMatch(/grant (insert|update|delete)[^;]* on (public\.)?saldo_/);
+    // The one write the server makes directly: the recovery job's failure count
+    // on fundings and refund obligations, that column only (the guard freezes the rest).
+    const recovery = ["saldo_fundings", "saldo_refund_obligations"]
+      .map(table => `grant update (recovery_failures) on public.${table} to service_role;`);
+    for (const grant of recovery) expect(section).toContain(grant);
+    const others = recovery.reduce((text, grant) => text.split(grant).join(""), section);
+    expect(others).not.toMatch(/grant (insert|update|delete)[^;]* on (public\.)?saldo_/);
   });
 
   it("makes the journal, lots, draws, audit and terms immutable, and archives them on deletion", () => {

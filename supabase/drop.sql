@@ -3,6 +3,7 @@
 -- calling saldo_shift_cash_loads_v1 until schema.sql is applied again.
 drop table if exists saldo_refund_obligations cascade;
 drop table if exists saldo_fundings cascade;
+drop function if exists public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint);
 drop function if exists public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint);
 drop function if exists public.saldo_till_load_v1(uuid, uuid, text, bigint, text, uuid, text, text);
 drop function if exists public.saldo_expire_online_load_v1(uuid, uuid, text, text, boolean, text);

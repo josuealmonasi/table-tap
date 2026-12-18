@@ -23826,6 +23826,11 @@ do $$ declare t text; begin
     execute format('grant select on public.%I to service_role', t);
   end loop;
 end $$;
+-- The recovery job counts a stuck row's failed attempts with a plain update:
+-- that one column, and the guard trigger (saldo_guard_funding_v1) keeps every
+-- other column of a funding or refund obligation frozen (PR 3).
+grant update (recovery_failures) on public.saldo_fundings to service_role;
+grant update (recovery_failures) on public.saldo_refund_obligations to service_role;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
 -- The journal, its lots, their draws, the audit and the terms are written once.
@@ -24047,8 +24052,8 @@ grant execute on function public.saldo_accept_terms_v1(uuid, uuid, text, text, t
 --   venue exposure  every account's posted + pending + amount <= venue_max_exposure_cents
 --   venue, 24 hours the same 24-hour sum over the restaurant <= venue_max_loads_24h_cents
 --   cashier         a cash or terminal load: the cashier's 24-hour sum and count
--- A pending load stops reserving when it expires; posting it later re-checks
--- the balance and rolling caps (PR 3 turns a refusal there into a same-source refund).
+-- A pending load stops reserving when it expires; posting it after that
+-- re-checks the rolling caps and exposure (PR 3 turns a refusal there into a same-source refund).
 create or replace function public.saldo_reserve_load_v1(p_restaurant uuid, p_account uuid, p_amount_cents bigint,
   p_channel text, p_cashier uuid, p_expires_at timestamptz, p_client_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -24136,9 +24141,10 @@ revoke all on function public.saldo_entry_result_v1(public.saldo_entries, boolea
 -- unique, and a reservation posts once. Posting does not ask whether saldo is
 -- still offered, nor whether the account was frozen since: the money was
 -- already received and belongs on the account (a frozen account cannot spend
--- it). It does re-check the balance cap and the rolling card, venue and
--- cashier caps, which an expired reservation no longer held; a refusal there
--- on captured money becomes one refund obligation (PR 3).
+-- it). It re-checks the balance cap, and once the reservation has expired
+-- (it no longer held its room) the rolling card, venue and cashier caps and
+-- the venue exposure; a refusal there on captured money becomes one refund
+-- obligation (PR 3).
 create or replace function public.saldo_post_load_v1(p_restaurant uuid, p_reservation uuid, p_source_type text,
   p_source_ref text, p_actor text, p_client_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -24166,21 +24172,36 @@ begin
   if v_caps.restaurant_id is null then raise exception 'saldo_refused:unavailable'; end if;
   select * into v_fig from public.saldo_figures_v1(v_res.account_id);
   if v_fig.posted_cents + v_res.amount_cents > v_caps.max_balance_cents then raise exception 'saldo_refused:cap_balance'; end if;
-  -- The rolling caps again, as of now and counting posted loads only: an
-  -- expired reservation stopped holding its room, and loads posted since may
-  -- have used it (Codex review of #887). This reservation is still pending,
-  -- so it never counts itself.
-  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
-   where r.account_id = v_res.account_id and r.status = 'posted' and r.posted_at > v_since;
-  if v_sum + v_res.amount_cents > v_caps.max_card_loads_24h_cents then raise exception 'saldo_refused:cap_card_24h'; end if;
-  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
-   where r.restaurant_id = p_restaurant and r.status = 'posted' and r.posted_at > v_since;
-  if v_sum + v_res.amount_cents > v_caps.venue_max_loads_24h_cents then raise exception 'saldo_refused:cap_venue_24h'; end if;
-  if v_res.cashier_id is not null then
-    select coalesce(sum(r.amount_cents), 0), count(*) into v_sum, v_count from public.saldo_load_reservations r
-     where r.restaurant_id = p_restaurant and r.cashier_id = v_res.cashier_id and r.status = 'posted' and r.posted_at > v_since;
-    if v_sum + v_res.amount_cents > v_caps.cashier_max_loads_24h_cents or v_count + 1 > v_caps.cashier_max_loads_24h_count then
-      raise exception 'saldo_refused:cap_cashier';
+  -- An expired reservation stopped holding its room, and loads since may have
+  -- used it (Codex review of #887): the rolling caps and the venue exposure
+  -- again, as of now. A reservation still live held its room all along, so it
+  -- posts even when these caps were lowered since; for that reason the live
+  -- ones count here, or an expired load would take the room they were
+  -- promised. This one is pending and expired, so it never counts itself.
+  if v_res.expires_at <= pg_catalog.now() then
+    if v_fig.posted_cents + v_fig.pending_cents + v_res.amount_cents > v_caps.max_balance_cents then
+      raise exception 'saldo_refused:cap_balance';
+    end if;
+    select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+     where r.account_id = v_res.account_id and ((r.status = 'posted' and r.posted_at > v_since)
+       or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+    if v_sum + v_res.amount_cents > v_caps.max_card_loads_24h_cents then raise exception 'saldo_refused:cap_card_24h'; end if;
+    select coalesce(sum(e.delta_cents), 0) + coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+        where r.restaurant_id = p_restaurant and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)
+      into v_sum from public.saldo_entries e where e.restaurant_id = p_restaurant;
+    if v_sum + v_res.amount_cents > v_caps.venue_max_exposure_cents then raise exception 'saldo_refused:cap_venue_exposure'; end if;
+    select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+     where r.restaurant_id = p_restaurant and ((r.status = 'posted' and r.posted_at > v_since)
+       or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+    if v_sum + v_res.amount_cents > v_caps.venue_max_loads_24h_cents then raise exception 'saldo_refused:cap_venue_24h'; end if;
+    if v_res.cashier_id is not null then
+      select coalesce(sum(r.amount_cents), 0), count(*) into v_sum, v_count from public.saldo_load_reservations r
+       where r.restaurant_id = p_restaurant and r.cashier_id = v_res.cashier_id
+         and ((r.status = 'posted' and r.posted_at > v_since)
+           or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+      if v_sum + v_res.amount_cents > v_caps.cashier_max_loads_24h_cents or v_count + 1 > v_caps.cashier_max_loads_24h_count then
+        raise exception 'saldo_refused:cap_cashier';
+      end if;
     end if;
   end if;
   insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
@@ -24595,7 +24616,9 @@ grant execute on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, 
 
 -- Fundings and refund obligations move forward only: a pending funding is
 -- bound, credited, cancelled or owed back; a cancelled one can only become
--- owed back (its money arrived late); nothing else about either ever changes.
+-- owed back (its money arrived late); a due refund settles or fails, and a
+-- settled one can still fail (Stripe reversed it); nothing else about either
+-- ever changes but the recovery job's failure count.
 create or replace function public.saldo_guard_funding_v1()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_free text[];
@@ -24621,6 +24644,8 @@ begin
       raise exception 'a saldo refund reference is immutable';
     end if;
     v_free := case when old.status = 'due' then array['status', 'stripe_refund_id', 'completed_at', 'recovery_failures']
+      -- A refund Stripe reported succeeded and then failed: still owed.
+      when old.status = 'refunded' and new.status = 'failed' then array['status', 'completed_at', 'recovery_failures']
       else array['recovery_failures'] end;
   end if;
   if (pg_catalog.to_jsonb(new) - v_free) is distinct from (pg_catalog.to_jsonb(old) - v_free) then
@@ -24852,7 +24877,7 @@ begin
       cash_shift_id, cashier_id, entry_id, folio, client_key, request_hash, credited_at)
     values (v_id, p_restaurant, v_account.id, (v_res->>'reservation_id')::uuid, p_rail, p_amount_cents, 'credited', v_ref,
       v_shift, p_cashier, (v_entry->>'entry_id')::uuid, public.saldo_next_folio_v1(p_restaurant), p_client_key, v_hash,
-      pg_catalog.now())
+      pg_catalog.clock_timestamp())
     returning * into v_row;
   return public.saldo_funding_result_v1(v_row, false);
 end $$;
@@ -24887,3 +24912,34 @@ begin
 end $$;
 revoke all on function public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint) from public, anon, authenticated;
 grant execute on function public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint) to service_role;
+
+-- A refund Stripe reports failed or canceled after the fact (refund.failed,
+-- or refund.updated to failed): the obligation is failed again, even one
+-- already settled, so the money shows as still owed and the owner and the
+-- platform admin see it to review (PR 5 resolves it). The event's connected
+-- account, mode, refund and amount must match the obligation. Idempotent: a
+-- failed obligation answers as it is.
+create or replace function public.saldo_fail_refund_obligation_v1(p_restaurant uuid, p_obligation uuid,
+  p_refund_id text, p_stripe_account text, p_livemode boolean, p_amount_cents bigint)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_refund_obligations;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_refund_obligations o
+   where o.restaurant_id = p_restaurant and o.id = p_obligation for update;
+  if not found then raise exception 'saldo_refused:obligation'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$'
+    or v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or p_amount_cents is distinct from v_row.amount_cents
+    or (v_row.stripe_refund_id is not null and v_row.stripe_refund_id <> p_refund_id) then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  if v_row.status <> 'failed' then
+    update public.saldo_refund_obligations set status = 'failed', stripe_refund_id = coalesce(v_row.stripe_refund_id, p_refund_id),
+        completed_at = pg_catalog.clock_timestamp()
+      where id = v_row.id returning * into v_row;
+  end if;
+  return jsonb_build_object('obligation_id', v_row.id, 'status', v_row.status, 'stripe_refund_id', v_row.stripe_refund_id);
+end $$;
+revoke all on function public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint) from public, anon, authenticated;
+grant execute on function public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint) to service_role;

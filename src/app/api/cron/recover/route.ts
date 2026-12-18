@@ -22,7 +22,7 @@ import { signedRecoveryAuthorized } from "@/lib/recovery/signed-auth";
 import { schedulerHealth } from "@/lib/recovery/health.mjs";
 import { purgeAccounting } from "@/lib/recovery/accounting-purge";
 import { recoverCheckouts } from "@/lib/recovery/checkouts";
-import { recoverSaldoLoads, saldoRecoveryDue } from "@/lib/recovery/saldo-loads";
+import { recoverSaldoLoads, saldoRecoveryDue, saldoReviewCount } from "@/lib/recovery/saldo-loads";
 import { recoverPickupReady } from "@/lib/recovery/pickup-ready";
 import { stripeLiveMode } from "@/lib/diner-checkout";
 import { mailConfigured } from "@/lib/mail";
@@ -133,6 +133,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
         typeof checkouts !== "number" || !Number.isSafeInteger(checkouts) || checkouts < 0) return null;
     if ((await stockEmailWork(db, new Date(), AbortSignal.timeout(1500))).length) return null;
     if (await saldoRecoveryDue(db, AbortSignal.timeout(1500))) return null;
+    const saldoReview = await saldoReviewCount(db, AbortSignal.timeout(1500));
     // A ready notice is due: run now rather than at the top of the hour. The
     // contact purge waits for the hourly full run.
     const { data: notice, error: noticeError } = await db.rpc("pickup_ready_due_v1").abortSignal(AbortSignal.timeout(1500));
@@ -149,7 +150,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
         accounting: empty("retention_expired_at"), daily_digest: empty("restaurant local 07:00"),
         stock_email: empty(STOCK_EMAIL_AGE_BASIS), pickup_ready: empty("next_attempt_at"),
         checkouts: { ...empty(), needs_review: checkouts },
-        saldo_loads: empty(),
+        saldo_loads: { ...empty(), needs_review: saldoReview },
       },
       // The full drain reports missing mail configuration even on an empty queue.
       drained: { claimed: 0, sent: 0, retrying: 0, failed: 0, released: 0, expired: 0, errors: mailConfigured() ? 0 : 1 },

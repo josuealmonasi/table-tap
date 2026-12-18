@@ -4802,10 +4802,12 @@ may be lowered but never raised past the pilot's.
 | One cashier's till loads, rolling 24 h | MX$5,000 and 20 loads | `cashier_max_loads_24h_cents`, `_count` |
 
 Bonus credit counts toward the balance and venue exposure caps, not the 24-hour
-load caps (it is not money in). Posting a reservation re-checks the balance
-cap and the rolling card, venue and cashier caps as of the posting time,
-counting posted loads only, because an expired reservation no longer held its
-headroom and loads posted since may have used it (Codex review of #887). On
+load caps (it is not money in). A reservation that is still live held its room,
+so it posts even if the rolling, exposure or cashier caps were lowered since;
+only the balance cap is always checked. Posting one that has **expired**
+re-checks the balance, the rolling card, venue and cashier caps and the venue
+exposure as of the posting time, counting posted loads and other live
+reservations, because it no longer held its headroom (Codex review of #887). On
 captured online money a refusal there becomes the load's one refund obligation
 (PR 3).
 
@@ -4889,26 +4891,35 @@ account, mode, session, currency, amount and payment intent with the saved
 attempt and writes nothing if one differs (`funding_mismatch`). A duplicate
 delivery answers the first outcome. `checkout.session.expired` cancels the
 reservation (`saldo_expire_online_load_v1`). A capture that cannot be credited
-(over the balance cap or a rolling 24-hour cap when it posts, or its
-reservation already cancelled) becomes **one refund obligation** (`saldo_refund_obligations`, unique per
+(over the balance cap when it posts, over a rolling or exposure cap when its
+reservation had expired, or its reservation already cancelled) becomes **one refund obligation** (`saldo_refund_obligations`, unique per
 funding), sent at once on the same charge and account
 (`src/lib/saldo/refund-obligation.ts`, idempotency key
 `saldo-refund-<funding>`) and recorded with
-`saldo_finish_refund_obligation_v1`; recovery retries it. A posted load on a
+`saldo_finish_refund_obligation_v1`; recovery retries it. If Stripe fails or
+cancels that refund later (`refund.failed`, or `refund.updated` to failed), the
+Connect webhook moves the obligation to `failed`, even from `refunded`
+(`saldo_fail_refund_obligation_v1`, which matches account, mode, refund and
+amount). Failed obligations are counted with the cases to review in the
+platform health panel and the recovery result. A posted load on a
 frozen account or after saldo is switched off still credits: the money was
 received. Top-up sessions never reach the order paths, and their refunds queue
 no fee reconciliation. Recovery (`src/lib/recovery/saldo-loads.ts`, job
 `saldo_loads`) reads pending attempts older than two minutes from Stripe,
 replays an unbound attempt's frozen request to get its session back, and
-sends due obligations; three permanent failures leave a row for review.
+sends due obligations; three permanent failures leave a row for review. The
+count is `recovery_failures`, the only column of either table the server's role
+may update directly.
 
 **Till** (`POST /api/saldo/till-load { code, amountCents, rail, terminalRef?,
 termsVersion, key }`, owner, manager or cashier). `saldo_till_load_v1` writes
 the evidence and the credit in one transaction. Cash needs an open shift in
 MXN and counts in the drawer as money in, never as a sale (`cash_shift_totals`
-→ `saldoLoads`, included in `expected`). A terminal load names its voucher
+→ `saldoLoads`, included in `expected`; the open shift and the printed close
+show it as its own line when there was any). A terminal load names its voucher
 reference, used once per restaurant. The cashier is re-read under the lock and
-the cashier caps apply. Online only: a body carrying the offline till's
+the cashier caps apply; the route checks the role before it reads the card, so
+any other login opens no account and records no terms. Online only: a body carrying the offline till's
 `offline` field is refused (`refusal: "offline"`).
 
 Both routes are rate limited **fail-closed** (`onError: "refuse"`) and answer a
@@ -4920,8 +4931,12 @@ capture is one obligation, cash needs an open MXN shift, a terminal reference
 is used once, frozen/off/downgrade refuse new loads, cross-tenant, written
 once), `pnpm money` (`scripts/money-saldo-loads.mjs`: every load entry has one
 credited funding of its amount, every credited funding its evidence, every cash
-load sits in its open MXN shift, every funding owed back has one obligation,
+load sits in its open MXN shift, a closed shift's expected cash includes them
+(`scripts/money-shifts.mjs`), every funding owed back has one obligation,
 every reservation agrees with its funding) and `pnpm api`
 (`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
 leaves journal rows that cannot be deleted). Still to read Saldo (PR 5/6): the
-till's day totals, the register close screen, analytics and exports.
+till's day totals, the register close screen, analytics and exports. Left for
+PR 5: terminal loads in the terminal deposit ledger, refunds of a top-up made
+by hand in the Stripe dashboard, disputes of a top-up, and resolving a failed
+refund obligation.

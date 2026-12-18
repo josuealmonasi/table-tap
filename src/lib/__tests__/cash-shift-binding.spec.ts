@@ -61,3 +61,19 @@ it("the money gate rebuilds both shifts from the binding", () => {
   checkClosedShifts({ ...rows, payments: [{ ...late, cash_shift_id: null }] }, { ok: () => {}, bad: (m: string) => bad.push(m), info: () => {} });
   expect(bad.some(m => m.includes("shift B"))).toBe(true);
 });
+
+it("the money gate counts the drawer's saldo cash top-ups in expected cash", () => {
+  const S = { id: "S", restaurant_id: "r", currency: "MXN", opened_at: "2026-12-18T08:00:00Z", closed_at: "2026-12-18T12:00:00Z",
+    opening_amount: 100, expected_cash: 300, counted_cash: 300, difference: 0 };
+  const load = { id: "f", restaurant_id: "r", cash_shift_id: "S", rail: "cash", status: "credited", amount_cents: 20000,
+    currency: "MXN", credited_at: "2026-12-18T10:00:00Z" };
+  // Another drawer's load and a terminal load are not this drawer's cash.
+  const other = [{ ...load, id: "g", cash_shift_id: "T" }, { ...load, id: "h", rail: "terminal", cash_shift_id: null }];
+  const rows = { cash_shifts: [S], payments: [], refund_operations: [], cash_movements: [], held_cash_receipts: [], user_logs: [],
+    orders: [], saldo_fundings: [load, ...other] };
+  const bad: string[] = [];
+  checkClosedShifts(rows, { ok: () => {}, bad: (m: string) => bad.push(m), info: () => {} });
+  expect(bad).toEqual([]);
+  checkClosedShifts({ ...rows, saldo_fundings: other }, { ok: () => {}, bad: (m: string) => bad.push(m), info: () => {} });
+  expect(bad.some(m => m.includes("shift S"))).toBe(true);
+});

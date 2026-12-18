@@ -36,7 +36,8 @@ vi.mock("../price-recipients", () => ({ recoverPriceRecipients: jobs.price_recip
 vi.mock("../price-moves", () => ({ recoverPriceMoves: jobs.price_moves, recoverPriceCatalogue: jobs.price_catalogue }));
 vi.mock("../accounting-purge", () => ({ purgeAccounting: jobs.accounting }));
 vi.mock("../checkouts", () => ({ recoverCheckouts: jobs.checkouts }));
-vi.mock("../saldo-loads", () => ({ recoverSaldoLoads: jobs.saldo_loads, saldoRecoveryDue: async () => false }));
+vi.mock("../saldo-loads", () => ({ recoverSaldoLoads: jobs.saldo_loads, saldoRecoveryDue: async () => false,
+  saldoReviewCount: async () => 4 }));
 vi.mock("../pickup-ready", () => ({ recoverPickupReady: jobs.pickup_ready }));
 const { GET, POST } = await import("@/app/api/cron/recover/route");
 const clean = { done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis: "created_at" };
@@ -181,6 +182,7 @@ it("skips idle jobs and still reports review counts and writes the signed heartb
   expect(Object.keys(body.jobs).sort()).toEqual(Object.keys(jobs).sort());
   expect(body.jobs.refunds).toEqual({ ...clean, needs_review: 2 });
   expect(body.jobs.checkouts).toEqual({ ...clean, needs_review: 3 });
+  expect(body.jobs.saldo_loads).toEqual({ ...clean, needs_review: 4 });
   expect(body.tickets).toEqual({ claimed: 0, sent: 0, retrying: 0, failed: 0, released: 0, errors: 0, expired: 0 });
   expect(insert).toHaveBeenCalledExactlyOnceWith({ source: "database", ok: true });
   expect(context).not.toHaveBeenCalled();

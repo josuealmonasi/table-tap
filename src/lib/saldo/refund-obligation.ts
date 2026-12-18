@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { SaldoDb } from "./call";
-import { finishRefundObligation } from "./loads";
+import { failRefundObligation, finishRefundObligation } from "./loads";
 
 interface Obligation {
   id: string;
@@ -36,4 +36,41 @@ export async function sendSaldoRefund(db: SaldoDb, client: Stripe, restaurantId:
     { id: refund.id, status: refund.status, amount: refund.amount });
   if (!finished.ok) throw new Error(`Could not record the saldo refund: ${finished.refusal ?? finished.error}`);
   return finished.data.status === "refunded";
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FAILED = new Set(["failed", "canceled"]);
+
+/** The obligation a Stripe refund was sent for, from the metadata sendSaldoRefund set on it. */
+export function saldoRefundObligationId(refund: Pick<Stripe.Refund, "metadata">): string | null {
+  const id = refund.metadata?.saldo_refund_obligation;
+  return typeof id === "string" && UUID.test(id) ? id : null;
+}
+
+/**
+ * A saldo refund Stripe reports failed or canceled, from a signed Connect
+ * event: the obligation is failed again, even one already settled, so the
+ * money shows as owed and is counted for review. A refund that does not match
+ * its obligation (account, mode, id, amount) is logged and left alone; a
+ * database error throws so Stripe sends the event again.
+ */
+export async function failSaldoRefund(db: SaldoDb, refund: Stripe.Refund, account: string | undefined,
+  livemode: boolean): Promise<void> {
+  const obligationId = saldoRefundObligationId(refund);
+  if (!obligationId || !account || !FAILED.has(refund.status ?? "")) return;
+  const { data, error } = await db.from("saldo_refund_obligations").select("restaurant_id")
+    .eq("id", obligationId).eq("stripe_account_id", account).maybeSingle<{ restaurant_id: string }>();
+  if (error) throw new Error(`Could not read the saldo refund obligation: ${error.message}`);
+  if (!data) {
+    console.warn("Saldo refund failure for an unknown obligation", { obligationId, account });
+    return;
+  }
+  const failed = await failRefundObligation(db, data.restaurant_id, obligationId,
+    { id: refund.id, amount: refund.amount, stripeAccount: account, livemode });
+  if (failed.ok) return;
+  if (failed.refusal) {
+    console.warn("Saldo refund failure does not match its obligation", { obligationId, refusal: failed.refusal });
+    return;
+  }
+  throw new Error(`Could not record the failed saldo refund: ${failed.error}`);
 }

@@ -10,6 +10,8 @@ import { enqueueRefundFee } from "@/lib/refunds/fee-queue";
 import { DISPUTE_EVENTS } from "@/lib/disputes/types";
 import { ingestDispute } from "@/lib/disputes/ingest";
 import { expireSaldoSession, isSaldoSession, settleSaldoSession } from "@/lib/saldo/settle-load";
+import { failSaldoRefund, saldoRefundObligationId } from "@/lib/saldo/refund-obligation";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type Stripe from "stripe";
 
 export const runtime = "nodejs";
@@ -76,8 +78,11 @@ export async function POST(req: NextRequest) {
   // A refund Stripe reported as succeeded and then failed. Subscribe this
   // endpoint to `refund.failed` and `refund.updated` too; without them the
   // diner's money stays shown as returned.
+  // A saldo refund obligation that failed is owed again (and counted for review).
   if (REFUND_FAILURE_EVENTS.has(event!.type)) {
-    await reopenFailedRefund(event!.data.object as Stripe.Refund, event!.account);
+    const refund = event!.data.object as Stripe.Refund;
+    if (saldoRefundObligationId(refund)) await failSaldoRefund(createAdminClient(), refund, event!.account, event!.livemode);
+    else await reopenFailedRefund(refund, event!.account);
   }
 
   // Manual Stripe refunds can arrive after all our own returns reconciled.

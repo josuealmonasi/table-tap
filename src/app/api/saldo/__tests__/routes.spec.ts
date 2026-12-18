@@ -103,6 +103,16 @@ describe("POST /api/saldo/till-load", () => {
     expect(m.till).not.toHaveBeenCalled();
   });
 
+  it.each(["waiter", "kitchen"])("refuses a %s before reading the card: no account, no terms, one answer", async role => {
+    m.counter.mockResolvedValue({ restaurantId: RESTAURANT, role, email: "s@example.test", userId: "staff-1" });
+    const valid = await tillLoad(post("/api/saldo/till-load", cash));
+    const invalid = await tillLoad(post("/api/saldo/till-load", { ...cash, code: "not-a-card" }));
+    expect([valid.status, invalid.status]).toEqual([403, 403]);
+    expect(await valid.json()).toEqual(await invalid.json());
+    expect(m.cardAccount).not.toHaveBeenCalled();
+    expect(m.till).not.toHaveBeenCalled();
+  });
+
   it("refuses the offline path: saldo writes need a connection", async () => {
     const res = await tillLoad(post("/api/saldo/till-load", { ...cash, offline: { queuedAt: 1 } }));
     expect([res.status, (await res.json()).refusal]).toEqual([409, "offline"]);

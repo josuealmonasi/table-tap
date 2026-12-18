@@ -58,10 +58,15 @@ function isPermanentRecoveryError(error: unknown): boolean {
   return stripeRefusedOutright(error);
 }
 
-export async function countRecoveryReview(db: RecoveryContext["db"], tables: readonly ReviewTable[] = REVIEW_TABLES): Promise<number> {
+export async function countRecoveryReview(db: RecoveryContext["db"], tables: readonly ReviewTable[] = REVIEW_TABLES,
+  signal?: AbortSignal): Promise<number> {
   const counts = await Promise.all(tables.map(async table => {
-    const { count, error } = await db.from(table).select("id", { count: "exact", head: true })
-      .eq("recovery_failures", RECOVERY_REVIEW_THRESHOLD);
+    const query = db.from(table).select("id", { count: "exact", head: true });
+    // A saldo refund Stripe failed is still owed: it needs a person as much as a stuck row does.
+    const filtered = table === "saldo_refund_obligations"
+      ? query.or(`recovery_failures.eq.${RECOVERY_REVIEW_THRESHOLD},status.eq.failed`)
+      : query.eq("recovery_failures", RECOVERY_REVIEW_THRESHOLD);
+    const { count, error } = await (signal ? filtered.abortSignal(signal) : filtered);
     if (error || count === null) throw new Error(`${table}: ${error?.message ?? "Missing recovery review count"}`);
     return count;
   }));

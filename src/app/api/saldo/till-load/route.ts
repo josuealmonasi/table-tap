@@ -11,6 +11,8 @@ import { loadRefusal } from "@/lib/saldo/route-refusal";
 
 export const runtime = "nodejs";
 
+const SALDO_TILL_ROLES = new Set<string>(["owner", "manager", "cashier"]);
+
 interface TillLoadBody {
   code?: unknown; amountCents?: unknown; rail?: unknown; terminalRef?: unknown;
   termsVersion?: unknown; key?: unknown; offline?: unknown;
@@ -27,7 +29,11 @@ interface TillLoadBody {
 // queued offline sale shape is refused rather than taken.
 export async function POST(req: NextRequest) {
   const actor = await actingCounter();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  // The SQL's own cashier list, checked before the card's code is read: a
+  // login that may not load opens no account and records no terms, and gets
+  // the same answer whatever code it sent. Not TAKES_COUNTER_ORDERS alone,
+  // which may widen for selling without widening who takes saldo money.
+  if (!actor || !SALDO_TILL_ROLES.has(actor.role)) return await apiError("apiErr.forbidden", 403);
   const body = await jsonBody<TillLoadBody>(req);
   if (body?.offline !== undefined) return await loadRefusal("offline");
   // Fail closed: this route takes a card credential.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { actor, code, refused, restaurant, value } from "./fixtures.mjs";
-import { account, debit, figures, key, load, login, post, venue } from "./saldo-fixtures.mjs";
+import { account, debit, figures, key, load, login, post, reserve, venue } from "./saldo-fixtures.mjs";
 
 // Saldo, PR 3 of 6 (schema.sql, "Saldo, PR 3 of 6"): loading saldo online and
 // at the till. An online load credits once, only when every fact Stripe
@@ -46,6 +46,31 @@ const expiredReservation = (db, tenant, accountId, cents, { channel = "online", 
      created_at, client_key, request_hash)
    values ($1, $2, $3, $4, $5, now() - interval '1 minute', now() - interval '1 hour', $6, 'contract')
    returning id as value`, [tenant, accountId, cents, channel, cashier, key()]);
+
+/** A capture that arrived after its reservation expired: one refund obligation, due. */
+async function owedLoad(db, tenant, a, cents) {
+  const late = await online(db, tenant, a, cents);
+  await value(db, "select saldo_expire_online_load_v1($1, $2, $3, $4, false, 'expired') as value",
+    [tenant, late.funding_id, late.session, late.account]);
+  const owed = await credit(db, tenant, late);
+  assert.equal(owed.status, "refund_due");
+  return { ...late, obligation: owed.obligation_id };
+}
+
+/** Run one statement as the server's own role (service_role), as the recovery job does. */
+async function asService(db, sql, args, { denied = false } = {}) {
+  await db.query("savepoint service");
+  try {
+    await db.query("set local role service_role");
+    if (denied) return await assert.rejects(db.query(sql, args), { code: "42501" });
+    const result = await db.query(sql, args);
+    await db.query("reset role");
+    await db.query("release savepoint service");
+    return result;
+  } finally {
+    if (denied) await db.query("rollback to savepoint service");
+  }
+}
 
 export const saldoLoadCases = [
   ["saldo_online_load_credits_once_on_replay", async db => {
@@ -153,7 +178,8 @@ export const saldoLoadCases = [
     await refused(db, "saldo_refused:key_reused", () => till(db, tenant, a, 20001, { cashier, clientKey }));
     const row = (await db.query("select cash_shift_id, cashier_id from saldo_fundings where id = $1", [loaded.funding_id])).rows[0];
     assert.deepEqual([row.cash_shift_id, row.cashier_id], [shift, cashier]);
-    const totals = await value(db, "select cash_shift_totals($1, $2, now()) as value", [tenant, shift]);
+    // As the close does: after the load, not the transaction's start.
+    const totals = await value(db, "select cash_shift_totals($1, $2, clock_timestamp()) as value", [tenant, shift]);
     assert.deepEqual([Number(totals.saldoLoads), Number(totals.cashSales), Number(totals.expected)], [200, 0, 300],
       "money in the drawer, not a sale");
     assert.equal(await count(db, "payments where restaurant_id = $1", [tenant]), 0, "a load is never a payment");
@@ -256,6 +282,108 @@ export const saldoLoadCases = [
     await load(db, other.id, c.id, 100, { channel: "cash", cashier: counter });
     const third = await expiredReservation(db, other.id, c.id, 100, { channel: "cash", cashier: counter });
     await refused(db, "saldo_refused:cap_cashier", () => post(db, other.id, third));
+  }],
+  ["saldo_posting_rechecks_the_venue_exposure", async db => {
+    // The venue's outstanding saldo is MX$1,500: one MX$1,000 load posted
+    // after another reservation expired leaves no room for it to post.
+    const { id: tenant } = await venue(db, { venue_max_exposure_cents: 150000 });
+    const a = await account(db, tenant);
+    const b = await account(db, tenant);
+    const stale = await expiredReservation(db, tenant, b.id, 100000);
+    await load(db, tenant, a.id, 100000);
+    await refused(db, "saldo_refused:cap_venue_exposure", () => post(db, tenant, stale));
+  }],
+  ["saldo_live_reservation_posts_after_caps_are_lowered", async db => {
+    // A reservation that has not expired held its room all along: lowering the
+    // card, venue, exposure and cashier caps afterwards does not refuse it.
+    const { id: tenant, owner } = await venue(db);
+    const a = await account(db, tenant);
+    const b = await account(db, tenant);
+    const cashier = await login(db, tenant, "cashier");
+    await load(db, tenant, a.id, 100000, { channel: "cash", cashier });
+    const forA = await reserve(db, tenant, a.id, 100000, { channel: "cash", cashier });
+    const forB = await reserve(db, tenant, b.id, 100000);
+    await value(db, "select saldo_configure_v1($1, $2, true, $3, $4) as value", [tenant, owner,
+      { max_card_loads_24h_cents: 150000, venue_max_loads_24h_cents: 150000, venue_max_exposure_cents: 150000,
+        cashier_max_loads_24h_count: 1 }, key()]);
+    assert.equal((await post(db, tenant, forA.reservation_id)).kind, "load");
+    assert.equal((await post(db, tenant, forB.reservation_id)).kind, "load");
+    assert.deepEqual([(await figures(db, tenant, a.id)).posted, (await figures(db, tenant, b.id)).posted], [200000, 100000]);
+  }],
+  ["saldo_expired_reservation_never_takes_a_live_ones_room", async db => {
+    // The live reservation posts without a recheck, so the expired one must
+    // count it: on the card, the venue's exposure and day, and the cashier.
+    for (const [caps, sameCard, refusal] of [
+      [{ max_balance_cents: 150000 }, true, "cap_balance"],
+      [{ max_card_loads_24h_cents: 150000 }, true, "cap_card_24h"],
+      [{ venue_max_exposure_cents: 150000 }, false, "cap_venue_exposure"],
+      [{ venue_max_loads_24h_cents: 150000 }, false, "cap_venue_24h"],
+      [{ cashier_max_loads_24h_count: 1 }, false, "cap_cashier"]]) {
+      const { id: tenant } = await venue(db, caps);
+      const a = await account(db, tenant);
+      const b = sameCard ? a : await account(db, tenant);
+      const cashier = await login(db, tenant, "cashier");
+      const live = await reserve(db, tenant, a.id, 100000, { channel: "cash", cashier });
+      const stale = await expiredReservation(db, tenant, b.id, 100000, { channel: "cash", cashier });
+      await refused(db, `saldo_refused:${refusal}`, () => post(db, tenant, stale));
+      assert.equal((await post(db, tenant, live.reservation_id)).kind, "load", `${refusal}: the live one still posts`);
+    }
+  }],
+  ["saldo_service_role_can_only_bump_recovery_failures", async db => {
+    const { id: tenant } = await venue(db);
+    const a = await account(db, tenant);
+    const cashier = await login(db, tenant, "cashier");
+    const credited = await till(db, tenant, a, 1000, { rail: "terminal", cashier, ref: "VOUCHER-R1" });
+    const owed = await owedLoad(db, tenant, a, 20000);
+    await value(db, "select saldo_finish_refund_obligation_v1($1, $2, 're_test_recover1', 'succeeded', 20000) as value",
+      [tenant, owed.obligation]);
+    // Settled rows still take the job's failure count.
+    for (const [table, id] of [["saldo_fundings", credited.funding_id], ["saldo_refund_obligations", owed.obligation]]) {
+      const bumped = await asService(db, `update ${table} set recovery_failures = 3 where id = $1`, [id]);
+      assert.equal(bumped.rowCount, 1, `${table}: the recovery job flags a stuck row`);
+      assert.equal(await value(db, `select recovery_failures as value from ${table} where id = $1`, [id]), 3);
+    }
+    // No other column, settled or not.
+    for (const [sql, id] of [["update saldo_fundings set amount_cents = 2 where id = $1", credited.funding_id],
+      ["update saldo_fundings set status = 'cancelled' where id = $1", credited.funding_id],
+      ["update saldo_fundings set folio = 99 where id = $1", credited.funding_id],
+      ["update saldo_refund_obligations set status = 'due', completed_at = null where id = $1", owed.obligation],
+      ["update saldo_refund_obligations set amount_cents = 1 where id = $1", owed.obligation],
+      ["delete from saldo_refund_obligations where id = $1", owed.obligation]]) {
+      await asService(db, sql, [id], { denied: true });
+    }
+    // The guard trigger still freezes the rest for every writer.
+    await refused(db, "a settled saldo funding is immutable", () =>
+      db.query("update saldo_refund_obligations set status = 'due', completed_at = null where id = $1", [owed.obligation]));
+  }],
+  ["saldo_failed_refund_reopens_its_obligation", async db => {
+    const { id: tenant } = await venue(db);
+    const a = await account(db, tenant);
+    const owed = await owedLoad(db, tenant, a, 20000);
+    await value(db, "select saldo_finish_refund_obligation_v1($1, $2, 're_test_fail1', 'succeeded', 20000) as value",
+      [tenant, owed.obligation]);
+    const fail = (overrides = {}) => {
+      const f = { refund: "re_test_fail1", account: owed.account, livemode: false, cents: 20000, tenant, ...overrides };
+      return value(db, "select saldo_fail_refund_obligation_v1($1, $2, $3, $4, $5, $6) as value",
+        [f.tenant, owed.obligation, f.refund, f.account, f.livemode, f.cents]);
+    };
+    for (const wrong of [{ refund: "re_test_other1" }, { account: `acct_${code()}` }, { livemode: true }, { cents: 19999 },
+      { refund: "not_a_refund" }]) {
+      await refused(db, "saldo_refused:refund_mismatch", () => fail(wrong));
+    }
+    await refused(db, "saldo_refused:obligation", async () => fail({ tenant: (await restaurant(db)).id }));
+    assert.equal((await fail()).status, "failed", "a refund Stripe reversed is owed again");
+    assert.equal((await fail()).status, "failed", "delivered again, it changes nothing");
+    const row = (await db.query("select status, stripe_refund_id, completed_at from saldo_refund_obligations where id = $1",
+      [owed.obligation])).rows[0];
+    assert.deepEqual([row.status, row.stripe_refund_id, row.completed_at !== null], ["failed", "re_test_fail1", true]);
+    assert.equal((await value(db, "select saldo_finish_refund_obligation_v1($1, $2, 're_test_fail1', 'succeeded', 20000) as value",
+      [tenant, owed.obligation])).status, "failed", "a late succeeded answer does not settle it again");
+    // A due obligation whose refund failed before we recorded it takes the refund's id.
+    const due = await owedLoad(db, tenant, a, 30000);
+    const direct = await value(db, "select saldo_fail_refund_obligation_v1($1, $2, 're_test_fail2', $3, false, 30000) as value",
+      [tenant, due.obligation, due.account]);
+    assert.deepEqual([direct.status, direct.stripe_refund_id], ["failed", "re_test_fail2"]);
   }],
   ["saldo_fundings_are_written_once", async db => {
     const { id: tenant } = await venue(db);

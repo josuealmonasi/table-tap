@@ -100,3 +100,12 @@ export function finishRefundObligation(db: SaldoDb, restaurantId: string, obliga
   return callSaldo(db, "saldo_finish_refund_obligation_v1", { p_restaurant: restaurantId, p_obligation: obligationId,
     p_refund_id: refund.id, p_refund_status: refund.status ?? "pending", p_amount_cents: refund.amount });
 }
+
+/** A refund Stripe reports failed after the fact: the obligation is owed again. */
+export function failRefundObligation(db: SaldoDb, restaurantId: string, obligationId: string,
+  refund: { id: string; amount: number; stripeAccount: string; livemode: boolean }):
+  Promise<SaldoResult<{ obligation_id: string; status: "failed"; stripe_refund_id: string }>> {
+  return callSaldo(db, "saldo_fail_refund_obligation_v1", { p_restaurant: restaurantId, p_obligation: obligationId,
+    p_refund_id: refund.id, p_stripe_account: refund.stripeAccount, p_livemode: refund.livemode,
+    p_amount_cents: refund.amount });
+}

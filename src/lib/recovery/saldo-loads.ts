@@ -5,11 +5,13 @@ import { sendSaldoRefund } from "@/lib/saldo/refund-obligation";
 import { expireSaldoSession, settleSaldoSession } from "@/lib/saldo/settle-load";
 import { stripeRefusedOutright } from "@/lib/platform-fee";
 import type Stripe from "stripe";
-import { combineResults, isolateJob, RECOVERY_REVIEW_THRESHOLD, reportRecoveryReview, runBatch, trackRecoveryFailures,
+import { combineResults, countRecoveryReview, isolateJob, RECOVERY_REVIEW_THRESHOLD, reportRecoveryReview, runBatch, trackRecoveryFailures,
   type RecoveryContext, type ReviewableItem } from "./job";
 
 /** The webhook's head start: an attempt younger than this is left to it. */
 const SALDO_GRACE_MS = 2 * 60 * 1000;
+
+const SALDO_REVIEW = ["saldo_fundings", "saldo_refund_obligations"] as const;
 
 interface PendingFunding extends ReviewableItem {
   source_ref: string | null;
@@ -73,7 +75,7 @@ export async function recoverSaldoLoads(context: RecoveryContext) {
   row => sendSaldoRefund(db, client, row.restaurant_id, row.id),
   "created_at", { trackFailures: trackRecoveryFailures(context, "saldo_refund_obligations") }));
   const result = combineResults(await Promise.all([fundings, refunds]), "created_at");
-  return reportRecoveryReview(db, result, ["saldo_fundings", "saldo_refund_obligations"]);
+  return reportRecoveryReview(db, result, SALDO_REVIEW);
 }
 
 /** Whether the idle probe must run the full recovery: saldo work it does not know about. */
@@ -88,4 +90,9 @@ export async function saldoRecoveryDue(db: RecoveryContext["db"], signal: AbortS
   ]);
   if (open.error || owed.error || open.count === null || owed.count === null) return true;
   return open.count + owed.count > 0;
+}
+
+/** Saldo rows waiting for a person, for a run that had no other saldo work. */
+export function saldoReviewCount(db: RecoveryContext["db"], signal: AbortSignal): Promise<number> {
+  return countRecoveryReview(db, SALDO_REVIEW, signal);
 }
