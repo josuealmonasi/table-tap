@@ -18,6 +18,9 @@ import CartCheckoutActions from "./CartCheckoutActions.react-component";
 import PlaceIdentity from "./PlaceIdentity.react-component";
 import PrivacyHint from "./PrivacyHint.react-component";
 import type { PlaceIdentity as Identity } from "@/lib/place-identity";
+import type { PickupState } from "@/hooks/usePickupMode";
+import PickupChoice from "./PickupChoice.react-component";
+import PickupDetails from "./PickupDetails.react-component";
 
 interface CartScreenProps {
   restaurant: Restaurant;
@@ -77,6 +80,8 @@ interface CartScreenProps {
   payLaterNeedsStaff?: boolean;
   /** Whether the restaurant can take cards right now. */
   cardsEnabled?: boolean;
+  /** Order ahead, when the general link may offer it right now; null elsewhere. */
+  pickup?: PickupState | null;
 }
 
 /** The review-and-pay screen: line items, kitchen note, totals, checkout button. */
@@ -119,6 +124,7 @@ export default function CartScreen({
   deferredAllowed = false,
   payLaterNeedsStaff = false,
   cardsEnabled = true,
+  pickup = null,
 }: CartScreenProps) {
   const t = useT();
   // 0 when the fee is switched off, so the totals card doesn't render an empty
@@ -131,12 +137,16 @@ export default function CartScreen({
   // as "no table is holding this" — impossible to reach. A restaurant with the
   // switch on showed the general QR a cart saying it could not take cards, and
   // no button at all.
+  // A pickup is prepaid online (owner decision): never at the counter, never later.
+  const forPickup = Boolean(pickup?.active) && !table;
   const pay = paymentOptions({
     cardsEnabled,
-    allowDeferred: deferredAllowed,
+    allowDeferred: deferredAllowed && !forPickup,
     atTable: Boolean(table),
     acceptingOrders: restaurant.accepting_orders,
   });
+  // The name is who the counter calls; for a pickup it is required.
+  const ready = canCheckout && (!forPickup || customerName.trim().length > 0);
 
   // A quantity deal belongs to the product, not to one line of it: the engine
   // counts every line of a product together, so the nudge it produces is about
@@ -209,20 +219,26 @@ export default function CartScreen({
                   asking anyway would be collecting a name for nothing. The
                   pickup code still identifies the order — this is what gets
                   called across the room. */}
+              {!table && pickup && (
+                <PickupChoice pickup={forPickup} onChange={pickup.setActive} />
+              )}
               {!table && (
                 <label className="tt-field tt-mb-3">
-                  <span className="tt-mod-label">{t("cart.yourName")}</span>
+                  <span className="tt-mod-label">{t(forPickup ? "pickupOrder.nameLabel" : "cart.yourName")}</span>
                   <input
                     className="tt-input"
                     value={customerName}
                     maxLength={NAME_MAX}
-                    placeholder={t("cart.yourNamePlaceholder")}
-                    aria-label={t("cart.yourName")}
+                    required={forPickup}
+                    autoComplete="name"
+                    placeholder={t(forPickup ? "pickupOrder.namePlaceholder" : "cart.yourNamePlaceholder")}
+                    aria-label={t(forPickup ? "pickupOrder.nameLabel" : "cart.yourName")}
                     onChange={e => onChangeName?.(e.target.value)}
                   />
-                  <PrivacyHint field="name" />
+                  {!forPickup && <PrivacyHint field="name" />}
                 </label>
               )}
+              {forPickup && pickup && <PickupDetails pickup={pickup} timeZone={restaurant.timezone} />}
 
               <NoteField
                 label={t("cart.kitchenNote")}
@@ -287,7 +303,7 @@ export default function CartScreen({
               pay={pay}
               acceptingOrders={restaurant.accepting_orders}
               orderAtRegister={orderAtRegister}
-              canCheckout={canCheckout}
+              canCheckout={ready}
               loading={loading}
               onCheckout={onCheckout}
               payLaterNeedsStaff={payLaterNeedsStaff}

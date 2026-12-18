@@ -29,6 +29,7 @@ interface CartOverlayProps
     | "onEditItem"
     | "onCheckout"
     | "payLaterNeedsStaff"
+    | "pickup"
   > {
   /** Admission blocks a new order, never an existing bill. */
   pendingOrder?: PendingCheckout | null;

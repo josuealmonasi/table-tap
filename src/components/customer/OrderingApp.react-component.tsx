@@ -41,6 +41,8 @@ import ReceiptPrompt from "./ReceiptPrompt.react-component";
 import TrackerOverlay from "./TrackerOverlay.react-component";
 import type { TrackedOrder } from "@/lib/order-tracking";
 import { takePaidCardLines } from "@/lib/card-checkout-lines";
+import { usePickupMode } from "@/hooks/usePickupMode";
+import type { PickupOffer } from "@/lib/pickup-mode";
 
 /**
  * The QR-target customer app. Owns which screen is showing and the cart, and
@@ -63,6 +65,7 @@ export default function OrderingApp({
   trackOrder = null,
   dietaryTags = null,
   identity = null,
+  pickupOffer = null,
 }: {
   restaurant: Restaurant;
   table: RestaurantTable | null;
@@ -90,6 +93,8 @@ export default function OrderingApp({
    * shared /order/<id> link. The menu is rendered behind it.
    */
   trackOrder?: TrackedOrder | null;
+  /** Order ahead, open right now: only the restaurant's general link passes it. */
+  pickupOffer?: PickupOffer | null;
 }) {
   const t = useT();
   const membership = useTableMembership(restaurant.id, table?.id ?? null);
@@ -139,6 +144,8 @@ export default function OrderingApp({
   // Which screen is showing — menu, dish, combo, a cart line, the cart.
   const screens = useOrderingScreens(cart, items, combos);
   const { screen, setScreen, openItem, openCombo, editLine } = screens;
+  // Back from Stripe's cancel page with pickup chosen: the cart, as it was left.
+  const pickup = usePickupMode(table ? null : pickupOffer, () => setScreen("cart"));
 
   // "Lo de siempre", as today's menu can make it.
   const { usual, forget: forgetUsualOrder } = useUsualOrder(
@@ -205,6 +212,7 @@ export default function OrderingApp({
     orderableItems,
     orderNote,
     customerName,
+    pickup: pickup?.active ? { email: pickup.email, phone: pickup.phone } : null,
     tipPct,
     tipCustom,
     coupon,
@@ -296,6 +304,7 @@ export default function OrderingApp({
             admissionBlocked={!canOrder}
             cardOnly={provisional}
             payLaterNeedsStaff={Boolean(table) && membership.state?.status === "empty"}
+            pickup={pickup}
             admissionNotice={(!canOrder || provisional) && table ? <TableJoinNotice restaurantId={restaurant.id} tableId={table.id} {...membership} /> : null}
             onCheckout={canOrder || frozen ? checkout : async () => { membership.refresh(); setNotice(t("apiErr.tableJoin")); }}
             onClose={() => setScreen("menu")}
