@@ -23,6 +23,7 @@ import { loyaltyCases } from "./api-cases/loyalty.mjs";
 import { splitsCases } from "./api-cases/splits.mjs";
 import { checkoutCardCases, checkoutCounterCases, checkoutPlanCases, billPayCases } from "./api-cases/checkout.mjs";
 import { checkoutPickupCases, pickupDeskCases, pickupSettingsCases } from "./api-cases/pickup.mjs";
+import { paidPickupCases } from "./api-cases/paid-pickup.mjs";
 import { dinerPayLaterCases } from "./api-cases/diner-paylater.mjs";
 import { cashCases } from "./api-cases/cash.mjs";
 import { ingredientsCases } from "./api-cases/ingredients.mjs";
@@ -80,6 +81,7 @@ export function cases(fx) {
     ...accountsCases(fx),
     ...checkoutPlanCases(fx),
     ...checkoutPickupCases(fx),
+    ...paidPickupCases(fx),
     ...pickupSettingsCases(fx),
     ...pickupDeskCases(),
     ...posSaleCases(fx),

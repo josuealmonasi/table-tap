@@ -69,6 +69,11 @@ try {
       console.log(`    skip     ${c.name} — skipped: no STRIPE_TEST_SECRET`);
       continue;
     }
+    if (c.needsConnectWebhookSecret && !process.env.STRIPE_WEBHOOK_SECRET_CONNECT) {
+      skippedForStripe++;
+      console.log(`    skip     ${c.name} — skipped: STRIPE_WEBHOOK_SECRET_CONNECT is not set`);
+      continue;
+    }
 
     // Some refusals only exist on the far side of a switch. `/api/split/pay`
     // turns everybody away when the restaurant has no card reader, and no
