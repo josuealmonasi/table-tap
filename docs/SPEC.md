@@ -4528,7 +4528,7 @@ reconciliation and receipts count it. Walk-ins and orders whose table was
 deleted are `standard` and behave as before.
 
 Checkout and settlement (PR 2; section "Order ahead (pickup), PR 2 of 6").
-Still nothing offers it: the customer, settings and tracker screens are PR 3.
+The customer, settings and tracker screens are PR 3 (below).
 
 - Settings. `POST /api/settings` takes `pickup_enabled`, `pickup_prep_minutes`
   (clamped to 5–120) and `pickup_hours` (the menu-schedule shape, in the
@@ -4578,6 +4578,41 @@ Still nothing offers it: the customer, settings and tracker screens are PR 3.
   own (`scripts/money-pickup.mjs`). Every reader of `orders.paid` sees a paid
   pickup exactly as a paid counter card order: revenue, receipts and the
   ledger count it, and no bill, split, account or collection path reaches it.
+
+Customer and settings screens (PR 3; no schema).
+
+- Settings. `PickupCard` ("Recoger en el local") in Settings → Operación,
+  read from `restaurant_pickup_settings` by the settings page (no row = off,
+  20 minutes, no hours). The owner switches it, sets the preparation time
+  (saved when the field is left, 5–120) and edits the hours with the menu's
+  `ScheduleDialog`; a manager sees the switch and the time, and the hours
+  read-only (the route refuses `pickup_hours` from a manager with
+  `settingNotAllowed`). Off the tier the card shows `PlanLock` ("Pedir para
+  recoger viene con …") and only a switch left on can be turned off. Every
+  refusal (`pickupNeedsHours`, `pickupNeedsCard`, the plan) is the route's
+  own message, and the switch goes back.
+- Entry. Only `/r/[restaurantId]` asks `loadPickupOffer`
+  (`src/lib/pickup-offer.ts`: `pickup_intake_v1` null, then the prep minutes
+  and hours); a table QR, found or not, never offers pickup, and neither does
+  Caja's read-only menu. A failed read hides the choice. The cart then shows
+  "¿Cómo lo quieres?" — "Aquí en el local" (chosen) or "Para recoger"
+  (`PickupChoice`). Choosing pickup asks a required name ("Nombre de quien
+  recoge"), shows the pickup hours, "Listo aproximadamente a las …" (now +
+  prep, the restaurant's clock), the optional email and phone with the
+  `pickupReady.*` hints, the no-show notice (30 minutes after it is ready,
+  then the restaurant decides any refund) and the 30-day deletion line
+  (`PickupDetails`). Only the card button remains: no counter, no pay later.
+- Request. `useCheckout` sends `fulfilment: "pickup"`, `pickup: { name,
+  email?, phone? }`, `tableId: null`, `payLater: false` and no
+  `customerName`. Email and phone stay in memory (`usePickupMode`): never in
+  storage or the address; the name is remembered as a counter order's is.
+- Return. Stripe's cancel URL carries `&pickup=1`; the menu reopens the cart
+  in pickup mode only while pickup is still open (`returnsToPickup`), then
+  takes the parameter out of the address.
+- Checks. `pickup-mode.spec.ts`, `useCheckout-pickup.spec.ts`,
+  `cart-pickup.react-component.spec.tsx`, `pickup-role-split.spec.ts`. The
+  demo seed has no pickup settings, so the browser gates do not see the
+  choice or the card's open state until PR 6 seeds them.
 
 Kitchen, handoff and no-shows (PR 4; section "Order ahead (pickup), PR 4 of 6").
 Still nothing a customer can reach: intake stays off through PR 5.
@@ -4694,11 +4729,11 @@ Still nothing a customer can reach: intake stays off.
   succeeded, a duplicate charge listing it is not returned (`refunds_due`), a
   dispute on it is open, or its notice is being sent.
 - Copy. The `pickupReady.*` keys also hold the checkout's words for the
-  optional email and phone and the 30-day deletion; no screen uses them yet
-  (the customer's pickup screens are PR 3). The privacy notice describes
-  pickup contacts since version 2026-12-18 (`privacy-es.json`: the data,
-  who sees it, the ready-notice purpose, the email provider and the 30-day
-  deletion with its holds).
+  optional email and phone and the 30-day deletion, shown by the cart's
+  `PickupDetails` (PR 3). The privacy notice describes pickup contacts since
+  version 2026-12-18 (`privacy-es.json`: the data, who sees it, the
+  ready-notice purpose, the email provider and the 30-day deletion with its
+  holds).
 - Checks. `scripts/sql-contracts/pickup-ready.mjs` (one job across ready twice,
   none without email, claim/lease/reclaim and the stable key, retry and fail,
   uncertain after the window, cross-tenant, the purge and its holds);

@@ -4,12 +4,16 @@ import OrderingApp from "@/components/customer/OrderingApp.react-component";
 import MenuSkeleton from "@/components/customer/MenuSkeleton.react-component";
 import { loadPlaceIdentity } from "@/lib/place-identity";
 import { menuShowsLoyalty, loadCoverState, loadOrderingData } from "@/lib/ordering-data";
+import { loadPickupOffer } from "@/lib/pickup-offer";
 
 export const dynamic = "force-dynamic";
 
 /** The menu itself. Split out so the shell can render while this loads. */
 async function Menu({ restaurantId }: { restaurantId: string }) {
-  const [data, identity] = await Promise.all([loadOrderingData(restaurantId), loadPlaceIdentity(restaurantId)]);
+  // Order ahead is offered here only, never on a table's QR (found or not).
+  const [data, identity, pickupOffer] = await Promise.all([
+    loadOrderingData(restaurantId), loadPlaceIdentity(restaurantId), loadPickupOffer(restaurantId),
+  ]);
   if (!data.restaurant) notFound();
 
   return (
@@ -29,6 +33,7 @@ async function Menu({ restaurantId }: { restaurantId: string }) {
       loyalty={data.loyalty}
       dietaryTags={data.dietaryTags}
       identity={identity}
+      pickupOffer={data.orderAtRegister ? null : pickupOffer}
     />
   );
 }

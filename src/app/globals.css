@@ -5086,6 +5086,48 @@ a.tt-btn {
   font-weight: 600;
 }
 
+/* Cart: ordering here or for pickup (order ahead). Two equal options side by
+   side, each a full 44px tap target; chosen reads like a chosen tip. */
+.tt-fulfilment-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--tt-space-2);
+}
+.tt-fulfilment-option {
+  min-height: 44px;
+  min-width: 0;
+  border: 1px solid var(--tt-line);
+  background: var(--tt-white);
+  border-radius: var(--tt-radius-sm);
+  padding: var(--tt-space-2) var(--tt-space-3);
+  font: inherit;
+  font-size: 14px;
+  color: var(--tt-muted);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.tt-fulfilment-option-on {
+  border-color: var(--tt-accent);
+  color: var(--tt-accent);
+  background: color-mix(in srgb, var(--tt-accent) 6%, transparent);
+  font-weight: 600;
+}
+/* The pickup block under the name: quote, optional contact, then the small
+   print, 12px apart so no field touches the next, 16px above the note. */
+.tt-pickup-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
+  margin-bottom: var(--tt-space-4);
+}
+
+/* Settings: the pickup card's switch, time and hours, 16px apart. */
+.tt-pickup-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-4);
+}
+
 /* Dietary / allergen badges on menu items */
 .tt-diet-row {
   display: flex;
@@ -6645,8 +6687,13 @@ a.tt-btn {
 .tt-order-actions .tt-btn-sm {
   padding: var(--tt-space-2) var(--tt-space-3);
 }
+/* An order number is one token: it never breaks at its hyphen. In a row
+   beside a heading (the order dialog's "Para llevar"), the heading wraps
+   instead — at 360px "ORD-DDC7FB" split in two (CI dialogs, 2026-12-18). */
 .tt-order-code {
   font-size: 16px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: var(--tt-ink);

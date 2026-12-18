@@ -1448,6 +1448,15 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     stepReady: "¡Listo!",
     wait: "⏱ Espera estimada: 15–20 min",
     readyTable: "¡Nuestro equipo lo llevará a la Mesa {label}!",
+    pickupReference: "Código para recoger: {ref}",
+    pickupPromised: "Listo aproximadamente a las {time}",
+    pickupAwaiting_payment: "Confirmando el pago",
+    pickupConfirmed: "Confirmado",
+    pickupPreparing: "En preparación",
+    pickupReady: "Listo para recoger",
+    pickupPicked_up: "Recogido",
+    pickupCancelled: "Cancelado",
+    refunded: "Reembolsado",
   },
   img: {
     dishTitle: "Foto",
@@ -3938,9 +3947,36 @@ votes: "Votos",
     retry: "Reintentar",
     noticeUncertain: "No sabemos si el aviso llegó",
   },
+  // Order ahead on the customer's cart (PR 3); the optional email, phone and
+  // the 30-day deletion are the `pickupReady` keys.
+  pickupOrder: {
+    choiceLabel: "¿Cómo lo quieres?",
+    here: "Aquí en el local",
+    pickup: "Para recoger",
+    nameLabel: "Nombre de quien recoge",
+    namePlaceholder: "Obligatorio: lo diremos en caja",
+    hours: "Horario para recoger: {hours}",
+    eta: "Listo aproximadamente a las {time}",
+    noShow: "Guardamos tu pedido 30 minutos después de que esté listo. Si nadie llega, el restaurante decide si hay reembolso.",
+  },
+  // Settings: order ahead.
+  pickupSettings: {
+    title: "Recoger en el local",
+    hint: "Tus clientes piden desde tu enlace, pagan en línea y recogen en caja.",
+    enabled: "Recibir pedidos para recoger",
+    enabledHint: "Solo dentro de tu horario para recoger y con pagos con tarjeta conectados.",
+    on: "Activos",
+    off: "Apagados",
+    prep: "Tiempo de preparación (minutos)",
+    prepHint: "Le decimos al cliente que estará listo en este tiempo. Entre {min} y {max}.",
+    hours: "Horario para recoger",
+    noHours: "Sin horario: los pedidos para recoger están cerrados.",
+    editHours: "Editar horario",
+    ownerHours: "Solo el dueño cambia el horario.",
+    scheduleHint: "Sin horario no se reciben pedidos para recoger. Las horas son las de la zona horaria de tu restaurante.",
+  },
   // The "your order is ready" email (order ahead), and the checkout's words
-  // about the optional email. No checkout screen shows these yet: the
-  // customer's pickup screens arrive with order ahead PR 3.
+  // about the optional email, phone and deletion (PickupDetails).
   pickupReady: {
     subject: "Tu pedido {ref} está listo para recoger",
     heading: "Tu pedido {ref} está listo para recoger",

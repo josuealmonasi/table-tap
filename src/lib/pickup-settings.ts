@@ -1,6 +1,7 @@
 import type { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { cleanSchedule, hasLiveSchedule, scheduleError, type MenuSchedule } from "@/lib/menu-schedule";
+import { PICKUP_PREP_MAX, PICKUP_PREP_MIN } from "@/lib/pickup-limits";
 import { planBlocks } from "@/lib/plan-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -17,8 +18,7 @@ export const PICKUP_MANAGER_FIELDS = ["pickup_enabled", "pickup_prep_minutes"] a
 const FIELDS = new Set<string>(PICKUP_OWNER_FIELDS);
 
 /** The preparation time the database accepts (5–120 minutes). */
-export const PICKUP_PREP_MIN = 5;
-export const PICKUP_PREP_MAX = 120;
+export { PICKUP_PREP_MAX, PICKUP_PREP_MIN };
 
 interface PickupRow {
   enabled?: boolean;

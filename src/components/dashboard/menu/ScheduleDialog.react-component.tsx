@@ -35,6 +35,8 @@ interface ScheduleDialogProps {
    * as not applied, with the way to remove it the database still allows.
    */
   locked?: { unlocksWith: string; isOwner: boolean };
+  /** The line under the title; the menu's own ("optional…") when absent. */
+  hint?: string;
 }
 
 /**
@@ -52,6 +54,7 @@ export default function ScheduleDialog({
   onClose,
   onSave,
   locked,
+  hint,
 }: ScheduleDialogProps) {
   const t = useT();
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
@@ -145,7 +148,7 @@ export default function ScheduleDialog({
       title={t("sched.title", { name: menuName })}
     >
       <p className="tt-muted tt-mt-0 tt-text-13">
-        {t("sched.hint")}
+        {hint ?? t("sched.hint")}
       </p>
 
       <label className="tt-settings-toggle">

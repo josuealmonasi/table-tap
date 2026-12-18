@@ -24,7 +24,10 @@ export function toDisplayStatus(status: OrderStatus): OrderStatus {
 }
 
 const HERO: Record<string, { headlineKey: string; Glyph: typeof StatusReadyIcon }> = {
+  awaiting_payment: { headlineKey: "tracker.confirming", Glyph: StatusReceivedIcon },
   cancelled: { headlineKey: "tracker.cancelled", Glyph: CloseIcon },
+  refunded: { headlineKey: "tracker.refunded", Glyph: CloseIcon },
+  picked_up: { headlineKey: "tracker.pickupPicked_up", Glyph: StatusReadyIcon },
   ready: { headlineKey: "tracker.ready", Glyph: StatusReadyIcon },
   preparing: { headlineKey: "tracker.preparing", Glyph: StatusPreparingIcon },
   received: { headlineKey: "tracker.received", Glyph: StatusReceivedIcon },
@@ -51,9 +54,12 @@ export default function TrackerBody({
   onTicket?: () => void;
 }) {
   const t = useT();
-  const cancelled = order.status === "cancelled" || order.written_off === true;
+  const pickup = order.fulfilment === "pickup" ? order.pickup : null;
   const payState = payStateOf(order);
-  const status = cancelled ? "cancelled" : toDisplayStatus(order.status);
+  const refunded = Boolean(order.returnSummary && order.returnSummary.returned >= order.returnSummary.paid);
+  const pickupResolved = pickup?.status === "cancelled" || pickup?.status === "refunded";
+  const cancelled = order.status === "cancelled" || order.written_off === true || pickupResolved;
+  const status = pickup ? pickup.status : cancelled ? "cancelled" : refunded ? "refunded" : toDisplayStatus(order.status);
   const hero = HERO[status] ?? HERO.received;
 
   return (
@@ -84,7 +90,13 @@ export default function TrackerBody({
       </div>
 
       <div className="tt-track-body">
-        {!cancelled && <OrderStatusTimeline status={status} tableLabel={order.table_label} />}
+        {pickup ? (
+          <div className="tt-card tt-p-5" data-pickup-status={pickup.status}>
+            <strong>{t("tracker.pickupReference", { ref: pickup.handoff_ref })}</strong>
+            <p className="tt-muted">{t("tracker.pickupPromised", { time: new Date(pickup.promised_at).toLocaleTimeString() })}</p>
+            <p className="tt-m-0">{t(`tracker.pickup${pickup.status[0].toUpperCase()}${pickup.status.slice(1)}`)}</p>
+          </div>
+        ) : !cancelled && <OrderStatusTimeline status={toDisplayStatus(order.status)} tableLabel={order.table_label} />}
         <TrackedItemsCard
           items={order.items}
           total={order.total}
@@ -104,7 +116,7 @@ export default function TrackerBody({
             to collect is there a code to scan — on a settled order it invites
             somebody to be charged twice. Placed after the total, which is the
             order it gets used in: this is what you owe, this is how they take it. */}
-        {!cancelled && <TrackerPayState order={order} state={payState} onTicket={onTicket} />}
+        {!cancelled && !pickup && <TrackerPayState order={order} state={payState} onTicket={onTicket} />}
       </div>
     </>
   );

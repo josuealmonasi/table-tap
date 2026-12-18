@@ -15,6 +15,7 @@ import { rememberRecentOrder } from "@/lib/recent-order";
 import { rememberDinerName } from "@/lib/diner-name";
 import { rememberSitting } from "@/lib/table-binding";
 import { dinerToken } from "@/lib/diner-token";
+import { pickupDetails } from "@/lib/pickup-mode";
 
 export interface PendingCheckout extends PendingOrderDetails { tableId: string | null }
 
@@ -25,6 +26,12 @@ export interface CheckoutInput {
   orderableItems: CartItem[];
   orderNote: string;
   customerName: string;
+  /**
+   * Order ahead: set when the diner chose "Para recoger". The name is
+   * `customerName`; email and phone are optional and travel only in the
+   * request body, never into storage or the address.
+   */
+  pickup?: { email: string; phone: string } | null;
   tipPct: number;
   tipCustom: number | null;
   coupon: AppliedCoupon | null;
@@ -72,8 +79,10 @@ export function useCheckout(input: CheckoutInput): {
 
   async function checkout(payLater = false): Promise<void> {
     if (inFlight.current) return;
-    payLater ||= attempt.pending();
-    if (orderableItems.length === 0 && !attempt.pending()) {
+    // A pickup is paid online, always: never a pay-later intent, kept or new.
+    const pickup = input.pickup && !table ? pickupDetails(input.customerName, input.pickup.email, input.pickup.phone) : null;
+    payLater = pickup ? false : payLater || attempt.pending();
+    if (orderableItems.length === 0 && (pickup || !attempt.pending())) {
       input.notify(t("notice.allSoldOut"));
       return;
     }
@@ -116,6 +125,9 @@ export function useCheckout(input: CheckoutInput): {
           // and the approved member id, because a self-chosen id cannot
           // prove who owns a split seat or permission to join this party.
           diner: dinerToken(restaurantId) || undefined,
+          // What `POST /api/checkout` reads for a pickup (`checkout/pickup.ts`):
+          // the mode, and who collects it, instead of a free-form name.
+          ...(pickup ? { fulfilment: "pickup", pickup, customerName: undefined } : {}),
         }),
       });
       // The same rule as a pay-later intent: a page opened settles it, and a
@@ -157,6 +169,9 @@ export function useCheckout(input: CheckoutInput): {
         // Leave the cart as it is: Stripe may be abandoned. The lines leave it
         // when this order comes back paid (A4).
         if (data.orderId) rememberCardLines(restaurantId, data.orderId, orderableItems);
+        // The name, as a counter order keeps it, so a return from Stripe's
+        // cancel page finds it typed. Never the email or the phone.
+        if (pickup) rememberDinerName(restaurantId, pickup.name);
         window.location.href = data.url; // Stripe Checkout
         return;
       }
