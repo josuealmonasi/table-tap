@@ -125,8 +125,51 @@ const statementOf = name => async (admin, c) => {
 const kept = {};
 const uprootCombo = (admin, c) =>
   admin.from("promotions").delete().eq("restaurant_id", c.restaurantId).eq("name", AUDIT_COMBO);
+const pickupMenu = (_admin, c) => `/r/${c.restaurantId}`;
+const closedPickupHours = async (admin, c) => {
+  const { data: restaurant } = await admin.from("restaurants").select("timezone").eq("id", c.restaurantId).single();
+  const today = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    .indexOf(new Intl.DateTimeFormat("en-US", { timeZone: restaurant.timezone, weekday: "short" }).format(new Date()));
+  return { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6].filter(day => day !== today), allDay: true }] };
+};
 
 export const STATES = [
+  {
+    name: "pickup open · cart choice",
+    as: "diner", path: pickupMenu, prepareCart: true,
+    apply: async (admin, c) => admin.from("restaurant_pickup_settings").update({ enabled: true,
+      hours: { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] } }).eq("restaurant_id", c.restaurantId),
+    says: /¿Cómo lo quieres\?|How do you want it/i,
+    keeps: /Para recoger|For pickup/i,
+  },
+  {
+    name: "pickup paused · no cart choice",
+    as: "diner", path: pickupMenu, prepareCart: true,
+    apply: (admin, c) => admin.from("restaurants").update({ accepting_orders: false }).eq("id", c.restaurantId),
+    says: /Total/i,
+    offers: /Para recoger|For pickup/i,
+  },
+  {
+    name: "pickup hours closed · no cart choice",
+    as: "diner", path: pickupMenu, prepareCart: true,
+    apply: async (admin, c) => admin.from("restaurant_pickup_settings")
+      .update({ hours: await closedPickupHours(admin, c) }).eq("restaurant_id", c.restaurantId),
+    says: /Total/i,
+    offers: /Para recoger|For pickup/i,
+  },
+  {
+    name: "pickup settings · owner edits hours",
+    as: "owner", path: "/dashboard/settings",
+    says: /Recoger en el local|Pickup/i,
+    keeps: /Editar horario|Edit hours/i,
+  },
+  {
+    name: "pickup settings · manager cannot edit hours",
+    as: "manager", path: "/dashboard/settings",
+    says: /Recoger en el local|Pickup/i,
+    offers: /Editar horario|Edit hours/i,
+    keeps: /Solo el dueño cambia el horario|Only the owner changes the hours/i,
+  },
   {
     name: "a divided bill with a paid slot offers parts, not the whole bill",
     as: "owner", path: "/dashboard/bills", splitSlots: true,

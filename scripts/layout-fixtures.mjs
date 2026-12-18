@@ -15,7 +15,9 @@ export async function layoutFixtures(admin) {
 
   // Any order at all is enough to measure the tracker: the screen is the same
   // shape whether it is paid or still owing, apart from the payment QR.
-  const tracked = await read(admin
+  const pickup = await read(admin.from("order_pickups").select("order_id")
+    .eq("restaurant_id", r.id).eq("status", "ready").limit(1).maybeSingle());
+  const tracked = pickup ? { id: pickup.order_id } : await read(admin
     .from("orders")
     .select("id")
     .eq("restaurant_id", r.id)

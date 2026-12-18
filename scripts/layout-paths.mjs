@@ -241,6 +241,11 @@ export const DINER = [
     escape: 0,
   },
   {
+    name: "pickup choice",
+    expect: { es: "Nombre de quien recoge", en: "Name for pickup" },
+    steps: [{ addToCart: true }, { click: ".tt-fab" }, { text: { es: "Para recoger", en: "For pickup" } }],
+  },
+  {
     name: "coupon",
     expect: { es: "Aplicar", en: "Apply" },
     steps: [{ addToCart: true }, { click: ".tt-fab" }, { text: { es: "cupón", en: "coupon" } }],

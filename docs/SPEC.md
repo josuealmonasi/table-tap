@@ -4487,8 +4487,9 @@ Servicio, Casa and Grupo only (`plan_limits.allows_pickup`, `can(limits,
 default; the ready notice is the tracker page plus an optional email (no
 SMS); after a 30-minute grace a manager decides any no-show refund. It ships
 in six PRs. PR 1 (data, entitlement, compatibility) adds nothing a customer
-can reach: public intake stays off through PR 5, and every restaurant starts
-switched off.
+can reach in production: public intake stays off through PR 5, and every normal
+restaurant starts switched off. The PR 6 development mock seed is the explicit
+gate fixture exception described below.
 
 Data model (`supabase/schema.sql`, section "Order ahead (pickup), PR 1 of 6").
 Every new table is server-only: RLS on, revoked from `anon` and
@@ -4610,12 +4611,16 @@ Customer and settings screens (PR 3; no schema).
   in pickup mode only while pickup is still open (`returnsToPickup`), then
   takes the parameter out of the address.
 - Checks. `pickup-mode.spec.ts`, `useCheckout-pickup.spec.ts`,
-  `cart-pickup.react-component.spec.tsx`, `pickup-role-split.spec.ts`. The
-  demo seed has no pickup settings, so the browser gates do not see the
-  choice or the card's open state until PR 6 seeds them.
+  `cart-pickup.react-component.spec.tsx`, `pickup-role-split.spec.ts`. The PR 6
+  development mock seed enables all-day pickup with the default 20-minute
+  preparation time, and marks its fake Stripe account charge-ready so
+  `pickup_intake_v1` answers open for the browser gates. Production mock seeding
+  keeps intake off. Two paid, card-backed demo pickups (ready and picked up)
+  have obviously fake private contacts; the ready progress row is inserted
+  before its private contact, so it cannot enqueue a demo ready email.
 
 Kitchen, handoff and no-shows (PR 4; section "Order ahead (pickup), PR 4 of 6").
-Still nothing a customer can reach: intake stays off through PR 5.
+Production intake stays off through PR 5.
 
 - Handoff reference. Every `order_pickups` row gets `handoff_ref`, five
   characters from `ACDEFHJKMNPRTUVWXY34679` (`assign_pickup_ref` trigger),
@@ -4685,7 +4690,7 @@ Still nothing a customer can reach: intake stays off through PR 5.
   `apiErr.pickupNotOwed`.
 
 Ready email and contact purge (PR 5; section "Order ahead (pickup), PR 5 of 6").
-Still nothing a customer can reach: intake stays off.
+Production intake stays off through PR 5.
 
 - The job. `pickup_ready_jobs` (server-only, RLS on, no anon/authenticated
   access): one row per order and channel (`email`), with `status` (`pending`,
@@ -4739,10 +4744,17 @@ Still nothing a customer can reach: intake stays off.
 
 Notes for later PRs.
 
-- PR 6: the demo seed has no pickup yet (`demo-coverage.spec.ts` still lists
-  the pickup tables and `pickup_ready_jobs` as unseeded), so the layout, dialog
-  and promise gates see no desk; the end-to-end PR seeds a paid pickup and
-  covers checkout through handoff and a no-show refund against Stripe's sandbox.
+- PR 6 gate coverage: `demo-coverage.spec.ts` now requires seed data for
+  `restaurant_pickup_settings`, `order_pickups` and `order_pickup_private`;
+  `pickup_ready_jobs` remains intentionally unseeded because a ready email job
+  is delivery work. `layout-paths.mjs` opens the cart's pickup choice and routes
+  the tracker through a ready pickup, while the existing owner/manager board
+  and cashier till paths render the seeded desk. `promise-cases.mjs` checks an
+  open choice, no choice while paused or outside pickup hours, owner hours
+  editing, and the manager's read-only hours. `api-cases/pickup.mjs` checks
+  settings, checkout and desk routes with named refusals; `api-cases/diner.mjs`
+  checks the pickup tracker projection. `pnpm money` reconciles the seeded
+  pickups against their card payments.
 - Before activation: the privacy notice gains a pickup paragraph (name,
   optional email for the ready notice, optional phone, deleted 30 days after
   resolution together with the order's copy of the name), with its PDFs.

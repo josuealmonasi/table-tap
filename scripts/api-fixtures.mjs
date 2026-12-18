@@ -349,7 +349,12 @@ export async function setup(env, base) {
       .update({ stripe_account_id: "acct_api_check", stripe_charges_enabled: true })
       .eq("id", restaurant.id);
     return async () => {
-      await admin.from("restaurants").update(accountToRestore(was)).eq("id", restaurant.id);
+      // The development mock seed deliberately uses this exact fake account
+      // as the pickup gate's charge-ready baseline. Preserve it; other lent
+      // accounts and any stale disabled fake still restore to no account.
+      const restore = was?.stripe_account_id === "acct_api_check" && was.stripe_charges_enabled
+        ? was : accountToRestore(was);
+      await admin.from("restaurants").update(restore).eq("id", restaurant.id);
     };
   };
 
