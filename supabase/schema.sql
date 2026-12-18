@@ -2537,7 +2537,7 @@ create table if not exists payments (
   order_id      uuid references orders(id) on delete set null,
   session_id    uuid references table_sessions(id) on delete set null,
   amount        numeric not null check (amount > 0),
-  method        text not null check (method in ('card', 'cash')),
+  method        text not null check (method in ('card', 'cash', 'saldo')),
   stripe_payment_intent text,
   -- Who took it. Null when the diner paid online and nobody was holding a till.
   actor_email   text,
@@ -12279,7 +12279,9 @@ begin
     'saldo_accounts', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_holds',
     'saldo_load_reservations', 'saldo_terms_acceptances', 'saldo_audit',
     -- How each load's money came in, and any captured load owed back (PR 3).
-    'saldo_fundings', 'saldo_refund_obligations'
+    'saldo_fundings', 'saldo_refund_obligations',
+    -- What each balance payment was quoted and how it settled (PR 4).
+    'saldo_quotes'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -24943,3 +24945,636 @@ begin
 end $$;
 revoke all on function public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint) from public, anon, authenticated;
 grant execute on function public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 4 of 6: paying with the balance.
+--
+-- A balance payment is a row of `payments` with method 'saldo', allocated to
+-- its orders like any receipt, and it debits the card's journal once: the
+-- debit names the payment (source_type 'payment', source_ref its id). The
+-- payment, its allocations, the debit, the other tender and the paid orders
+-- are one transaction under the restaurant money lock.
+--
+-- Staff spend in two steps. A quote freezes what is owed and holds the
+-- balance while the rest is taken in cash or on the restaurant's terminal;
+-- settling it re-reads the bill and refuses any difference. A diner's phone
+-- pays in one step, whole orders only. Nothing here asks
+-- saldo_available_v1(): a switch turned off or a downgrade stops loads, never
+-- what a customer already holds.
+-- ============================================================================
+do $$ begin
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.payments'::regclass
+      and c.conname = 'payments_method_check' and pg_get_constraintdef(c.oid) like '%saldo%') then
+    alter table public.payments drop constraint if exists payments_method_check;
+    alter table public.payments add constraint payments_method_check check (method in ('card', 'cash', 'saldo'));
+  end if;
+  -- A balance payment has no processor, voucher, drawer or customer account
+  -- behind it, is always in pesos, and never carries a tip.
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.payments'::regclass
+      and c.conname = 'payments_saldo_shape') then
+    alter table public.payments add constraint payments_saldo_shape check (method <> 'saldo'
+      or (stripe_payment_intent is null and account_id is null and tip = 0 and terminal_ref is null
+        and cash_shift_id is null and currency is not distinct from 'MXN'));
+  end if;
+end $$;
+
+create table if not exists saldo_quotes (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  hold_id uuid unique,
+  target text not null check (target in ('till', 'bill', 'diner')),
+  pos_ref uuid,
+  table_id uuid,
+  order_ids uuid[] not null default '{}',
+  -- Each order as it was quoted: what its food and its tip still owed.
+  orders jsonb not null default '[]'::jsonb,
+  total_cents bigint not null check (total_cents > 0),
+  saldo_cents bigint not null check (saldo_cents > 0),
+  rest_cents bigint not null check (rest_cents >= 0),
+  -- Inside rest_cents: tips the orders already carried, and the one added now.
+  tip_due_cents bigint not null check (tip_due_cents >= 0),
+  new_tip_cents bigint not null check (new_tip_cents >= 0),
+  credential_digest text not null,
+  actor_id uuid,
+  actor text check (actor is null or char_length(actor) <= 320),
+  status text not null default 'open' check (status in ('open', 'settled', 'cancelled')),
+  rest_method text check (rest_method is null or rest_method in ('cash', 'card')),
+  expires_at timestamptz not null,
+  settled_at timestamptz,
+  result jsonb,
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, id),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, account_id, hold_id) references saldo_holds(restaurant_id, account_id, id),
+  constraint saldo_quotes_sum check (saldo_cents + rest_cents = total_cents and rest_cents >= tip_due_cents + new_tip_cents),
+  constraint saldo_quotes_target check (
+    (target = 'till' and pos_ref is not null and table_id is null and cardinality(order_ids) = 0 and hold_id is not null and actor_id is not null)
+    or (target = 'bill' and pos_ref is null and cardinality(order_ids) > 0 and hold_id is not null and actor_id is not null)
+    or (target = 'diner' and pos_ref is null and cardinality(order_ids) > 0 and hold_id is null and actor_id is null and rest_cents = 0)),
+  constraint saldo_quotes_state check ((status = 'open') = (settled_at is null) and (status = 'settled') = (result is not null))
+);
+create index if not exists saldo_quotes_open on saldo_quotes(account_id) where status = 'open';
+alter table saldo_quotes enable row level security;
+revoke all on saldo_quotes from anon;
+revoke all on saldo_quotes from public, anon, authenticated, service_role;
+grant select on saldo_quotes to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- A quote is what both sides agreed to: it only ever moves from open to
+-- settled or cancelled, and its figures never change.
+create or replace function public.saldo_guard_quote_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if old.status <> 'open' or (to_jsonb(new) - array['status', 'settled_at', 'rest_method', 'result'])
+    is distinct from (to_jsonb(old) - array['status', 'settled_at', 'rest_method', 'result']) then
+    raise exception 'a settled saldo quote is immutable';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_quote_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_guard_quote on saldo_quotes;
+create trigger saldo_guard_quote before update or delete on saldo_quotes
+  for each row execute function public.saldo_guard_quote_v1();
+
+-- One debit per balance payment, and one balance payment per debit that names
+-- one, of the same restaurant and amount. Checked at commit, both ways: the
+-- unique source of the journal already refuses a second debit.
+create or replace function public.saldo_check_payment_link_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_payment text;
+begin
+  if tg_table_name = 'payments' then v_payment := new.id::text; else v_payment := new.source_ref; end if;
+  if not exists (select 1 from public.payments p join public.saldo_entries e
+      on e.restaurant_id = p.restaurant_id and e.kind = 'spend' and e.source_type = 'payment' and e.source_ref = p.id::text
+    where p.id::text = v_payment and p.restaurant_id = new.restaurant_id and p.method = 'saldo'
+      and e.amount_cents = round(p.amount * 100)) then
+    raise exception 'a saldo payment and its debit do not match';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_payment_link_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_payment_link on payments;
+create constraint trigger saldo_check_payment_link after insert on payments
+  deferrable initially deferred for each row when (new.method = 'saldo')
+  execute function public.saldo_check_payment_link_v1();
+drop trigger if exists saldo_check_payment_link on saldo_entries;
+create constraint trigger saldo_check_payment_link after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind = 'spend' and new.source_type = 'payment')
+  execute function public.saldo_check_payment_link_v1();
+
+-- Giving back a sale paid with saldo is PR 5 (it goes back to the card, lot by
+-- lot). Until then every refund path refuses it: each one treats money that is
+-- neither cash nor Stripe as the restaurant's terminal, and would hand it to
+-- the wrong place. The whole order is refused, even when part of it was cash.
+create or replace function public.saldo_block_refund_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_order uuid;
+begin
+  if tg_table_name = 'order_adjustments' then
+    if new.kind not in ('cancel', 'return') then return new; end if;
+    v_order := new.order_id;
+  else
+    select a.order_id into v_order from public.payment_allocations a where a.id = new.allocation_id;
+  end if;
+  if exists (select 1 from public.payment_allocations a join public.payments p on p.id = a.payment_id
+    where a.restaurant_id = new.restaurant_id and a.order_id = v_order and p.method = 'saldo') then
+    raise exception 'saldo_refused:refund_deferred';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_block_refund_v1() from public, anon, authenticated, service_role;
+drop trigger if exists a_saldo_block_refund on order_adjustments;
+create trigger a_saldo_block_refund before insert on order_adjustments
+  for each row execute function public.saldo_block_refund_v1();
+drop trigger if exists a_saldo_block_refund on refund_allocations;
+create trigger a_saldo_block_refund before insert on refund_allocations
+  for each row execute function public.saldo_block_refund_v1();
+
+-- The account a spend draws on, locked, active, and with the code the customer
+-- showed still its card's. Internal: callers hold the money lock.
+create or replace function public.saldo_spend_account_v1(p_restaurant uuid, p_account uuid, p_digest text)
+returns public.saldo_accounts language plpgsql volatile security definer set search_path = '' as $$
+declare v_account public.saldo_accounts;
+begin
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  return v_account;
+end $$;
+revoke all on function public.saldo_spend_account_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
+
+-- The orders a balance is about to pay, locked in one order, and what each
+-- still owes in centavos: food and tip apart, net of every receipt. Refuses by
+-- name whatever saldo does not pay. Internal: callers hold the money lock.
+create or replace function public.saldo_lock_orders_v1(p_restaurant uuid, p_table uuid, p_orders uuid[], p_diner boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_wanted int := coalesce(cardinality(p_orders), 0); v_due jsonb;
+begin
+  if v_wanted not between 1 and 200
+    or (select count(distinct x.order_id) from unnest(p_orders) x(order_id)) <> v_wanted then
+    raise exception 'saldo_refused:order';
+  end if;
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  perform public.backfill_payment_allocations(p_restaurant);
+  perform 1 from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders) order by o.id for update;
+  if (select count(*) from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders)
+      and o.table_id is not distinct from p_table) <> v_wanted then
+    raise exception 'saldo_refused:order';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders) and o.account_id is not null) then
+    raise exception 'saldo_refused:on_account';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders) and o.fulfilment <> 'standard') then
+    raise exception 'saldo_refused:pickup';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders)
+      and (o.paid or o.written_off or o.status in ('cancelled', 'pending_payment'))) then
+    raise exception 'saldo_refused:order';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders) and o.currency is distinct from 'MXN') then
+    raise exception 'saldo_refused:currency';
+  end if;
+  -- A card page open on these orders may still charge them, at any age.
+  if public.whole_bill_card_open_v1(p_restaurant, p_orders) then raise exception 'saldo_refused:paying'; end if;
+  -- A divided bill is collected by its parts, and a part is one tender. The
+  -- floor may still collect one nobody has paid into, as it does today.
+  if exists (select 1 from public.bill_splits b where b.restaurant_id = p_restaurant
+      and b.status in ('proposed', 'locked') and (b.order_ids && p_orders or (cardinality(b.order_ids) = 0
+        and exists (select 1 from public.orders o where o.id = any(p_orders) and o.session_id = b.session_id)))
+      and (p_diner or exists (select 1 from public.bill_split_slots s where s.split_id = b.id
+        and (s.payment_id is not null or s.reserved_checkout_id is not null)))) then
+    raise exception 'saldo_refused:split';
+  end if;
+  -- Old pooled money nobody has attributed may already pay for this food.
+  if exists (select 1 from public.payments p join public.orders o on o.id = any(p_orders)
+    where p.restaurant_id = p_restaurant and p.allocation_quality = 'unresolved'
+      and (p.order_id = o.id or (p.order_id is null and p.account_id is null and p.session_id = o.session_id))) then
+    raise exception 'saldo_refused:review';
+  end if;
+  select jsonb_agg(jsonb_build_object('id', z.id, 'session', z.session_id,
+      'principal', z.principal_cents, 'tip', z.tip_cents) order by z.created_at, z.id)
+    into v_due from (
+      select o.id, o.session_id, o.created_at,
+        round((o.total - o.tip - coalesce(a.principal, 0)) * 100)::bigint as principal_cents,
+        round((o.tip - coalesce(a.tip, 0)) * 100)::bigint as tip_cents
+      from public.orders o left join lateral (select sum(x.amount - x.tip) as principal, sum(x.tip) as tip
+        from public.payment_allocations x where x.order_id = o.id) a on true
+      where o.id = any(p_orders)) z;
+  -- The allocator's view and the bill's must agree to the centavo, or a person
+  -- looks at it: an old receipt without its tip, or a refund still in flight.
+  if exists (select 1 from jsonb_array_elements(v_due) x(line) join public.orders o on o.id = (x.line->>'id')::uuid
+    where (x.line->>'principal')::bigint < 0 or (x.line->>'tip')::bigint < 0
+      or (x.line->>'principal')::bigint + (x.line->>'tip')::bigint
+        <> round((o.total - public.retained_order_coverage(p_restaurant, o.id)) * 100)) then
+    raise exception 'saldo_refused:review';
+  end if;
+  return v_due;
+end $$;
+revoke all on function public.saldo_lock_orders_v1(uuid, uuid, uuid[], boolean) from public, anon, authenticated, service_role;
+
+create or replace function public.saldo_quote_result_v1(p_quote public.saldo_quotes, p_replayed boolean)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('quote_id', p_quote.id, 'target', p_quote.target, 'status', p_quote.status,
+    'total_cents', p_quote.total_cents, 'saldo_cents', p_quote.saldo_cents, 'rest_cents', p_quote.rest_cents,
+    'tip_cents', p_quote.tip_due_cents + p_quote.new_tip_cents, 'expires_at', p_quote.expires_at,
+    'replayed', p_replayed);
+$$;
+revoke all on function public.saldo_quote_result_v1(public.saldo_quotes, boolean) from public, anon, authenticated, service_role;
+
+-- Freeze a sale's figures and hold the balance's part for fifteen minutes.
+-- The balance pays food and service only, as much as it has up to the ceiling
+-- the customer asked for; tips stay with the other tender. A newer quote of
+-- the same card for the same sale replaces the older one. Internal: callers
+-- hold the money lock and have checked the role and the sale.
+create or replace function public.saldo_open_quote_v1(p_restaurant uuid, p_account uuid, p_digest text, p_user uuid,
+  p_actor text, p_target text, p_ref uuid, p_table uuid, p_due jsonb, p_principal_cents bigint, p_tip_due_cents bigint,
+  p_new_tip_cents bigint, p_ceiling_cents bigint, p_client_key text, p_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_quote public.saldo_quotes; v_old record; v_fig record; v_saldo bigint; v_hold jsonb; v_ids uuid[];
+  v_expires timestamptz := pg_catalog.now() + interval '15 minutes';
+begin
+  perform public.saldo_spend_account_v1(p_restaurant, p_account, p_digest);
+  if p_principal_cents <= 0 or p_new_tip_cents is null or p_new_tip_cents < 0 or p_new_tip_cents > p_principal_cents
+    or (p_ceiling_cents is not null and p_ceiling_cents <= 0) then
+    raise exception 'saldo_refused:amount';
+  end if;
+  select coalesce(array_agg((x.line->>'id')::uuid order by x.place), '{}') into v_ids
+    from jsonb_array_elements(p_due) with ordinality x(line, place);
+  for v_old in select q.id, q.hold_id from public.saldo_quotes q
+    where q.restaurant_id = p_restaurant and q.account_id = p_account and q.status = 'open'
+      and (q.pos_ref = p_ref or q.order_ids && v_ids) order by q.id for update loop
+    perform public.saldo_release_hold_v1(p_restaurant, v_old.hold_id);
+    update public.saldo_quotes set status = 'cancelled', settled_at = pg_catalog.now() where id = v_old.id;
+  end loop;
+  select * into v_fig from public.saldo_figures_v1(p_account);
+  v_saldo := least(p_principal_cents, coalesce(p_ceiling_cents, p_principal_cents), v_fig.posted_cents - v_fig.held_cents);
+  if v_saldo <= 0 then raise exception 'saldo_refused:insufficient'; end if;
+  v_hold := public.saldo_place_hold_v1(p_restaurant, p_account, p_digest, v_saldo, v_expires, 'saldo_quote',
+    p_client_key, 'hold:' || pg_catalog.md5(p_client_key));
+  insert into public.saldo_quotes (restaurant_id, account_id, hold_id, target, pos_ref, table_id, order_ids, orders,
+      total_cents, saldo_cents, rest_cents, tip_due_cents, new_tip_cents, credential_digest, actor_id, actor,
+      expires_at, client_key, request_hash)
+    values (p_restaurant, p_account, (v_hold->>'hold_id')::uuid, p_target, p_ref, p_table, v_ids, p_due,
+      p_principal_cents + p_tip_due_cents + p_new_tip_cents, v_saldo,
+      p_principal_cents + p_tip_due_cents + p_new_tip_cents - v_saldo, p_tip_due_cents, p_new_tip_cents,
+      p_digest, p_user, p_actor, v_expires, p_client_key, p_hash)
+    returning * into v_quote;
+  return public.saldo_quote_result_v1(v_quote, false);
+end $$;
+revoke all on function public.saldo_open_quote_v1(uuid, uuid, text, uuid, text, text, uuid, uuid, jsonb, bigint, bigint, bigint, bigint, text, text) from public, anon, authenticated, service_role;
+
+-- A quote already made under this key: answered again, or refused when the
+-- details differ. Null when the key is new. Internal.
+create or replace function public.saldo_quote_replay_v1(p_restaurant uuid, p_client_key text, p_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes;
+begin
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.client_key = p_client_key;
+  if not found then return null; end if;
+  if v_quote.request_hash <> p_hash then raise exception 'saldo_refused:key_reused'; end if;
+  return public.saldo_quote_result_v1(v_quote, true);
+end $$;
+revoke all on function public.saldo_quote_replay_v1(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- Quote a counter sale that does not exist yet: the route priced the cart from
+-- the database, and ring_pos_saldo_sale_v1 refuses the sale if it then comes to
+-- anything else.
+create or replace function public.saldo_quote_till_v1(p_restaurant uuid, p_account uuid, p_digest text, p_user uuid,
+  p_actor text, p_ref uuid, p_total_cents bigint, p_tip_cents bigint, p_ceiling_cents bigint, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_replay jsonb;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'till', 'account', p_account, 'digest', p_digest, 'ref', p_ref,
+    'total', p_total_cents, 'tip', p_tip_cents, 'ceiling', p_ceiling_cents)::text);
+  v_replay := public.saldo_quote_replay_v1(p_restaurant, p_client_key, v_hash);
+  if v_replay is not null then return v_replay; end if;
+  if not exists (select 1 from public.restaurants r where r.id = p_restaurant and r.currency = 'MXN') then
+    raise exception 'saldo_refused:currency';
+  end if;
+  if p_ref is null or exists (select 1 from public.orders o where o.pos_ref = p_ref or o.id = p_ref) then
+    raise exception 'saldo_refused:pos_ref';
+  end if;
+  if p_total_cents is null or p_tip_cents is null then raise exception 'saldo_refused:amount'; end if;
+  return public.saldo_open_quote_v1(p_restaurant, p_account, p_digest, p_user, p_actor, 'till', p_ref, null,
+    '[]'::jsonb, p_total_cents - p_tip_cents, 0, p_tip_cents, p_ceiling_cents, p_client_key, v_hash);
+end $$;
+revoke all on function public.saldo_quote_till_v1(uuid, uuid, text, uuid, text, uuid, bigint, bigint, bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_quote_till_v1(uuid, uuid, text, uuid, text, uuid, bigint, bigint, bigint, text) to service_role;
+
+-- Quote orders already served: a table's bill, whole or the orders one person
+-- is paying for, or a counter order without a table (p_table null). What they
+-- owe is read here under the lock, never sent.
+create or replace function public.saldo_quote_bill_v1(p_restaurant uuid, p_account uuid, p_digest text, p_user uuid,
+  p_actor text, p_table uuid, p_orders uuid[], p_tip_cents bigint, p_ceiling_cents bigint, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_replay jsonb; v_due jsonb; v_principal bigint; v_tip bigint;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier', 'waiter']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'bill', 'account', p_account, 'digest', p_digest, 'table', p_table,
+    'orders', (select jsonb_agg(x.order_id order by x.order_id) from unnest(p_orders) x(order_id)),
+    'tip', p_tip_cents, 'ceiling', p_ceiling_cents)::text);
+  v_replay := public.saldo_quote_replay_v1(p_restaurant, p_client_key, v_hash);
+  if v_replay is not null then return v_replay; end if;
+  v_due := public.saldo_lock_orders_v1(p_restaurant, p_table, p_orders, false);
+  select sum((x.line->>'principal')::bigint), sum((x.line->>'tip')::bigint) into v_principal, v_tip
+    from jsonb_array_elements(v_due) x(line);
+  return public.saldo_open_quote_v1(p_restaurant, p_account, p_digest, p_user, p_actor, 'bill', null, p_table,
+    v_due, v_principal, v_tip, p_tip_cents, p_ceiling_cents, p_client_key, v_hash);
+end $$;
+revoke all on function public.saldo_quote_bill_v1(uuid, uuid, text, uuid, text, uuid, uuid[], bigint, bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_quote_bill_v1(uuid, uuid, text, uuid, text, uuid, uuid[], bigint, bigint, text) to service_role;
+
+-- Write one quote: for each sitting (or each order without one), the balance's
+-- payment and its debit, then the other tender's; then the orders are paid.
+-- Food is covered oldest sitting first; tips stay with the other tender.
+-- Payments are allocated here rather than at commit, so each is exact before
+-- the next is written. Internal: callers hold the money lock, have locked the
+-- orders and have compared them with the quote.
+create or replace function public.saldo_apply_quote_v1(p_quote public.saldo_quotes, p_due jsonb, p_method text,
+  p_terminal text, p_shift uuid, p_actor text, p_status text, p_skip_email boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_ids uuid[]; v_group record; v_left bigint := p_quote.saldo_cents; v_rest_left bigint := p_quote.rest_cents;
+  v_new_tip bigint := p_quote.new_tip_cents; v_take bigint; v_rest bigint; v_tip bigint; v_payment uuid; v_at int := 0;
+  v_payments jsonb := '[]'::jsonb; v_fig record; v_late boolean := false; v_shift uuid; v_shift_late boolean := false;
+  v_result jsonb; v_count int; v_scope text := coalesce(current_setting('tabletap.allocation_scope', true), '');
+begin
+  if p_quote.rest_cents = 0 then
+    if p_method is not null then raise exception 'saldo_refused:rest_tender'; end if;
+  elsif p_method is null or p_method not in ('cash', 'card') then
+    if p_quote.rest_cents = p_quote.tip_due_cents + p_quote.new_tip_cents then raise exception 'saldo_refused:tip_tender'; end if;
+    raise exception 'saldo_refused:rest_tender';
+  end if;
+  -- The hold gives its room to the debits below, in this transaction: a bill
+  -- of several sittings is several payments, and a hold captures only one.
+  -- Past its expiry it guarantees nothing, so the balance must still be there.
+  if p_quote.hold_id is not null then
+    select h.expires_at <= pg_catalog.now() into v_late from public.saldo_holds h where h.id = p_quote.hold_id;
+    perform public.saldo_release_hold_v1(p_quote.restaurant_id, p_quote.hold_id);
+  end if;
+  perform public.saldo_spend_account_v1(p_quote.restaurant_id, p_quote.account_id, p_quote.credential_digest);
+  select * into v_fig from public.saldo_figures_v1(p_quote.account_id);
+  if v_fig.posted_cents - v_fig.held_cents < p_quote.saldo_cents then
+    if v_late then raise exception 'saldo_refused:hold_expired'; end if;
+    raise exception 'saldo_refused:insufficient';
+  end if;
+
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  select array_agg((x.line->>'id')::uuid order by x.place) into v_ids
+    from jsonb_array_elements(p_due) with ordinality x(line, place);
+  -- A new tip lands on the oldest order, as a table collection's does. A till
+  -- sale was written with its tip already inside.
+  if v_new_tip > 0 and p_quote.target = 'bill' then
+    update public.orders set total = total + round(v_new_tip / 100.0, 2), tip = tip + round(v_new_tip / 100.0, 2)
+     where restaurant_id = p_quote.restaurant_id and id = v_ids[1];
+  end if;
+  if p_method = 'cash' and p_shift is not null then
+    select s.id, s.closed_at is not null into v_shift, v_shift_late from public.cash_shifts s
+     where s.restaurant_id = p_quote.restaurant_id and s.id = p_shift and s.currency = 'MXN';
+  end if;
+
+  for v_group in
+    select (min(x.line->>'session'))::uuid as session_id, array_agg((x.line->>'id')::uuid order by x.place) as order_ids,
+      sum((x.line->>'principal')::bigint)::bigint as principal_cents, sum((x.line->>'tip')::bigint)::bigint as tip_cents,
+      min(x.place) as first_place
+    from jsonb_array_elements(p_due) with ordinality x(line, place)
+    group by coalesce(x.line->>'session', x.line->>'id') order by first_place
+  loop
+    v_take := least(v_left, v_group.principal_cents);
+    v_tip := v_group.tip_cents + v_new_tip;
+    v_new_tip := 0;
+    v_rest := v_group.principal_cents - v_take + v_tip;
+    perform set_config('tabletap.allocation_scope', to_json(v_group.order_ids)::text, true);
+    if v_take > 0 then
+      v_at := v_at + 1;
+      insert into public.payments (restaurant_id, order_id, session_id, amount, tip, method, actor_email, client_ref, created_at)
+        values (p_quote.restaurant_id, case when v_group.session_id is null then v_group.order_ids[1] end, v_group.session_id,
+          round(v_take / 100.0, 2), 0, 'saldo', p_actor, 'saldo:' || p_quote.id::text || ':' || v_at::text, pg_catalog.clock_timestamp())
+        returning id into v_payment;
+      perform public.allocate_receipt(v_payment);
+      perform public.saldo_debit_v1(p_quote.restaurant_id, p_quote.account_id, p_quote.credential_digest, v_take, null,
+        'payment', v_payment::text, p_actor, 'quote:' || p_quote.id::text || ':' || v_at::text);
+      v_payments := v_payments || jsonb_build_object('id', v_payment, 'method', 'saldo', 'amount_cents', v_take);
+      v_left := v_left - v_take;
+    end if;
+    if v_rest > 0 then
+      v_at := v_at + 1;
+      insert into public.payments (restaurant_id, order_id, session_id, amount, tip, method, actor_email, client_ref,
+          terminal_ref, cash_shift_id, created_at)
+        values (p_quote.restaurant_id, case when v_group.session_id is null then v_group.order_ids[1] end, v_group.session_id,
+          round(v_rest / 100.0, 2), round(v_tip / 100.0, 2), p_method, p_actor, 'saldo:' || p_quote.id::text || ':' || v_at::text,
+          case when p_method = 'card' then p_terminal end, v_shift, pg_catalog.clock_timestamp())
+        returning id into v_payment;
+      perform public.allocate_receipt(v_payment);
+      v_payments := v_payments || jsonb_build_object('id', v_payment, 'method', p_method, 'amount_cents', v_rest);
+      v_rest_left := v_rest_left - v_rest;
+    end if;
+  end loop;
+  if v_left <> 0 or v_rest_left <> 0 then raise exception 'the saldo quote does not cover its orders'; end if;
+  perform set_config('tabletap.allocation_scope', v_scope, true);
+
+  -- A division nobody paid into ends with the bill it divided.
+  update public.bill_splits b set status = 'cancelled' where b.restaurant_id = p_quote.restaurant_id
+    and b.status in ('proposed', 'locked') and (b.order_ids && v_ids or (cardinality(b.order_ids) = 0
+      and exists (select 1 from public.orders o where o.id = any(v_ids) and o.session_id = b.session_id)));
+  -- The visit goes to the card the order or its sitting already had, else to
+  -- the one that paid; the payment triggers stamp it once a day as ever.
+  update public.orders o set paid = true, status = coalesce(p_status, o.status),
+      pay_method = case when p_quote.rest_cents = 0 then 'saldo' end,
+      ticket_email_skip = o.ticket_email_skip or coalesce(p_skip_email, false),
+      loyalty_card_id = coalesce(o.loyalty_card_id, (select t.loyalty_card_id from public.table_sessions t
+        where t.id = o.session_id and t.restaurant_id = o.restaurant_id),
+        (select a.card_id from public.saldo_accounts a where a.id = p_quote.account_id))
+   where o.restaurant_id = p_quote.restaurant_id and o.id = any(v_ids) and not o.paid;
+  get diagnostics v_count = row_count;
+  if v_count <> cardinality(v_ids) then raise exception 'the saldo quote lost an order'; end if;
+
+  select * into v_fig from public.saldo_figures_v1(p_quote.account_id);
+  v_result := jsonb_build_object('outcome', 'settled', 'quote_id', p_quote.id, 'order_ids', to_jsonb(v_ids),
+    'total_cents', p_quote.total_cents, 'saldo_cents', p_quote.saldo_cents, 'rest_cents', p_quote.rest_cents,
+    'tip_cents', p_quote.tip_due_cents + p_quote.new_tip_cents, 'rest_method', p_method,
+    'remaining_cents', v_fig.posted_cents - v_fig.held_cents, 'payments', v_payments)
+    || case when v_shift is null then '{}'::jsonb else jsonb_build_object('lateForShift', v_shift_late) end;
+  update public.saldo_quotes set status = 'settled', settled_at = pg_catalog.now(), rest_method = p_method, result = v_result
+   where id = p_quote.id;
+  return v_result || jsonb_build_object('replayed', false);
+end $$;
+revoke all on function public.saldo_apply_quote_v1(public.saldo_quotes, jsonb, text, text, uuid, text, text, boolean) from public, anon, authenticated, service_role;
+
+-- A quote, locked and still usable: not cancelled, and not older than the two
+-- hours a sale may take. Internal.
+create or replace function public.saldo_lock_quote_v1(p_restaurant uuid, p_quote uuid, p_target text)
+returns public.saldo_quotes language plpgsql volatile security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes;
+begin
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.id = p_quote
+    and q.target = p_target for update;
+  if not found then raise exception 'saldo_refused:quote'; end if;
+  if v_quote.status = 'cancelled' then raise exception 'saldo_refused:quote_cancelled'; end if;
+  if v_quote.status = 'open' and v_quote.created_at <= pg_catalog.now() - interval '2 hours' then
+    raise exception 'saldo_refused:quote_expired';
+  end if;
+  return v_quote;
+end $$;
+revoke all on function public.saldo_lock_quote_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
+
+-- Settle a quoted bill once the rest is in hand (p_method null when the
+-- balance covers everything). Any change to the orders since the quote refuses
+-- it whole and writes nothing: the bill stays owed, so money already taken on
+-- a terminal is recorded through the ordinary collection, never twice.
+create or replace function public.saldo_settle_quote_v1(p_restaurant uuid, p_quote uuid, p_user uuid, p_actor text,
+  p_method text, p_terminal text, p_shift uuid, p_skip_email boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes; v_due jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier', 'waiter']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_quote := public.saldo_lock_quote_v1(p_restaurant, p_quote, 'bill');
+  if v_quote.status = 'settled' then
+    if v_quote.rest_method is distinct from p_method then raise exception 'saldo_refused:key_reused'; end if;
+    return v_quote.result || jsonb_build_object('replayed', true);
+  end if;
+  v_due := public.saldo_lock_orders_v1(p_restaurant, v_quote.table_id, v_quote.order_ids, false);
+  if v_due is distinct from v_quote.orders then raise exception 'saldo_refused:quote_stale'; end if;
+  return public.saldo_apply_quote_v1(v_quote, v_due, p_method, p_terminal, p_shift, p_actor, null, p_skip_email);
+end $$;
+revoke all on function public.saldo_settle_quote_v1(uuid, uuid, uuid, text, text, text, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.saldo_settle_quote_v1(uuid, uuid, uuid, text, text, text, uuid, boolean) to service_role;
+
+-- Give a quote's held balance back. Cancelling twice answers the same; a
+-- settled quote is a sale and stays one.
+create or replace function public.saldo_cancel_quote_v1(p_restaurant uuid, p_quote uuid, p_user uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier', 'waiter']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.id = p_quote for update;
+  if not found then raise exception 'saldo_refused:quote'; end if;
+  if v_quote.status = 'settled' then raise exception 'saldo_refused:quote_settled'; end if;
+  if v_quote.status = 'open' then
+    perform public.saldo_release_hold_v1(p_restaurant, v_quote.hold_id);
+    update public.saldo_quotes set status = 'cancelled', settled_at = pg_catalog.now() where id = v_quote.id;
+  end if;
+  return jsonb_build_object('quote_id', v_quote.id, 'status', 'cancelled');
+end $$;
+revoke all on function public.saldo_cancel_quote_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_cancel_quote_v1(uuid, uuid, uuid) to service_role;
+
+-- Ring a quoted counter sale: ring_pos_sale_v5 with the balance in it. Same
+-- order of locks, same replay by reference, same stock and catalogue checks;
+-- the order must come to exactly what was quoted. A short stock leaves the
+-- quote open. Never an offline sale: there is no way to send one here.
+create or replace function public.ring_pos_saldo_sale_v1(p_restaurant uuid, p_ref uuid, p_order jsonb, p_quote uuid,
+  p_user uuid, p_actor text, p_status text, p_method text, p_terminal text, p_demand jsonb, p_inventory boolean,
+  p_threshold int, p_cash_shift uuid, p_revision text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_quote public.saldo_quotes; v_ticket jsonb; v_short jsonb; v_reservation uuid; v_due jsonb; v_result jsonb;
+  v_stock jsonb := '{"ok":true,"low":[]}'::jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurants r where r.id = p_restaurant for share;
+  if p_status is null or p_status not in ('received', 'completed') then raise exception 'Invalid till sale'; end if;
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_quote := public.saldo_lock_quote_v1(p_restaurant, p_quote, 'till');
+  if v_quote.pos_ref is distinct from p_ref then raise exception 'saldo_refused:quote'; end if;
+  v_ticket := public.pos_ticket(p_restaurant, p_ref);
+  if v_ticket is not null then
+    -- The same reference rung another way is not this sale.
+    if v_ticket->>'outcome' = 'settled' and (v_quote.status <> 'settled' or v_quote.rest_method is distinct from p_method) then
+      return jsonb_build_object('outcome', 'conflict');
+    end if;
+    return v_ticket || jsonb_build_object('saldo', v_quote.result);
+  end if;
+  if v_quote.status <> 'open' then raise exception 'saldo_refused:quote'; end if;
+  if p_order->>'currency' is distinct from 'MXN' then raise exception 'saldo_refused:currency'; end if;
+  if round((p_order->>'total')::numeric * 100) is distinct from v_quote.total_cents::numeric
+    or round((p_order->>'tip')::numeric * 100) is distinct from v_quote.new_tip_cents::numeric then
+    raise exception 'saldo_refused:quote_stale';
+  end if;
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('outcome', 'stock', 'short', v_short); end if;
+  if p_inventory then
+    v_reservation := p_ref;
+    v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+    if not (v_stock->>'ok')::boolean then return v_stock || jsonb_build_object('outcome', 'stock'); end if;
+  end if;
+  perform public.pos_insert_order(p_restaurant, p_ref, p_order, 'pending_payment', null, v_reservation);
+  -- The order's own tip is this quote's new tip: the line below owes the food.
+  v_due := jsonb_build_array(jsonb_build_object('id', p_ref, 'session', null,
+    'principal', v_quote.total_cents - v_quote.new_tip_cents, 'tip', 0));
+  v_result := public.saldo_apply_quote_v1(v_quote, v_due, p_method, p_terminal, p_cash_shift, p_actor, p_status, null);
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('outcome', 'settled', 'settled', true, 'orderId', p_ref,
+    'total', (p_order->>'total')::numeric, 'low', v_stock->'low', 'handedOver', p_status = 'completed', 'saldo', v_result);
+end $$;
+revoke all on function public.ring_pos_saldo_sale_v1(uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_saldo_sale_v1(uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text) to service_role;
+
+-- The diner's own phone: the orders they chose, whole, from their own balance,
+-- in one step. p_ceiling_cents is what their screen showed; a bill that now
+-- comes to more is looked at again. No part of it goes to an online card
+-- (refused as online_mixed), and a bill with a tip needs another tender.
+create or replace function public.saldo_pay_bill_v1(p_restaurant uuid, p_account uuid, p_digest text, p_table uuid,
+  p_orders uuid[], p_ceiling_cents bigint, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_quote public.saldo_quotes; v_due jsonb; v_principal bigint; v_tip bigint; v_fig record; v_ids uuid[];
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'diner', 'account', p_account, 'digest', p_digest, 'table', p_table,
+    'orders', (select jsonb_agg(x.order_id order by x.order_id) from unnest(p_orders) x(order_id)),
+    'ceiling', p_ceiling_cents)::text);
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.client_key = p_client_key;
+  if found then
+    if v_quote.request_hash <> v_hash or v_quote.status <> 'settled' then raise exception 'saldo_refused:key_reused'; end if;
+    return v_quote.result || jsonb_build_object('replayed', true);
+  end if;
+  if p_table is null then raise exception 'saldo_refused:order'; end if;
+  perform public.saldo_spend_account_v1(p_restaurant, p_account, p_digest);
+  v_due := public.saldo_lock_orders_v1(p_restaurant, p_table, p_orders, true);
+  select sum((x.line->>'principal')::bigint), sum((x.line->>'tip')::bigint),
+      array_agg((x.line->>'id')::uuid order by x.place) into v_principal, v_tip, v_ids
+    from jsonb_array_elements(v_due) with ordinality x(line, place);
+  if v_tip > 0 then raise exception 'saldo_refused:tip_tender'; end if;
+  if v_principal <= 0 then raise exception 'saldo_refused:order'; end if;
+  if p_ceiling_cents is null or v_principal > p_ceiling_cents then raise exception 'saldo_refused:quote_stale'; end if;
+  select * into v_fig from public.saldo_figures_v1(p_account);
+  if v_fig.posted_cents - v_fig.held_cents <= 0 then raise exception 'saldo_refused:insufficient'; end if;
+  if v_fig.posted_cents - v_fig.held_cents < v_principal then raise exception 'saldo_refused:online_mixed'; end if;
+  insert into public.saldo_quotes (restaurant_id, account_id, target, table_id, order_ids, orders, total_cents,
+      saldo_cents, rest_cents, tip_due_cents, new_tip_cents, credential_digest, expires_at, client_key, request_hash)
+    values (p_restaurant, p_account, 'diner', p_table, v_ids, v_due, v_principal, v_principal, 0, 0, 0, p_digest,
+      pg_catalog.now(), p_client_key, v_hash)
+    returning * into v_quote;
+  return public.saldo_apply_quote_v1(v_quote, v_due, null, null, null, null, null, null);
+end $$;
+revoke all on function public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text) to service_role;

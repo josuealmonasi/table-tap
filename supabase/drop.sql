@@ -1,3 +1,25 @@
+-- Saldo, PR 4 of 6: paying with the balance.
+drop table if exists saldo_quotes cascade;
+drop trigger if exists a_saldo_block_refund on order_adjustments;
+drop trigger if exists a_saldo_block_refund on refund_allocations;
+drop trigger if exists saldo_check_payment_link on payments;
+drop trigger if exists saldo_check_payment_link on saldo_entries;
+drop function if exists public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text);
+drop function if exists public.ring_pos_saldo_sale_v1(uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text);
+drop function if exists public.saldo_cancel_quote_v1(uuid, uuid, uuid);
+drop function if exists public.saldo_settle_quote_v1(uuid, uuid, uuid, text, text, text, uuid, boolean);
+drop function if exists public.saldo_quote_bill_v1(uuid, uuid, text, uuid, text, uuid, uuid[], bigint, bigint, text);
+drop function if exists public.saldo_quote_till_v1(uuid, uuid, text, uuid, text, uuid, bigint, bigint, bigint, text);
+drop function if exists public.saldo_quote_replay_v1(uuid, text, text);
+drop function if exists public.saldo_open_quote_v1(uuid, uuid, text, uuid, text, text, uuid, uuid, jsonb, bigint, bigint, bigint, bigint, text, text);
+drop function if exists public.saldo_lock_orders_v1(uuid, uuid, uuid[], boolean);
+drop function if exists public.saldo_lock_quote_v1(uuid, uuid, text);
+drop function if exists public.saldo_apply_quote_v1(public.saldo_quotes, jsonb, text, text, uuid, text, text, boolean);
+drop function if exists public.saldo_quote_result_v1(public.saldo_quotes, boolean);
+drop function if exists public.saldo_spend_account_v1(uuid, uuid, text);
+drop function if exists public.saldo_block_refund_v1();
+drop function if exists public.saldo_check_payment_link_v1();
+drop function if exists public.saldo_guard_quote_v1();
 -- Saldo, PR 2 of 6: the ledger, caps and lost-card controls.
 -- Saldo, PR 3 of 6: fundings and refund obligations. cash_shift_totals keeps
 -- calling saldo_shift_cash_loads_v1 until schema.sql is applied again.

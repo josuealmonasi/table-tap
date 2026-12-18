@@ -15,6 +15,7 @@ import { walletCases } from "./wallet.mjs";
 import { saldoLedgerCases } from "./saldo.mjs";
 import { saldoControlCases } from "./saldo-controls.mjs";
 import { saldoLoadCases } from "./saldo-loads.mjs";
+import { saldoSpendCases } from "./saldo-spend.mjs";
 
 export const cases = [
   ...allocationCases,
@@ -39,4 +40,5 @@ export const cases = [
   ...saldoLedgerCases,
   ...saldoControlCases,
   ...saldoLoadCases,
+  ...saldoSpendCases,
 ];
