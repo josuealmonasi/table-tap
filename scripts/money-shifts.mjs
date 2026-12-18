@@ -22,6 +22,10 @@ export function checkClosedShifts(rows, { ok, bad, info }) {
     // Held receipts resolved without a sale whose cash stayed in this drawer.
     const unclassified = rows.held_cash_receipts.filter(c => mine(c) && c.shift_id === s.id
       && inside(c.recognized_at));
+    // Saldo top-ups paid in cash into this drawer: money in, never a sale.
+    const saldoLoads = (rows.saldo_fundings ?? []).filter(f => f.restaurant_id === s.restaurant_id
+      && f.cash_shift_id === s.id && f.rail === "cash" && f.status === "credited" && time(f.credited_at) <= time(s.closed_at))
+      .reduce((n, f) => n + Number(f.amount_cents), 0);
     let oldReturns = 0;
     for (const l of rows.user_logs) {
       if (l.restaurant_id !== s.restaurant_id || l.action !== "refunded" || !inside(l.created_at)
@@ -34,7 +38,7 @@ export function checkClosedShifts(rows, { ok, bad, info }) {
       if (currency === s.currency && amount != null) oldReturns += cents(amount);
     }
     const sum = records => records.reduce((n, r) => n + cents(r.amount), 0);
-    const expected = cents(s.opening_amount) + sum(receipts) + sum(unclassified) - sum(returns) - oldReturns - sum(withdrawals);
+    const expected = cents(s.opening_amount) + sum(receipts) + sum(unclassified) + saldoLoads - sum(returns) - oldReturns - sum(withdrawals);
     if (!s.currency || !Number.isFinite(expected) || cents(s.expected_cash) !== expected) {
       fail(`shift ${s.id} expected cash ${s.expected_cash} disagrees with ledger ${(expected / 100).toFixed(2)} ${s.currency}`);
     }

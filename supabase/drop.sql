@@ -1,4 +1,19 @@
 -- Saldo, PR 2 of 6: the ledger, caps and lost-card controls.
+-- Saldo, PR 3 of 6: fundings and refund obligations. cash_shift_totals keeps
+-- calling saldo_shift_cash_loads_v1 until schema.sql is applied again.
+drop table if exists saldo_refund_obligations cascade;
+drop table if exists saldo_fundings cascade;
+drop function if exists public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint);
+drop function if exists public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint);
+drop function if exists public.saldo_till_load_v1(uuid, uuid, text, bigint, text, uuid, text, text);
+drop function if exists public.saldo_expire_online_load_v1(uuid, uuid, text, text, boolean, text);
+drop function if exists public.saldo_credit_online_load_v1(uuid, uuid, text, text, boolean, text, bigint, text);
+drop function if exists public.saldo_bind_online_load_v1(uuid, uuid, text);
+drop function if exists public.saldo_open_online_load_v1(uuid, uuid, uuid, text, bigint, boolean, jsonb, timestamptz, text);
+drop function if exists public.saldo_next_folio_v1(uuid);
+drop function if exists public.saldo_funding_result_v1(public.saldo_fundings, boolean);
+drop function if exists public.saldo_guard_funding_v1();
+drop function if exists public.saldo_shift_cash_loads_v1(uuid, uuid, timestamptz);
 drop trigger if exists saldo_block_delete on restaurants;
 drop trigger if exists saldo_block_delete on loyalty_cards;
 drop table if exists saldo_audit cascade;

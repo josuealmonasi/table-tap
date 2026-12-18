@@ -97,6 +97,7 @@ export default function ShiftRecord({ view, timeZone, restaurantName }: ShiftRec
         (Number(sum.tips) > 0 ? row(t("corte.cashTips"), money(Number(sum.tips))) : "") +
         (Number(sum.tips_out) > 0 ? row(t("corte.tipsOut"), money(Number(sum.tips_out))) : "") +
         (Number(sum.unclassifiedCash) > 0 ? row(`+ ${t("corte.unclassifiedCash")}`, money(Number(sum.unclassifiedCash))) : "") +
+        (Number(sum.saldoLoads) > 0 ? row(`+ ${t("corte.saldoLoads")}`, money(Number(sum.saldoLoads))) : "") +
         row(`− ${t("corte.withdrawals")}`, money(sum.withdrawn)) +
         row(t("corte.expected"), money(Number(shift.expected_cash ?? sum.expected)), true) +
         row(t("shift.countedLabel"), money(Number(shift.counted_cash ?? 0)), true) +
