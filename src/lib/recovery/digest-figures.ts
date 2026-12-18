@@ -55,6 +55,7 @@ export async function readDigestFigures(db: Db, restaurant: RestaurantDay, now: 
     toGo: analytics.orderCount - dineIn,
     card: round2(takings.totals.card + takings.online),
     cash: takings.totals.cash,
+    saldo: round2(takings.totals.saldo + takings.onlineSaldo),
     tips: analytics.tips,
     discounts,
     refunds,

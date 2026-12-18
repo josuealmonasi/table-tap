@@ -7,6 +7,9 @@
 //     provider account -> review (nothing is sent to Stripe automatically)
 //   - Stripe with exact coverage and a provider account -> Stripe refund
 //   - no intent -> cash from a drawer, or a return on the restaurant's terminal
+//   - paid with saldo -> its own figure: nobody hands it back here, it returns
+//     to the card (PR 5 of 6), and until then the cancel is refused by name
+//     (saldo_block_refund_v1 in SQL, readCancel before the dialog)
 //   - paid money the allocations do not cover -> review
 // ============================================================================
 import { round2 } from "@/lib/money";
@@ -28,6 +31,8 @@ export interface CancelSummary {
   cash: number;
   terminal: number;
   withTable: number;
+  /** Paid from a prepaid balance. Present only when there is some: the cancel is then refused. */
+  saldo?: number;
   review?: { amount: number; currency: string }[];
 }
 
@@ -42,7 +47,9 @@ export function cancelSummary(order: { paid: boolean; currency: string; total: n
     // Match prepare_order_refund: only exact coverage tied to a verified
     // provider account can be refunded automatically.
     const hasIntent = payment.stripe_payment_intent !== null;
-    if (payment.currency !== order.currency ||
+    if (payment.method === "saldo") {
+      summary.saldo = round2((summary.saldo ?? 0) + amount);
+    } else if (payment.currency !== order.currency ||
         (hasIntent && (payment.allocation_quality !== "exact" || payment.stripe_account_id === null))) {
       addReview(payment.currency ?? order.currency, amount);
     } else if (hasIntent) {

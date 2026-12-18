@@ -51,6 +51,24 @@ export const SALDO_REFUSALS = [
   "terminal_ref_used", // that voucher reference already loaded saldo here
   "obligation", // the refund obligation is not this restaurant's
   "refund_mismatch", // the refund Stripe answered is not the obligation's
+  // Spending (PR 4 of 6)
+  "order", // an order is not here, not at that table, or no longer owed
+  "on_account", // an order on a customer's open account
+  "pickup", // an order ahead: prepaid online before it is made
+  "currency", // an order or a restaurant that does not sell in MXN
+  "paying", // a card page is open on these orders
+  "split", // a bill being divided into parts
+  "review", // money on these orders a person must attribute first
+  "quote", // the quote is not this restaurant's, or is for another kind of sale
+  "quote_stale", // the orders changed since the quote
+  "quote_expired", // older than the two hours a sale may take
+  "quote_cancelled",
+  "quote_settled", // cancelling a quote that is already a sale
+  "pos_ref", // the till's reference already belongs to a sale
+  "rest_tender", // the other tender is missing, or given when nothing is left to pay
+  "tip_tender", // a tip is paid with something other than saldo
+  "online_mixed", // the balance does not cover it, and the rest cannot go to an online card
+  "refund_deferred", // giving back a sale paid with saldo is PR 5
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",
 ] as const;

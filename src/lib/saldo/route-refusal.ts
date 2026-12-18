@@ -26,6 +26,46 @@ const LOAD_REFUSALS: Partial<Record<SaldoRefusal, [string, number]>> = {
   client_key: ["apiErr.saldoFailed", 400],
 };
 
+/** A spend refusal as a route answers it. */
+const SPEND_REFUSALS: Partial<Record<SaldoRefusal | "offline", [string, number]>> = {
+  offline: ["apiErr.saldoSpendOffline", 409],
+  role: ["apiErr.forbidden", 403],
+  frozen: ["apiErr.saldoFrozen", 409],
+  credential: ["apiErr.saldoCardUnknown", 404],
+  account: ["apiErr.saldoCardUnknown", 404],
+  card: ["apiErr.saldoCardUnknown", 404],
+  insufficient: ["apiErr.saldoInsufficient", 409],
+  hold_expired: ["apiErr.saldoHoldExpired", 409],
+  amount: ["apiErr.saldoSpendAmount", 400],
+  order: ["apiErr.saldoBillChanged", 409],
+  quote_stale: ["apiErr.saldoBillChanged", 409],
+  quote: ["apiErr.saldoQuoteGone", 409],
+  quote_expired: ["apiErr.saldoQuoteGone", 409],
+  quote_cancelled: ["apiErr.saldoQuoteGone", 409],
+  hold: ["apiErr.saldoQuoteGone", 409],
+  quote_settled: ["apiErr.saldoQuoteSettled", 409],
+  pos_ref: ["apiErr.retryConflict", 409],
+  on_account: ["apiErr.saldoOnAccount", 409],
+  pickup: ["apiErr.saldoPickup", 409],
+  currency: ["apiErr.saldoCurrency", 409],
+  paying: ["apiErr.accountBillPaying", 409],
+  split: ["apiErr.saldoSplit", 409],
+  review: ["apiErr.attributionRequired", 409],
+  rest_tender: ["apiErr.saldoRestTender", 400],
+  tip_tender: ["apiErr.saldoTipTender", 409],
+  online_mixed: ["apiErr.saldoOnlineMixed", 409],
+  refund_deferred: ["apiErr.saldoRefundDeferred", 409],
+  key_reused: ["apiErr.saldoSpendRetryChanged", 409],
+  client_key: ["apiErr.saldoSpendFailed", 400],
+};
+
+/** The answer for a refused spend, with its code beside it like a load's. */
+export async function spendRefusal(refusal: SaldoRefusal | "offline" | null): Promise<NextResponse> {
+  const known = refusal ? SPEND_REFUSALS[refusal] : undefined;
+  if (!known) return await apiError("apiErr.saldoSpendFailed", 500);
+  return await apiError(known[0], known[1], undefined, { refusal });
+}
+
 /**
  * The answer for a refused load: the reason in the caller's language, and the
  * refusal code beside it (`refusal`) so a screen and the api gate can tell one

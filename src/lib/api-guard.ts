@@ -68,6 +68,16 @@ export async function actingFrontOfHouse(): Promise<Actor | null> {
 }
 
 /**
+ * The floor, with the user id: for money the database checks the role of
+ * again as it commits (a balance payment).
+ */
+export async function actingFrontOfHouseMember(): Promise<OwnerActor | null> {
+  const found = await member();
+  return found && found.actor.role !== "kitchen" && found.actor.role !== "support"
+    ? { ...found.actor, userId: found.userId } : null;
+}
+
+/**
  * Who may add or take back stamps by hand, and look a card up to do it:
  * owner, manager, or Support (backlog 115). Not the floor: a waiter stamps a
  * visit against a sale, never a stamp with only a reason behind it.

@@ -45,7 +45,9 @@ export function digestMail(f: DigestFigures, options: DigestMailOptions): Omit<M
     : `${f.salesChange > 0 ? "▲ " : f.salesChange < 0 ? "▼ " : ""}${Math.abs(f.salesChange)}% ${copy.compare(weekday)}`;
   const tickets = `${number.format(f.count)} · ${amount(f.avgTicket)}`;
   const split = copy.split(f.dineIn, f.toGo);
-  const amounts = [[copy.card, amount(f.card)], [copy.cash, amount(f.cash)], [copy.tips, amount(f.tips)],
+  const amounts = [[copy.card, amount(f.card)], [copy.cash, amount(f.cash)],
+    // Only when somebody paid with one: the rest of the restaurants have no such line.
+    ...(f.saldo ? [[copy.saldo, amount(f.saldo)]] : []), [copy.tips, amount(f.tips)],
     [copy.discounts, reduction(f.discounts)], [`${copy.refunds} (${number.format(f.refunds.count)})`, reduction(f.refunds.amount)]];
   const a = f.attention;
   const attention = [

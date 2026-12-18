@@ -36,10 +36,17 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_till_load_v1", "uuid, uuid, text, bigint, text, uuid, text, text"],
   ["saldo_finish_refund_obligation_v1", "uuid, uuid, text, text, bigint"],
   ["saldo_fail_refund_obligation_v1", "uuid, uuid, text, text, boolean, bigint"],
+  // Spending (PR 4 of 6)
+  ["saldo_quote_till_v1", "uuid, uuid, text, uuid, text, uuid, bigint, bigint, bigint, text"],
+  ["saldo_quote_bill_v1", "uuid, uuid, text, uuid, text, uuid, uuid[], bigint, bigint, text"],
+  ["saldo_settle_quote_v1", "uuid, uuid, uuid, text, text, text, uuid, boolean"],
+  ["saldo_cancel_quote_v1", "uuid, uuid, uuid"],
+  ["ring_pos_saldo_sale_v1", "uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text"],
+  ["saldo_pay_bill_v1", "uuid, uuid, text, uuid, uuid[], bigint, text"],
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
   "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
-  "saldo_refund_obligations"];
+  "saldo_refund_obligations", "saldo_quotes"];
 
 describe("saldo's SQL is server-only and torn down", () => {
   it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
@@ -67,7 +74,8 @@ describe("saldo's SQL is server-only and torn down", () => {
       "saldo_set_frozen_v1", "saldo_reissue_card_v1", "saldo_configure_v1", "saldo_open_online_load_v1",
       "saldo_fail_refund_obligation_v1",
       "saldo_bind_online_load_v1", "saldo_credit_online_load_v1", "saldo_expire_online_load_v1", "saldo_till_load_v1",
-      "saldo_finish_refund_obligation_v1"]) {
+      "saldo_finish_refund_obligation_v1", "saldo_quote_till_v1", "saldo_quote_bill_v1", "saldo_settle_quote_v1",
+      "saldo_cancel_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1"]) {
       const fn = body(name);
       const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
       expect(lock, name).toBeGreaterThan(0);
@@ -97,6 +105,32 @@ describe("saldo's SQL is server-only and torn down", () => {
     for (const table of TABLES.filter(t => t !== "saldo_settings")) expect(deletion).toContain(`'${table}'`);
     expect(deletion).toContain("public.saldo_outstanding_v1(p_restaurant, null)");
     expect(readFileSync("src/app/api/admin/restaurants/route.ts", "utf8")).toContain('saldo: "apiErr.restaurantDeleteSaldo"');
+  });
+});
+
+describe("paying with saldo (PR 4 of 6)", () => {
+  it("never asks whether saldo is on, and never takes it offline, on an account or on a tip", () => {
+    for (const name of ["saldo_quote_till_v1", "saldo_quote_bill_v1", "saldo_open_quote_v1", "saldo_apply_quote_v1",
+      "saldo_settle_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1", "saldo_lock_orders_v1"]) {
+      expect(body(name), name).not.toMatch(/saldo_available_v1|allows_saldo|effective_restaurant_plan|plan_status/);
+    }
+    expect(section).toContain("account_id is null and tip = 0");
+    expect(body("saldo_lock_orders_v1")).toContain("saldo_refused:on_account");
+  });
+
+  it("ties every saldo payment to one debit both ways, and refuses every refund of one", () => {
+    expect(section).toMatch(/create constraint trigger saldo_check_payment_link after insert on payments\s+deferrable initially deferred/);
+    expect(section).toMatch(/create constraint trigger saldo_check_payment_link after insert on saldo_entries\s+deferrable initially deferred/);
+    for (const table of ["order_adjustments", "refund_allocations"]) {
+      expect(section).toContain(`create trigger a_saldo_block_refund before insert on ${table}`);
+    }
+  });
+
+  it("requires every new parameter", () => {
+    for (const [name, args] of SERVER_FUNCTIONS.slice(-6)) {
+      const head = section.split(`create or replace function public.${name}(`)[1].split("returns")[0];
+      expect(head, `${name}(${args})`).not.toMatch(/default/i);
+    }
   });
 });
 

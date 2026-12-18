@@ -13,7 +13,7 @@ export const SUPPORT_RECORDS = 10;
 
 export interface SupportOrder { id: string; created_at: string; table_label: string | null; status: string;
   total: number; currency: string; paid: boolean; written_off: boolean }
-export interface SupportPayment { id: string; created_at: string; order_id: string | null; amount: number; currency: string | null; method: "card" | "cash" }
+export interface SupportPayment { id: string; created_at: string; order_id: string | null; amount: number; currency: string | null; method: "card" | "cash" | "saldo" }
 export interface SupportRefund { id: string; created_at: string; source: string; amount: number; currency: string; status: string }
 export interface SupportDispute { id: string; provider_created_at: string; order_id: string | null; amount_minor: number;
   currency: string; status: string }

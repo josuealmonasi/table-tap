@@ -40,6 +40,7 @@ const EMPTY_CORTE: Corte = {
   people: [],
   totals: EMPTY_TILL,
   online: 0,
+  onlineSaldo: 0,
   writtenOff: 0,
   discounted: 0,
   refunded: 0,

@@ -3,6 +3,7 @@
 import useSWR from "swr";
 import { Modal } from "@/components/ui/Modal.react-component";
 import { dateLocale, formatMoney } from "@/lib/format";
+import { SEP } from "@/lib/separator";
 import { useLocale, useT } from "@/lib/i18n/context";
 import type { readAdminUsage } from "@/lib/admin-usage-read";
 import AdminSupport from "./AdminSupport.react-component";
@@ -38,7 +39,7 @@ export default function AdminUsageDialog({ id, name, onClose }: Props) {
           <p>{t("admin.usageSales")}: {period.sales.length ? period.sales.map(v => <strong key={v.currency}>{money(v.amount, v.currency)} </strong>) : "—"}</p>
           <p>{t("admin.usageTips")}: {period.tips.length ? period.tips.map(v => <strong key={v.currency}>{money(v.amount, v.currency)} </strong>) : "—"}</p>
           <p>{t("admin.usageFees")}: {period.fees.length ? period.fees.map(v => <strong key={v.currency ?? "unknown"}>{money(v.amount, v.currency)} </strong>) : "—"}</p>
-          <p>{t("admin.usagePayments")}: {period.payments.length ? period.payments.map(v => <span key={v.currency}><br />{t("admin.usageCash")}: <strong>{money(v.cash, v.currency)}</strong> · {t("admin.usageCard")}: <strong>{money(v.card, v.currency)}</strong></span>) : "—"}</p>
+          <p>{t("admin.usagePayments")}: {period.payments.length ? period.payments.map(v => <span key={v.currency}><br />{t("admin.usageCash")}: <strong>{money(v.cash, v.currency)}</strong> · {t("admin.usageCard")}: <strong>{money(v.card, v.currency)}</strong>{v.saldo > 0 && <>{SEP}{t("admin.usageSaldo")}: <strong>{money(v.saldo, v.currency)}</strong></>}</span>) : "—"}</p>
         </section>)}
       </>}
     <AdminSupport id={id} />

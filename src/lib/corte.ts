@@ -18,7 +18,7 @@ import { round2 } from "@/lib/money";
  *
  * It reads from two places, because they are two different facts. Money that
  * ARRIVED is `payments`, where the amount is a number and the method is one of
- * two words the database constrains. Money that never arrived cannot be in a
+ * three words the database constrains. Money that never arrived cannot be in a
  * payments table at all. Write-offs come from activity; the page supplies
  * discounts from durable order snapshots and transactional redemptions.
  *
@@ -59,6 +59,11 @@ export interface Corte {
    * invisible to the one document that closes the night.
    */
   online: number;
+  /**
+   * Paid from a diner's own phone with their prepaid balance. A sale, in no
+   * drawer and on no card: that money came in when the balance was loaded.
+   */
+  onlineSaldo: number;
   /** Served and never charged for. Not revenue, and not in the drawer. */
   writtenOff: number;
   /** Taken off bills as promotions. Also money that did not arrive. */
@@ -88,7 +93,7 @@ export interface Corte {
 /** Returns and waived bills are activity even when nobody collected today. */
 export function hasCorteActivity(corte: Corte): boolean {
   return corte.people.length > 0 || Object.values(corte.totals).some(v => v !== 0)
-    || [corte.online, corte.writtenOff, corte.discounted, corte.refunded, corte.onAccount,
+    || [corte.online, corte.onlineSaldo, corte.writtenOff, corte.discounted, corte.refunded, corte.onAccount,
       corte.accountsOwed, corte.unverifiedAdjustments].some(v => v !== 0);
 }
 
@@ -98,12 +103,15 @@ export function corteFrom(
 ): Corte {
   const byActor = new Map<string, PaymentLine[]>();
   let online = 0;
+  let onlineSaldo = 0;
 
   for (const payment of payments) {
     // Nobody was holding a till, so this is not anybody's drawer to count.
     if (!payment.actor_email) {
       const amount = Number(payment.amount);
-      if (Number.isFinite(amount)) online += amount;
+      if (!Number.isFinite(amount)) continue;
+      if (payment.method === "saldo") onlineSaldo += amount;
+      else online += amount;
       continue;
     }
     const lines = byActor.get(payment.actor_email) ?? [];
@@ -159,6 +167,7 @@ export function corteFrom(
         count: till.count,
         cash: round2(till.cash - back.cash),
         card: round2(till.card - back.card),
+        saldo: till.saldo,
         total: round2(till.total - back.cash - back.card),
       };
     })
@@ -170,6 +179,7 @@ export function corteFrom(
       count: sum.count + p.count,
       cash: round2(sum.cash + p.cash),
       card: round2(sum.card + p.card),
+      saldo: round2(sum.saldo + p.saldo),
       total: round2(sum.total + p.total),
     }),
     { ...EMPTY_TILL },
@@ -179,6 +189,7 @@ export function corteFrom(
     people,
     totals,
     online: round2(online),
+    onlineSaldo: round2(onlineSaldo),
     writtenOff: round2(writtenOff),
     discounted: round2(discounted),
     refunded: round2(refunded),

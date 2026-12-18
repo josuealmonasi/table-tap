@@ -188,11 +188,12 @@ describe("a till sale locks the restaurant row before any dish", () => {
   const tillEntries = [...new Set(ORDER_PATHS.filter(p => TILL_CHANNELS.has(p.channel)).flatMap(p => p.rpcs))];
 
   it("takes restaurants FOR SHARE right after the money lock, before any other call", () => {
-    expect(tillEntries.sort()).toEqual(["record_offline_sale_v5", "ring_pos_account_v5", "ring_pos_sale_v5"]);
+    expect(tillEntries.sort()).toEqual(["record_offline_sale_v5", "ring_pos_account_v5", "ring_pos_saldo_sale_v1",
+      "ring_pos_sale_v5"]);
     for (const name of tillEntries) {
       const body = sqlBody(name, fns);
       const money = body.indexOf("perform public.lock_restaurant_money(p_restaurant);");
-      const row = body.indexOf("perform 1 from restaurants where id = p_restaurant for share;");
+      const row = body.search(/perform 1 from (restaurants where id|public\.restaurants r where r\.id) = p_restaurant for share;/);
       const firstCall = body.slice(money + 1).search(/public\.(?!lock_restaurant_money\()\w+\(/) + money + 1;
       expect(money, `${name} lost the money lock`).toBeGreaterThan(-1);
       expect(row, `${name} takes the restaurant row after the money lock`).toBeGreaterThan(money);

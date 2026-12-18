@@ -9,7 +9,7 @@ import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority"
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
-import { actingStaff } from "@/lib/api-guard";
+import { actingFrontOfHouseMember, actingStaff } from "@/lib/api-guard";
 import { recordOrderTaker } from "@/lib/order-taker";
 import { TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { guardOrder } from "@/lib/order-guard";
@@ -17,8 +17,12 @@ import { getPlan } from "@/lib/plan-server";
 import { can } from "@/lib/plan";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { capName, capNote } from "@/lib/notes";
-import { priceCart } from "@/lib/pricing";
-import { toCartPromos } from "@/lib/promotions";
+import { priceTillCart, TILL_RESTAURANT } from "@/lib/till-pricing";
+import { logSpend } from "@/lib/saldo/after-spend";
+import { isUuid } from "@/lib/saldo/load-request";
+import { saldoRefusal } from "@/lib/saldo/refusal";
+import { spendRefusal } from "@/lib/saldo/route-refusal";
+import { settlementAnswer, type SaldoSettlement } from "@/lib/saldo/spend";
 import { raiseStockNotifications } from "@/lib/stock-service";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
@@ -88,8 +92,20 @@ export async function POST(req: NextRequest) {
   if (typeof posRef !== "string" || !UUID.test(posRef) || !Array.isArray(items) || items.length === 0) {
     return await apiError("apiErr.invalidRequest", 400);
   }
-  if (method !== "cash" && method !== "card" && method !== "account") {
+  if (method !== "cash" && method !== "card" && method !== "account" && method !== "saldo") {
     return await apiError("apiErr.invalidRequest", 400);
+  }
+  // Paid with the customer's balance, all of it or with the rest in cash or on
+  // the terminal: the quote holds that part (/api/saldo/quote).
+  const saldoQuote = body.saldoQuote;
+  let spender: string | null = null;
+  if (saldoQuote !== undefined || method === "saldo") {
+    if (method === "account") return await spendRefusal("on_account");
+    if (body.collected !== undefined) return await spendRefusal("offline");
+    if (!isUuid(saldoQuote)) return await spendRefusal("quote");
+    // The database checks this login's role again as the balance is spent.
+    spender = (await actingFrontOfHouseMember())?.userId ?? null;
+    if (!spender) return await apiError("apiErr.forbidden", 403);
   }
   // "Ponlo en mi cuenta": the food goes out now and the account owes it. The
   // cashier ringing it is the approval; the account's ceiling is checked
@@ -97,7 +113,7 @@ export async function POST(req: NextRequest) {
   const onAccount = method === "account";
   if (onAccount && typeof body.accountId !== "string") return await apiError("apiErr.invalidRequest", 400);
   // An open account needs its tier; cash and card need nothing more here.
-  const payable = await guard.method({ pay: method });
+  const payable = await guard.method({ pay: method === "saldo" ? "cash" : method });
   if (payable.refused) return payable.refused;
 
   const db = createAdminClient();
@@ -116,7 +132,7 @@ export async function POST(req: NextRequest) {
   // restaurant, which is what makes that safe.
   const { data: restaurant } = await db
     .from("restaurants")
-    .select("id, name, currency, tax_pct, service_pct, service_enabled, timezone, low_stock_threshold, low_stock_alerts_enabled, suspended_at, closing_at")
+    .select(TILL_RESTAURANT)
     .eq("id", actor.restaurantId)
     .single();
   if (!restaurant) return await apiError("apiErr.forbidden", 403);
@@ -136,20 +152,8 @@ export async function POST(req: NextRequest) {
   const { promotions } = result;
   const verified = result.lines;
 
-  // No coupon: a code is the diner's to spend, not the till's to apply. The
-  // tip and the service charge come from the same `priceCart` the diner's own
-  // cart runs — two ways to price the same sale is the bug this shares code to
-  // avoid, and an exact tip is capped there rather than trusted from here.
-  const pricing = priceCart({
-    items: verified,
-    servicePct: restaurant.service_pct,
-    serviceEnabled: restaurant.service_enabled,
-    // On an account there is no tip yet: it is left when the account is paid.
-    tipPct: onAccount ? 0 : Number(body.tipPct) || 0,
-    tipAmount: !onAccount && typeof body.tipAmount === "number" ? body.tipAmount : undefined,
-    coupon: null,
-    promos: toCartPromos(promotions),
-  });
+  // On an account there is no tip yet: it is left when the account is paid.
+  const pricing = priceTillCart(verified, promotions, restaurant, onAccount ? {} : body);
 
   // Only at the counter. The flag means "needs no preparation", and the
   // counter is the one place where that also means already delivered — a
@@ -206,6 +210,12 @@ export async function POST(req: NextRequest) {
   // the subscription is what pays for the till (`platform_fee` is 0 in SQL).
   const { data: ticket, error } = onAccount
     ? await db.rpc("ring_pos_account_v5", { ...common, p_account: body.accountId })
+    : saldoQuote !== undefined
+    ? await db.rpc("ring_pos_saldo_sale_v1", {
+        ...common, p_quote: saldoQuote, p_user: spender, p_cash_shift: cashShift,
+        p_method: method === "saldo" ? null : method,
+        p_terminal: method === "card" ? terminalRef(body.terminalRef) : null,
+      })
     : await db.rpc("ring_pos_sale_v5", {
         ...common, p_method: method, p_cash_shift: cashShift,
         p_terminal: method === "card" ? terminalRef(body.terminalRef) : null,
@@ -216,6 +226,8 @@ export async function POST(req: NextRequest) {
   if (error?.code === RESTAURANT_SUSPENDED_CODE) {
     return await apiError("apiErr.restaurantSuspended", 409, undefined, { held: !onAccount });
   }
+  const refusedSaldo = saldoQuote !== undefined ? saldoRefusal(error) : null;
+  if (refusedSaldo) return await spendRefusal(refusedSaldo);
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503);
   if (ticket.outcome === "stock") {
     return await guard.refuseShortStock(parseReserveResult(ticket).short);
@@ -254,7 +266,9 @@ export async function POST(req: NextRequest) {
   // other. `pnpm money` compares `bill/paid` rows with the payments they
   // should match; filing a counter sale anywhere else made the two records of
   // the same cash disagree by exactly the counter's takings.
-  await logEvent({
+  const bySaldo = ticket.saldo as SaldoSettlement | undefined;
+  if (bySaldo) await logSpend(actor, bySaldo, { code: orderCode(order.id) });
+  else await logEvent({
     restaurantId: actor.restaurantId,
     actor: actor.email,
     entity: "bill",
@@ -274,7 +288,8 @@ export async function POST(req: NextRequest) {
     verified,
     pricing,
     restaurant,
-    method,
+    // Two tenders have no single name, as a table paid in parts has none.
+    method: bySaldo && bySaldo.rest_cents > 0 ? null : method,
     body,
   });
 
@@ -283,6 +298,7 @@ export async function POST(req: NextRequest) {
     code: orderCode(order.id as string),
     total: pricing.total,
     currency: restaurant.currency, method,
+    ...(bySaldo ? { saldo: settlementAnswer(bySaldo) } : {}),
     // What the device waits for before it lets go of its held copy.
     settled: true,
     receipt,

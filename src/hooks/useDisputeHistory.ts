@@ -19,11 +19,12 @@ async function fetchHistory([, , orders]: readonly [string, string, string[]]): 
 
 /**
  * The orders on a history page a chargeback could touch: only a card payment
- * can be disputed, and an order paid all in cash says "cash". Mixed methods
+ * can be disputed, and an order paid all in cash says "cash", one paid with a balance
+ * "saldo". Mixed methods
  * leave it null, so those are asked about too.
  */
 export function disputableOrders(orders: { id: string; pay_method: string | null }[]): string[] {
-  return orders.filter(order => order.pay_method !== "cash").map(order => order.id);
+  return orders.filter(order => order.pay_method !== "cash" && order.pay_method !== "saldo").map(order => order.id);
 }
 
 /**

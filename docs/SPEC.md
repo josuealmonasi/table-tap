@@ -4956,3 +4956,68 @@ till's day totals, the register close screen, analytics and exports. Left for
 PR 5: terminal loads in the terminal deposit ledger, refunds of a top-up made
 by hand in the Stripe dashboard, disputes of a top-up, and resolving a failed
 refund obligation.
+
+### Paying with the balance (PR 4 of 6, 2026-12-18)
+
+`saldo` is a tender in `payments`. A saldo payment is in MXN, carries no tip,
+processor, voucher, drawer or customer account (`payments_saldo_shape`), is
+allocated to its orders like any receipt, and has exactly one debit in the
+journal: `saldo_entries.source_type = 'payment'`, `source_ref` the payment's id.
+`saldo_check_payment_link` checks both directions at commit. Server only: no
+screen offers it yet.
+
+**Staff spend in two steps.** `POST /api/saldo/quote { code, key, maxCents?,
+posRef, items, tipPct?, tipAmount? }` (owner, manager, cashier) or `{ code, key,
+maxCents?, tableId, orderIds, tipCents? }` (also waiters) freezes what is owed
+(`saldo_quotes`) and holds the balance for 15 minutes. The amount is the
+database's, from the live orders or the priced cart; the caller sends only a
+ceiling. Saldo pays food and service, as much as it has; tips and the rest go to
+cash or the restaurant's terminal. A counter sale is then rung by
+`POST /api/pos/order` with `saldoQuote` and the other tender's `method`
+(`"saldo"` when there is none), through `ring_pos_saldo_sale_v1`; a bill, whole
+or the orders one person pays for, by `POST /api/saldo/collect { quoteId,
+method?, terminalRef?, skipTicketEmail? }` (`saldo_settle_quote_v1`). Payments,
+allocations, debits, the other tender and the paid orders are one transaction
+under `lock_restaurant_money`. Any change since the quote refuses it whole
+(`quote_stale`, `order`) and writes nothing. When the hold has lapsed, a late
+collection settles only if the balance is still there (`hold_expired`
+otherwise): the bill then stays owed whole, and what a terminal already took is
+recorded as an ordinary partial collection. A quote ends after two hours. A
+newer quote of the same card for the same sale replaces the older one, and
+`POST /api/saldo/cancel { quoteId }` gives the held part back.
+While a bill's quote is open and inside its 15 minutes no card page opens on
+those orders (`saldo_block_checkout_v1`, `checkout_scope_busy`), so a diner
+cannot pay by card what staff are collecting. A repeated collection with another
+terminal voucher is refused (`key_reused`): it may be a second charge.
+
+**A diner pays in one step**: `POST /api/saldo/pay { restaurantId, tableId,
+sessionId?, orderIds, code, maxCents, key }`, whole orders of their own table,
+under the same rules as `/api/bill/pay` (at the table, no waiter's bill, nobody
+dividing). A balance that does not cover them is `online_mixed`, a bill with a
+tip `tip_tender`.
+
+**Refused by name**: open accounts (`on_account`), pickup (`pickup`, still paid
+online when ordering), a divided bill somebody paid into (`split`), an open card
+page (`paying`), another currency, unattributed old money (`review`), the rest
+on an online card (`online_mixed`), offline sales (`offline`), a frozen card,
+and every refund or cancellation of a sale with saldo in it
+(`refund_deferred`, `saldo_block_refund_v1`) until PR 5 returns it to the card.
+Spending never asks whether saldo is on: a switch off or a downgrade stops
+loads, not what a customer holds. No manager approves a spend (owner's
+decision). The order's visit counts for the card it already had, else for the
+one that paid.
+
+**The code** is read from the body of quote and pay only, after the role and a
+fail-closed limiter, digested at once and never logged; the sale itself carries
+the quote's id, so nothing the till saves holds it. Reissuing the card revokes
+an open quote.
+
+**What reads it.** The drawer and the terminal deposit ledger count cash and
+card only, so a saldo sale moves neither. `Till.saldo` and `Corte.onlineSaldo`
+keep it apart from cash and card and inside the sales total; loads are not in
+any of them. It costs no payment fee. The daily email and the admin usage show
+it on its own line when there was any. The register close's table still has only
+cash and card columns (PR 6). Checked by `pnpm sql`
+(`scripts/sql-contracts/saldo-spend.mjs`), `pnpm money`
+(`scripts/money-saldo-spend.mjs`) and `pnpm api`
+(`scripts/api-cases/saldo-spend.mjs`).

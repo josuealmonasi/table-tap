@@ -15,7 +15,7 @@ import { round2 } from "@/lib/money";
  * reports somebody else's collections is not a till.
  *
  * Counted from `payments`, where the amount is a number the database checked
- * and the method is one of two words it constrained. It used to be read out of
+ * and the method is one of three words it constrained. It used to be read out of
  * the activity log's `amount=120 method=cash` sentence, which meant the money a
  * cashier signs for was a substring: a row written a little differently added
  * nothing and still counted as a settlement, and nothing anywhere compared the
@@ -39,9 +39,11 @@ export interface Till {
   cash: number;
   /** Card taken at the till — recorded here, but not in the drawer. */
   card: number;
+  /** Paid with a customer's prepaid balance: a sale, but no new money in hand. */
+  saldo: number;
 }
 
-export const EMPTY_TILL: Till = { count: 0, total: 0, cash: 0, card: 0 };
+export const EMPTY_TILL: Till = { count: 0, total: 0, cash: 0, card: 0, saldo: 0 };
 
 /**
  * Adds up a person's payments.
@@ -61,11 +63,13 @@ export function tillFrom(payments: PaymentLine[]): Till {
     till.total += amount;
     if (payment.method === "cash") till.cash += amount;
     else if (payment.method === "card") till.card += amount;
+    else if (payment.method === "saldo") till.saldo += amount;
   }
   return {
     count: till.count,
     total: round2(till.total),
     cash: round2(till.cash),
     card: round2(till.card),
+    saldo: round2(till.saldo),
   };
 }

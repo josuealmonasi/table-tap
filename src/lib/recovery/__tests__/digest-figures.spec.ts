@@ -118,7 +118,7 @@ it("uses Analytics and Accounts figures within a 25-hour local day and keeps cur
   const figures = await readDigestFigures(db, restaurant, now);
   expect(figures).toMatchObject({
     day: new Date(start), sales: 125, salesChange: 25, count: 2, avgTicket: 62.50, dineIn: 1, toGo: 1,
-    card: 50, cash: 50, tips: 5, discounts: 20, refunds: { count: 2, amount: 15 },
+    card: 50, cash: 50, saldo: 0, tips: 5, discounts: 20, refunds: { count: 2, amount: 15 },
     attention: { discounts: 1, writeOffs: 2, offline: 1, due: 1,
       accounts: { count: 1, balances: [{ amount: 23, currency: "MXN" }, { amount: 3, currency: "USD" }] },
       stockouts: ["Mezcal <joven>", "Pan"] },
