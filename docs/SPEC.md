@@ -4735,8 +4735,10 @@ Production intake stays off through PR 5.
   dispute on it is open, or its notice is being sent.
 - Copy. The `pickupReady.*` keys also hold the checkout's words for the
   optional email and phone and the 30-day deletion, shown by the cart's
-  `PickupDetails` (PR 3). The privacy notice does not yet
-  describe pickup contacts; it must before intake is switched on.
+  `PickupDetails` (PR 3). The privacy notice describes pickup contacts since
+  version 2026-12-18 (`privacy-es.json`: the data, who sees it, the
+  ready-notice purpose, the email provider and the 30-day deletion with its
+  holds).
 - Checks. `scripts/sql-contracts/pickup-ready.mjs` (one job across ready twice,
   none without email, claim/lease/reclaim and the stable key, retry and fail,
   uncertain after the window, cross-tenant, the purge and its holds);
@@ -4755,9 +4757,10 @@ Notes for later PRs.
   settings, checkout and desk routes with named refusals; `api-cases/diner.mjs`
   checks the pickup tracker projection. `pnpm money` reconciles the seeded
   pickups against their card payments.
-- Before activation: the privacy notice gains a pickup paragraph (name,
-  optional email for the ready notice, optional phone, deleted 30 days after
-  resolution together with the order's copy of the name), with its PDFs.
+- Not covered by any gate yet: a paid pickup run end to end against Stripe's
+  sandbox (checkout through handoff, and a no-show refund). The seeded account
+  is fake, so Stripe refuses its charges.
+- Done (2026-12-18): the privacy notice's pickup paragraph and its PDFs.
 
 ## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
 

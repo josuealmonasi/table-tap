@@ -10158,3 +10158,11 @@ Held sales required an approved withdrawal before they would record cash handed 
 
 ## A menu that opened off the side of a phone (owner's iPhone, 2026-12-10)
 The admin console's ⋯ row menu opens leftward from its button. On phones the row's actions start at the left, and the ⋯ landed at the start of a line, so the 200px menu opened 110px past the left edge of a 360px screen, over the next restaurant. Every run passed: `pnpm dialogs` measured what a click opened only when it was a `[role=dialog]`, and a menu is not one. Now the ⋯ keeps to the end of its line (`margin-left: auto`) and the menu is capped to the screen; and `dialog-probe.mjs` measures every open `[role=menu]`/`[role=listbox]` after a click that reveals one, failing any that runs past either side (it reported this one at 360px before the fix). A one-off sweep of every menu for every role at 360/390/414/430px found no other. In the same report: Safari zoomed the page into every 13px field on focus; text fields, selects and textareas are 16px at ≤1024px or on a touch screen.
+
+## An order number that broke at its hyphen (2026-12-18)
+
+The order dialog's header puts the heading, the order number and the close
+button in one row. At 360px a counter order ("Para llevar") squeezed the
+number, which wrapped at its hyphen ("ORD-" / "DDC7FB"). It only showed when
+CI's generated demo data happened to include such an order. `.tt-order-code`
+is now `nowrap` and does not shrink. Caught by `pnpm dialogs` (wrap check).

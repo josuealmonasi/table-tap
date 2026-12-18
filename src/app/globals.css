@@ -6687,8 +6687,13 @@ a.tt-btn {
 .tt-order-actions .tt-btn-sm {
   padding: var(--tt-space-2) var(--tt-space-3);
 }
+/* An order number is one token: it never breaks at its hyphen. In a row
+   beside a heading (the order dialog's "Para llevar"), the heading wraps
+   instead — at 360px "ORD-DDC7FB" split in two (CI dialogs, 2026-12-18). */
 .tt-order-code {
   font-size: 16px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: var(--tt-ink);
