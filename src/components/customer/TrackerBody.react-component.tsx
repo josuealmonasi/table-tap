@@ -2,7 +2,9 @@
 
 import { orderCode, type OrderStatus } from "@/lib/types";
 import type { TrackedOrder } from "@/lib/order-tracking";
-import { useT } from "@/lib/i18n/context";
+import { useLocale, useT } from "@/lib/i18n/context";
+import { dateLocale } from "@/lib/format";
+import { formatPickupTime } from "@/lib/pickup-mode";
 import OrderStatusTimeline from "./OrderStatusTimeline.react-component";
 import TrackedItemsCard from "./TrackedItemsCard.react-component";
 import LoyaltyOffer from "./LoyaltyOffer.react-component";
@@ -54,6 +56,7 @@ export default function TrackerBody({
   onTicket?: () => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const pickup = order.fulfilment === "pickup" ? order.pickup : null;
   const payState = payStateOf(order);
   const refunded = Boolean(order.returnSummary && order.returnSummary.returned >= order.returnSummary.paid);
@@ -93,7 +96,7 @@ export default function TrackerBody({
         {pickup ? (
           <div className="tt-card tt-p-5" data-pickup-status={pickup.status}>
             <strong>{t("tracker.pickupReference", { ref: pickup.handoff_ref })}</strong>
-            <p className="tt-muted">{t("tracker.pickupPromised", { time: new Date(pickup.promised_at).toLocaleTimeString() })}</p>
+            <p className="tt-muted">{t("tracker.pickupPromised", { time: formatPickupTime(new Date(pickup.promised_at), pickup.time_zone, dateLocale(locale)) })}</p>
             <p className="tt-m-0">{t(`tracker.pickup${pickup.status[0].toUpperCase()}${pickup.status.slice(1)}`)}</p>
           </div>
         ) : !cancelled && <OrderStatusTimeline status={toDisplayStatus(order.status)} tableLabel={order.table_label} />}

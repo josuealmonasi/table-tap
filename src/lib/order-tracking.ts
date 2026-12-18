@@ -3,6 +3,7 @@ import { readReturnAdjustments, returnComponents, verifyReturnedOrder } from "@/
 import { readReceiptReturns } from "@/lib/receipt-return-source";
 import { receiptCents as cents } from "@/lib/receipt-amount";
 import type { Order } from "@/lib/types";
+import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 
 /**
  * The subset of an order the customer's tracker needs. Deliberately excludes
@@ -29,7 +30,7 @@ export type TrackedOrder = Pick<
   | "written_off"
 > & {
   fulfilment?: "standard" | "pickup";
-  pickup?: { status: PickupTrackerStatus; handoff_ref: string; promised_at: string } | null;
+  pickup?: { status: PickupTrackerStatus; handoff_ref: string; promised_at: string; time_zone: string } | null;
   returnSummary?: TrackedReturnSummary;
 };
 
@@ -41,6 +42,7 @@ interface PickupProgressRow {
   status: string;
   handoff_ref: string;
   promised_at: string;
+  time_zone: string;
   no_show_decision?: "refund" | "keep" | null;
 }
 
@@ -57,7 +59,7 @@ export function pickupTrackerProjection(
   else if (orderStatus === "preparing") status = "preparing";
   else if (progress.status === "awaiting_payment") status = "awaiting_payment";
   else status = "confirmed";
-  return { status, handoff_ref: progress.handoff_ref, promised_at: progress.promised_at };
+  return { status, handoff_ref: progress.handoff_ref, promised_at: progress.promised_at, time_zone: progress.time_zone };
 }
 
 const TRACKER_COLUMNS =
@@ -91,7 +93,10 @@ export async function fetchTrackedOrder(orderId: string): Promise<TrackedOrder |
       .select("status, handoff_ref, promised_at, no_show_decision").eq("order_id", orderId).maybeSingle();
     if (pickupError) throw new Error(`Could not read pickup progress: ${pickupError.message}`);
     if (!progress) throw new Error("Pickup order is missing progress");
-    pickup = pickupTrackerProjection(data.status, progress);
+    const { data: restaurant, error: restaurantError } = await admin.from("restaurants")
+      .select("timezone").eq("id", data.restaurant_id).maybeSingle();
+    if (restaurantError) throw new Error(`Could not read restaurant time zone: ${restaurantError.message}`);
+    pickup = pickupTrackerProjection(data.status, { ...progress, time_zone: restaurant?.timezone ?? DEFAULT_TIME_ZONE });
   }
   const { tip, service_fee, ...order } = data as TrackedOrder & { tip: number; service_fee: number };
   const adjustments = await readReturnAdjustments(admin, order.restaurant_id, [order.id]);

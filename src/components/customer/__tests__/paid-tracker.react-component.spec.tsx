@@ -6,7 +6,8 @@ import { payStateOf } from "../TrackerPayState.react-component";
 import type { TrackedOrder } from "@/lib/order-tracking";
 vi.stubGlobal("React", React);
 afterAll(() => vi.unstubAllGlobals());
-vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, params?: { time?: string }) => params?.time ? `${key} ${params.time}` : key,
+  useLocale: () => ({ locale: "en" }) }));
 
 // 2026-12-01: after paying online the tracker still said "Muestra este código
 // para pagar" with a payment QR and "Total a pagar".
@@ -37,4 +38,11 @@ it("decides the pay state from paid and status alone", () => {
   expect(payStateOf({ paid: false, status: "pending_payment" })).toBe("confirming");
   // A divided bill with parts still owed is not paid: the code stays.
   expect(payStateOf({ paid: false, status: "preparing" })).toBe("owed");
+});
+
+it("shows the promised pickup time in the restaurant time zone under a UTC host", () => {
+  const html = render({ fulfilment: "pickup", pickup: {
+    status: "confirmed", handoff_ref: "AB234", promised_at: "2026-12-11T18:30:00.000Z", time_zone: "America/Tijuana",
+  } });
+  expect(html).toContain("10:30 AM");
 });
