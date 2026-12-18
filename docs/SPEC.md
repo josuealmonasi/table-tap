@@ -4730,8 +4730,10 @@ Still nothing a customer can reach: intake stays off.
   dispute on it is open, or its notice is being sent.
 - Copy. The `pickupReady.*` keys also hold the checkout's words for the
   optional email and phone and the 30-day deletion, shown by the cart's
-  `PickupDetails` (PR 3). The privacy notice does not yet
-  describe pickup contacts; it must before intake is switched on.
+  `PickupDetails` (PR 3). The privacy notice describes pickup contacts since
+  version 2026-12-18 (`privacy-es.json`: the data, who sees it, the
+  ready-notice purpose, the email provider and the 30-day deletion with its
+  holds).
 - Checks. `scripts/sql-contracts/pickup-ready.mjs` (one job across ready twice,
   none without email, claim/lease/reclaim and the stable key, retry and fail,
   uncertain after the window, cross-tenant, the purge and its holds);
@@ -4743,9 +4745,7 @@ Notes for later PRs.
   the pickup tables and `pickup_ready_jobs` as unseeded), so the layout, dialog
   and promise gates see no desk; the end-to-end PR seeds a paid pickup and
   covers checkout through handoff and a no-show refund against Stripe's sandbox.
-- Before activation: the privacy notice gains a pickup paragraph (name,
-  optional email for the ready notice, optional phone, deleted 30 days after
-  resolution together with the order's copy of the name), with its PDFs.
+- Done (2026-12-18): the privacy notice's pickup paragraph and its PDFs.
 
 ## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
 
