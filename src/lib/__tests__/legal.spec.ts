@@ -42,6 +42,12 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
+  // 2026-12-18, bumped from 2026-11-25.3: order ahead (pickup) collects the
+  // collector's name, an optional email for the ready notice, an optional
+  // phone and the order's language, kept apart from the order and deleted 30
+  // days after resolution (held while a refund, duplicate-charge return or
+  // dispute is open). The notice stopped saying no diner phone is asked for.
+  // A new category of data, so every restaurant is asked again.
   // 2026-11-25.3, bumped from 2026-11-25.2: signup limits mail per inbox, so
   // a keyed code is also derived from the confirmation email (deleted within a
   // day). A new source for an existing kind of data: every restaurant is asked again.
@@ -90,15 +96,15 @@ describe("the text and the version cannot drift apart", () => {
   // kept the version as a clarification.)
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-11-25.3",
+      version: "2026-12-18",
       text: "8cce805f4850523f",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-11-25.3",
-      text: "f0c208e5f0531d74",
+      version: "2026-12-18",
+      text: "5212728a103af995",
     });
   });
 });
