@@ -27,6 +27,11 @@ export function returnsToPickup(search: string, offer: PickupOffer | null | unde
 /** The time the order should be ready if paid now, in the restaurant's clock. */
 export function pickupEta(now: Date, prepMinutes: number, timeZone: string | undefined, locale: string): string {
   const at = new Date(now.getTime() + prepMinutes * 60_000);
+  return formatPickupTime(at, timeZone, locale);
+}
+
+/** Format a pickup time in the restaurant's clock and the customer's language. */
+export function formatPickupTime(at: Date, timeZone: string | undefined, locale: string): string {
   const options: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
   try {
     return at.toLocaleTimeString(locale, { ...options, timeZone });
