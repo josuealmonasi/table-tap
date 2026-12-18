@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { readReturnEvents, type ReturnEvent } from "./events";
+import { readReturnEvents, returnMethod, type ReturnEvent } from "./events";
 import { logDetail } from "@/lib/log-detail";
 import type { CorteAdjustment } from "@/lib/corte";
 
@@ -18,6 +18,6 @@ export async function returnAdjustmentsFrom(db: ReturnType<typeof createAdminCli
 
 export function returnAdjustment(r: ReturnEvent): CorteAdjustment {
   return { action: "refunded", detail: logDetail({
-    amount: (r.amount_cents / 100).toFixed(2), method: r.source === "cash" ? "cash" : "card", collector: r.payout_actor,
+    amount: (r.amount_cents / 100).toFixed(2), method: returnMethod(r.source), collector: r.payout_actor,
   }) };
 }

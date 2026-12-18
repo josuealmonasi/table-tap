@@ -40,6 +40,18 @@ describe("the saldo money audit", () => {
     expect(said.ok).toHaveLength(4);
   });
 
+  const returnedSale: Rows = { ...books,
+    saldo_entries: [...books.saldo_entries,
+      { id: "e4", account_id: account, kind: "return", amount_cents: 4000, delta_cents: 4000, paid_delta_cents: 3000, bonus_delta_cents: 1000 }],
+    saldo_lot_returns: [{ id: "b1", lot_id: "l1", amount_cents: 3000 }, { id: "b2", lot_id: "l2", amount_cents: 1000 }] };
+
+  it("counts a returned sale's saldo back in the lots it came from", async () => {
+    expect((await audit(returnedSale)).bad).toEqual([]);
+    expect((await audit({ ...returnedSale, saldo_lot_returns: [] })).bad.join()).toMatch(/journal and lots disagree/);
+    expect((await audit({ ...returnedSale, saldo_lot_returns: [{ id: "b1", lot_id: "l1", amount_cents: 4000 }] })).bad.join())
+      .toMatch(/overdrawn lot/);
+  });
+
   it("catches a spend recorded as paid that drew bonus, a credit without its lot, and an overdrawn hold", async () => {
     const wrongSplit = { ...books, saldo_entries: books.saldo_entries.map(e =>
       (e as { id: string }).id === "e3" ? { ...(e as object), paid_delta_cents: -8000, bonus_delta_cents: 0 } : e) };
