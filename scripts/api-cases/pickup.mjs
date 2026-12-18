@@ -176,7 +176,15 @@ export function pickupSettingsCases(fx) {
   };
   return [
     { name: "POST /api/settings (pickup on without hours)", as: "owner", method: "POST", path: "/api/settings",
-      arrange: restore, body: { pickup_enabled: true },
+      arrange: async f => {
+        const putSettingsBack = await restore(f);
+        // The seed has hours, and switched-on settings must have them: both go.
+        const { error } = await f.admin.from("restaurant_pickup_settings")
+          .update({ enabled: false, hours: null }).eq("restaurant_id", r);
+        if (error) throw new Error(`could not clear the pickup hours: ${error.message}`);
+        return putSettingsBack;
+      },
+      body: { pickup_enabled: true },
       expect: [409], expectError: /horario para recoger|pickup hours/i },
     { name: "POST /api/settings (owner sets pickup hours and switches it on)", as: "owner", method: "POST",
       path: "/api/settings",
