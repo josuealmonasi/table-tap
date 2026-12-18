@@ -31,6 +31,10 @@ async function stillPaid(f, label) {
   return logCount === 0 || `${label}: found ${logCount} handoff log(s)`;
 }
 
+/**
+ * Every case here takes `saved`, used or not: that is how the runner knows they
+ * are one chain, and a scoped run must not start at the handoff with no payment.
+ */
 export function paidPickupCases() {
   return [
     {
@@ -65,14 +69,15 @@ export function paidPickupCases() {
     },
     {
       name: "GET /api/order-status (pickup tracker shows ready)", as: "diner", method: "GET",
-      path: (f, saved) => { void saved; return `/api/order-status?id=${f.paidPickup.orderId}`; },
+      // Read again when the case runs: the paid pickup exists only by then.
+      path: (f, saved) => { void saved; return `/api/order-status?id=${f.paidPickup?.orderId ?? "pending"}`; },
       needsConnectWebhookSecret: true, expect: [200],
       check: d => d.pickup?.status === "ready" || `tracker showed ${d.pickup?.status}`,
     },
     {
       name: "POST /api/pickups (waiter cannot hand over a ready paid pickup)", as: "waiter", method: "POST",
       path: "/api/pickups", needsConnectWebhookSecret: true,
-      body: async f => ({ ref: f.paidPickup.handoffRef }), expect: [403],
+      body: async (f, saved) => { void saved; return { ref: f.paidPickup.handoffRef }; }, expect: [403],
       effect: async f => {
         const { data } = await f.admin.from("order_pickups").select("status").eq("order_id", f.paidPickup.orderId).single();
         return data?.status === "ready" || `waiter refusal left pickup ${data?.status}`;
@@ -81,7 +86,7 @@ export function paidPickupCases() {
     {
       name: "POST /api/pickups (cashier hands over paid pickup by reference)", as: "cashier", method: "POST",
       path: "/api/pickups", needsConnectWebhookSecret: true,
-      body: async f => ({ ref: f.paidPickup.handoffRef }), expect: [200],
+      body: async (f, saved) => { void saved; return { ref: f.paidPickup.handoffRef }; }, expect: [200],
       check: async (d, f) => {
         const { data: pickup } = await f.admin.from("order_pickups").select("status, picked_up_at").eq("order_id", f.paidPickup.orderId).single();
         const { data: order } = await f.admin.from("orders").select("status, paid").eq("id", f.paidPickup.orderId).single();
@@ -93,7 +98,7 @@ export function paidPickupCases() {
     {
       name: "POST /api/pickups (second cashier handoff is an idempotent replay)", as: "cashier", method: "POST",
       path: "/api/pickups", needsConnectWebhookSecret: true,
-      body: async f => ({ ref: f.paidPickup.handoffRef }), expect: [200],
+      body: async (f, saved) => { void saved; return { ref: f.paidPickup.handoffRef }; }, expect: [200],
       check: async (d, f) => {
         const { data: pickup } = await f.admin.from("order_pickups").select("status, picked_up_at").eq("order_id", f.paidPickup.orderId).single();
         const { data: order } = await f.admin.from("orders").select("status, paid").eq("id", f.paidPickup.orderId).single();

@@ -1,9 +1,10 @@
-import Stripe from "stripe";
+import { createHmac } from "node:crypto";
 
-const offlineStripe = new Stripe("sk_test_paid_pickup_gate_offline", { apiVersion: "2025-08-27.basil" });
-
+/** Signs a body the way Stripe signs a webhook, with no Stripe client at all. */
 export function signedHeaders(rawBody, secret) {
-  return { "stripe-signature": offlineStripe.webhooks.generateTestHeaderString({ payload: rawBody, secret }) };
+  const at = Math.floor(Date.now() / 1000);
+  const signature = createHmac("sha256", secret).update(`${at}.${rawBody}`).digest("hex");
+  return { "stripe-signature": `t=${at},v1=${signature}` };
 }
 
 export async function pickupSnapshot(f, p) {

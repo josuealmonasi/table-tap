@@ -215,6 +215,6 @@ try {
 }
 
 reportScope("api");
-if (skippedForStripe) console.log(`\n  ${skippedForStripe} case(s) skipped: no STRIPE_TEST_SECRET — they did not run, so they did not pass.`);
+if (skippedForStripe) console.log(`\n  ${skippedForStripe} case(s) skipped: no STRIPE_TEST_SECRET or webhook secret — they did not run, so they did not pass.`);
 console.log(failed === 0 ? "\nEvery request answers.\n" : `\n${failed} PROBLEM(S).\n`);
 process.exit(failed === 0 ? 0 : 1);

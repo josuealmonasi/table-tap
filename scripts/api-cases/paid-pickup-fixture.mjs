@@ -2,16 +2,39 @@ import { createHmac, randomUUID } from "node:crypto";
 import { MARK } from "../api-fixtures.mjs";
 import { LENT_ACCOUNT_PREFIX, lendCardAccount } from "../lent-stripe-account.mjs";
 
+/**
+ * One pending card pickup with its saved attempt. The card account and the
+ * pickup settings are lent only while it is written: kept for longer, every
+ * later case that needs a restaurant without cards would fail.
+ */
 export async function preparePickup(f) {
   const state = { restaurantId: f.restaurant.id, orderId: randomUUID(), attemptId: null, sessionId: null, intent: null };
   state.restoreAccount = await lendCardAccount(f.admin, state.restaurantId);
   f.addCleanup(async () => cleanupPickup(f, state));
+  try {
+    await writePickup(f, state);
+  } finally {
+    await giveBack(state);
+  }
+  f.paidPickup = state;
+}
+
+/** Puts the lent settings and account back, once. */
+async function giveBack(state) {
+  const { restoreSettings, restoreAccount } = state;
+  state.restoreSettings = state.restoreAccount = undefined;
+  try { await restoreSettings?.(); } finally { await restoreAccount?.(); }
+}
+
+async function writePickup(f, state) {
   const { data: settings, error: settingsError } = await f.admin.from("restaurant_pickup_settings")
     .select("*").eq("restaurant_id", state.restaurantId).maybeSingle();
   if (settingsError) throw new Error(`could not read pickup settings: ${settingsError.message}`);
   state.restoreSettings = async () => {
-    if (settings) await f.admin.from("restaurant_pickup_settings").upsert(settings, { onConflict: "restaurant_id" });
-    else await f.admin.from("restaurant_pickup_settings").delete().eq("restaurant_id", state.restaurantId);
+    const { error } = settings
+      ? await f.admin.from("restaurant_pickup_settings").upsert(settings, { onConflict: "restaurant_id" })
+      : await f.admin.from("restaurant_pickup_settings").delete().eq("restaurant_id", state.restaurantId);
+    if (error) throw new Error(`could not put the pickup settings back: ${error.message}`);
   };
   const { error: settingsWriteError } = await f.admin.from("restaurant_pickup_settings").upsert({
     restaurant_id: state.restaurantId,
@@ -134,24 +157,33 @@ export async function preparePickup(f) {
     account,
   };
   f.paidPickupLastEvent = state.event;
-  f.paidPickup = state;
 }
 
+/** Removes everything the pickup left, and says so when something stays. */
 async function cleanupPickup(f, state) {
   const { admin } = f;
+  await giveBack(state);
+  const gone = async (what, query) => {
+    const { error } = await query;
+    if (error) throw new Error(`could not remove the paid pickup's ${what}: ${error.message}`);
+  };
+  const r = state.restaurantId;
+  const { data: order, error } = await admin.from("orders").select("kitchen_ticket_id").eq("id", state.orderId).maybeSingle();
+  if (error) throw new Error(`could not read the paid pickup to remove it: ${error.message}`);
   if (state.intent) {
-    await admin.from("payments").delete().eq("restaurant_id", state.restaurantId).eq("stripe_payment_intent", state.intent);
-    await admin.from("platform_fees").delete().eq("restaurant_id", state.restaurantId).eq("stripe_payment_intent", state.intent);
+    await gone("payment", admin.from("payments").delete().is("account_id", null).eq("restaurant_id", r).eq("stripe_payment_intent", state.intent));
+    await gone("fee", admin.from("platform_fees").delete().eq("restaurant_id", r).eq("stripe_payment_intent", state.intent));
   }
-  if (state.orderId) {
-    await admin.from("ticket_email_outbox").delete().eq("order_id", state.orderId);
-    await admin.from("user_logs").delete().eq("restaurant_id", state.restaurantId)
-      .eq("entity", "order").eq("action", "picked_up").like("detail", `order=${state.orderId.slice(0, 8)} ref=%`);
-    const { data: order } = await admin.from("orders").select("kitchen_ticket_id").eq("id", state.orderId).maybeSingle();
-    if (order?.kitchen_ticket_id) await admin.from("kitchen_tickets").delete().eq("id", order.kitchen_ticket_id);
+  await gone("ticket email", admin.from("ticket_email_outbox").delete().eq("order_id", state.orderId));
+  await gone("handoff log", admin.from("user_logs").delete().eq("restaurant_id", r)
+    .eq("entity", "order").eq("action", "picked_up").like("detail", `order=${state.orderId.slice(0, 8)} ref=%`));
+  if (state.attemptId) await gone("checkout", admin.from("diner_checkouts").delete().eq("id", state.attemptId));
+  await gone("order", admin.from("orders").delete().eq("id", state.orderId));
+  if (order?.kitchen_ticket_id) await gone("kitchen ticket", admin.from("kitchen_tickets").delete().eq("id", order.kitchen_ticket_id));
+  for (const [table, column, value] of [["orders", "id", state.orderId], ["order_pickups", "order_id", state.orderId],
+    ["order_pickup_private", "order_id", state.orderId], ["payments", "stripe_payment_intent", state.intent]]) {
+    if (!value) continue;
+    const { count, error: unread } = await admin.from(table).select("*", { count: "exact", head: true }).eq(column, value);
+    if (unread || count) throw new Error(`the paid pickup left ${count ?? "unread"} row(s) in ${table}`);
   }
-  if (state.attemptId) await admin.from("diner_checkouts").delete().eq("id", state.attemptId);
-  if (state.orderId) await admin.from("orders").delete().eq("id", state.orderId);
-  await state.restoreSettings?.();
-  await state.restoreAccount?.();
 }
