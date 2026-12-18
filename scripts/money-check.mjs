@@ -18,6 +18,7 @@ import { checkDrawer } from "./money-drawer.mjs";
 import { checkPickups } from "./money-pickup.mjs";
 import { checkSaldo } from "./money-saldo.mjs";
 import { checkSaldoLoads } from "./money-saldo-loads.mjs";
+import { checkSaldoSpend } from "./money-saldo-spend.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { join } from "node:path";
 
@@ -415,6 +416,7 @@ await checkDrawer(db, all, { ok, bad });
 await checkPickups(db, { ok, bad });
 await checkSaldo(db, all, { ok, bad });
 await checkSaldoLoads(db, all, { ok, bad });
+await checkSaldoSpend(db, all, { ok, bad });
 
 console.log(
   failed === 0
