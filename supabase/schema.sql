@@ -6864,7 +6864,7 @@ create table if not exists refund_operations (
   id uuid primary key default gen_random_uuid(),
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   adjustment_id uuid not null,
-  source text not null check (source in ('stripe', 'cash', 'terminal', 'review')),
+  source text not null check (source in ('stripe', 'cash', 'terminal', 'review', 'saldo')),
   amount numeric not null check (amount > 0 and amount = round(amount, 2)),
   tip numeric not null check (tip >= 0 and tip <= amount and tip = round(tip, 2)),
   currency text not null,
@@ -7445,7 +7445,10 @@ begin
   perform public.append_account_credit_movement_v1(v_adjustment);
   c := public.order_refund_coverage(p_restaurant, o.id);
   for g in select
-      case when x->>'currency' is distinct from o.currency then 'review'
+      -- Balance money never waits in a drawer or a terminal: it goes back to
+      -- its own account here, below (Saldo, PR 5a).
+      case when x->>'method' = 'saldo' then 'saldo'
+        when x->>'currency' is distinct from o.currency then 'review'
         when x->>'allocation_quality' <> 'exact' and x->>'stripe_payment_intent' is not null then 'review'
         when x->>'stripe_payment_intent' is not null and x->>'stripe_account_id' is not null then 'stripe'
         when x->>'stripe_payment_intent' is not null then 'review'
@@ -7464,6 +7467,7 @@ begin
     insert into refund_allocations(restaurant_id, operation_id, allocation_id, amount, tip)
       select p_restaurant, v_operation, (x->>'id')::uuid, (x->>'amount')::numeric, (x->>'tip')::numeric
         from jsonb_array_elements(g.entries) x;
+    if g.source = 'saldo' then perform public.saldo_return_operation_v1(p_restaurant, v_operation, p_actor); end if;
     v_covered := v_covered + g.amount;
   end loop;
   -- Historical pooled money stays visible, but no provider/drawer is guessed.
@@ -12281,7 +12285,9 @@ begin
     -- How each load's money came in, and any captured load owed back (PR 3).
     'saldo_fundings', 'saldo_refund_obligations',
     -- What each balance payment was quoted and how it settled (PR 4).
-    'saldo_quotes'
+    'saldo_quotes',
+    -- What each returned sale gave back to the lots it drew (PR 5a).
+    'saldo_lot_returns'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -15594,6 +15600,15 @@ grant execute on function public.retained_order_component_capacity_v1(uuid, uuid
 -- principal is taken first in (payment.created_at, payment.id, allocation.id)
 -- order, then tips in the same order; operations group by source, charge,
 -- account, currency and collector.
+--
+-- A sale paid partly with saldo splits the principal between the balance and
+-- the other tenders first, in the proportion each paid (Saldo, PR 5a): after
+-- returning R of the original principal P, the balance that paid S of it has
+-- had round(S * R / P) back, half a centavo up. The share is always the new
+-- cumulative figure less what already went back, so any sequence of returns
+-- ends at the same centavo and a full return gives each tender exactly what it
+-- paid. Tips were never paid with saldo. Without a saldo receipt this step is
+-- skipped and the plan is the one above.
 create or replace function public.return_on_order_v1(
   p_restaurant uuid, p_order uuid, p_amount_cents int, p_actor text, p_reason text, p_note text, p_ref uuid,
   p_expected_total_cents int, p_expected_tip_cents int, p_expected_service_cents int
@@ -15606,6 +15621,7 @@ declare
   v_pr int; v_tr int; v_sr int; v_fr int; v_rem int;
   v_have_p int := 0; v_have_t int := 0; v_unknown boolean;
   v_left_p int; v_left_t int; v_take_p int; v_take_t int;
+  v_saldo_paid int; v_saldo_back int; v_back int; v_left_s int := 0;
   v_adjustment uuid; v_operation uuid;
   x record; g record;
   v_plan jsonb := '[]'::jsonb;
@@ -15696,12 +15712,31 @@ begin
 
   -- The plan: principal first across the receipts in stable order, then tips.
   v_left_p := v_pr; v_left_t := v_tr;
+  select coalesce(sum(round((a.amount - a.tip) * 100)), 0)::int into v_saldo_paid
+    from payment_allocations a join payments p on p.id = a.payment_id
+   where a.restaurant_id = p_restaurant and a.order_id = o.id and p.method = 'saldo';
+  if v_saldo_paid > 0 then
+    select coalesce(sum(round((r.amount - r.tip) * 100)), 0)::int,
+        coalesce(sum(round((r.amount - r.tip) * 100)) filter (where p.method = 'saldo'), 0)::int
+      into v_back, v_saldo_back
+      from refund_allocations r join payment_allocations a on a.id = r.allocation_id join payments p on p.id = a.payment_id
+     where a.restaurant_id = p_restaurant and a.order_id = o.id;
+    v_left_s := ((2::bigint * v_saldo_paid * (v_back + v_pr) + (v_back + v_p)) / (2::bigint * (v_back + v_p)))::int - v_saldo_back;
+    -- Neither side ever gives back more than it still holds.
+    v_left_s := least(greatest(v_left_s, v_pr - (v_have_p - (v_saldo_paid - v_saldo_back)), 0),
+      v_saldo_paid - v_saldo_back, v_pr);
+    v_left_p := v_pr - v_left_s;
+  end if;
   for x in select (c->>'id')::uuid id, round(((c->>'amount')::numeric - (c->>'tip')::numeric) * 100)::int principal,
-      round((c->>'tip')::numeric * 100)::int tip, p.created_at, p.id payment_id
+      round((c->>'tip')::numeric * 100)::int tip, p.created_at, p.id payment_id, p.method
     from jsonb_array_elements(public.order_refund_coverage(p_restaurant, o.id)) c
     join payments p on p.id = (c->>'payment_id')::uuid
     order by p.created_at, p.id, (c->>'id')::uuid loop
-    v_take_p := least(v_left_p, x.principal); v_left_p := v_left_p - v_take_p;
+    if x.method = 'saldo' then
+      v_take_p := least(v_left_s, x.principal); v_left_s := v_left_s - v_take_p;
+    else
+      v_take_p := least(v_left_p, x.principal); v_left_p := v_left_p - v_take_p;
+    end if;
     v_plan := v_plan || jsonb_build_object('id', x.id, 'p', v_take_p, 't', 0, 'tip_room', x.tip);
   end loop;
   -- Tips, in the same order.
@@ -15715,10 +15750,11 @@ begin
     end loop;
     v_plan := v_new;
   end;
-  if v_left_p <> 0 or v_left_t <> 0 then raise exception 'return plan does not cover its amount'; end if;
+  if v_left_p <> 0 or v_left_s <> 0 or v_left_t <> 0 then raise exception 'return plan does not cover its amount'; end if;
 
   for g in select
       case when c->>'stripe_payment_intent' is not null and c->>'stripe_account_id' is not null then 'stripe'
+        when c->>'method' = 'saldo' then 'saldo'
         when c->>'method' = 'cash' then 'cash' else 'terminal' end as source,
       c->>'currency' as currency, c->>'stripe_account_id' as account, c->>'stripe_payment_intent' as intent,
       case when c->>'stripe_payment_intent' is null then c->>'actor_email' end as collector,
@@ -15735,6 +15771,7 @@ begin
     insert into refund_allocations (restaurant_id, operation_id, allocation_id, amount, tip)
     select p_restaurant, v_operation, (y->>'id')::uuid, (y->>'amount')::numeric, (y->>'tip')::numeric
       from jsonb_array_elements(g.entries) y;
+    if g.source = 'saldo' then perform public.saldo_return_operation_v1(p_restaurant, v_operation, p_actor); end if;
     v_ops := v_ops || jsonb_build_object('id', v_operation, 'source', g.source, 'amount', g.amount, 'tip', g.tip);
   end loop;
 
@@ -16049,7 +16086,7 @@ begin
   -- cannot place is a failed read, never a quiet day (verification 7).
   if exists (select 1 from refund_operations o where o.restaurant_id = p_restaurant
       and (p_currency is null or o.currency = p_currency) and o.status = 'succeeded' and o.source <> 'review'
-      and ((o.source in ('cash', 'terminal') and o.completed_at is null)
+      and ((o.source in ('cash', 'terminal', 'saldo') and o.completed_at is null)
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and (o.stripe_refund_id is null or o.completed_at is null))
         or (o.source = 'stripe' and exists (select 1 from refund_attempts a where a.operation_id = o.id)
@@ -16074,7 +16111,7 @@ begin
     from refund_operations o join order_adjustments d on d.id = o.adjustment_id and d.restaurant_id = o.restaurant_id
     where o.restaurant_id = p_restaurant and (p_currency is null or o.currency = p_currency)
       and o.status = 'succeeded' and o.completed_at is not null
-      and (o.source in ('cash', 'terminal')
+      and (o.source in ('cash', 'terminal', 'saldo')
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and o.stripe_refund_id is not null
           and not exists (select 1 from refund_failures f where f.restaurant_id = o.restaurant_id and f.stripe_refund_id = o.stripe_refund_id)));
@@ -17115,7 +17152,7 @@ begin
   -- cannot place is a failed read, never a quiet day (verification 7).
   if exists (select 1 from refund_operations o where o.restaurant_id = p_restaurant and o.id = any(v_operations)
       and (p_currency is null or o.currency = p_currency) and o.status = 'succeeded' and o.source <> 'review'
-      and ((o.source in ('cash', 'terminal') and o.completed_at is null)
+      and ((o.source in ('cash', 'terminal', 'saldo') and o.completed_at is null)
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and (o.stripe_refund_id is null or o.completed_at is null))
         or (o.source = 'stripe' and exists (select 1 from refund_attempts a where a.operation_id = o.id)
@@ -17141,7 +17178,7 @@ begin
     from refund_operations o join order_adjustments d on d.id = o.adjustment_id and d.restaurant_id = o.restaurant_id
     where o.restaurant_id = p_restaurant and o.id = any(v_operations) and (p_currency is null or o.currency = p_currency)
       and o.status = 'succeeded' and o.completed_at >= p_from and o.completed_at < p_to
-      and (o.source in ('cash', 'terminal')
+      and (o.source in ('cash', 'terminal', 'saldo')
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and o.stripe_refund_id is not null
           and not exists (select 1 from refund_failures f where f.restaurant_id = o.restaurant_id and f.stripe_refund_id = o.stripe_refund_id)));
@@ -23630,7 +23667,7 @@ create table if not exists saldo_entries (
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   account_id uuid not null,
   currency text not null default 'MXN' check (currency = 'MXN'),
-  kind text not null check (kind in ('load', 'bonus', 'spend')),
+  kind text not null check (kind in ('load', 'bonus', 'spend', 'return')),
   amount_cents bigint not null check (amount_cents > 0),
   delta_cents bigint not null,
   paid_delta_cents bigint not null,
@@ -23639,6 +23676,8 @@ create table if not exists saldo_entries (
   source_ref text not null check (char_length(source_ref) between 1 and 200),
   reservation_id uuid,
   hold_id uuid,
+  -- A return names the spend it gives back (PR 5a adds its foreign key).
+  spend_entry_id uuid,
   actor text check (actor is null or char_length(actor) <= 320),
   client_key text not null check (char_length(client_key) between 8 and 200),
   request_hash text not null,
@@ -23654,7 +23693,11 @@ create table if not exists saldo_entries (
     or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
       and reservation_id is null and hold_id is null)
     or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
-      and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null))
+      and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+    or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+      and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+      and source_type = 'refund_allocation')),
+  constraint saldo_entries_return_link check ((kind = 'return') = (spend_entry_id is not null))
 );
 create unique index if not exists saldo_entries_load_once on saldo_entries(reservation_id) where kind = 'load';
 create unique index if not exists saldo_entries_hold_once on saldo_entries(hold_id) where hold_id is not null;
@@ -24399,7 +24442,8 @@ begin
   v_left := p_amount_cents;
   for v_lot in
     select l.id, l.kind, l.amount_cents - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d
-        where d.lot_id = l.id), 0) as left_cents
+        where d.lot_id = l.id), 0) + coalesce((select sum(b.amount_cents) from public.saldo_lot_returns b
+        where b.lot_id = l.id), 0) as left_cents
       from public.saldo_lots l where l.account_id = v_account.id
      order by (l.kind = 'paid'), l.created_at, l.id
   loop
@@ -25071,34 +25115,6 @@ create constraint trigger saldo_check_payment_link after insert on saldo_entries
   deferrable initially deferred for each row when (new.kind = 'spend' and new.source_type = 'payment')
   execute function public.saldo_check_payment_link_v1();
 
--- Giving back a sale paid with saldo is PR 5 (it goes back to the card, lot by
--- lot). Until then every refund path refuses it: each one treats money that is
--- neither cash nor Stripe as the restaurant's terminal, and would hand it to
--- the wrong place. The whole order is refused, even when part of it was cash.
-create or replace function public.saldo_block_refund_v1()
-returns trigger language plpgsql security definer set search_path = '' as $$
-declare v_order uuid;
-begin
-  if tg_table_name = 'order_adjustments' then
-    if new.kind not in ('cancel', 'return') then return new; end if;
-    v_order := new.order_id;
-  else
-    select a.order_id into v_order from public.payment_allocations a where a.id = new.allocation_id;
-  end if;
-  if exists (select 1 from public.payment_allocations a join public.payments p on p.id = a.payment_id
-    where a.restaurant_id = new.restaurant_id and a.order_id = v_order and p.method = 'saldo') then
-    raise exception 'saldo_refused:refund_deferred';
-  end if;
-  return new;
-end $$;
-revoke all on function public.saldo_block_refund_v1() from public, anon, authenticated, service_role;
-drop trigger if exists a_saldo_block_refund on order_adjustments;
-create trigger a_saldo_block_refund before insert on order_adjustments
-  for each row execute function public.saldo_block_refund_v1();
-drop trigger if exists a_saldo_block_refund on refund_allocations;
-create trigger a_saldo_block_refund before insert on refund_allocations
-  for each row execute function public.saldo_block_refund_v1();
-
 -- The account a spend draws on, locked, active, and with the code the customer
 -- showed still its card's. Internal: callers hold the money lock.
 create or replace function public.saldo_spend_account_v1(p_restaurant uuid, p_account uuid, p_digest text)
@@ -25612,3 +25628,224 @@ begin
 end $$;
 revoke all on function public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text) from public, anon, authenticated;
 grant execute on function public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 5a: giving back a sale paid with the balance.
+--
+-- The balance's part of a cancelled or returned sale goes back to the account
+-- that paid, and to the very lots the sale drew, in the reverse of the order
+-- it drew them: paid lots newest first, then bonus lots newest first. It is
+-- never cash and never a card return. The journal is not edited: a return is a
+-- new entry (kind 'return') that names the spend it gives back, with one row
+-- per lot (`saldo_lot_returns`).
+--
+-- The refund operation (source 'saldo') is finished in the transaction that
+-- creates it: nobody has to hand anything over. The refund allocation and its
+-- credit exist only together, checked at commit both ways, so any other writer
+-- of a refund that forgets the credit fails instead of losing the value.
+--
+-- The return never asks whether the account is frozen, over its cap, or still
+-- linked to a card, nor whether the restaurant still offers saldo: it is the
+-- customer's own value. A frozen account holds it without being able to spend
+-- it; a balance over its cap only blocks new loads and bonuses; a reissued
+-- card keeps its account.
+-- ============================================================================
+alter table saldo_entries add column if not exists spend_entry_id uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.refund_operations'::regclass
+      and c.conname = 'refund_operations_source_check' and pg_get_constraintdef(c.oid) like '%saldo%') then
+    alter table public.refund_operations drop constraint if exists refund_operations_source_check;
+    alter table public.refund_operations add constraint refund_operations_source_check
+      check (source in ('stripe', 'cash', 'terminal', 'review', 'saldo'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_kind_check' and pg_get_constraintdef(c.oid) like '%return%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_kind_check;
+    alter table public.saldo_entries add constraint saldo_entries_kind_check
+      check (kind in ('load', 'bonus', 'spend', 'return'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_shape' and pg_get_constraintdef(c.oid) like '%return%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_shape;
+    alter table public.saldo_entries add constraint saldo_entries_shape check (
+      (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is not null and hold_id is null)
+      or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+        and reservation_id is null and hold_id is null)
+      or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+      or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+        and source_type = 'refund_allocation'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_return_link') then
+    alter table public.saldo_entries add constraint saldo_entries_return_link
+      check ((kind = 'return') = (spend_entry_id is not null));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_spend_fkey') then
+    alter table public.saldo_entries add constraint saldo_entries_spend_fkey
+      foreign key (restaurant_id, account_id, spend_entry_id) references public.saldo_entries(restaurant_id, account_id, id);
+  end if;
+end $$;
+create index if not exists saldo_entries_returns on saldo_entries(spend_entry_id) where kind = 'return';
+
+-- What each return put back, draw by draw: never more than that draw took.
+create table if not exists saldo_lot_returns (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  entry_id uuid not null,
+  draw_id uuid not null references saldo_lot_draws(id),
+  lot_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  unique (entry_id, draw_id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id)
+);
+create index if not exists saldo_lot_returns_lot on saldo_lot_returns(lot_id);
+create index if not exists saldo_lot_returns_draw on saldo_lot_returns(draw_id);
+alter table saldo_lot_returns enable row level security;
+revoke all on saldo_lot_returns from anon;
+revoke all on saldo_lot_returns from public, anon, authenticated, service_role;
+grant select on saldo_lot_returns to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+drop trigger if exists saldo_guard_immutable on saldo_lot_returns;
+create trigger saldo_guard_immutable before update or delete on saldo_lot_returns
+  for each row execute function public.saldo_guard_immutable_v1();
+
+-- Credit a saldo refund operation back and finish it. Internal: the two return
+-- writers (prepare_order_refund, return_on_order_v1) call it right after they
+-- write the operation and its allocations, holding the money lock and the
+-- order; it then locks the accounts. A shape it cannot prove is refused whole.
+create or replace function public.saldo_return_operation_v1(p_restaurant uuid, p_operation uuid, p_actor text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_op public.refund_operations; v_row record; v_spend public.saldo_entries; v_draw record;
+  v_cents bigint; v_left bigint; v_take bigint; v_paid bigint; v_bonus bigint; v_entry uuid;
+  v_draws uuid[]; v_lots uuid[]; v_takes bigint[];
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_op from public.refund_operations o where o.restaurant_id = p_restaurant and o.id = p_operation for update;
+  if not found or v_op.source <> 'saldo' or v_op.status <> 'pending' then raise exception 'saldo_refused:return_unmatched'; end if;
+  -- More than one account only if two balances paid one order: one lock order.
+  perform 1 from public.saldo_accounts s where s.restaurant_id = p_restaurant and s.id in (
+      select e.account_id from public.refund_allocations r
+        join public.payment_allocations a on a.id = r.allocation_id
+        join public.saldo_entries e on e.restaurant_id = p_restaurant and e.kind = 'spend' and e.source_type = 'payment'
+          and e.source_ref = a.payment_id::text
+       where r.operation_id = v_op.id)
+    order by s.id for update;
+  for v_row in
+    select r.id, r.amount, r.tip, p.id as payment_id, p.method
+      from public.refund_allocations r
+      join public.payment_allocations a on a.id = r.allocation_id
+      join public.payments p on p.id = a.payment_id
+     where r.restaurant_id = p_restaurant and r.operation_id = v_op.id
+     order by p.created_at, p.id, r.id
+  loop
+    v_cents := round(v_row.amount * 100)::bigint;
+    select * into v_spend from public.saldo_entries e where e.restaurant_id = p_restaurant and e.kind = 'spend'
+      and e.source_type = 'payment' and e.source_ref = v_row.payment_id::text;
+    if not found or v_row.method <> 'saldo' or v_row.tip <> 0 then raise exception 'saldo_refused:return_unmatched'; end if;
+    v_left := v_cents; v_paid := 0; v_bonus := 0; v_draws := '{}'; v_lots := '{}'; v_takes := '{}';
+    -- saldo_debit_v1 drew bonus first, then paid, each oldest first.
+    for v_draw in
+      select d.id, d.lot_id, l.kind, d.amount_cents - coalesce((select sum(b.amount_cents)
+          from public.saldo_lot_returns b where b.draw_id = d.id), 0) as left_cents
+        from public.saldo_lot_draws d join public.saldo_lots l on l.id = d.lot_id
+       where d.entry_id = v_spend.id
+       order by (l.kind = 'paid') desc, l.created_at desc, l.id desc
+    loop
+      exit when v_left = 0;
+      continue when v_draw.left_cents <= 0;
+      v_take := least(v_left, v_draw.left_cents);
+      v_draws := v_draws || v_draw.id;
+      v_lots := v_lots || v_draw.lot_id;
+      v_takes := v_takes || v_take;
+      if v_draw.kind = 'bonus' then v_bonus := v_bonus + v_take; else v_paid := v_paid + v_take; end if;
+      v_left := v_left - v_take;
+    end loop;
+    -- Never more than that sale drew and has not had back.
+    if v_left <> 0 then raise exception 'saldo_refused:return_unmatched'; end if;
+    insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+        bonus_delta_cents, source_type, source_ref, spend_entry_id, actor, client_key, request_hash)
+      values (p_restaurant, v_spend.account_id, 'return', v_cents, v_cents, v_paid, v_bonus,
+        'refund_allocation', v_row.id::text, v_spend.id, p_actor, 'return:' || v_row.id::text,
+        pg_catalog.md5(jsonb_build_object('op', 'return', 'spend', v_spend.id, 'amount', v_cents, 'allocation', v_row.id)::text))
+      returning id into v_entry;
+    insert into public.saldo_lot_returns (restaurant_id, account_id, entry_id, draw_id, lot_id, amount_cents)
+      select p_restaurant, v_spend.account_id, v_entry, d.draw, d.lot, d.take from unnest(v_draws, v_lots, v_takes) d(draw, lot, take);
+  end loop;
+  -- After the money lock, so it is dated when it commits, as every return is.
+  -- payout_actor is whoever collected the saldo payment: their figures come
+  -- down, never a drawer's cash. Null for a diner who paid from their phone.
+  update public.refund_operations set status = 'succeeded', completed_at = pg_catalog.clock_timestamp(),
+      confirmed_by = p_actor, payout_actor = original_collector, fee_verification_pending = false
+    where id = v_op.id;
+end $$;
+revoke all on function public.saldo_return_operation_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
+
+-- A refund of saldo money and its credit exist only together. Checked at
+-- commit from each of the three tables: one return entry per refund allocation
+-- of a saldo payment, of its amount, against that payment's own spend, its lot
+-- rows adding up by kind, and no draw given back beyond what it took. Saldo
+-- money is never in an operation of another source, nor the reverse.
+create or replace function public.saldo_check_return_link_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_allocation text; v_entry uuid; v_method text; v_source text; v_status text;
+begin
+  if tg_table_name = 'refund_allocations' then
+    select p.method, o.source, o.status into v_method, v_source, v_status
+      from public.payment_allocations a join public.payments p on p.id = a.payment_id
+      join public.refund_operations o on o.id = new.operation_id
+     where a.id = new.allocation_id;
+    if v_method is distinct from 'saldo' and v_source is distinct from 'saldo' then return null; end if;
+    if v_method is distinct from 'saldo' or v_source is distinct from 'saldo' or v_status is distinct from 'succeeded' then
+      raise exception 'saldo_refused:return_unmatched';
+    end if;
+    v_allocation := new.id::text;
+  else
+    if tg_table_name = 'saldo_entries' then v_entry := new.id; else v_entry := new.entry_id; end if;
+    select e.source_ref into v_allocation from public.saldo_entries e where e.id = v_entry and e.kind = 'return';
+  end if;
+  if not exists (
+    select 1 from public.refund_allocations r
+      join public.payment_allocations a on a.id = r.allocation_id
+      join public.refund_operations o on o.id = r.operation_id and o.source = 'saldo'
+      join public.saldo_entries spend on spend.restaurant_id = r.restaurant_id and spend.kind = 'spend'
+        and spend.source_type = 'payment' and spend.source_ref = a.payment_id::text
+      join public.saldo_entries e on e.restaurant_id = r.restaurant_id and e.kind = 'return'
+        and e.source_type = 'refund_allocation' and e.source_ref = r.id::text
+        and e.account_id = spend.account_id and e.spend_entry_id = spend.id
+     where r.id::text = v_allocation and r.restaurant_id = new.restaurant_id and e.amount_cents = round(r.amount * 100)
+       and e.paid_delta_cents = (select coalesce(sum(b.amount_cents), 0) from public.saldo_lot_returns b
+         join public.saldo_lots l on l.id = b.lot_id and l.kind = 'paid' where b.entry_id = e.id)
+       and e.bonus_delta_cents = (select coalesce(sum(b.amount_cents), 0) from public.saldo_lot_returns b
+         join public.saldo_lots l on l.id = b.lot_id and l.kind = 'bonus' where b.entry_id = e.id)
+       and not exists (select 1 from public.saldo_lot_returns b join public.saldo_lot_draws d on d.id = b.draw_id
+         where b.entry_id = e.id and (d.entry_id <> spend.id or d.lot_id <> b.lot_id
+           or d.amount_cents < (select sum(x.amount_cents) from public.saldo_lot_returns x where x.draw_id = d.id)))) then
+    raise exception 'saldo_refused:return_unmatched';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_return_link_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_return_link on refund_allocations;
+create constraint trigger saldo_check_return_link after insert on refund_allocations
+  deferrable initially deferred for each row execute function public.saldo_check_return_link_v1();
+drop trigger if exists saldo_check_return_link on saldo_entries;
+create constraint trigger saldo_check_return_link after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind = 'return')
+  execute function public.saldo_check_return_link_v1();
+drop trigger if exists saldo_check_return_link on saldo_lot_returns;
+create constraint trigger saldo_check_return_link after insert on saldo_lot_returns
+  deferrable initially deferred for each row execute function public.saldo_check_return_link_v1();
+
+-- Until this section, every refund of a sale with saldo in it was refused by
+-- name. The link above is what protects it now, so the refusal goes last.
+drop trigger if exists a_saldo_block_refund on order_adjustments;
+drop trigger if exists a_saldo_block_refund on refund_allocations;
+drop function if exists public.saldo_block_refund_v1();

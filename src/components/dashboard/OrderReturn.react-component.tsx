@@ -50,7 +50,10 @@ export default function OrderReturn({ order, onPrepared }: Props) {
       }
       if (data.outcome !== "prepared") { setError(t("done.networkError")); return; }
       attempt.clear(); setAmount(""); setReason(""); setOpen(false);
-      toast(t("returns.prepared"));
+      // The saldo share is already back on the balance; only the rest is left to confirm.
+      const sources: unknown[] = Array.isArray(data.operations) ? data.operations.map((o: { source?: unknown }) => o.source) : [];
+      toast(t(!sources.includes("saldo") ? "returns.prepared"
+        : sources.every(source => source === "saldo") ? "returns.saldoDone" : "returns.preparedWithSaldo"));
       // Preparation changes the retained balance; payout remains a separate confirmation.
       await onPrepared();
       await mutate(key => Array.isArray(key) && key[0] === "/api/order-refunds");
