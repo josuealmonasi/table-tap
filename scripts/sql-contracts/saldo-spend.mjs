@@ -51,8 +51,16 @@ const coverage = async (db, sale) => (await db.query(`select p.method, (a.amount
 const sale = (db, id) => row(db, "select paid, pay_method, (total * 100)::int as cents from orders where id = $1", [id]);
 const count = (db, sql, args) => value(db, `select count(*)::int as value from ${sql}`, args);
 const spends = (db, f) => count(db, "saldo_entries where account_id = $1 and kind = 'spend'", [f.card.id]);
-const expireHold = (db, quote) => db.query(`update saldo_holds set expires_at = now() - interval '1 minute'
-  where id = (select hold_id from saldo_quotes where id = $1)`, [quote.quote_id]);
+/** Fifteen minutes later: a hold is immutable, so only its guard's owner can age it. */
+async function expireHold(db, quote) {
+  await flush(db);
+  for (const [table, guard, where] of [["saldo_holds", "saldo_guard_state", "id = (select hold_id from saldo_quotes where id = $1)"],
+    ["saldo_quotes", "saldo_guard_quote", "id = $1"]]) {
+    await db.query(`alter table ${table} disable trigger ${guard}`);
+    await db.query(`update ${table} set expires_at = now() - interval '1 minute' where ${where}`, [quote.quote_id]);
+    await db.query(`alter table ${table} enable trigger ${guard}`);
+  }
+}
 
 export const saldoSpendCases = [
   ["saldo_till_sale_paid_whole_writes_one_payment_and_one_debit", async db => {
@@ -195,6 +203,45 @@ export const saldoSpendCases = [
     await flush(db);
     const rest = await quoteBill(db, g, [owed]);
     assert.deepEqual([rest.total_cents, rest.saldo_cents, rest.rest_cents], [10000, 6000, 4000]);
+  }],
+  ["saldo_quoted_bill_opens_no_card_page", async db => {
+    const f = await wallet(db, 10000);
+    const place = await sitting(db, f.tenant);
+    const id = await order(db, f.tenant, { ...place, total: 150 });
+    const other = await order(db, f.tenant);
+    const quote = await quoteBill(db, f, [id], { table: place.table });
+    await refused(db, "checkout_scope_busy", () => checkout(db, f.tenant, id));
+    await checkout(db, f.tenant, other);
+    // A part of the divided bill names its split, not these orders.
+    const split = await value(db, `insert into bill_splits (restaurant_id, session_id, shares, proposed_by, status, amount)
+      values ($1, $2, 2, 'diner-first', 'proposed', 0) returning id as value`, [f.tenant, place.session]);
+    const part = `insert into diner_checkouts (id, restaurant_id, stripe_account_id, livemode, currency, amount_cents,
+      metadata, order_ids, idempotency_key, stripe_params)
+      values ($1, $2, 'acct_contract', false, 'MXN', 5000, $3, '{}', $4, '{}')`;
+    await refused(db, "checkout_scope_busy", () => db.query(part, [randomUUID(), f.tenant, { split_id: split }, key()]));
+    // Given back, or past its fifteen minutes, the quote blocks nothing.
+    await cancelQuote(db, f, quote);
+    await checkout(db, f.tenant, id);
+    const g = await wallet(db, 10000);
+    const late = await order(db, g.tenant);
+    await expireHold(db, await quoteBill(db, g, [late]));
+    await checkout(db, g.tenant, late);
+  }],
+  ["saldo_collection_replay_refuses_another_voucher", async db => {
+    const f = await wallet(db, 10000);
+    const id = await order(db, f.tenant, { total: 150 });
+    const quote = await quoteBill(db, f, [id]);
+    await settle(db, f, quote, "card", { terminal: "A-1" });
+    assert.equal((await settle(db, f, quote, "card", { terminal: "A-1" })).replayed, true);
+    assert.equal((await settle(db, f, quote, "card")).replayed, true, "a retry without the voucher is the same charge");
+    await refused(db, "saldo_refused:key_reused", () => settle(db, f, quote, "card", { terminal: "B-2" }));
+    assert.equal(await spends(db, f), 1);
+    // A first charge saved without its voucher says nothing about this one.
+    const bare = await wallet(db, 10000);
+    const blind = await quoteBill(db, bare, [await order(db, bare.tenant, { total: 150 })]);
+    await settle(db, bare, blind, "card");
+    await refused(db, "saldo_refused:key_reused", () => settle(db, bare, blind, "card", { terminal: "B-2" }));
+    assert.equal((await settle(db, bare, blind, "card")).replayed, true);
   }],
   ["saldo_quote_ends_after_two_hours", async db => {
     const f = await wallet(db, 10000);

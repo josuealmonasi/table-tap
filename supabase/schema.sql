@@ -25191,6 +25191,34 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.saldo_quote_result_v1(public.saldo_quotes, boolean) from public, anon, authenticated, service_role;
 
+-- While staff collect a quoted bill, no card page may open on its orders: the
+-- page could charge the whole bill after the terminal took the rest of it.
+-- Every way a page opens inserts here under the money lock, so this one
+-- trigger answers for all of them, with the refusal the app already words as
+-- "this bill is being paid". The block ends with the quote or its 15 minutes.
+create or replace function public.saldo_block_checkout_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_orders uuid[] := coalesce(new.order_ids, '{}') || coalesce(new.payable_order_ids, '{}'); v_session uuid;
+begin
+  -- A part of a divided bill names its split, and often none of its orders.
+  if coalesce(new.metadata->>'split_id', '') <> '' then
+    select v_orders || coalesce(b.order_ids, '{}'), case when cardinality(b.order_ids) = 0 then b.session_id end
+      into v_orders, v_session from public.bill_splits b
+     where b.restaurant_id = new.restaurant_id and b.id::text = new.metadata->>'split_id';
+  end if;
+  if exists (select 1 from public.saldo_quotes q where q.restaurant_id = new.restaurant_id
+      and q.status = 'open' and q.target = 'bill' and q.expires_at > pg_catalog.now()
+      and (q.order_ids && v_orders or (v_session is not null and exists (select 1 from public.orders o
+        where o.id = any(q.order_ids) and o.session_id = v_session)))) then
+    raise exception 'checkout_scope_busy';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_block_checkout_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_block_checkout on diner_checkouts;
+create trigger saldo_block_checkout before insert on diner_checkouts
+for each row execute function public.saldo_block_checkout_v1();
+
 -- Freeze a sale's figures and hold the balance's part for fifteen minutes.
 -- The balance pays food and service only, as much as it has up to the ceiling
 -- the customer asked for; tips stay with the other tender. A newer quote of
@@ -25453,7 +25481,13 @@ begin
   end if;
   v_quote := public.saldo_lock_quote_v1(p_restaurant, p_quote, 'bill');
   if v_quote.status = 'settled' then
-    if v_quote.rest_method is distinct from p_method then raise exception 'saldo_refused:key_reused'; end if;
+    -- Another voucher on a retry is another charge on the terminal: refused,
+    -- so a person looks, rather than answered as if it had been recorded.
+    if v_quote.rest_method is distinct from p_method or exists (select 1 from jsonb_array_elements(v_quote.result->'payments') x(line)
+        join public.payments p on p.id = (x.line->>'id')::uuid
+        where p.method = 'card' and p_terminal is not null and p.terminal_ref is distinct from p_terminal) then
+      raise exception 'saldo_refused:key_reused';
+    end if;
     return v_quote.result || jsonb_build_object('replayed', true);
   end if;
   v_due := public.saldo_lock_orders_v1(p_restaurant, v_quote.table_id, v_quote.order_ids, false);

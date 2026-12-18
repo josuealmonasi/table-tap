@@ -1,5 +1,6 @@
 -- Saldo, PR 4 of 6: paying with the balance.
 drop table if exists saldo_quotes cascade;
+drop trigger if exists saldo_block_checkout on diner_checkouts;
 drop trigger if exists a_saldo_block_refund on order_adjustments;
 drop trigger if exists a_saldo_block_refund on refund_allocations;
 drop trigger if exists saldo_check_payment_link on payments;
@@ -18,6 +19,7 @@ drop function if exists public.saldo_apply_quote_v1(public.saldo_quotes, jsonb, 
 drop function if exists public.saldo_quote_result_v1(public.saldo_quotes, boolean);
 drop function if exists public.saldo_spend_account_v1(uuid, uuid, text);
 drop function if exists public.saldo_block_refund_v1();
+drop function if exists public.saldo_block_checkout_v1();
 drop function if exists public.saldo_check_payment_link_v1();
 drop function if exists public.saldo_guard_quote_v1();
 -- Saldo, PR 2 of 6: the ledger, caps and lost-card controls.

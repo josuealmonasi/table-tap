@@ -4985,6 +4985,10 @@ otherwise): the bill then stays owed whole, and what a terminal already took is
 recorded as an ordinary partial collection. A quote ends after two hours. A
 newer quote of the same card for the same sale replaces the older one, and
 `POST /api/saldo/cancel { quoteId }` gives the held part back.
+While a bill's quote is open and inside its 15 minutes no card page opens on
+those orders (`saldo_block_checkout_v1`, `checkout_scope_busy`), so a diner
+cannot pay by card what staff are collecting. A repeated collection with another
+terminal voucher is refused (`key_reused`): it may be a second charge.
 
 **A diner pays in one step**: `POST /api/saldo/pay { restaurantId, tableId,
 sessionId?, orderIds, code, maxCents, key }`, whole orders of their own table,
