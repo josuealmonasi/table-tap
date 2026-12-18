@@ -68,6 +68,13 @@ describe("closing the register", () => {
   it("has nothing to show before the first payment of the day", () => {
     expect(corteFrom([])).toEqual(EMPTY_CORTE);
   });
+
+  it("counts a saldo sale once, in nobody's cash and on no card", () => {
+    const corte = corteFrom([took("ana@x.dev", 100, "cash"), took("ana@x.dev", 60, "saldo"),
+      { actor_email: null, amount: 40, method: "saldo" }, { actor_email: null, amount: 30, method: "card" }]);
+    expect(corte.totals).toMatchObject({ total: 160, cash: 100, card: 0, saldo: 60 });
+    expect([corte.online, corte.onlineSaldo]).toEqual([30, 40]);
+  });
 });
 
 /**
@@ -162,6 +169,7 @@ const EMPTY_CORTE: Corte = {
   people: [],
   totals: EMPTY_TILL,
   online: 0,
+  onlineSaldo: 0,
   writtenOff: 0,
   discounted: 0,
   refunded: 0,

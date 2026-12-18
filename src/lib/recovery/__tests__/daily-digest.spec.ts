@@ -24,7 +24,7 @@ function mailbox(email: string, userId: string | null, isOwner = false, locale =
 }
 const users = [mailbox("owner@example.test", owner, true, "es"), mailbox("manager@example.test", manager)];
 const figures: DigestFigures = {
-  day: new Date("2026-11-01T06:00:00Z"), sales: 100, salesChange: null, avgTicket: 100, count: 1, card: 10, cash: 90,
+  day: new Date("2026-11-01T06:00:00Z"), sales: 100, salesChange: null, avgTicket: 100, count: 1, card: 10, cash: 90, saldo: 0,
   dineIn: 0, toGo: 1, tips: 0, discounts: 0, refunds: { count: 0, amount: 0 }, dishes: [],
   attention: { discounts: 0, writeOffs: 0, offline: 0, due: 0, accounts: { count: 0, balances: [] }, stockouts: [] },
 };

@@ -99,9 +99,13 @@ export async function readCancel(
   });
   if (coverageError) return { error: "apiErr.verifyOrders", status: 503 };
   const payments: CancelPayment[] = coverage ?? [];
+  // Its money goes back to the card, which is PR 5 of 6: refused by name here
+  // and in SQL (saldo_block_refund_v1), never offered as a terminal return.
+  const summary = cancelSummary(order, payments);
+  if (summary.saldo !== undefined) return { error: "apiErr.saldoRefundDeferred", status: 409 };
   const covered = payments.reduce((sum, p) => sum + Number(p.amount), 0);
   if (order.paid && Number(order.total) - covered > 0.005) {
     return { error: "apiErr.attributionRequired", status: 409 };
   }
-  return { order, summary: cancelSummary(order, payments), hold, holdId };
+  return { order, summary, hold, holdId };
 }

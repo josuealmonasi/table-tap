@@ -29,6 +29,13 @@ describe("cancellation uses the refund writer's sources", () => {
     ])).toMatchObject({ paid: true, refund: 250, cash: 70, terminal: 30 });
   });
 
+  it("never tells staff to return saldo on the terminal", () => {
+    expect(cancelSummary(order, [
+      payment({ amount: 300, method: "saldo", stripe_payment_intent: null, stripe_account_id: null }),
+      payment({ amount: 50, method: "cash", stripe_payment_intent: null }),
+    ])).toMatchObject({ saldo: 300, cash: 50, terminal: 0, refund: 0 });
+  });
+
   it("shows no refund or review for an unpaid order without coverage", () => {
     const summary = cancelSummary({ ...order, paid: false }, []);
     expect(summary).toEqual({ paid: false, refund: 0, cash: 0, terminal: 0, withTable: 0 });

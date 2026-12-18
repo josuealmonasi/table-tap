@@ -5,7 +5,8 @@ import { readCorteAdjustments } from "@/lib/corte-adjustments";
 
 /**
  * What the restaurant has collected since `dayStart`, net of what it handed
- * back: the figure the corte signs for (every drawer plus online card money).
+ * back: the figure the corte signs for (every drawer plus online card money),
+ * and sales paid with saldo. Loading a balance is not a sale and is not here.
  *
  * The orders board used to add up today's PAID ORDERS instead. A MX$50
  * collection on a MX$100 order, a paid split share, and yesterday's account
@@ -22,5 +23,5 @@ export async function collectedToday(restaurantId: string, currency: string, day
     readCorteAdjustments(admin, restaurantId, currency, since),
   ]);
   const corte = corteFrom(paid, adjustments.verified);
-  return Math.round((corte.totals.total + corte.online) * 100) / 100;
+  return Math.round((corte.totals.total + corte.online + corte.onlineSaldo) * 100) / 100;
 }

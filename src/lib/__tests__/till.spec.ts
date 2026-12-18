@@ -7,7 +7,11 @@ const paid = (amount: number | string, method: string) => ({ amount, method });
 describe("counting one person's takings", () => {
   it("adds up what they collected, split by method", () => {
     const till = tillFrom([paid(25, "cash"), paid(120.5, "cash"), paid(80, "card")]);
-    expect(till).toEqual({ count: 3, total: 225.5, cash: 145.5, card: 80 });
+    expect(till).toEqual({ count: 3, total: 225.5, cash: 145.5, card: 80, saldo: 0 });
+  });
+
+  it("keeps a sale paid with saldo apart from the cash and the card it is not", () => {
+    expect(tillFrom([paid(10, "cash"), paid(30, "saldo")])).toEqual({ count: 2, total: 40, cash: 10, card: 0, saldo: 30 });
   });
 
   it("reads the string Postgres sends for a numeric column", () => {

@@ -2,6 +2,8 @@ import { checkoutPageRpc } from "@/lib/checkout-page-rpc";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
+import { saldoRefusal } from "@/lib/saldo/refusal";
+import { spendRefusal } from "@/lib/saldo/route-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { actingManager, actingManagerWithRestaurant } from "@/lib/api-guard";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
@@ -48,6 +50,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       p_expected_paid: read.order.paid, p_expected_account: read.order.account_id ?? null,
       p_expected_hold: read.hold, p_expected_checkout: read.holdId, p_actor_user: actor.userId,
     });
+    if (saldoRefusal(error) === "refund_deferred") return await spendRefusal("refund_deferred");
     if (error) return await apiError("apiErr.orderCancel", 503);
     if (data?.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
     if (data?.outcome === "paying") return await apiError(read.order.account_id ? "apiErr.accountPayingOnline" : "apiErr.accountBillPaying", 409);

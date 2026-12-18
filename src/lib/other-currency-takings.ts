@@ -23,7 +23,8 @@ export async function otherCurrencyTakings(
   for (const row of rows) {
     const line = byCurrency.get(row.currency) ?? { currency: row.currency, cash: 0, card: 0 };
     if (row.method === "cash") line.cash += Number(row.amount);
-    else line.card += Number(row.amount);
+    // Spent balance is neither: its money came in when it was loaded.
+    else if (row.method === "card") line.card += Number(row.amount);
     byCurrency.set(row.currency, line);
   }
   return [...byCurrency.values()]
