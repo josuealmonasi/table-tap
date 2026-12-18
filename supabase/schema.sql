@@ -12277,7 +12277,9 @@ begin
     'loyalty_redemptions', 'bill_splits', 'terms_acceptances',
     -- Saldo's books: the journal, its lots and draws, and who approved what.
     'saldo_accounts', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_holds',
-    'saldo_load_reservations', 'saldo_terms_acceptances', 'saldo_audit'
+    'saldo_load_reservations', 'saldo_terms_acceptances', 'saldo_audit',
+    -- How each load's money came in, and any captured load owed back (PR 3).
+    'saldo_fundings', 'saldo_refund_obligations'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -13213,6 +13215,21 @@ grant all on cash_withdrawal_retired_refs to service_role;
 alter table payments add column if not exists cash_shift_id uuid references cash_shifts(id) on delete set null;
 create index if not exists payments_cash_shift_idx on payments(cash_shift_id) where cash_shift_id is not null;
 
+-- Saldo cash loads a shift's drawer took (Saldo, PR 3 of 6): money in the
+-- drawer, never a sale. PL/pgSQL so cash_shift_totals can be created here,
+-- before the saldo tables at the end of this file; it plans its query only
+-- when it first runs. Internal.
+create or replace function public.saldo_shift_cash_loads_v1(p_restaurant uuid, p_shift uuid, p_until timestamptz)
+returns numeric language plpgsql stable security definer set search_path = '' as $$
+declare v_cents bigint;
+begin
+  select coalesce(sum(f.amount_cents), 0) into v_cents from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.cash_shift_id = p_shift and f.rail = 'cash'
+     and f.status = 'credited' and f.credited_at <= p_until;
+  return v_cents / 100.0;
+end $$;
+revoke all on function public.saldo_shift_cash_loads_v1(uuid, uuid, timestamptz) from public, anon, authenticated, service_role;
+
 -- One calculation for both the signed close and the later review. Aggregate
 -- inside Postgres: PostgREST's row cap must never cut a busy shift short.
 create or replace function public.cash_shift_totals(p_restaurant uuid, p_shift uuid, p_until timestamptz)
@@ -13281,9 +13298,12 @@ returns jsonb language sql stable security definer set search_path = public as $
     'cashSales', round(r.amount - f.amount - h.amount, 2), 'tips', greatest(0, round(r.tip - f.tip, 2)), 'withdrawn', round(w.amount, 2),
     'tips_out', round(w.tips_out, 2),
     'unclassifiedCash', round(u.amount, 2), 'unclassifiedCashByCurrency', uc.amounts,
-    'expected', round(s.opening_amount + r.amount + u.amount - f.amount - h.amount - w.amount, 2))
+    -- Saldo cash loads: in the drawer, not in sales (Saldo, PR 3 of 6).
+    'saldoLoads', round(sl.amount, 2),
+    'expected', round(s.opening_amount + r.amount + u.amount + sl.amount - f.amount - h.amount - w.amount, 2))
     from s cross join receipts r cross join returns f cross join old_returns h cross join withdrawals w
-      cross join unclassified u cross join unclassified_currencies uc;
+      cross join unclassified u cross join unclassified_currencies uc
+      cross join lateral (select public.saldo_shift_cash_loads_v1(p_restaurant, s.id, s.until_at) amount) sl;
 $$;
 revoke all on function public.cash_shift_totals(uuid, uuid, timestamptz) from public, anon, authenticated;
 grant execute on function public.cash_shift_totals(uuid, uuid, timestamptz) to service_role;
@@ -23694,6 +23714,87 @@ create table if not exists saldo_audit (
 );
 create index if not exists saldo_audit_account on saldo_audit(account_id, created_at);
 
+-- Saldo, PR 3 of 6: how money comes in. A funding is one load's evidence and
+-- receipt: the rail it came by, the unique reference of that rail (a Stripe
+-- Checkout session, a cash funding's own id, a terminal voucher), and once it
+-- is credited, its journal entry and its receipt folio. Loads stay outside
+-- orders and payments: a top-up is a liability, never a sale.
+create table if not exists saldo_fundings (
+  id uuid primary key,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  reservation_id uuid not null unique,
+  rail text not null check (rail in ('stripe_checkout', 'cash', 'terminal')),
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  status text not null default 'pending' check (status in ('pending', 'credited', 'cancelled', 'refund_due')),
+  source_ref text check (source_ref is null or char_length(source_ref) between 4 and 200),
+  stripe_account_id text,
+  livemode boolean,
+  stripe_params jsonb,
+  stripe_payment_intent text,
+  cash_shift_id uuid,
+  cashier_id uuid,
+  entry_id uuid unique,
+  folio bigint check (folio is null or folio > 0),
+  failure_reason text check (failure_reason is null or char_length(failure_reason) <= 100),
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  credited_at timestamptz,
+  settled_at timestamptz,
+  unique (restaurant_id, id),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, rail, source_ref),
+  unique (restaurant_id, folio),
+  foreign key (restaurant_id, account_id, reservation_id) references saldo_load_reservations(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  foreign key (restaurant_id, cash_shift_id) references cash_shifts(restaurant_id, id),
+  constraint saldo_fundings_rail check (
+    (rail = 'stripe_checkout' and stripe_account_id is not null and livemode is not null and stripe_params is not null
+      and cashier_id is null and cash_shift_id is null)
+    or (rail = 'cash' and cashier_id is not null and cash_shift_id is not null and source_ref is not null
+      and stripe_account_id is null and stripe_payment_intent is null)
+    or (rail = 'terminal' and cashier_id is not null and cash_shift_id is null and source_ref is not null
+      and stripe_account_id is null and stripe_payment_intent is null)),
+  constraint saldo_fundings_state check (
+    (status = 'pending' and entry_id is null and folio is null and credited_at is null and settled_at is null)
+    or (status = 'credited' and entry_id is not null and folio is not null and credited_at is not null
+      and settled_at is null and (rail <> 'stripe_checkout' or (stripe_payment_intent is not null and source_ref is not null)))
+    or (status = 'cancelled' and entry_id is null and folio is null and settled_at is not null)
+    or (status = 'refund_due' and entry_id is null and folio is null and settled_at is not null
+      and stripe_payment_intent is not null and source_ref is not null))
+);
+create index if not exists saldo_fundings_open on saldo_fundings(rail, status, created_at) where status = 'pending';
+create index if not exists saldo_fundings_shift on saldo_fundings(cash_shift_id) where cash_shift_id is not null;
+
+-- Money captured that cannot be credited (over the balance cap when it
+-- posts, or its reservation already cancelled): one same-source refund per
+-- funding, sent on the connected account it was taken on.
+create table if not exists saldo_refund_obligations (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  funding_id uuid not null unique,
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  reason text not null check (char_length(reason) between 1 and 100),
+  stripe_account_id text not null,
+  livemode boolean not null,
+  stripe_payment_intent text not null,
+  status text not null default 'due' check (status in ('due', 'refunded', 'failed')),
+  stripe_refund_id text unique,
+  idempotency_key text not null unique,
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  created_at timestamptz not null default clock_timestamp(),
+  completed_at timestamptz,
+  unique (restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  constraint saldo_refund_obligations_state check ((status = 'due') = (completed_at is null)
+    and (status <> 'refunded' or stripe_refund_id is not null))
+);
+create index if not exists saldo_refund_obligations_due on saldo_refund_obligations(created_at) where status = 'due';
+
 -- Server only, and read only for the server: every write is a function below.
 alter table saldo_settings enable row level security;
 alter table saldo_accounts enable row level security;
@@ -23704,6 +23805,8 @@ alter table saldo_entries enable row level security;
 alter table saldo_lots enable row level security;
 alter table saldo_lot_draws enable row level security;
 alter table saldo_audit enable row level security;
+alter table saldo_fundings enable row level security;
+alter table saldo_refund_obligations enable row level security;
 revoke all on saldo_settings from anon;
 revoke all on saldo_accounts from anon;
 revoke all on saldo_terms_acceptances from anon;
@@ -23713,9 +23816,12 @@ revoke all on saldo_entries from anon;
 revoke all on saldo_lots from anon;
 revoke all on saldo_lot_draws from anon;
 revoke all on saldo_audit from anon;
+revoke all on saldo_fundings from anon;
+revoke all on saldo_refund_obligations from anon;
 do $$ declare t text; begin
   foreach t in array array['saldo_settings', 'saldo_accounts', 'saldo_terms_acceptances', 'saldo_load_reservations',
-    'saldo_holds', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit'] loop
+    'saldo_holds', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_fundings',
+    'saldo_refund_obligations'] loop
     execute format('revoke all on public.%I from public, anon, authenticated, service_role', t);
     execute format('grant select on public.%I to service_role', t);
   end loop;
@@ -23807,7 +23913,10 @@ returns boolean language sql stable security definer set search_path = '' as $$
        and ((select coalesce(sum(e.delta_cents), 0) from public.saldo_entries e where e.account_id = a.id) <> 0
          or exists (select 1 from public.saldo_load_reservations r where r.account_id = a.id and r.status = 'pending')
          or exists (select 1 from public.saldo_holds h where h.account_id = a.id and h.status = 'active'
-           and h.expires_at > pg_catalog.now())));
+           and h.expires_at > pg_catalog.now())
+         -- A captured load still owed back to the customer (PR 3).
+         or exists (select 1 from public.saldo_refund_obligations o join public.saldo_fundings f on f.id = o.funding_id
+           where f.account_id = a.id and o.status <> 'refunded')));
 $$;
 revoke all on function public.saldo_outstanding_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.saldo_outstanding_v1(uuid, uuid) to service_role;
@@ -23939,7 +24048,7 @@ grant execute on function public.saldo_accept_terms_v1(uuid, uuid, text, text, t
 --   venue, 24 hours the same 24-hour sum over the restaurant <= venue_max_loads_24h_cents
 --   cashier         a cash or terminal load: the cashier's 24-hour sum and count
 -- A pending load stops reserving when it expires; posting it later re-checks
--- the balance cap (PR 3 turns a refusal there into a same-source refund).
+-- the balance and rolling caps (PR 3 turns a refusal there into a same-source refund).
 create or replace function public.saldo_reserve_load_v1(p_restaurant uuid, p_account uuid, p_amount_cents bigint,
   p_channel text, p_cashier uuid, p_expires_at timestamptz, p_client_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -24027,14 +24136,16 @@ revoke all on function public.saldo_entry_result_v1(public.saldo_entries, boolea
 -- unique, and a reservation posts once. Posting does not ask whether saldo is
 -- still offered, nor whether the account was frozen since: the money was
 -- already received and belongs on the account (a frozen account cannot spend
--- it). It does re-check the balance cap, which an expired reservation no
--- longer held.
+-- it). It does re-check the balance cap and the rolling card, venue and
+-- cashier caps, which an expired reservation no longer held; a refusal there
+-- on captured money becomes one refund obligation (PR 3).
 create or replace function public.saldo_post_load_v1(p_restaurant uuid, p_reservation uuid, p_source_type text,
   p_source_ref text, p_actor text, p_client_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_hash text; v_entry public.saldo_entries; v_res public.saldo_load_reservations;
-  v_caps public.saldo_settings; v_fig record;
+  v_caps public.saldo_settings; v_fig record; v_since timestamptz := pg_catalog.now() - interval '24 hours';
+  v_sum bigint; v_count int;
 begin
   perform public.saldo_check_key_v1(p_client_key);
   perform public.lock_restaurant_money(p_restaurant);
@@ -24055,6 +24166,23 @@ begin
   if v_caps.restaurant_id is null then raise exception 'saldo_refused:unavailable'; end if;
   select * into v_fig from public.saldo_figures_v1(v_res.account_id);
   if v_fig.posted_cents + v_res.amount_cents > v_caps.max_balance_cents then raise exception 'saldo_refused:cap_balance'; end if;
+  -- The rolling caps again, as of now and counting posted loads only: an
+  -- expired reservation stopped holding its room, and loads posted since may
+  -- have used it (Codex review of #887). This reservation is still pending,
+  -- so it never counts itself.
+  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+   where r.account_id = v_res.account_id and r.status = 'posted' and r.posted_at > v_since;
+  if v_sum + v_res.amount_cents > v_caps.max_card_loads_24h_cents then raise exception 'saldo_refused:cap_card_24h'; end if;
+  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+   where r.restaurant_id = p_restaurant and r.status = 'posted' and r.posted_at > v_since;
+  if v_sum + v_res.amount_cents > v_caps.venue_max_loads_24h_cents then raise exception 'saldo_refused:cap_venue_24h'; end if;
+  if v_res.cashier_id is not null then
+    select coalesce(sum(r.amount_cents), 0), count(*) into v_sum, v_count from public.saldo_load_reservations r
+     where r.restaurant_id = p_restaurant and r.cashier_id = v_res.cashier_id and r.status = 'posted' and r.posted_at > v_since;
+    if v_sum + v_res.amount_cents > v_caps.cashier_max_loads_24h_cents or v_count + 1 > v_caps.cashier_max_loads_24h_count then
+      raise exception 'saldo_refused:cap_cashier';
+    end if;
+  end if;
   insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
       bonus_delta_cents, source_type, source_ref, reservation_id, actor, client_key, request_hash)
     values (p_restaurant, v_res.account_id, 'load', v_res.amount_cents, v_res.amount_cents, v_res.amount_cents, 0,
@@ -24448,3 +24576,314 @@ begin
 end $$;
 revoke all on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, text) from public, anon, authenticated;
 grant execute on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, text) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 3 of 6: loading saldo online and at the till (2026-12-18).
+--
+-- Every load is a funding (saldo_fundings, above): the reservation that held
+-- its cap headroom, the rail its money came by, and that rail's unique
+-- reference. A load is credited once, by saldo_post_load_v1, with the funding
+-- as its journal source ('saldo_funding', the funding's id), and gets its own
+-- receipt folio. Online, the money is a Stripe Checkout direct charge on the
+-- restaurant's connected account and is believed only when the signed Connect
+-- webhook or the recovery job reads it paid, and its account, mode, currency,
+-- amount, session and intent match the saved attempt. At the till, the
+-- evidence and the credit are one transaction: cash against the open MXN
+-- shift, or a terminal voucher reference used once. Captured money that cannot
+-- be credited becomes one refund obligation, sent back on the same charge.
+-- ============================================================================
+
+-- Fundings and refund obligations move forward only: a pending funding is
+-- bound, credited, cancelled or owed back; a cancelled one can only become
+-- owed back (its money arrived late); nothing else about either ever changes.
+create or replace function public.saldo_guard_funding_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_free text[];
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if tg_table_name = 'saldo_fundings' then
+    if (old.source_ref is not null and new.source_ref is distinct from old.source_ref)
+      or (old.stripe_payment_intent is not null and new.stripe_payment_intent is distinct from old.stripe_payment_intent) then
+      raise exception 'a saldo funding reference is immutable';
+    end if;
+    v_free := case
+      when old.status = 'pending' then array['status', 'source_ref', 'stripe_payment_intent', 'entry_id', 'folio',
+        'failure_reason', 'credited_at', 'settled_at', 'recovery_failures']
+      when old.status = 'cancelled' and new.status = 'refund_due' then array['status', 'source_ref',
+        'stripe_payment_intent', 'failure_reason', 'settled_at', 'recovery_failures']
+      else array['recovery_failures'] end;
+  else
+    if old.stripe_refund_id is not null and new.stripe_refund_id is distinct from old.stripe_refund_id then
+      raise exception 'a saldo refund reference is immutable';
+    end if;
+    v_free := case when old.status = 'due' then array['status', 'stripe_refund_id', 'completed_at', 'recovery_failures']
+      else array['recovery_failures'] end;
+  end if;
+  if (pg_catalog.to_jsonb(new) - v_free) is distinct from (pg_catalog.to_jsonb(old) - v_free) then
+    raise exception 'a settled saldo funding is immutable';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_funding_v1() from public, anon, authenticated, service_role;
+do $$ declare t text; begin
+  foreach t in array array['saldo_fundings', 'saldo_refund_obligations'] loop
+    execute format('drop trigger if exists saldo_guard_funding on public.%I', t);
+    execute format('create trigger saldo_guard_funding before update or delete on public.%I
+      for each row execute function public.saldo_guard_funding_v1()', t);
+  end loop;
+end $$;
+
+-- A funding as every writer answers it. Internal.
+create or replace function public.saldo_funding_result_v1(p_funding public.saldo_fundings, p_replayed boolean)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('funding_id', p_funding.id, 'account_id', p_funding.account_id,
+    'reservation_id', p_funding.reservation_id, 'rail', p_funding.rail, 'status', p_funding.status,
+    'amount_cents', p_funding.amount_cents, 'currency', p_funding.currency, 'source_ref', p_funding.source_ref,
+    'stripe_account_id', p_funding.stripe_account_id, 'livemode', p_funding.livemode,
+    'stripe_params', p_funding.stripe_params, 'entry_id', p_funding.entry_id, 'folio', p_funding.folio,
+    'credited_at', p_funding.credited_at, 'failure_reason', p_funding.failure_reason,
+    'obligation_id', (select o.id from public.saldo_refund_obligations o where o.funding_id = p_funding.id),
+    'replayed', p_replayed);
+$$;
+revoke all on function public.saldo_funding_result_v1(public.saldo_fundings, boolean) from public, anon, authenticated, service_role;
+
+-- The next receipt folio of a restaurant's top-ups. Internal: callers hold
+-- the money lock, so two loads never read the same number.
+create or replace function public.saldo_next_folio_v1(p_restaurant uuid)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select coalesce(max(f.folio), 0) + 1 from public.saldo_fundings f where f.restaurant_id = p_restaurant;
+$$;
+revoke all on function public.saldo_next_folio_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Open an online load: check the card's code, reserve its cap headroom and
+-- save the attempt with the exact Checkout parameters it will be opened with
+-- (so recovery can replay the same request). p_funding is the caller's id
+-- for it, already in those parameters' metadata. The same key answers the
+-- first attempt, with its own parameters.
+create or replace function public.saldo_open_online_load_v1(p_restaurant uuid, p_funding uuid, p_account uuid,
+  p_digest text, p_amount_cents bigint, p_livemode boolean, p_stripe_params jsonb, p_expires_at timestamptz,
+  p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_row public.saldo_fundings; v_account public.saldo_accounts; v_stripe text; v_res jsonb;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'online', 'account', p_account, 'amount', p_amount_cents,
+    'livemode', p_livemode)::text);
+  select * into v_row from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_funding_result_v1(v_row, true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  select r.stripe_account_id into v_stripe from public.restaurants r where r.id = p_restaurant;
+  if v_stripe is null then raise exception 'saldo_refused:stripe_account'; end if;
+  if p_funding is null or p_livemode is null or p_stripe_params is null or jsonb_typeof(p_stripe_params) <> 'object'
+    or p_stripe_params->'metadata'->>'saldo_funding' is distinct from p_funding::text
+    or p_stripe_params->'metadata'->>'restaurant_id' is distinct from p_restaurant::text then
+    raise exception 'saldo_refused:funding';
+  end if;
+  v_res := public.saldo_reserve_load_v1(p_restaurant, v_account.id, p_amount_cents, 'online', null, p_expires_at,
+    'funding-' || pg_catalog.md5(p_client_key));
+  insert into public.saldo_fundings (id, restaurant_id, account_id, reservation_id, rail, amount_cents,
+      stripe_account_id, livemode, stripe_params, client_key, request_hash)
+    values (p_funding, p_restaurant, v_account.id, (v_res->>'reservation_id')::uuid, 'stripe_checkout', p_amount_cents,
+      v_stripe, p_livemode, p_stripe_params, p_client_key, v_hash)
+    returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_open_online_load_v1(uuid, uuid, uuid, text, bigint, boolean, jsonb, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.saldo_open_online_load_v1(uuid, uuid, uuid, text, bigint, boolean, jsonb, timestamptz, text) to service_role;
+
+-- Bind the Checkout session Stripe returned, before its URL is shown. Once:
+-- the same session answers the same; another one is refused.
+create or replace function public.saldo_bind_online_load_v1(p_restaurant uuid, p_funding uuid, p_session text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_fundings;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.id = p_funding and f.rail = 'stripe_checkout' for update;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if p_session is null or p_session !~ '^cs_[A-Za-z0-9_]{4,190}$' then raise exception 'saldo_refused:funding_mismatch'; end if;
+  if v_row.source_ref = p_session then return public.saldo_funding_result_v1(v_row, true); end if;
+  if v_row.source_ref is not null then raise exception 'saldo_refused:funding_mismatch'; end if;
+  if v_row.status <> 'pending' then raise exception 'saldo_refused:funding_settled'; end if;
+  update public.saldo_fundings set source_ref = p_session where id = v_row.id returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_bind_online_load_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.saldo_bind_online_load_v1(uuid, uuid, text) to service_role;
+
+-- Credit a paid online load, once. The caller passes what Stripe says (the
+-- webhook's signed event or the recovery's own read on the connected
+-- account); every fact must match the saved attempt, or nothing is written.
+-- Delivered again, it answers the first outcome. Money that cannot be credited
+-- (over the balance cap when it posts, or a reservation already cancelled)
+-- becomes one refund obligation on the same charge, and the reservation's
+-- headroom returns.
+create or replace function public.saldo_credit_online_load_v1(p_restaurant uuid, p_funding uuid, p_session text,
+  p_stripe_account text, p_livemode boolean, p_currency text, p_amount_cents bigint, p_payment_intent text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_fundings; v_entry jsonb; v_reason text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.id = p_funding and f.rail = 'stripe_checkout' for update;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or pg_catalog.upper(coalesce(p_currency, '')) <> v_row.currency or p_amount_cents is distinct from v_row.amount_cents
+    or p_session is null or coalesce(v_row.source_ref, p_session) <> p_session
+    or p_payment_intent is null or p_payment_intent !~ '^pi_[A-Za-z0-9_]{4,190}$'
+    or coalesce(v_row.stripe_payment_intent, p_payment_intent) <> p_payment_intent then
+    raise exception 'saldo_refused:funding_mismatch';
+  end if;
+  if v_row.status in ('credited', 'refund_due') then return public.saldo_funding_result_v1(v_row, true); end if;
+  if v_row.status = 'cancelled' then
+    v_reason := 'reservation_cancelled';
+  else
+    begin
+      v_entry := public.saldo_post_load_v1(p_restaurant, v_row.reservation_id, 'saldo_funding', v_row.id::text,
+        'stripe', 'funding-post-' || v_row.id::text);
+    exception when raise_exception then
+      if sqlerrm not like 'saldo_refused:%' then raise; end if;
+      v_reason := pg_catalog.left(pg_catalog.substr(sqlerrm, 15), 100);
+    end;
+    if v_reason is null then
+      update public.saldo_fundings set status = 'credited', source_ref = p_session, stripe_payment_intent = p_payment_intent,
+          entry_id = (v_entry->>'entry_id')::uuid, folio = public.saldo_next_folio_v1(p_restaurant),
+          credited_at = pg_catalog.now()
+        where id = v_row.id returning * into v_row;
+      return public.saldo_funding_result_v1(v_row, false);
+    end if;
+    perform public.saldo_cancel_load_v1(p_restaurant, v_row.reservation_id, 'uncreditable: ' || v_reason);
+  end if;
+  insert into public.saldo_refund_obligations (restaurant_id, funding_id, amount_cents, reason, stripe_account_id,
+      livemode, stripe_payment_intent, idempotency_key)
+    values (p_restaurant, v_row.id, v_row.amount_cents, v_reason, v_row.stripe_account_id, v_row.livemode,
+      p_payment_intent, 'saldo-refund-' || v_row.id::text);
+  update public.saldo_fundings set status = 'refund_due', source_ref = p_session, stripe_payment_intent = p_payment_intent,
+      failure_reason = v_reason, settled_at = pg_catalog.now()
+    where id = v_row.id returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_credit_online_load_v1(uuid, uuid, text, text, boolean, text, bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_credit_online_load_v1(uuid, uuid, text, text, boolean, text, bigint, text) to service_role;
+
+-- An online load whose money will not come: its Checkout session expired, or
+-- (p_session null) its page was never opened. The reservation is cancelled and
+-- its headroom returns. A funding already settled answers as it is.
+create or replace function public.saldo_expire_online_load_v1(p_restaurant uuid, p_funding uuid, p_session text,
+  p_stripe_account text, p_livemode boolean, p_reason text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_fundings;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.id = p_funding and f.rail = 'stripe_checkout' for update;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or (p_session is null and v_row.source_ref is not null)
+    or (p_session is not null and v_row.source_ref is not null and v_row.source_ref <> p_session) then
+    raise exception 'saldo_refused:funding_mismatch';
+  end if;
+  if v_row.status <> 'pending' then return public.saldo_funding_result_v1(v_row, true); end if;
+  perform public.saldo_cancel_load_v1(p_restaurant, v_row.reservation_id, pg_catalog.left(coalesce(p_reason, 'expired'), 500));
+  update public.saldo_fundings set status = 'cancelled', settled_at = pg_catalog.now(),
+      failure_reason = pg_catalog.left(coalesce(p_reason, 'expired'), 100)
+    where id = v_row.id returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_expire_online_load_v1(uuid, uuid, text, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.saldo_expire_online_load_v1(uuid, uuid, text, text, boolean, text) to service_role;
+
+-- A load at the till, its evidence and its credit in one transaction. Cash
+-- goes into the open MXN shift's drawer (cash_shift_totals counts it as money
+-- in, never as a sale); a terminal load names its voucher reference, used once
+-- per restaurant. The cashier is an owner, manager or cashier here, re-read
+-- under the lock, and every cap applies, the cashier's own included.
+create or replace function public.saldo_till_load_v1(p_restaurant uuid, p_account uuid, p_digest text,
+  p_amount_cents bigint, p_rail text, p_cashier uuid, p_terminal_ref text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_row public.saldo_fundings; v_account public.saldo_accounts; v_id uuid := gen_random_uuid();
+  v_shift uuid; v_currency text; v_ref text; v_res jsonb; v_entry jsonb;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'till', 'account', p_account, 'amount', p_amount_cents,
+    'rail', p_rail, 'cashier', p_cashier, 'terminal_ref', p_terminal_ref)::text);
+  select * into v_row from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_funding_result_v1(v_row, true);
+  end if;
+  if p_rail is null or p_rail not in ('cash', 'terminal') then raise exception 'saldo_refused:rail'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  if p_rail = 'cash' then
+    if p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
+    select s.id, s.currency into v_shift, v_currency from public.cash_shifts s
+     where s.restaurant_id = p_restaurant and s.closed_at is null for share;
+    if v_shift is null then raise exception 'saldo_refused:shift'; end if;
+    if v_currency <> 'MXN' then raise exception 'saldo_refused:shift_currency'; end if;
+    v_ref := v_id::text;
+  else
+    v_ref := pg_catalog.btrim(p_terminal_ref);
+    if v_ref is null or char_length(v_ref) not between 4 and 100 then raise exception 'saldo_refused:terminal_ref'; end if;
+    if exists (select 1 from public.saldo_fundings f
+        where f.restaurant_id = p_restaurant and f.rail = 'terminal' and f.source_ref = v_ref) then
+      raise exception 'saldo_refused:terminal_ref_used';
+    end if;
+  end if;
+  v_res := public.saldo_reserve_load_v1(p_restaurant, v_account.id, p_amount_cents, p_rail, p_cashier,
+    pg_catalog.now() + interval '15 minutes', 'funding-' || pg_catalog.md5(p_client_key));
+  v_entry := public.saldo_post_load_v1(p_restaurant, (v_res->>'reservation_id')::uuid, 'saldo_funding', v_id::text,
+    p_cashier::text, 'funding-post-' || v_id::text);
+  insert into public.saldo_fundings (id, restaurant_id, account_id, reservation_id, rail, amount_cents, status, source_ref,
+      cash_shift_id, cashier_id, entry_id, folio, client_key, request_hash, credited_at)
+    values (v_id, p_restaurant, v_account.id, (v_res->>'reservation_id')::uuid, p_rail, p_amount_cents, 'credited', v_ref,
+      v_shift, p_cashier, (v_entry->>'entry_id')::uuid, public.saldo_next_folio_v1(p_restaurant), p_client_key, v_hash,
+      pg_catalog.now())
+    returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_till_load_v1(uuid, uuid, text, bigint, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_till_load_v1(uuid, uuid, text, bigint, text, uuid, text, text) to service_role;
+
+-- What Stripe answered for a refund obligation: its refund, once, for the
+-- obligation's exact amount. Succeeded settles it, failed or canceled leaves
+-- it failed (still owed; PR 5 resolves it), anything else keeps it due with
+-- the refund to read again.
+create or replace function public.saldo_finish_refund_obligation_v1(p_restaurant uuid, p_obligation uuid,
+  p_refund_id text, p_refund_status text, p_amount_cents bigint)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_refund_obligations; v_status text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_refund_obligations o
+   where o.restaurant_id = p_restaurant and o.id = p_obligation for update;
+  if not found then raise exception 'saldo_refused:obligation'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$' or p_amount_cents is distinct from v_row.amount_cents
+    or (v_row.stripe_refund_id is not null and v_row.stripe_refund_id <> p_refund_id) then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  if v_row.status = 'due' then
+    v_status := case when p_refund_status = 'succeeded' then 'refunded'
+      when p_refund_status in ('failed', 'canceled') then 'failed' else 'due' end;
+    update public.saldo_refund_obligations set stripe_refund_id = p_refund_id, status = v_status,
+        completed_at = case when v_status = 'due' then null else pg_catalog.now() end
+      where id = v_row.id returning * into v_row;
+  end if;
+  return jsonb_build_object('obligation_id', v_row.id, 'status', v_row.status, 'stripe_refund_id', v_row.stripe_refund_id);
+end $$;
+revoke all on function public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint) from public, anon, authenticated;
+grant execute on function public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint) to service_role;

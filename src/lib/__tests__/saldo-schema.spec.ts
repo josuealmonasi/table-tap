@@ -28,9 +28,17 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_unfreeze_v1", "uuid, uuid, uuid, uuid, text, text"],
   ["saldo_reissue_card_v1", "uuid, uuid, uuid, uuid, text, text, text"],
   ["saldo_configure_v1", "uuid, uuid, boolean, jsonb, text"],
+  // Loads (PR 3 of 6)
+  ["saldo_open_online_load_v1", "uuid, uuid, uuid, text, bigint, boolean, jsonb, timestamptz, text"],
+  ["saldo_bind_online_load_v1", "uuid, uuid, text"],
+  ["saldo_credit_online_load_v1", "uuid, uuid, text, text, boolean, text, bigint, text"],
+  ["saldo_expire_online_load_v1", "uuid, uuid, text, text, boolean, text"],
+  ["saldo_till_load_v1", "uuid, uuid, text, bigint, text, uuid, text, text"],
+  ["saldo_finish_refund_obligation_v1", "uuid, uuid, text, text, bigint"],
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
-  "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit"];
+  "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
+  "saldo_refund_obligations"];
 
 describe("saldo's SQL is server-only and torn down", () => {
   it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
@@ -55,7 +63,9 @@ describe("saldo's SQL is server-only and torn down", () => {
   it("locks the restaurant's money before anything else in every writer", () => {
     for (const name of ["saldo_open_account_v1", "saldo_accept_terms_v1", "saldo_reserve_load_v1", "saldo_post_load_v1",
       "saldo_cancel_load_v1", "saldo_post_bonus_v1", "saldo_place_hold_v1", "saldo_release_hold_v1", "saldo_debit_v1",
-      "saldo_set_frozen_v1", "saldo_reissue_card_v1", "saldo_configure_v1"]) {
+      "saldo_set_frozen_v1", "saldo_reissue_card_v1", "saldo_configure_v1", "saldo_open_online_load_v1",
+      "saldo_bind_online_load_v1", "saldo_credit_online_load_v1", "saldo_expire_online_load_v1", "saldo_till_load_v1",
+      "saldo_finish_refund_obligation_v1"]) {
       const fn = body(name);
       const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
       expect(lock, name).toBeGreaterThan(0);
@@ -86,6 +96,7 @@ describe("saldo's two sides agree", () => {
   it("lists every refusal the SQL raises, and raises every refusal it lists", () => {
     const raised = new Set([...schema.matchAll(/saldo_refused:([a-z_0-9%]+)/g)].map(m => m[1]));
     raised.delete("already_%");
+    raised.delete("%"); // the load credit's own catch of any refusal from posting
     raised.add("already_frozen").add("already_active");
     expect([...raised].sort()).toEqual([...SALDO_REFUSALS].sort());
   });

@@ -39,6 +39,18 @@ export const SALDO_REFUSALS = [
   "cap_venue_exposure", // over the restaurant's total outstanding saldo
   "cap_venue_24h", // over the restaurant's loads in a rolling 24 hours
   "cap_cashier", // over one cashier's loads in a rolling 24 hours
+  // Loads (PR 3 of 6)
+  "stripe_account", // an online load where the restaurant has no connected Stripe account
+  "funding", // the funding is not this restaurant's, or its attempt is malformed
+  "funding_mismatch", // what Stripe reports does not match the saved attempt
+  "funding_settled", // binding a session to an attempt already settled
+  "rail", // a till load that is neither cash nor terminal
+  "shift", // a cash load with no open shift
+  "shift_currency", // a cash load into a drawer that is not MXN
+  "terminal_ref", // a terminal load without a voucher reference (or a cash load with one)
+  "terminal_ref_used", // that voucher reference already loaded saldo here
+  "obligation", // the refund obligation is not this restaurant's
+  "refund_mismatch", // the refund Stripe answered is not the obligation's
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",
 ] as const;
