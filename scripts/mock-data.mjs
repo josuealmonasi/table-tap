@@ -261,6 +261,18 @@ async function seedDemo(pg, production) {
     console.log(`  Stripe link kept: ${keptStripe.stripe_account_id}`);
   }
 
+  // Pickup is switched on only in the development seed; production seeding
+  // leaves it off. The demo has no card processor, so intake still answers
+  // "off": a gate that needs it open lends a fake account for that check and
+  // takes it back (scripts/lent-stripe-account.mjs says why it must not stay).
+  if (!production) {
+    await pg.query(
+      `insert into restaurant_pickup_settings (restaurant_id, enabled, prep_minutes, hours)
+       values ($1, true, 20, $2)`,
+      [rid, JSON.stringify({ enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] })],
+    );
+  }
+
   const tables = await bulkInsert(
     pg,
     "restaurant_tables",
@@ -501,6 +513,42 @@ async function seedDemo(pg, production) {
     ]);
   }
   await bulkInsert(pg, "orders", orderCols, orderRows);
+
+  // One ready pickup exercises the counter desk; one completed handoff makes
+  // the tracker and order history show the resolved state. Contacts are fake
+  // and live only in the server-only private table. Their payments come from
+  // the ledger step below, which writes one for every paid order.
+  if (!production) {
+    const pickupDish = products[0];
+    const pickupLines = [{ itemId: pickupDish.id, name: pickupDish.name, price: Number(pickupDish.price),
+      qty: 1, mods: {}, extras: [] }];
+    const total = Number(pickupDish.price);
+    const pickupIds = [randomUUID(), randomUUID()];
+    const readyAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const pickedAt = new Date(Date.now() - 45 * 60_000).toISOString();
+    for (const [i, id] of pickupIds.entries()) {
+      const pickedUp = i === 1;
+      const at = pickedUp ? pickedAt : readyAt;
+      await pg.query(
+        `insert into orders (id, restaurant_id, status, subtotal, service_fee, tip, total, currency,
+           items, paid, pay_method, created_at, fulfilment)
+         values ($1, $2, $3, $4, 0, 0, $4, 'MXN', $5, true, 'card', $6, 'pickup')`,
+        [id, rid, pickedUp ? "completed" : "ready", total, JSON.stringify(pickupLines), at],
+      );
+      await pg.query(
+        `insert into order_pickups (order_id, restaurant_id, status, prep_minutes, promised_at,
+           confirmed_at, ready_at, picked_up_at, picked_up_by)
+         values ($1, $2, $3, 20, $4, $5, $6, $7, $8)`,
+        [id, rid, pickedUp ? "picked_up" : "ready", new Date(new Date(at).getTime() - 20 * 60_000).toISOString(),
+          at, at, pickedUp ? at : null, pickedUp ? DEMO_TEAM.find(t => t.role === "cashier").email : null],
+      );
+      await pg.query(
+        `insert into order_pickup_private (order_id, restaurant_id, customer_name, email)
+         values ($1, $2, $3, $4)`,
+        [id, rid, pickedUp ? "Cliente Demo" : "Ana Demo", "cliente@example.com"],
+      );
+    }
+  }
 
   // ── The ledger, with somebody's name on the cash ───────────────────────
   //

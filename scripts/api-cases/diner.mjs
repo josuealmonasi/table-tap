@@ -11,6 +11,16 @@ export function dinerCases(fx) {
       path: `/api/bill?restaurantId=${r}&tableId=${table.id}`, expect: [200] },
     { name: "GET  /api/order-status", as: "diner", method: "GET",
       path: `/api/order-status?id=${paidOrder}`, expect: [200] },
+    { name: "GET /api/order-status (seeded pickup tracker)", as: "diner", method: "GET",
+      path: f => `/api/order-status?id=${f.pickupOrderId}`,
+      arrange: async f => {
+        const { data, error } = await f.admin.from("order_pickups").select("order_id")
+          .eq("restaurant_id", r).eq("status", "ready").limit(1).single();
+        if (error) throw new Error(`could not find seeded ready pickup: ${error.message}`);
+        f.pickupOrderId = data.order_id;
+      },
+      expect: [200], check: d => d.fulfilment === "pickup" && d.pickup?.status === "ready"
+        || `tracker did not project the ready pickup: ${JSON.stringify(d.pickup)}` },
     // A room behind one address, which is what a restaurant's Wi-Fi is. The
     // limit was 120 a minute, sized for one phone; thirty diners on the menu
     // used it up, and every tracker in the room froze. 130 asks first, then

@@ -20,9 +20,8 @@ function pickupClientKey(address, restaurantId) {
   return createHmac("sha256", secret).update(`${client}|pickup|${restaurantId}`).digest("hex").slice(0, 20);
 }
 
-// Order ahead (PR 2): a pickup through the diner's checkout, and the owner's
-// switch for it. The demo restaurant is on Casa, which carries pickup, and
-// starts switched off like every restaurant.
+// Order ahead: a pickup through the diner's checkout, and the owner's switch.
+// The development seed switches it on; refusal cases switch it off explicitly.
 
 const ALL_DAY = { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] };
 
@@ -35,6 +34,18 @@ async function withPickup(f, hours = ALL_DAY) {
   if (error) throw new Error(`could not switch pickup on: ${error.message}`);
   return async () => {
     if (was) await f.admin.from("restaurant_pickup_settings").update(was).eq("restaurant_id", r);
+    else await f.admin.from("restaurant_pickup_settings").delete().eq("restaurant_id", r);
+  };
+}
+
+async function withPickupOff(f) {
+  const r = f.restaurant.id;
+  const { data: was } = await f.admin.from("restaurant_pickup_settings").select("*").eq("restaurant_id", r).maybeSingle();
+  const { error } = await f.admin.from("restaurant_pickup_settings")
+    .upsert({ restaurant_id: r, ...(was ?? {}), enabled: false }, { onConflict: "restaurant_id" });
+  if (error) throw new Error(`could not switch pickup off: ${error.message}`);
+  return async () => {
+    if (was) await f.admin.from("restaurant_pickup_settings").upsert(was, { onConflict: "restaurant_id" });
     else await f.admin.from("restaurant_pickup_settings").delete().eq("restaurant_id", r);
   };
 }
@@ -54,15 +65,19 @@ export function checkoutPickupCases(fx) {
   const pickup = { name: `${MARK} Ana`, email: "nobody@tabletap.shop" };
   const cases = [
     { name: "POST /api/checkout (pickup, switched off)", as: "diner", method: "POST", path: "/api/checkout",
-      arrange: f => f.withCardReader(),
+      arrange: async f => {
+        const putReaderBack = await f.withCardReader();
+        const putPickupBack = await withPickupOff(f);
+        return async () => { await putPickupBack(); await putReaderBack(); };
+      },
       body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
       expect: [409], expectError: /para recoger|pickup orders/i },
     { name: "POST /api/checkout (pickup with a table)", as: "diner", method: "POST", path: "/api/checkout",
       body: async f => ({ restaurantId: r, tableId: f.billTableId, fulfilment: "pickup", pickup, note: MARK, items: cart }),
-      expect: [400] },
+      expect: [400], expectError: /missing order data|faltan datos del pedido/i },
     { name: "POST /api/checkout (pickup paid later)", as: "diner", method: "POST", path: "/api/checkout",
       body: { restaurantId: r, tableId: null, fulfilment: "pickup", payLater: true, pickup, note: MARK, items: cart },
-      expect: [400] },
+      expect: [400], expectError: /missing order data|faltan datos del pedido/i },
     { name: "POST /api/checkout (pickup without a name)", as: "diner", method: "POST", path: "/api/checkout",
       body: { restaurantId: r, tableId: null, fulfilment: "pickup", pickup: { name: " " }, note: MARK, items: cart },
       expect: [400], expectError: /quien recoge|collects it/i },
@@ -84,9 +99,10 @@ export function checkoutPickupCases(fx) {
     { name: "POST /api/checkout (pickup, a restaurant id without hyphens)", as: "diner", method: "POST",
       path: "/api/checkout",
       body: { restaurantId: r.replaceAll("-", ""), tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
-      expect: [400] },
+      expect: [400], expectError: /missing order data|faltan datos del pedido/i },
     { name: "POST /api/checkout (pickup, a restaurant id in upper case)", as: "diner", method: "POST",
       path: "/api/checkout",
+      arrange: f => withPickupOff(f),
       body: { restaurantId: r.toUpperCase(), tableId: null, fulfilment: "pickup", pickup, note: MARK, items: cart },
       // Read as this restaurant, which has pickup switched off.
       expect: [409], expectError: /para recoger|pickup orders/i },
@@ -160,7 +176,15 @@ export function pickupSettingsCases(fx) {
   };
   return [
     { name: "POST /api/settings (pickup on without hours)", as: "owner", method: "POST", path: "/api/settings",
-      arrange: restore, body: { pickup_enabled: true },
+      arrange: async f => {
+        const putSettingsBack = await restore(f);
+        // The seed has hours, and switched-on settings must have them: both go.
+        const { error } = await f.admin.from("restaurant_pickup_settings")
+          .update({ enabled: false, hours: null }).eq("restaurant_id", r);
+        if (error) throw new Error(`could not clear the pickup hours: ${error.message}`);
+        return putSettingsBack;
+      },
+      body: { pickup_enabled: true },
       expect: [409], expectError: /horario para recoger|pickup hours/i },
     { name: "POST /api/settings (owner sets pickup hours and switches it on)", as: "owner", method: "POST",
       path: "/api/settings",
@@ -177,16 +201,16 @@ export function pickupSettingsCases(fx) {
           || `saved ${JSON.stringify(data)}`;
       } },
     { name: "POST /api/settings (manager cannot set pickup hours)", as: "manager", method: "POST", path: "/api/settings",
-      body: { pickup_hours: ALL_DAY }, expect: [403] },
+      body: { pickup_hours: ALL_DAY }, expect: [403],
+      expectError: /no puedes cambiar ese ajuste|can.t change that setting/i },
     { name: "POST /api/settings (manager switches pickup off)", as: "manager", method: "POST", path: "/api/settings",
       arrange: restore, body: { pickup_enabled: false }, expect: [200] },
   ];
 }
 
-// Order ahead (PR 4): the counter's pickup desk, the handoff by reference and
-// a manager's no-show decision. The demo restaurant has no pickup waiting, so
-// these prove who is let in and which refusal comes back; the SQL contracts
-// (`pnpm sql`, pickup-handoff.mjs) hand real pickups over and decide no-shows.
+// Order ahead (PR 4): the counter's pickup desk, handoff by reference and a
+// manager's no-show decision. Mutating handoffs and refunds remain covered by
+// the SQL contracts (`pnpm sql`, pickup-handoff.mjs).
 export function pickupDeskCases() {
   const nobody = "00000000-0000-4000-8000-000000000000";
   return [
@@ -195,21 +219,23 @@ export function pickupDeskCases() {
     { name: "GET /api/pickups (outcomes for history)", as: "manager", method: "GET", path: `/api/pickups?orders=${nobody}`,
       expect: [200], check: d => (Array.isArray(d.outcomes) && d.outcomes.length === 0) || `answered ${JSON.stringify(d)}` },
     { name: "GET /api/pickups (waiter does not hand pickups over)", as: "waiter", method: "GET", path: "/api/pickups",
-      expect: [403] },
+      expect: [403], expectError: /forbidden|sin permiso/i },
     { name: "GET /api/pickups (kitchen does not hand pickups over)", as: "kitchen", method: "GET", path: "/api/pickups",
-      expect: [403] },
+      expect: [403], expectError: /forbidden|sin permiso/i },
     { name: "POST /api/pickups (a reference nobody holds)", as: "cashier", method: "POST", path: "/api/pickups",
       body: { ref: "AAAAA" }, expect: [404], expectError: /esa referencia|has that reference/i },
     { name: "POST /api/pickups (not a reference)", as: "cashier", method: "POST", path: "/api/pickups",
-      body: { ref: "order-1" }, expect: [400] },
+      body: { ref: "order-1" }, expect: [400], expectError: /invalid request|solicitud inválida/i },
     { name: "POST /api/pickups (waiter cannot hand over)", as: "waiter", method: "POST", path: "/api/pickups",
-      body: { ref: "AAAAA" }, expect: [403] },
+      body: { ref: "AAAAA" }, expect: [403], expectError: /forbidden|sin permiso/i },
     { name: "POST /api/pickups/no-show (cashier cannot decide)", as: "cashier", method: "POST", path: "/api/pickups/no-show",
-      body: { orderId: nobody, decision: "keep", reason: "Never came", ref: nobody }, expect: [403] },
+      body: { orderId: nobody, decision: "keep", reason: "Never came", ref: nobody }, expect: [403],
+      expectError: /forbidden|sin permiso/i },
     { name: "POST /api/pickups/no-show (no reason)", as: "manager", method: "POST", path: "/api/pickups/no-show",
-      body: { orderId: nobody, decision: "refund", reason: " ", ref: nobody }, expect: [400] },
+      body: { orderId: nobody, decision: "refund", reason: " ", ref: nobody }, expect: [400],
+      expectError: /invalid request|solicitud inválida/i },
     { name: "POST /api/pickups/no-show (an order that is not a pickup)", as: "manager", method: "POST",
       path: "/api/pickups/no-show", body: { orderId: nobody, decision: "keep", reason: "Never came", ref: nobody },
-      expect: [404] },
+      expect: [404], expectError: /order not found|pedido no encontrado/i },
   ];
 }

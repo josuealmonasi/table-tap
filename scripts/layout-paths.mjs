@@ -241,6 +241,15 @@ export const DINER = [
     escape: 0,
   },
   {
+    // From the restaurant's own link: a table QR never offers pickup. Intake
+    // needs card payments, so this runs apart, with a lent account.
+    name: "pickup choice",
+    at: "/r/:restaurantId",
+    cardReader: true,
+    expect: { es: "Nombre de quien recoge", en: "Name for pickup" },
+    steps: [{ addToCart: true }, { click: ".tt-fab" }, { text: { es: "Para recoger", en: "For pickup" } }],
+  },
+  {
     name: "coupon",
     expect: { es: "Aplicar", en: "Apply" },
     steps: [{ addToCart: true }, { click: ".tt-fab" }, { text: { es: "cupón", en: "coupon" } }],
