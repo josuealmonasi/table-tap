@@ -9,6 +9,7 @@ import { REFUND_FAILURE_EVENTS, reopenFailedRefund } from "@/lib/refunds/provide
 import { enqueueRefundFee } from "@/lib/refunds/fee-queue";
 import { DISPUTE_EVENTS } from "@/lib/disputes/types";
 import { ingestDispute } from "@/lib/disputes/ingest";
+import { expireSaldoSession, isSaldoSession, settleSaldoSession } from "@/lib/saldo/settle-load";
 import type Stripe from "stripe";
 
 export const runtime = "nodejs";
@@ -40,6 +41,18 @@ export async function POST(req: NextRequest) {
   // has answered; registered only once the caller and the request are valid.
   after(() => drainTicketEmails());
 
+  // A saldo top-up is never an order: it is credited (or its reservation
+  // cancelled) by its own path, which checks the saved attempt the same way.
+  if (event!.type.startsWith("checkout.session.") && isSaldoSession(event!.data.object as Stripe.Checkout.Session)) {
+    const session = event!.data.object as Stripe.Checkout.Session;
+    if (event!.type === "checkout.session.completed" || event!.type === "checkout.session.async_payment_succeeded") {
+      await settleSaldoSession(session, event!);
+    } else if (event!.type === "checkout.session.expired") {
+      await expireSaldoSession(session, event!);
+    }
+    return NextResponse.json({ received: true });
+  }
+
   if (event!.type === "checkout.session.completed"
     || (event!.type === "checkout.session.async_payment_succeeded" && (event!.data.object as Stripe.Checkout.Session).metadata?.split_model === "2")) {
     await settleCheckout(event!.data.object as Stripe.Checkout.Session, event!);
@@ -69,9 +82,11 @@ export async function POST(req: NextRequest) {
 
   // Manual Stripe refunds can arrive after all our own returns reconciled.
   // Commit discovery before acknowledging; a failed enqueue must be retried.
-  if (event!.type === "charge.refunded"
+  // A saldo refund obligation carries no TableTap fee: nothing to reconcile.
+  if ((event!.type === "charge.refunded"
     || (["refund.created", "refund.updated"].includes(event!.type)
-      && (event!.data.object as Stripe.Refund).status === "succeeded")) {
+      && (event!.data.object as Stripe.Refund).status === "succeeded"))
+    && !(event!.data.object as Stripe.Refund | Stripe.Charge).metadata?.saldo_funding) {
     await enqueueRefundFee(event!.data.object as Stripe.Refund | Stripe.Charge, event!.account, event!.livemode);
   }
 

@@ -31,7 +31,8 @@ export interface RecoveryResult {
 }
 export type RecoveryJob = (context: RecoveryContext) => Promise<RecoveryResult>;
 
-const REVIEW_TABLES = ["diner_checkouts", "refund_attempts", "refund_due_attempts"] as const;
+const REVIEW_TABLES = ["diner_checkouts", "refund_attempts", "refund_due_attempts", "saldo_fundings",
+  "saldo_refund_obligations"] as const;
 type ReviewTable = typeof REVIEW_TABLES[number];
 
 export function trackRecoveryFailures({ db }: RecoveryContext, table: ReviewTable) {

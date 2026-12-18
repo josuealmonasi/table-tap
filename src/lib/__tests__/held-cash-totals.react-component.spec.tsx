@@ -7,7 +7,7 @@ it("carries both unclassified totals as numbers without recomputing sales or exp
   rpc.mockResolvedValue({ data: { opening: "100", cashSales: "50", tips: "5", unclassifiedCash: "35",
     unclassifiedCashByCurrency: { MXN: "35", USD: "7" }, withdrawn: "10", expected: "175" }, error: null });
   expect(await shiftSumOf("restaurant", { id: "shift" } as CashShift)).toEqual({ opening: 100, cashSales: 50, tips: 5, tips_out: 0,
-    unclassifiedCash: 35, unclassifiedCashByCurrency: { MXN: 35, USD: 7 }, withdrawn: 10, expected: 175 });
+    unclassifiedCash: 35, unclassifiedCashByCurrency: { MXN: 35, USD: 7 }, saldoLoads: 0, withdrawn: 10, expected: 175 });
 });
 it("combines foreign retained cash with existing takings, including a currency with no sales", () => {
   const view: ShiftView = { shift: { id: "shift", currency: "MXN", opened_by: "cashier", opened_at: "2026-11-11T08:00:00Z",
