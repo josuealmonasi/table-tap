@@ -78,6 +78,8 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
   // Whether the account request now on its way is a retry of one that went unconfirmed.
   const accountResent = useRef(false);
   const inFlight = useRef(false);
+  const saldoSucceeded = useRef(false);
+  const saldoRemaining = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [, refreshAccount] = useState(0);
   const [ticket, setTicket] = useState<PosTicket | null>(null);
@@ -183,16 +185,18 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
 
   /** Ring it up. The money is already in the drawer by the time this runs. */
   async function charge(
-    method: "cash" | "card" | "account",
+    method: "cash" | "card" | "account" | "saldo",
     account?: AccountListItem,
+    saldo?: { quoteId: string; posRef: string; terminalRef?: string },
   ): Promise<void> {
+    if (saldo) saldoSucceeded.current = false;
     if (inFlight.current || busy || (lines.length === 0 && !accountRequest.current)) return;
     if (overLimit()) return;
     if (accountRequest.current) method = "account";
     setPending(null);
     // One reference per sale, made before anything is sent: a request that
     // dies on the way and is held and sent again is the same sale, rung once.
-    const posRef = accountRequest.current ? JSON.parse(accountRequest.current).posRef as string : crypto.randomUUID();
+    const posRef = saldo?.posRef ?? (accountRequest.current ? JSON.parse(accountRequest.current).posRef as string : crypto.randomUUID());
     // A held account request has been sent before: this is its retry.
     const retriedAccount = accountRequest.current !== null;
     accountResent.current = retriedAccount;
@@ -200,12 +204,12 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       ? details.email.trim() || undefined : undefined;
     // The one-sale email already delivers this ticket. A lost card-save reply must not send it twice.
     const skipTicketEmail = details.skipTicketEmail || details.noTicket || Boolean(details.loyaltyCard && saleEmail) || undefined;
-    const sale: HeldSale | null = method === "account" ? null : {
+    const sale: HeldSale | null = method === "account" || saldo ? null : {
       loyaltyAttachment: details.loyaltyCard?.attachment,
       loyaltyLabel: details.loyaltyCard?.attachment ? details.loyaltyCard.suffix : undefined,
       skipTicketEmail,
       preparationPending: navigator.onLine,
-      posRef, collector, collectorContext, restaurantId: restaurant.id, at: new Date().toISOString(), method, items: orderItemsWithRevenue(lines, pricing),
+      posRef, collector, collectorContext, restaurantId: restaurant.id, at: new Date().toISOString(), method: method === "card" ? "card" : "cash", items: orderItemsWithRevenue(lines, pricing),
       // The tax rate it was sold under travels with it: replayed tomorrow, a
       // sale took today's rate (C6, end-to-end review).
       charge: { subtotal: pricing.subtotal, serviceFee: pricing.serviceFee, tip: pricing.tip, discount: pricing.discount, total: pricing.total, taxPct: Number(restaurant.tax_pct) || 0 }, currency: restaurant.currency, tipPct: tipCustom === null ? tipPct : undefined, tipAmount: tipCustom ?? undefined,
@@ -266,6 +270,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           collected: sale ? { at: sale.at, ...sale.charge } : undefined,
           items: lines,
           method,
+          saldoQuote: saldo?.quoteId,
           accountId: account?.id,
           customerName: details.customerName.trim() || undefined,
           note: details.note.trim() || undefined,
@@ -274,7 +279,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           tipAmount: account ? undefined : (tipCustom ?? undefined),
           email: saleEmail,
           noReceipt: details.noTicket || undefined,
-          terminalRef: method === "card" ? details.terminalRef.trim() || undefined : undefined,
+          terminalRef: method === "card" ? saldo?.terminalRef?.trim() || details.terminalRef.trim() || undefined : undefined,
         });
         if (method === "account" && !accountRequest.current) {
           accountRequest.current = request;
@@ -367,6 +372,9 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
         // an account is not paid yet.
         orderId: !data.onAccount && typeof data.orderId === "string" ? data.orderId : undefined,
       });
+      if (saldo) saldoSucceeded.current = true;
+      const remaining = data.remainingCents ?? data.saldo?.remainingCents;
+      if (saldo && Number.isSafeInteger(remaining)) saldoRemaining.current = remaining as number;
       // Kept on this device, so the next "same again" is one tap.
       rememberLastSale(restaurant.id, cart.lines);
       cart.clear();
@@ -385,6 +393,13 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     }
   }
 
+  async function chargeSaldo(quoteId: string, posRef: string, method: "saldo" | "cash" | "card", terminalRef: string): Promise<{ ok: boolean; remainingCents: number | null }> {
+    saldoSucceeded.current = false;
+    saldoRemaining.current = null;
+    await charge(method, undefined, { quoteId, posRef, terminalRef });
+    return { ok: saldoSucceeded.current, remainingCents: saldoRemaining.current };
+  }
+
   // Not while the first send is on its way: the request is held from the
   // moment it goes out, and «no se confirmó» over a sale being rung read as a
   // sale that had failed. Only once a send ended unconfirmed, and its retries.
@@ -397,5 +412,5 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     // Refs alone do not redraw the panel when the warning is confirmed.
     refreshAccount(n => n + 1);
   }
-  return { charge, busy, pending, setPending: ask, ticket, setTicket, accountRetry, discardAccount };
+  return { charge, chargeSaldo, busy, pending, setPending: ask, ticket, setTicket, accountRetry, discardAccount };
 }

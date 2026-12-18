@@ -56,6 +56,11 @@ it("the part calculator preserves the skip chosen on the collection sheet", asyn
   const call = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/table-payment/part")!;
   expect(JSON.parse(call[1]!.body as string).skipTicketEmail).toBe(true);
 });
+it("offers Saldo on a bill when the server enables it, including the waiter bill route", async () => {
+  await render(<SettleTableDialog open tableId="table" restaurantId="r" tableLabel="1" currency="MXN" canApprove={false}
+    canOfferSaldo onSettled={vi.fn()} onClose={vi.fn()} />);
+  expect(host.textContent).toContain(t("till.saldo"));
+});
 it("shares the attachment read and leaves only the calculator polling the bill", async () => {
   vi.useFakeTimers();
   try {

@@ -666,8 +666,8 @@ a.tt-btn {
 }
 .tt-corte-table {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) auto auto auto auto;
-  min-width: 460px;
+  grid-template-columns: minmax(150px, 1fr) auto auto auto auto auto;
+  min-width: 540px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
@@ -687,6 +687,11 @@ a.tt-btn {
 .tt-corte-row > * {
   padding: var(--tt-space-3) 0;
   border-bottom: 1px solid var(--tt-line);
+}
+.tt-corte-head > *:not(:first-child),
+.tt-corte-row > *:not(:first-child),
+.tt-corte-sum > *:not(:first-child) {
+  white-space: nowrap;
 }
 .tt-corte-sum > * {
   padding: var(--tt-space-3) 0 0;
@@ -971,6 +976,7 @@ a.tt-btn {
 .tt-till-main strong {
   font-size: 26px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .tt-till-main .tt-muted {
   font-size: 13px;
@@ -985,6 +991,7 @@ a.tt-btn {
 .tt-till-split strong {
   color: var(--tt-ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ── The counter till ──────────────────────────────────────────────────────

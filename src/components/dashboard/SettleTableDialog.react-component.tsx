@@ -23,6 +23,8 @@ import { useToast } from "@/components/ui/Toast.react-component";
 import { tableBill, unpaidOrders } from "@/lib/table-bill";
 import type { Order } from "@/lib/types";
 import ChargeToAccountDialog from "@/components/dashboard/accounts/ChargeToAccountDialog.react-component";
+import SaldoSpendDialog from "@/components/dashboard/SaldoSpendDialog.react-component";
+import { useOnline } from "@/hooks/useOnline";
 import { formatMoney } from "@/lib/format";
 import { newRef } from "@/lib/collection-ref";
 
@@ -52,6 +54,7 @@ interface SettleTableDialogProps {
   /** The plan carries customer accounts. Without it /api/accounts/charge
    *  answers 403. */
   canChargeAccount?: boolean;
+  canOfferSaldo?: boolean;
 }
 
 /**
@@ -77,9 +80,11 @@ export default function SettleTableDialog({
   canCollectInParts = true,
   canDiscount = true,
   canChargeAccount = false,
+  canOfferSaldo = false,
 }: SettleTableDialogProps) {
   const t = useT();
   const toast = useToast();
+  const { online } = useOnline();
   const [writingOff, setWritingOff] = useState<StaffSlotSplit | null>(null);
   const [splits, setSplits] = useState<StaffSlotSplit[]>([]);
   const [orders, setOrders] = useState<Order[] | null>(null);
@@ -100,6 +105,7 @@ export default function SettleTableDialog({
   const [toAccount, setToAccount] = useState(false);
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const [ref] = useState(newRef);
+  const [saldoOpen, setSaldoOpen] = useState(false);
 
   const { receipts, rememberReceipt } = useStaffSlotReceipts(`${open}:${restaurantId}:${tableId}:${orderId}`);
 
@@ -222,7 +228,7 @@ export default function SettleTableDialog({
           the settle sheet rather than stacking over it — two open dialogs trap
           focus against each other and take two Escapes to leave. */}
       <Modal
-        open={open && !asking && !inParts && !writingOff}
+        open={open && !asking && !inParts && !writingOff && !saldoOpen}
         onClose={onClose}
         maxWidth={460}
         label={t("settle.open")}
@@ -292,6 +298,7 @@ export default function SettleTableDialog({
             >
               {t("settle.card")}
             </button>
+            {canOfferSaldo && online && currency === "MXN" && slotSplits.length === 0 && <button className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2" disabled={busy} onClick={() => setSaldoOpen(true)}>{t("till.saldo")}</button>}
             {/* Tables only: a counter order is one person at a till paying
                 for one thing, and offering to divide it is offering something
                 nobody standing there has ever asked for. */}
@@ -385,6 +392,9 @@ export default function SettleTableDialog({
           onSubmit={writeOff}
         />
       )}
+      {bill && <SaldoSpendDialog open={open && saldoOpen} onClose={() => setSaldoOpen(false)} restaurantId={restaurantId} kind="bill" currency={currency}
+        amount={bill.total} tableId={tableId} orderIds={chargeOrders.map(o => o.id)} skipTicketEmail={skipTicketEmail}
+        onSettled={onSettled} />}
     </>
   );
 }

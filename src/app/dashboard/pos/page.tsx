@@ -19,6 +19,7 @@ import { createClient } from "@/lib/supabase/server";
 import { LIVE_FLOW } from "@/lib/order-flow";
 import { topSellers } from "@/lib/pos-quick";
 import type { Order, OrderLineItem } from "@/lib/types";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -110,6 +111,7 @@ export default async function PosPage() {
       canEmailReceipt={data.receipts}
       loyalty={data.staffLoyalty}
       canChargeAccount={can(plan.limits, "openAccounts")}
+      canOfferSaldo={await staffCanOfferSaldo(membership.restaurant.id, membership.restaurant.currency, plan.limits)}
       shiftId={shift?.id}
       shiftOpen={shift !== null}
       shiftCurrency={shift?.currency}

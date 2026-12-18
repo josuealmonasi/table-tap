@@ -27,6 +27,8 @@ interface PosSalePanelProps {
   onChangeQty: (cartId: number, qty: number) => void;
   onEdit: (line: CartItem) => void;
   onCharge: (method: "cash" | "card") => void;
+  canOfferSaldo?: boolean;
+  onSaldo?: () => void;
   onChargeAccount: (account: AccountListItem) => Promise<void>;
   /** Rings the sale before this one again; absent when there is none to ring. */
   onRepeat?: () => void;
@@ -48,6 +50,8 @@ export default function PosSalePanel({
   onChangeQty,
   onEdit,
   onCharge,
+  canOfferSaldo = false,
+  onSaldo,
   onChargeAccount,
   onRepeat,
 }: PosSalePanelProps) {
@@ -112,6 +116,7 @@ export default function PosSalePanel({
         >
           {t("pos.chargeCard")}
         </button>
+        {canOfferSaldo && <button type="button" className="tt-btn tt-btn-outline" disabled={locked} onClick={onSaldo}>{t("till.saldo")}</button>}
         {canChargeAccount && (
           <PosAccountCharge
             amount={accountAmount}

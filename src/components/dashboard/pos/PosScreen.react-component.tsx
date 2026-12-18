@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n/context";
 import { useLiveStock } from "@/hooks/useLiveStock";
 import { useStaffLiveValue } from "@/hooks/useStaffLiveValue";
 import ScanToCollect from "@/components/dashboard/ScanToCollect.react-component";
+import SaldoSpendDialog from "@/components/dashboard/SaldoSpendDialog.react-component";
 import AttachCard from "@/components/dashboard/loyalty/AttachCard.react-component";
 import StampCard from "@/components/dashboard/loyalty/StampCard.react-component";
 import PosCashDrawer from "./PosCashDrawer.react-component";
@@ -67,6 +68,7 @@ export default function PosScreen({
   canEmailReceipt,
   loyalty = false,
   canChargeAccount = false,
+  canOfferSaldo = false,
   collectorContext = "",
   collector = "",
   canRecover = false,
@@ -94,6 +96,7 @@ export default function PosScreen({
   loyalty?: boolean;
   /** The plan carries customer accounts: a sale can go on one. */
   canChargeAccount?: boolean;
+  canOfferSaldo?: boolean;
   collectorContext?: string;
   collector?: string;
   canRecover?: boolean;
@@ -126,6 +129,8 @@ export default function PosScreen({
   const [openItem, setOpenItem] = useState<MenuItem | null>(null);
   const [openCombo, setOpenCombo] = useState<Combo | null>(null);
   const [search, setSearch] = useState("");
+  const [saldoOpen, setSaldoOpen] = useState(false);
+  const [saldoPosRef, setSaldoPosRef] = useState("");
   const { tipPct, tipCustom } = details;
   // Two tills sell at once; the counts on the tiles follow the kitchen.
   const liveRefresh = useLiveStock(restaurant.id, Boolean(editing || openItem || openCombo));
@@ -153,7 +158,7 @@ export default function PosScreen({
       tipCustom,
     ],
   );
-  const { charge, busy, pending, setPending, ticket, setTicket, accountRetry, discardAccount } = usePosCharge({
+  const { charge, chargeSaldo, busy, pending, setPending, ticket, setTicket, accountRetry, discardAccount } = usePosCharge({
     restaurant,
     collectorContext,
     collector,
@@ -311,6 +316,8 @@ export default function PosScreen({
               onChangeQty={cart.changeQty}
               onEdit={editLine}
               onCharge={setPending}
+              canOfferSaldo={canOfferSaldo && offline.online && restaurant.currency === "MXN"}
+              onSaldo={() => { setSaldoPosRef(crypto.randomUUID()); setSaldoOpen(true); }}
               onChargeAccount={account => charge("account", account)}
               onRepeat={lines.length === 0 && lastSale.length > 0 ? repeat : undefined}
             />
@@ -357,6 +364,10 @@ export default function PosScreen({
           title={restaurant.name}
           onClose={() => setTicket(null)}
         />
+        <SaldoSpendDialog open={saldoOpen} onClose={() => setSaldoOpen(false)} restaurantId={restaurant.id} kind="till"
+          currency={restaurant.currency} amount={pricing.total} posRef={saldoPosRef} items={lines}
+          tipPct={tipCustom === null ? tipPct : undefined} tipAmount={tipCustom ?? undefined}
+          onTillSettle={(quoteId, posRef, method, terminalRef) => chargeSaldo(quoteId, posRef, method, terminalRef)} />
 
         {/* The diner's own dish screen, in the diner's own panel: the modifiers,
             the extras, THIS item's special request, the quantity and the live
