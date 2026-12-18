@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   order: {} as Record<string, unknown>,
   progress: {} as Record<string, unknown>,
+  restaurant: { timezone: "America/Tijuana" } as Record<string, unknown>,
   selected: [] as Array<{ table: string; columns: string }>,
 }));
 
@@ -14,7 +15,7 @@ vi.mock("@/lib/supabase/admin", () => ({
         eq: () => query,
         maybeSingle: async () => {
           const columns = state.selected.filter(row => row.table === table).at(-1)?.columns.split(",").map(column => column.trim()) ?? [];
-          const source = table === "orders" ? state.order : state.progress;
+          const source = table === "orders" ? state.order : table === "order_pickups" ? state.progress : state.restaurant;
           const data = Object.fromEntries(Object.entries(source).filter(([key]) => columns.includes(key)));
           return { data, error: null };
         },
@@ -70,6 +71,7 @@ describe("customer pickup tracker projection", () => {
           : orderStatus === "preparing" ? "preparing" : "confirmed",
       handoff_ref: "AB234",
       promised_at: "2026-12-11T18:30:00.000Z",
+      time_zone: "America/Tijuana",
     });
   });
 
@@ -87,8 +89,10 @@ describe("customer pickup tracker projection", () => {
     expect(state.selected).toEqual([
       expect.objectContaining({ table: "orders", columns: expect.not.stringContaining("customer_name") }),
       expect.objectContaining({ table: "order_pickups", columns: "status, handoff_ref, promised_at, no_show_decision" }),
+      expect.objectContaining({ table: "restaurants", columns: "timezone" }),
       expect.objectContaining({ table: "orders", columns: expect.not.stringContaining("customer_name") }),
       expect.objectContaining({ table: "order_pickups", columns: "status, handoff_ref, promised_at, no_show_decision" }),
+      expect.objectContaining({ table: "restaurants", columns: "timezone" }),
     ]);
     expect(state.selected.some(query => query.table === "order_pickup_private")).toBe(false);
   });

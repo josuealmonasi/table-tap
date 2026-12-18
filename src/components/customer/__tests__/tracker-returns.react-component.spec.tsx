@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { messagesFor, translate, type Locale } from "@/lib/i18n";
 const state = vi.hoisted(() => ({ locale: "en" as Locale }));
-vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => translate(messagesFor(state.locale), key) }));
+vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => translate(messagesFor(state.locale), key),
+  useLocale: () => ({ locale: state.locale }) }));
 import TrackerBody from "../TrackerBody.react-component";
 import type { TrackedOrder } from "@/lib/order-tracking";
 let host: HTMLDivElement, root: Root;

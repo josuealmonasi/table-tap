@@ -14,6 +14,7 @@ import { readyCases as pickupReadyCases } from "./pickup-ready.mjs";
 import { walletCases } from "./wallet.mjs";
 import { saldoLedgerCases } from "./saldo.mjs";
 import { saldoControlCases } from "./saldo-controls.mjs";
+import { saldoLoadCases } from "./saldo-loads.mjs";
 
 export const cases = [
   ...allocationCases,
@@ -37,4 +38,5 @@ export const cases = [
   ...walletCases,
   ...saldoLedgerCases,
   ...saldoControlCases,
+  ...saldoLoadCases,
 ];
