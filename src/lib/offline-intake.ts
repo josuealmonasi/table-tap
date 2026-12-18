@@ -3,6 +3,7 @@ import { saleCard } from "@/lib/loyalty/sale-card";
 import { NextResponse } from "next/server";
 import type { Actor } from "@/lib/api-guard";
 import { apiError } from "@/lib/api-error";
+import { spendRefusal } from "@/lib/saldo/route-refusal";
 import { guardOrder } from "@/lib/order-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readOfflineContext } from "@/lib/offline-authority";
@@ -14,6 +15,8 @@ import { MAX_CART_LINES, MAX_TILL_LINES } from "@/lib/cart-limits";
 /** Receiving collected money is separate from allowing a new sale. A durable
  * queue entry lets the device sign out while a manager reviews the exception. */
 export async function receiveOffline(actor: Actor, body: PosSaleBody & { offline?: unknown }, queueOnly = false): Promise<NextResponse> {
+  // Saldo is never taken offline: two tills could spend the same balance.
+  if (body.method === "saldo" || body.saldoQuote !== undefined) return await spendRefusal("offline");
   if (body.method !== "cash" && body.method !== "card") return await apiError("apiErr.offlineMethod", 400);
   const original = body.offline as Record<string, unknown> | null;
   // Check the money separately from a wrong device clock. The original time

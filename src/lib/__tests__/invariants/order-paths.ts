@@ -160,12 +160,14 @@ export const ORDER_PATHS: OrderPath[] = [
   },
   {
     id: "till sale (cash, card, onto an account)",
-    route: TILL, channel: "till", guardedIn: [TILL], writes: [TILL], rpcs: ["ring_pos_sale_v5", "ring_pos_account_v5"],
+    route: TILL, channel: "till", guardedIn: [TILL], writes: [TILL], rpcs: ["ring_pos_sale_v5", "ring_pos_account_v5", "ring_pos_saldo_sale_v1"],
     sql: {
       catalogCurrent: [has(TILL, /p_revision: result\.catalogRevision/),
         sqlHas("ring_pos_sale_v5", /ring_pos_sale_v4\(/), sqlHas("ring_pos_account_v5", /ring_pos_account_v4\(/),
-        sqlHas("ring_pos_sale_v4", /check_online_order_catalog_v1\(/), sqlHas("ring_pos_account_v4", /check_online_order_catalog_v1\(/)],
-      stockReserved: [sqlHas("ring_pos_sale_v2", /reserve_stock\(/), sqlHas("ring_pos_account_v2", /reserve_stock\(/)],
+        sqlHas("ring_pos_sale_v4", /check_online_order_catalog_v1\(/), sqlHas("ring_pos_account_v4", /check_online_order_catalog_v1\(/),
+        sqlHas("ring_pos_saldo_sale_v1", /check_online_order_catalog_v1\(/)],
+      stockReserved: [sqlHas("ring_pos_sale_v2", /reserve_stock\(/), sqlHas("ring_pos_account_v2", /reserve_stock\(/),
+        sqlHas("ring_pos_saldo_sale_v1", /reserve_stock\(/)],
     },
   },
   {
@@ -212,6 +214,7 @@ export const ORDER_SQL: Record<string, "entry" | "internal" | "legacy"> = {
   create_pickup_order_v2: "entry",
   ring_pos_sale_v5: "entry",
   ring_pos_account_v5: "entry",
+  ring_pos_saldo_sale_v1: "entry",
   record_offline_sale_v5: "entry",
   ring_pos_sale_v4: "internal",
   ring_pos_account_v4: "internal",

@@ -192,8 +192,12 @@ describe("price parity: the fixtures exercise what they claim", () => {
   });
 
   it("the till and the waiter round call priceCart the way this spec calls it", () => {
-    const till = read("src/app/api/pos/order/route.ts");
-    expect(till).toMatch(/priceCart\(\{[\s\S]*?coupon: null,[\s\S]*?promos: toCartPromos\(promotions\)/);
+    // The till's sale and the saldo quote made before it share one helper.
+    for (const route of ["src/app/api/pos/order/route.ts", "src/app/api/saldo/quote/route.ts"]) {
+      expect(read(route)).toMatch(/priceTillCart\(/);
+      expect(read(route)).not.toMatch(/priceCart\(/);
+    }
+    expect(read("src/lib/till-pricing.ts")).toMatch(/priceCart\(\{[\s\S]*?coupon: null,[\s\S]*?promos: toCartPromos\(promotions\)/);
     const waiter = read("src/app/api/table-order/route.ts");
     const call = waiter.slice(waiter.indexOf("priceCart({"), waiter.indexOf("});", waiter.indexOf("priceCart({")));
     expect(call).not.toMatch(/tip|coupon/);

@@ -29,7 +29,8 @@ export interface SaleReceiptInput {
     total: number;
   };
   restaurant: { id?: unknown; name?: string; currency: unknown; timezone: unknown };
-  method: "cash" | "card" | "account";
+  /** Null when two tenders paid it. */
+  method: "cash" | "card" | "account" | "saldo" | null;
   body: { email?: unknown; noReceipt?: unknown; loyaltyCode?: unknown };
 }
 
