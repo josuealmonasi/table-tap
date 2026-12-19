@@ -4905,12 +4905,22 @@ receipt folio (`folio`, per restaurant). Loads stay outside `orders` and
 `payments`: a top-up is a liability, never a sale. Fundings and refund
 obligations only move forward, by trigger.
 
+**The till's screen (2026-12-19).** Cuentas has a top-up card for owner, manager
+and cashier (`SaldoLoadCard`, `SaldoLoadDialog`), shown only where
+`saldo_available_v1` answers true: after the switch is off, old balances can
+still be spent and refunded but not topped up. The customer's acceptance is a
+box the cashier ticks under the full terms, and the version shown is the one
+sent. The request holds the card's code, so it is never stored: while an answer
+is missing the window stays open and only the same request, under the same key,
+can be sent again.
+
 **Online** (`POST /api/saldo/load { restaurantId, code, amountCents,
 termsVersion, key }`, a diner). The card's code is the credential, read from
 the body only and digested at once. Refused unless saldo is available here
 (tier + switch, `saldo_available_v1`) and the restaurant can take cards. The
-route records the terms version (draft text in `src/lib/legal/saldo-terms.ts`;
-PR 6 publishes the full terms), reserves the load under every cap
+route records the terms version and the hash of their text
+(`src/lib/legal/saldo-terms.ts`, published at `/terminos/saldo`; a lawyer has
+not reviewed them yet), reserves the load under every cap
 (`saldo_open_online_load_v1`, reservation 2 h), and saves the exact Checkout
 request with the attempt. The page is a **direct charge on the restaurant's
 connected account** in MXN, no TableTap fee, opened under the idempotency key

@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/Modal.react-component";
 import { formatMoney } from "@/lib/format";
 import { useT } from "@/lib/i18n/context";
 import type { SaldoDebt, SaldoRefundRequest, SaldoTopup } from "@/lib/saldo/refund-view";
+import { centsFrom } from "@/lib/saldo/typed-amount";
 
 export type SaldoRefundTarget = { topup: SaldoTopup } | { debt: SaldoDebt };
 type Way = "stripe" | "cash" | "terminal";
@@ -15,12 +16,6 @@ interface SaldoRefundDialogProps {
   refusal: string | null;
   onClose: () => void;
   onSend: (request: SaldoRefundRequest) => void;
-}
-
-/** "120", "120.5" or "1,200.50" in cents; null for anything that is not an amount. */
-function centsFrom(typed: string): number | null {
-  const plain = typed.trim().replace(/,(?=\d{3}(?:\D|$))/g, "");
-  return /^\d{1,7}(?:\.\d{1,2})?$/.test(plain) ? Math.round(Number(plain) * 100) : null;
 }
 
 /** Give part or all of a top-up back the way it came in, or settle one refund Stripe could not make. */
