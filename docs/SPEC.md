@@ -4905,6 +4905,16 @@ receipt folio (`folio`, per restaurant). Loads stay outside `orders` and
 `payments`: a top-up is a liability, never a sale. Fundings and refund
 obligations only move forward, by trigger.
 
+**The customer's screen (2026-12-19).** `/rewards` shows a card's balance, its
+last receipt number and a top-up form (`SaldoBalance`, read by `cardSaldo`). The
+form appears only where a top-up would be accepted; a balance shows even after
+the switch is off. A frozen card shows no receipt number, because that number is
+what proves the balance when a card is lost. The tab keeps the request's key and
+the page's 15-minute card handle, never the code: cancelling and trying again
+reopens the same Stripe page, and the way back reopens the same card. The page
+says the payment was received, never that the balance is there: only the webhook
+or recovery credits it.
+
 **The till's screen (2026-12-19).** Cuentas has a top-up card for owner, manager
 and cashier (`SaldoLoadCard`, `SaldoLoadDialog`), shown only where
 `saldo_available_v1` answers true: after the switch is off, old balances can

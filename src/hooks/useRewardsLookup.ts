@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n/context";
 import { useConfirm } from "@/components/ui/ConfirmDialog.react-component";
 import { formatCode, normalizeCode } from "@/lib/loyalty/code";
+import { forgetTopUp, takeReturn } from "@/lib/saldo/top-up-attempt";
 import { forgetDeviceCard, forgetDeviceCode, readDeviceCard, rememberCard } from "@/lib/loyalty/device";
 import type { CardStanding } from "@/components/rewards/RewardsCard.react-component";
 
@@ -139,7 +140,14 @@ export function useRewardsLookup() {
         }
       } else if (view) void look({ view }, true);
       else if (device) void look({ device }, true);
-      else if (window.location.hash === "") another();
+      else if (window.location.hash === "") {
+        // Back from Stripe: the address lost the card, this tab did not.
+        const left = new URLSearchParams(window.location.search).get("saldo");
+        if (left === "loaded") forgetTopUp();
+        const kept = left ? takeReturn() : null;
+        if (kept) void look({ view: kept }, true);
+        else another();
+      }
     }
     queueMicrotask(openCard);
     window.addEventListener("hashchange", openCard);
@@ -152,6 +160,8 @@ export function useRewardsLookup() {
   return {
     code, setCode, card, busy, error, notice, saveAgain, forget, showSave, another,
     submit: () => look({ code: normalizeCode(code) ?? "" }),
+    /** The same card, read again. */
+    reload: () => { if (card?.view) void look({ view: card.view }, true); },
   };
 }
 
