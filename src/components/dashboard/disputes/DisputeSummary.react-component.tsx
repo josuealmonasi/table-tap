@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n/context";
 import { formatMoney } from "@/lib/format";
-import type { DisputeReport } from "@/lib/disputes/types";
+import type { DisputeReport, SaldoClawbacks } from "@/lib/disputes/types";
 
 interface Props { report: DisputeReport; contribution?: number; currency?: string }
 
@@ -24,6 +24,7 @@ export default function DisputeSummary({ report, contribution, currency }: Props
     {report.currencies.length === 0 && <p>{t("disputes.empty")}</p>}
     <p>{t("disputes.outcomes", { won: report.won, lost: report.lost })}</p>
     {report.pending > 0 && <p role="note">{t("disputes.pending", { count: report.pending })}</p>}
+    {report.saldo && <SaldoLines saldo={report.saldo} />}
     {report.review > 0 && <p role="note">{t("disputes.needsReview", { count: report.review })}</p>}
     {contribution !== undefined && currency && <>
       <p>{t("disputes.adjustments")}: <strong>{formatMoney(adjustment, currency)}</strong></p>
@@ -31,4 +32,19 @@ export default function DisputeSummary({ report, contribution, currency }: Props
       {incomplete && <p role="note">{t("disputes.incomplete")}</p>}
     </>}
   </section>;
+}
+
+const SALDO_LINES = [["saldoDisputed", "disputed"], ["saldoFrozen", "frozen"], ["saldoOpenShortfall", "openShortfall"],
+  ["saldoRefunded", "refunded"], ["saldoDebited", "debited"], ["saldoShortfall", "shortfall"]] as const;
+
+/** What Stripe pulled back from prepaid balances. Saldo is always in pesos. */
+function SaldoLines({ saldo }: { saldo: SaldoClawbacks }) {
+  const t = useT();
+  return <div>
+    <p><strong>{t("disputes.saldoTitle")}</strong></p>
+    <p className="tt-muted">{t("disputes.saldoHelp")}</p>
+    {SALDO_LINES.filter(([, field]) => saldo[field] > 0).map(([label, field]) =>
+      <p key={field}>{t(`disputes.${label}`)}: {formatMoney(saldo[field], "MXN")}</p>)}
+    {saldo.review > 0 && <p role="note">{t("disputes.saldoReview", { count: saldo.review })}</p>}
+  </div>;
 }
