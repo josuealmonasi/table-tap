@@ -95,6 +95,10 @@ export default function ShiftBlock({ shifts, currency, timeZone, restaurantName 
               <span role="cell">+ {t("corte.saldoLoads")}</span>
               <span role="cell">{money(Number(current.sum.saldoLoads))}</span>
             </div>}
+            {Number(current.sum.saldoRefunds) > 0 && <div className="tt-cashbox-line" role="row">
+              <span role="cell">− {t("corte.saldoRefunds")}</span>
+              <span role="cell">{money(Number(current.sum.saldoRefunds))}</span>
+            </div>}
             <div className="tt-cashbox-line" role="row">
               <span role="cell">− {t("corte.withdrawals")}</span>
               <span role="cell">{money(current.sum.withdrawn)}</span>
