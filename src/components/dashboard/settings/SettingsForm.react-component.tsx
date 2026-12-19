@@ -24,6 +24,8 @@ import TaxCard from "./TaxCard.react-component";
 import OrderingCard from "./OrderingCard.react-component";
 import PickupCard, { type PickupSettingsView } from "./PickupCard.react-component";
 import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard.react-component";
+import SaldoCard from "./SaldoCard.react-component";
+import type { SaldoSettings } from "@/lib/saldo/types";
 
 interface SettingsFormProps {
   restaurant: Restaurant;
@@ -49,6 +51,9 @@ interface SettingsFormProps {
   pickupAllowed?: boolean;
   /** The cheapest plan with order ahead, when this one lacks it. */
   pickupUnlocksWith?: string;
+  /** The owner's Saldo settings; absent outside the pilot while it is off. */
+  saldo?: SaldoSettings;
+  saldoCanEnable?: boolean;
 }
 
 /** Dashboard Settings: identity + service charge (owner), tax + pausing (owner + manager). */
@@ -66,6 +71,8 @@ export default function SettingsForm({
   pickup,
   pickupAllowed = false,
   pickupUnlocksWith = "servicio",
+  saldo,
+  saldoCanEnable = false,
 }: SettingsFormProps) {
   const { saving, save } = useSettings();
   const t = useT();
@@ -111,6 +118,7 @@ export default function SettingsForm({
               save={save}
             />
           )}
+          {isOwner && saldo && <SaldoCard settings={saldo} canEnable={saldoCanEnable} />}
 
           {/* The floor's: how long the kitchen should take before a ticket
               warns, on the board everyone in the kitchen is watching. */}

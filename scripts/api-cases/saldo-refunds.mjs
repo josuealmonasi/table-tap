@@ -7,6 +7,7 @@ const NO_DEPOSIT = /No encontramos esa recarga|could not find that top-up/;
 const NO_REFUND = /No encontramos esa devolución|could not find that refund/;
 const AMOUNT = /monto a devolver válido|valid amount to give back/;
 const ACTION = /reintentar con Stripe|try Stripe again/;
+const MONTH = /Elige un mes válido|Choose a valid month/;
 const NOBODY = "00000000-0000-4000-8000-000000000001";
 
 /** Nothing reached the books: no refund, no attempt, no payout. */
@@ -24,6 +25,7 @@ export function saldoRefundCases() {
   const refund = { method: "POST", path: "/api/saldo/refund", effect: nothingWritten };
   const settling = { method: "POST", path: "/api/saldo/refund/settle", effect: nothingWritten };
   const read = { method: "POST", path: "/api/saldo/refund/read", body: {} };
+  const report = { method: "GET", path: "/api/saldo/report?month=2026-12", effect: nothingWritten };
   return [
     { ...read, name: "POST /api/saldo/refund/read (manager sees restaurant debt)", as: "manager", expect: [200] },
     { ...read, name: "POST /api/saldo/refund/read (cashier cannot read card value)", as: "cashier", expect: [403], expectError: FORBIDDEN },
@@ -33,5 +35,8 @@ export function saldoRefundCases() {
     { ...settling, name: "POST /api/saldo/refund/settle (a refund nobody made)", as: "manager", body: settle, expect: [404], expectError: NO_REFUND },
     { ...settling, name: "POST /api/saldo/refund/settle (no such way to settle)", as: "owner", body: { ...settle, action: "forget" }, expect: [400], expectError: ACTION },
     { ...settling, name: "POST /api/saldo/refund/settle (a cashier settles nothing)", as: "cashier", body: { ...settle, action: "cash" }, expect: [403], expectError: FORBIDDEN },
+    { ...report, name: "GET  /api/saldo/report (manager, one month)", as: "manager", expect: [200] },
+    { ...report, name: "GET  /api/saldo/report (not a month)", as: "owner", path: "/api/saldo/report?month=2026-13", expect: [400], expectError: MONTH },
+    { ...report, name: "GET  /api/saldo/report (a cashier sees no books)", as: "cashier", expect: [403], expectError: FORBIDDEN },
   ];
 }

@@ -9,6 +9,8 @@ import AdminCreateUser from "./AdminCreateUser.react-component";
 import AdminEditUser from "./AdminEditUser.react-component";
 import AdminRestaurants from "./AdminRestaurants.react-component";
 import AdminHealth from "./AdminHealth.react-component";
+import AdminSaldoCases from "./AdminSaldoCases.react-component";
+import type { SaldoStuckCase } from "@/lib/saldo/stuck-cases";
 import type { PlatformHealth } from "@/lib/admin-health-rules";
 import AdminPrices from "./AdminPrices.react-component";
 import type { AdminPlanPrice } from "@/lib/admin-prices";
@@ -54,6 +56,8 @@ interface AdminPanelProps {
   plans: string[];
   /** Silent failures across the platform, counted. */
   health: PlatformHealth | null;
+  /** Saldo cases only a person can settle; null when they could not be read. */
+  saldoCases: SaldoStuckCase[] | null;
   /** Paid plans' prices and scheduled changes. */
   prices: AdminPlanPrice[];
 }
@@ -66,6 +70,7 @@ export default function AdminPanel({
   restaurantOptions,
   plans,
   health,
+  saldoCases,
   prices,
 }: AdminPanelProps) {
   const t = useT();
@@ -97,6 +102,7 @@ export default function AdminPanel({
         </header>
 
         <AdminHealth health={health} />
+        <AdminSaldoCases cases={saldoCases} />
 
         <AdminTabs
           tabs={[

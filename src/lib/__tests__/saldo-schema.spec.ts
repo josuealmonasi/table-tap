@@ -14,6 +14,10 @@ const body = (name: string) => section.split(`create or replace function public.
 const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_available_v1", "uuid"],
   ["saldo_outstanding_v1", "uuid, uuid"],
+  ["saldo_balance_report_v1", "uuid, timestamptz, timestamptz"],
+  ["saldo_resolve_clawback_v1", "uuid, uuid, text, text, text, uuid"],
+  ["saldo_retry_charge_read_v1", "uuid, uuid"],
+  ["saldo_stuck_cases_v1", "int"],
   ["saldo_balance_v1", "uuid, uuid"],
   ["saldo_open_account_v1", "uuid, uuid"],
   ["saldo_accept_terms_v1", "uuid, uuid, text, text, text"],
@@ -87,7 +91,8 @@ describe("saldo's SQL is server-only and torn down", () => {
       "saldo_bind_online_load_v1", "saldo_credit_online_load_v1", "saldo_expire_online_load_v1", "saldo_till_load_v1",
       "saldo_finish_refund_obligation_v1", "saldo_quote_till_v1", "saldo_quote_bill_v1", "saldo_settle_quote_v1",
       "saldo_cancel_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1", "saldo_refund_load_v1",
-      "saldo_settle_refund_v1", "saldo_record_attempt_v1", "saldo_record_dashboard_refund_v1", "saldo_finish_charge_read_v1"]) {
+      "saldo_settle_refund_v1", "saldo_record_attempt_v1", "saldo_record_dashboard_refund_v1", "saldo_finish_charge_read_v1",
+      "saldo_resolve_clawback_v1", "saldo_retry_charge_read_v1"]) {
       const fn = body(name);
       const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
       expect(lock, name).toBeGreaterThan(0);

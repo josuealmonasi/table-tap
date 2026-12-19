@@ -26,6 +26,8 @@ import { corteFrom } from "@/lib/corte";
 import { readCorteAdjustments } from "@/lib/corte-adjustments";
 import { todaysShiftViews } from "@/lib/cash-shift-server";
 import { readTerminalReport } from "@/lib/terminal-report";
+import { readSaldoBalanceReport, reportMonths } from "@/lib/saldo/balance-report";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 import { everyRow } from "@/lib/paged";
 import { OFFLINE_MAX_AGE_DAYS } from "@/lib/offline-sale";
 import type { OfflineSaleRow } from "@/components/dashboard/analytics/OfflineSalesCard.react-component";
@@ -178,6 +180,11 @@ export default async function AnalyticsPage({
   // and what the bank should deposit. A failed read throws to the error
   // screen, like the corte — a deposit shown as missing is a wrong number.
   const terminal = plan && can(plan.limits, "pos") ? await readTerminalReport(membership.restaurant.id, timeZone, membership.restaurant.currency, now) : null;
+  // What customers hold in prepaid balance, over the charts' period. Any account
+  // keeps it here: the debt outlives the switch and the plan.
+  const saldo = await staffCanOfferSaldo(membership.restaurant.id, membership.restaurant.currency, plan?.limits ?? null)
+    ? { report: await readSaldoBalanceReport(admin, membership.restaurant.id, start, end), months: reportMonths(now, timeZone) }
+    : null;
   // The till's sales rung without a connection, so a manager sees every one
   // whose amount the menu would not have charged. Over the whole window a
   // held sale can still arrive in, plus two weeks to see it: a sale sent 20
@@ -212,6 +219,7 @@ export default async function AnalyticsPage({
       dayLabel={dayLabel}
       loyalty={loyalty}
       terminal={terminal}
+      saldo={saldo}
       offlineCount={offlineCountRes.count ?? 0}
       offlineDays={OFFLINE_MAX_AGE_DAYS + OFFLINE_REVIEW_DAYS}
       offlineSales={offlineFlagged

@@ -79,6 +79,12 @@ export const SALDO_REFUSALS = [
   "refund_settled", // the money already went back
   "disputed", // the top-up's charge is under an open dispute: the bank decides who gets the money
   "charge_returned", // Stripe already took back or returned that much of the top-up's charge (PR 5c)
+  // A case in review, settled by the platform admin (PR 6)
+  "clawback", // the case is not this restaurant's
+  "outcome", // neither taken nor returned
+  "note", // no reason given, or too long
+  "not_in_review", // settled already, by Stripe or by someone else
+  "evidence_moved", // Stripe reported something since the admin looked
   "refund_attempt", // the attempt is not this restaurant's
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",
