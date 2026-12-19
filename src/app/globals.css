@@ -2530,6 +2530,14 @@ a.tt-btn {
 .tt-saldo-spend .tt-field-error {
   margin: 0;
 }
+/* The balance on a customer's own card: a form to read and fill in, so it does
+   not follow the card's centred text. */
+.tt-card-saldo {
+  margin: var(--tt-space-4) 0;
+  padding-top: var(--tt-space-4);
+  border-top: 1px solid var(--tt-line);
+  text-align: left;
+}
 /* The terms a customer accepts before a top-up: read in place, scrolled when long. */
 .tt-saldo-terms {
   max-height: 180px;

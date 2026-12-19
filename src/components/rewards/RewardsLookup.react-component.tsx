@@ -10,18 +10,33 @@ import { BackIcon } from "@/components/ui/icons.react-component";
 import CardEmail from "@/components/loyalty/CardEmail.react-component";
 import RewardsSkeleton from "./RewardsSkeleton.react-component";
 import WalletButtons from "./WalletButtons.react-component";
+import SaldoBalance from "./SaldoBalance.react-component";
+import type { SaldoTerms } from "@/components/dashboard/SaldoLoadDialog.react-component";
 
 interface RewardsLookupProps {
   /** The menu the diner came from, already checked to be one (`/r/…`). */
   back?: string | null;
+  /** What a customer accepts before a top-up. */
+  terms?: SaldoTerms;
+  /** How Stripe's page for a top-up was left, when this is the way back from it. */
+  topUp?: "loaded" | "cancelled" | null;
 }
 
 /** The /rewards page: a code in, where the card stands out. */
-export default function RewardsLookup({ back = null }: RewardsLookupProps) {
+export default function RewardsLookup({ back = null, terms, topUp = null }: RewardsLookupProps) {
   const t = useT();
   const { locale } = useLocale();
-  const { code, setCode, card, busy, error, notice, saveAgain, forget, showSave, another, submit } = useRewardsLookup();
+  const { code, setCode, card, busy, error, notice, saveAgain, forget, showSave, another, submit, reload } = useRewardsLookup();
   const backHref = back ?? (card ? `/r/${card.restaurant.id}` : null);
+
+  const topUpNotice = topUp && (
+    <div className={topUp === "loaded" ? "tt-rewards-notice" : "tt-muted tt-mb-2"} role="status">
+      <p className="tt-m-0">{t(topUp === "loaded" ? "cardSaldo.paid" : "cardSaldo.cancelled")}</p>
+      {topUp === "loaded" && card && (
+        <button type="button" className="tt-btn tt-btn-outline tt-btn-sm tt-mt-2" onClick={reload}>{t("cardSaldo.refresh")}</button>
+      )}
+    </div>
+  );
 
   return (
     <div className="tt-login">
@@ -36,7 +51,12 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
           <RewardsSkeleton />
         ) : card ? (
           <div className="tt-login-card">
+            {topUpNotice}
             <RewardsCard card={card} locale={locale} />
+            {card.saldo && terms && (
+              <SaldoBalance key={card.face.printedCode} saldo={card.saldo} restaurantId={card.restaurant.id}
+                code={normalizeCode(card.face.printedCode)!} view={card.view} terms={terms} onReload={reload} />
+            )}
             {card.canDelete
               ? <CardEmail key={card.face.printedCode} diner code={normalizeCode(card.face.printedCode)!}
                 initialEmail={card.email} initialPending={card.emailPending} />
@@ -82,6 +102,7 @@ export default function RewardsLookup({ back = null }: RewardsLookupProps) {
               void submit();
             }}
           >
+            {topUpNotice}
             <h1 className="tt-serif tt-m-0 tt-mt-2 tt-mb-1">
               {t("rewards.title")}
             </h1>
