@@ -10178,6 +10178,15 @@ refuses saldo money in any other kind of return. Caught by
 `returns-reporting.spec.ts`, `corte.spec.ts`, `saldo-schema.spec.ts` and the
 `pnpm sql` case `saldo_refund_and_its_credit_exist_only_together`.
 
+## An old failure that would reopen a debt already paid (Saldo PR 5b, caught before shipping)
+
+`saldo_fail_refund_obligation_v1` failed an obligation again whatever its state,
+which was right while Stripe was the only way to settle one. Once a manager can
+pay it in cash, Stripe repeating the first refund's failure event would have
+made it owed again, and paid twice. The first try's failure now counts only
+while nothing else has tried or paid, and the row's guard refuses it too. Caught
+by the `pnpm sql` case
+`saldo_old_failure_never_reopens_an_obligation_settled_another_way`.
 ## A demo pickup that quietly broke a check nobody ran (2026-12-18)
 
 The seed gained a paid pickup waiting at the counter, and on Caja a waiting

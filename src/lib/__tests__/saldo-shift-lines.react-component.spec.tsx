@@ -65,3 +65,23 @@ it.each(["es", "en"] as const)("prints the top-ups on the closed sheet, and only
   await print();
   expect(write.mock.calls[1][0]).not.toContain(t("corte.saldoLoads"));
 });
+
+// Opening 100 + sales 50 + top-ups 200 − top-ups handed back 80 − withdrawals 10 = 260.
+it.each(["es", "en"] as const)("shows and prints the top-ups handed back in cash, so the lines still add up (%s)", async locale => {
+  state.locale = locale;
+  const given = view(200);
+  given.sum = { ...given.sum, saldoRefunds: 80, expected: 260 };
+  await act(async () => root.render(<ShiftBlock shifts={[given]} currency="MXN" timeZone="UTC" restaurantName="Cafe" />));
+  const rows = [...host.querySelectorAll('[role="row"]')].map(row => row.textContent);
+  expect(rows).toEqual([`${t("corte.opening")}MX$100.00`, `+ ${t("corte.cashSales")}MX$50.00`,
+    `+ ${t("corte.saldoLoads")}MX$200.00`, `− ${t("corte.saldoRefunds")}MX$80.00`, `− ${t("corte.withdrawals")}MX$10.00`,
+    `${t("corte.expected")}MX$260.00`]);
+  const write = vi.fn();
+  vi.spyOn(window, "open").mockReturnValue({ document: { write, close: vi.fn() }, focus: vi.fn(), print: vi.fn() } as unknown as Window);
+  const closed = { ...view(200, true), sum: given.sum };
+  await act(async () => root.render(<ShiftRecord view={closed} timeZone="UTC" restaurantName="Cafe" />));
+  await act(async () => {
+    [...host.querySelectorAll("button")].find(button => button.textContent === t("shift.print"))!.click();
+  });
+  expect(write.mock.calls[0][0]).toContain(`− ${t("corte.saldoRefunds")}`);
+});
