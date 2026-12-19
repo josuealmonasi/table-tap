@@ -24051,6 +24051,12 @@ create table if not exists saldo_clawbacks (
       or (status = 'applied' and frozen_cents = 0 and debited_cents + shortfall_cents = amount_cents)
       or (status = 'released' and frozen_cents = 0 and debited_cents = 0 and shortfall_cents = 0))))
 );
+-- A case in review that the platform admin settled (saldo_resolve_clawback_v1):
+-- who, why, and the facts they knew, so the same facts never reopen it.
+alter table saldo_clawbacks add column if not exists resolved_by uuid;
+alter table saldo_clawbacks add column if not exists resolved_at timestamptz;
+alter table saldo_clawbacks add column if not exists resolution_note text check (char_length(resolution_note) between 3 and 500);
+alter table saldo_clawbacks add column if not exists resolved_evidence text;
 create index if not exists saldo_clawbacks_lot on saldo_clawbacks(lot_id) where lot_id is not null;
 create index if not exists saldo_clawbacks_account on saldo_clawbacks(account_id);
 create index if not exists saldo_clawbacks_funding on saldo_clawbacks(funding_id);
@@ -26660,7 +26666,7 @@ revoke all on function public.saldo_charge_out_v1(uuid) from public, anon, authe
 create or replace function public.saldo_guard_clawback_v1()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_free text[] := array['status', 'provider_status', 'frozen_cents', 'debited_cents', 'shortfall_cents',
-  'updated_at', 'settled_at'];
+  'updated_at', 'settled_at', 'resolved_by', 'resolved_at', 'resolution_note', 'resolved_evidence'];
 begin
   if tg_op = 'DELETE' then
     if pg_catalog.pg_trigger_depth() > 1
@@ -26811,6 +26817,17 @@ begin
 end $$;
 revoke all on function public.saldo_release_clawback_v1(uuid, text) from public, anon, authenticated, service_role;
 
+-- What Stripe says of a dispute, as one fingerprint: its status, amount and
+-- every balance movement. Internal.
+create or replace function public.saldo_dispute_evidence_v1(p_dispute uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select pg_catalog.md5(jsonb_build_object('status', d.status, 'amount', d.amount_minor, 'currency', d.currency,
+      'moved', (select coalesce(jsonb_agg(jsonb_build_array(t.stripe_balance_transaction_id, t.amount_minor, t.currency)
+        order by t.stripe_balance_transaction_id), '[]'::jsonb) from public.stripe_dispute_movements t where t.dispute_id = d.id))::text)
+    from public.stripe_disputes d where d.id = p_dispute;
+$$;
+revoke all on function public.saldo_dispute_evidence_v1(uuid) from public, anon, authenticated, service_role;
+
 -- Apply a dispute to the top-up its charge paid, from the verified case and
 -- its complete movements (finish_stripe_dispute_event wrote both, re-read from
 -- Stripe), never from an event. Answers the clawback's state, or null when
@@ -26867,6 +26884,8 @@ begin
     perform public.saldo_recover_shortfalls_v1(v_funding.account_id);
   elsif v_row.status = 'released' then
     if v_next = 'released' or not v_taken then return 'released'; end if;
+    -- A person already gave this value back, knowing exactly these facts.
+    if v_row.resolved_evidence = public.saldo_dispute_evidence_v1(v_case.id) then return 'released'; end if;
     update public.saldo_clawbacks set status = case when v_next = 'review' then 'review' else 'open' end,
         provider_status = v_case.status, shortfall_cents = case when lot_id is null then 0 else amount_cents end,
         settled_at = null, updated_at = pg_catalog.clock_timestamp()
@@ -27102,3 +27121,93 @@ begin
 end $$;
 revoke all on function public.saldo_balance_report_v1(uuid, timestamptz, timestamptz) from public, anon, authenticated;
 grant execute on function public.saldo_balance_report_v1(uuid, timestamptz, timestamptz) to service_role;
+
+-- Saldo, PR 6: a case in review is one Stripe's own figures contradict, so no
+-- rule can settle it. The platform admin, having looked in Stripe, says whether
+-- the bank kept the money ('taken': debit what is frozen; the rest stays the
+-- restaurant's shortfall) or it came back ('returned': unfreeze it all).
+-- `p_evidence` is the fingerprint they were shown: facts that moved since are
+-- refused, so nobody settles a case they did not see. Idempotent.
+create or replace function public.saldo_resolve_clawback_v1(p_restaurant uuid, p_clawback uuid, p_outcome text,
+  p_evidence text, p_note text, p_actor uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks; v_status text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if p_outcome is null or p_outcome not in ('taken', 'returned') then raise exception 'saldo_refused:outcome'; end if;
+  if p_actor is null or p_note is null or pg_catalog.char_length(pg_catalog.btrim(p_note)) not between 3 and 500 then
+    raise exception 'saldo_refused:note';
+  end if;
+  select * into v_row from public.saldo_clawbacks c where c.restaurant_id = p_restaurant and c.id = p_clawback;
+  if not found then raise exception 'saldo_refused:clawback'; end if;
+  perform 1 from public.saldo_accounts a where a.id = v_row.account_id for update;
+  perform 1 from public.saldo_lots l where l.id = v_row.lot_id for update;
+  select * into v_row from public.saldo_clawbacks c where c.id = p_clawback for update;
+  v_status := case p_outcome when 'taken' then 'applied' else 'released' end;
+  if v_row.status <> 'review' then
+    if v_row.resolved_at is not null and v_row.status = v_status and v_row.resolved_evidence = p_evidence then
+      return jsonb_build_object('status', v_row.status, 'replayed', true);
+    end if;
+    raise exception 'saldo_refused:not_in_review';
+  end if;
+  if p_evidence is distinct from public.saldo_dispute_evidence_v1(v_row.dispute_id) then
+    raise exception 'saldo_refused:evidence_moved';
+  end if;
+  update public.saldo_clawbacks set resolved_by = p_actor, resolved_at = pg_catalog.clock_timestamp(),
+      resolution_note = pg_catalog.btrim(p_note), resolved_evidence = p_evidence
+    where id = v_row.id;
+  if p_outcome = 'returned' then
+    perform public.saldo_release_clawback_v1(v_row.id, v_row.provider_status);
+  else
+    perform public.saldo_write_clawback_v1(v_row.id, 'clawback', v_row.frozen_cents);
+    update public.saldo_clawbacks set status = 'applied', debited_cents = v_row.frozen_cents, frozen_cents = 0,
+        updated_at = pg_catalog.clock_timestamp(), settled_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+  end if;
+  return jsonb_build_object('status', v_status, 'replayed', false);
+end $$;
+revoke all on function public.saldo_resolve_clawback_v1(uuid, uuid, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_resolve_clawback_v1(uuid, uuid, text, text, text, uuid) to service_role;
+
+-- Read again a charge the recovery job gave up on after three failures. True
+-- when it was waiting for a person.
+create or replace function public.saldo_retry_charge_read_v1(p_restaurant uuid, p_read uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  update public.saldo_charge_reads set recovery_failures = null
+    where restaurant_id = p_restaurant and id = p_read and recovery_failures = 3;
+  return found;
+end $$;
+revoke all on function public.saldo_retry_charge_read_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_retry_charge_read_v1(uuid, uuid) to service_role;
+
+-- The cases only a person can settle, oldest first, for the platform admin:
+-- what Stripe says beside what the top-up holds. Never a card or its code.
+create or replace function public.saldo_stuck_cases_v1(p_limit int)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(x.item order by x.created_at, x.id), '[]'::jsonb) from (
+    select * from (
+      select c.id, c.created_at, jsonb_build_object('kind', 'dispute', 'id', c.id, 'restaurant_id', r.id, 'restaurant', r.name,
+          'created_at', c.created_at, 'livemode', c.livemode, 'stripe_account', d.stripe_account_id, 'stripe_id', d.stripe_dispute_id,
+          'provider_status', d.status, 'disputed_minor', d.amount_minor, 'currency', d.currency, 'topup_cents', f.amount_cents,
+          'frozen_cents', c.frozen_cents, 'shortfall_cents', c.shortfall_cents,
+          'evidence', public.saldo_dispute_evidence_v1(d.id),
+          'moved', (select coalesce(jsonb_agg(jsonb_build_object('currency', m.currency, 'amount_minor', m.total) order by m.currency), '[]'::jsonb)
+            from (select t.currency, sum(t.amount_minor)::bigint as total from public.stripe_dispute_movements t
+              where t.dispute_id = d.id group by t.currency) m)) as item
+        from public.saldo_clawbacks c join public.stripe_disputes d on d.id = c.dispute_id
+        join public.saldo_fundings f on f.id = c.funding_id join public.restaurants r on r.id = c.restaurant_id
+       where c.status = 'review'
+      union all
+      select q.id, q.created_at, jsonb_build_object('kind', 'charge', 'id', q.id, 'restaurant_id', r.id, 'restaurant', r.name,
+          'created_at', q.created_at, 'livemode', q.livemode, 'stripe_account', q.stripe_account_id,
+          'stripe_id', q.stripe_payment_intent, 'topup_cents', f.amount_cents)
+        from public.saldo_charge_reads q join public.saldo_fundings f on f.id = q.funding_id
+        join public.restaurants r on r.id = q.restaurant_id
+       where q.recovery_failures = 3
+    ) every_case order by created_at, id limit least(greatest(coalesce(p_limit, 0), 0), 200)
+  ) x;
+$$;
+revoke all on function public.saldo_stuck_cases_v1(int) from public, anon, authenticated;
+grant execute on function public.saldo_stuck_cases_v1(int) to service_role;
