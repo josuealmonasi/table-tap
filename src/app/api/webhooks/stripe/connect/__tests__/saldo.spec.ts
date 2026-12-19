@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(), settle: vi.fn(), abandon: vi.fn(), settleSaldo: vi.fn(), expireSaldo: vi.fn(), enqueue: vi.fn(),
-  failSaldo: vi.fn(), reopen: vi.fn(),
+  failSaldo: vi.fn(), reopen: vi.fn(), recordAttempt: vi.fn(),
 }));
 vi.mock("@/lib/stripe-webhook", () => ({ readStripeEvent: mocks.read }));
 vi.mock("@/lib/checkout-settle", () => ({ abandonCheckout: mocks.abandon, settleCheckout: mocks.settle }));
@@ -17,6 +17,9 @@ vi.mock("@/lib/refunds/provider-failure", () => ({
 }));
 vi.mock("@/lib/saldo/refund-obligation", async importActual => ({
   ...(await importActual<typeof import("@/lib/saldo/refund-obligation")>()), failSaldoRefund: mocks.failSaldo,
+}));
+vi.mock("@/lib/saldo/refund-attempt", async importActual => ({
+  ...(await importActual<typeof import("@/lib/saldo/refund-attempt")>()), recordRefundEvent: mocks.recordAttempt,
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
 vi.mock("@/lib/refunds/fee-queue", () => ({ enqueueRefundFee: mocks.enqueue }));
@@ -96,4 +99,22 @@ it("does not acknowledge a saldo refund failure it could not record", async () =
     metadata: { saldo_refund_obligation: "11111111-1111-4111-8111-111111111111" } }) });
   mocks.failSaldo.mockRejectedValue(new Error("database unavailable"));
   await expect(POST(req())).rejects.toThrow("database unavailable");
+});
+
+it.each(["succeeded", "failed", "pending"])("records a %s refund of a top-up on its attempt", async status => {
+  const refund = { id: "re_test_1234", object: "refund", status, amount: 50000,
+    metadata: { saldo_refund_attempt: "11111111-1111-4111-8111-111111111111", saldo_funding: "f" } };
+  mocks.read.mockResolvedValue({ event: event("refund.updated", refund) });
+  expect((await POST(req())).status).toBe(200);
+  expect(mocks.recordAttempt).toHaveBeenCalledWith({}, refund, "acct_venue", false);
+  expect(mocks.failSaldo).not.toHaveBeenCalled();
+  expect(mocks.reopen).not.toHaveBeenCalled();
+  expect(mocks.enqueue).not.toHaveBeenCalled();
+});
+
+it("does not match a refund made by hand in Stripe's dashboard to a saldo refund", async () => {
+  mocks.read.mockResolvedValue({ event: event("refund.updated", { id: "re_test_1", status: "succeeded", metadata: {} }) });
+  expect((await POST(req())).status).toBe(200);
+  expect(mocks.recordAttempt).not.toHaveBeenCalled();
+  expect(mocks.failSaldo).not.toHaveBeenCalled();
 });

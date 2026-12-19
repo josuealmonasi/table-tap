@@ -32,24 +32,35 @@ export interface RecoveryResult {
 export type RecoveryJob = (context: RecoveryContext) => Promise<RecoveryResult>;
 
 const REVIEW_TABLES = ["diner_checkouts", "refund_attempts", "refund_due_attempts", "saldo_fundings",
-  "saldo_refund_obligations"] as const;
-type ReviewTable = typeof REVIEW_TABLES[number];
+  "saldo_refund_obligations", "saldo_refunds", "saldo_refund_attempts"] as const;
+export type ReviewTable = typeof REVIEW_TABLES[number];
+/** A saldo refund has no streak of its own: its attempts do. */
+type TrackedTable = Exclude<ReviewTable, "saldo_refunds">;
 
-export function trackRecoveryFailures({ db }: RecoveryContext, table: ReviewTable) {
+export function trackRecoveryFailures({ db }: RecoveryContext, table: TrackedTable) {
   return async (item: ReviewableItem, permanentFailure: boolean): Promise<boolean> => {
     const previous = item.recovery_failures ?? null;
     if ((!permanentFailure && previous === null) || previous === RECOVERY_REVIEW_THRESHOLD) return false;
     const next = permanentFailure ? (previous ?? 0) + 1 : null;
     // A concurrent run that read the same streak must not count that snapshot twice.
-    const update = db.from(table).update({ recovery_failures: next })
-      .eq("id", item.id).eq("restaurant_id", item.restaurant_id);
-    const guarded = previous === null ? update.is("recovery_failures", null) : update.eq("recovery_failures", previous);
-    const { data, error } = await guarded.select("id").maybeSingle();
+    const { data, error } = table === "saldo_refund_attempts"
+      // The server may not write that table: the SQL makes the same guarded change.
+      ? await db.rpc("saldo_count_attempt_failure_v1", { p_restaurant: item.restaurant_id, p_attempt: item.id,
+        p_previous: previous, p_next: next })
+      : await streakUpdate(db, table, item, previous, next);
     if (error) throw new Error(error.message);
     if (!data || next !== RECOVERY_REVIEW_THRESHOLD) return false;
     console.warn("Recovery item needs review", { table, id: item.id, restaurant_id: item.restaurant_id });
     return true;
   };
+}
+
+function streakUpdate(db: RecoveryContext["db"], table: Exclude<TrackedTable, "saldo_refund_attempts">, item: ReviewableItem,
+  previous: number | null, next: number | null) {
+  const update = db.from(table).update({ recovery_failures: next })
+    .eq("id", item.id).eq("restaurant_id", item.restaurant_id);
+  const guarded = previous === null ? update.is("recovery_failures", null) : update.eq("recovery_failures", previous);
+  return guarded.select("id").maybeSingle();
 }
 
 function isPermanentRecoveryError(error: unknown): boolean {
@@ -65,6 +76,7 @@ export async function countRecoveryReview(db: RecoveryContext["db"], tables: rea
     // A saldo refund Stripe failed is still owed: it needs a person as much as a stuck row does.
     const filtered = table === "saldo_refund_obligations"
       ? query.or(`recovery_failures.eq.${RECOVERY_REVIEW_THRESHOLD},status.eq.failed`)
+      : table === "saldo_refunds" ? query.eq("status", "failed")
       : query.eq("recovery_failures", RECOVERY_REVIEW_THRESHOLD);
     const { count, error } = await (signal ? filtered.abortSignal(signal) : filtered);
     if (error || count === null) throw new Error(`${table}: ${error?.message ?? "Missing recovery review count"}`);
