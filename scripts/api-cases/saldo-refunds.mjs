@@ -23,7 +23,10 @@ export function saldoRefundCases() {
   const settle = { kind: "obligation", id: NOBODY, action: "retry", key: "api-gate-saldo-settle-1" };
   const refund = { method: "POST", path: "/api/saldo/refund", effect: nothingWritten };
   const settling = { method: "POST", path: "/api/saldo/refund/settle", effect: nothingWritten };
+  const read = { method: "POST", path: "/api/saldo/refund/read", body: {} };
   return [
+    { ...read, name: "POST /api/saldo/refund/read (manager sees restaurant debt)", as: "manager", expect: [200] },
+    { ...read, name: "POST /api/saldo/refund/read (cashier cannot read card value)", as: "cashier", expect: [403], expectError: FORBIDDEN },
     { ...refund, name: "POST /api/saldo/refund (manager, a top-up nobody made)", as: "manager", body: give, expect: [404], expectError: NO_DEPOSIT },
     { ...refund, name: "POST /api/saldo/refund (not an amount)", as: "owner", body: { ...give, amountCents: 0.5 }, expect: [400], expectError: AMOUNT },
     { ...refund, name: "POST /api/saldo/refund (a cashier gives no top-up back)", as: "cashier", body: give, expect: [403], expectError: FORBIDDEN },

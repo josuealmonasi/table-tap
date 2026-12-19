@@ -25,6 +25,7 @@ import { refundsDue } from "@/lib/refunds/due-list";
 import type { Order } from "@/lib/types";
 import { billRequestCurrencies } from "@/lib/bill-request-currency";
 import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
+import SaldoRefunds from "@/components/dashboard/SaldoRefunds.react-component";
 
 export const dynamic = "force-dynamic";
 
@@ -117,6 +118,12 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
         .order("id").range(a, b), "your takings today")
     : null;
   const till = myPayments ? tillFrom(myPayments) : EMPTY_TILL;
+  const saldoRefundRows = MANAGES(membership.role) ? await Promise.all([
+    db.from("saldo_refunds").select("id", { count: "exact", head: true }).eq("restaurant_id", r.id).in("status", ["pending", "failed"]),
+    db.from("saldo_refund_obligations").select("id", { count: "exact", head: true }).eq("restaurant_id", r.id).in("status", ["due", "retrying", "failed"]),
+  ]) : null;
+  const showSaldoRefunds = MANAGES(membership.role) && (await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null)
+    || Boolean(saldoRefundRows?.some(result => result.error === null && (result.count ?? 0) > 0)));
 
   // Card payments that landed on a bill already collected: the diner's money,
   // waiting to be given back. Owner and manager only, the same line as the
@@ -221,6 +228,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
           refunds={refunds}
           canRefund={Boolean(stripeAccount?.stripe_account_id)}
         />
+        {showSaldoRefunds && <SaldoRefunds />}
         {/* Above the log, because counting your own drawer is a thing you do
             at the end of a shift and the log is a thing you read afterwards. */}
         <TillCard till={till} currency={r.currency} />

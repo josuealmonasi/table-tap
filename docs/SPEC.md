@@ -5116,8 +5116,20 @@ sql` (`saldo-returns.mjs`, `saldo-returns-safety.mjs`) and `pnpm money`
 
 ### Refunding a top-up, and settling a refund that failed (PR 5b, 2026-12-18)
 
-Server side only; no screen yet. A manager or the owner, checked again in SQL,
-gives back money a customer loaded.
+A manager or the owner opens this from Bills when Saldo is visible to staff or
+the restaurant has money still owed. The POST read at `/api/saldo/refund/read`
+accepts a card code in its body only, digests it like spending does, and returns
+the balance and newest 100 credited top-ups. It computes each lot's remaining
+paid value using the same draws and returns as `saldo_refund_load_v1`. The code
+is never put in a URL or saved on the device. Outstanding refunds and captured
+load obligations are listed by restaurant, including after a card is deleted;
+an open Stripe attempt has no settlement actions until Stripe answers.
+The Bills screen confirms the amount and return method, and says bonuses remain
+on the balance. A request with no answer keeps its key and exact details in
+local storage, never the card code, and only resends that request. A definite
+refusal ends that attempt.
+
+A manager or the owner, checked again in SQL, gives back money a customer loaded.
 
 **What can be refunded** is what is left of that one top-up: its paid lot's
 value not spent, returned sales included, and never more than the available
