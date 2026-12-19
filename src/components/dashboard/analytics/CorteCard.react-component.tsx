@@ -40,6 +40,7 @@ export default function CorteCard({
   const t = useT();
   const money = (n: number) => formatMoney(n, currency);
   const hasActivity = hasCorteActivity(corte);
+  const hasSaldo = corte.totals.saldo > 0;
 
   /** A sheet somebody can sign. Same approach as the QR cards. */
   function print(): void {
@@ -47,7 +48,7 @@ export default function CorteCard({
       .map(
         p =>
           `<tr><td>${escapeHtml(p.actor)}</td><td>${p.count}</td>` +
-          `<td>${money(p.cash)}</td><td>${money(p.card)}</td><td><b>${money(p.total)}</b></td></tr>`,
+          `<td>${money(p.cash)}</td><td>${money(p.card)}</td>${hasSaldo ? `<td>${money(p.saldo)}</td>` : ""}<td><b>${money(p.total)}</b></td></tr>`,
       )
       .join("");
     const w = window.open("", "_blank", "width=720,height=900");
@@ -72,16 +73,19 @@ export default function CorteCard({
         `<thead><tr style="text-align:left;border-bottom:1px solid #e6e6e9">` +
         `<th>${escapeHtml(t("corte.who"))}</th><th>${escapeHtml(t("corte.count"))}</th>` +
         `<th>${escapeHtml(t("till.cash"))}</th><th>${escapeHtml(t("till.card"))}</th>` +
+        (hasSaldo ? `<th>${escapeHtml(t("till.saldo"))}</th>` : "") +
         `<th>${escapeHtml(t("corte.total"))}</th></tr></thead>` +
         `<tbody>${rows}</tbody>` +
         `<tfoot><tr style="border-top:2px solid #111113;font-weight:700">` +
         `<td>${escapeHtml(t("corte.total"))}</td><td>${corte.totals.count}</td>` +
         `<td>${money(corte.totals.cash)}</td><td>${money(corte.totals.card)}</td>` +
+        (hasSaldo ? `<td>${money(corte.totals.saldo)}</td>` : "") +
         `<td>${money(corte.totals.total)}</td></tr></tfoot></table>` +
         `<p style="margin-top:20px;font-size:14px">` +
         (corte.online !== 0
           ? `${escapeHtml(t("corte.online"))}: ${money(corte.online)} &nbsp;·&nbsp; `
           : "") +
+        (corte.onlineSaldo > 0 ? `${escapeHtml(t("corte.onlineSaldo"))}: ${money(corte.onlineSaldo)} &nbsp;·&nbsp; ` : "") +
         `${escapeHtml(t("corte.writtenOff"))}: ${money(corte.writtenOff)}` +
         ` &nbsp;·&nbsp; ${escapeHtml(t("corte.discounted"))}: ${money(corte.discounted)}` +
         (corte.refunded > 0
@@ -140,12 +144,13 @@ export default function CorteCard({
               table steps aside rather than showing a row of zeros. */}
           {corte.people.length > 0 && (
           <div className="tt-corte-scroll">
-            <div className="tt-corte-table" role="table">
+            <div className="tt-corte-table" role="table" style={{ gridTemplateColumns: hasSaldo ? undefined : "minmax(150px, 1fr) auto auto auto auto", minWidth: hasSaldo ? undefined : 460 }}>
               <div className="tt-corte-head" role="row">
                 <span role="columnheader">{t("corte.who")}</span>
                 <span role="columnheader">{t("corte.count")}</span>
                 <span role="columnheader">{t("till.cash")}</span>
                 <span role="columnheader">{t("till.card")}</span>
+                {hasSaldo && <span role="columnheader">{t("till.saldo")}</span>}
                 <span role="columnheader">{t("corte.total")}</span>
               </div>
 
@@ -155,6 +160,7 @@ export default function CorteCard({
                   <span>{p.count}</span>
                   <span>{money(p.cash)}</span>
                   <span>{money(p.card)}</span>
+                  {hasSaldo && <span>{money(p.saldo)}</span>}
                   <strong>{money(p.total)}</strong>
                 </div>
               ))}
@@ -164,6 +170,7 @@ export default function CorteCard({
                 <strong>{corte.totals.count}</strong>
                 <strong>{money(corte.totals.cash)}</strong>
                 <strong>{money(corte.totals.card)}</strong>
+                {hasSaldo && <strong>{money(corte.totals.saldo)}</strong>}
                 <strong>{money(corte.totals.total)}</strong>
               </div>
             </div>
@@ -178,6 +185,7 @@ export default function CorteCard({
                 {t("corte.online")} <strong>{money(corte.online)}</strong>
               </span>
             )}
+            {corte.onlineSaldo > 0 && <span className="tt-muted">{t("corte.onlineSaldo")} <strong>{money(corte.onlineSaldo)}</strong></span>}
             <span className="tt-muted">
               {t("corte.writtenOff")} <strong>{money(corte.writtenOff)}</strong>
             </span>

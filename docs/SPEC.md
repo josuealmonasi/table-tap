@@ -4965,8 +4965,8 @@ refund obligation.
 processor, voucher, drawer or customer account (`payments_saldo_shape`), is
 allocated to its orders like any receipt, and has exactly one debit in the
 journal: `saldo_entries.source_type = 'payment'`, `source_ref` the payment's id.
-`saldo_check_payment_link` checks both directions at commit. Server only: no
-screen offers it yet.
+`saldo_check_payment_link` checks both directions at commit. Staff screens
+offer the shared spend flow described below.
 
 **Staff spend in two steps.** `POST /api/saldo/quote { code, key, maxCents?,
 posRef, items, tipPct?, tipAmount? }` (owner, manager, cashier) or `{ code, key,
@@ -4987,6 +4987,34 @@ otherwise): the bill then stays owed whole, and what a terminal already took is
 recorded as an ordinary partial collection. A quote ends after two hours. A
 newer quote of the same card for the same sale replaces the older one, and
 `POST /api/saldo/cancel { quoteId }` gives the held part back.
+The staff screens share one quote dialog (`useSaldoSpend`). It scans or accepts
+the card code, shows what the balance covers and what is left, then records the
+rest as cash or the restaurant's terminal payment. The till submits the same
+`posRef` and quote to `/api/pos/order`; bills submit the quote to
+`/api/saldo/collect`. The code stays in component memory.
+
+A collection, once sent, ends only as recorded or refused. While its answer is
+lost the tender cannot change, "try again" repeats the same request, and
+leaving asks `/api/saldo/cancel` first: under the money lock that either gives
+the quote back, so it can never be collected, or answers `quote_settled`, and
+the dialog then repeats the request to finish the sale. With no answer the
+dialog stays open. After an unanswered send, only a refusal that names the
+quote counts as one (`spendOutcome`); a rate limit or a closed kitchen does
+not. The till keeps the quote's id on the device (`tt-pos-cart:<id>:saldo`,
+never the card's code) from before the send until it is resolved. A reload asks
+the same question and charges nothing until it is answered
+(`useSaldoRecovery`): a collected cart is cleared, any other is charged again.
+A refusal after a terminal charge says what to do with it: a partial payment on
+a bill, a cancelled terminal charge at the till, which has no bill. The
+confirmation says what is left on the card, except on a replayed till sale,
+whose stored ticket does not carry it.
+
+The button is decided on the server: it is shown for MXN when the plan carries
+Saldo and its owner switch is on, or when this restaurant already has an
+account. Account data and the account count are not sent to the browser.
+Counter staff who can ring sales see it at the till; all roles that can settle
+bills, including waiters, may see it on bills. Offline and non-MXN screens do
+not offer it. Open-account charges remain refused.
 While a bill's quote is open and inside its 15 minutes no card page opens on
 those orders (`saldo_block_checkout_v1`, `checkout_scope_busy`), so a diner
 cannot pay by card what staff are collecting. A repeated collection with another
