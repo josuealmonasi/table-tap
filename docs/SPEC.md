@@ -5021,8 +5021,21 @@ terminal voucher is refused (`key_reused`): it may be a second charge.
 **A diner pays in one step**: `POST /api/saldo/pay { restaurantId, tableId,
 sessionId?, orderIds, code, maxCents, key }`, whole orders of their own table,
 under the same rules as `/api/bill/pay` (at the table, no waiter's bill, nobody
-dividing). A balance that does not cover them is `online_mixed`, a bill with a
-tip `tip_tender`.
+dividing). The table bill offers it under the card button only where the shared
+server-side visibility rule permits Saldo and the bill is in pesos, with no tip,
+coupon or division. Its window shows the exact amount and one button that names
+it. A balance that does not cover the orders is `online_mixed`: the screen offers
+card, or asking staff to take the rest in cash. A bill with a tip is
+`tip_tender`, and the screen says why Saldo is not offered.
+
+An attempt with no answer stays on the phone (`tt-saldo-pay:<restaurant>:<table>`:
+key, order ids and ceiling, never the card code). Until it ends, the card button
+is disabled and only the same attempt can be sent again; the server answers the
+saved result. It ends with an answer, or when the bill owes none of its orders,
+so the next party at the table never inherits it.
+
+The card code is filled in from the visit card the phone keeps, read through
+`/api/rewards` and held in memory; otherwise the diner scans or types it.
 
 **Refused by name**: open accounts (`on_account`), pickup (`pickup`, still paid
 online when ordering), a divided bill somebody paid into (`split`), an open card

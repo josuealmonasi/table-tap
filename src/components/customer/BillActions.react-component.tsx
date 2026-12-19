@@ -15,6 +15,10 @@ interface BillActionsProps {
   reasonKey: string | null;
   onPayOnline: () => void;
   onPayAtTable: () => void;
+  /** Offered only where the visit card's balance can pay this bill. */
+  onPaySaldo?: () => void;
+  /** A Saldo payment has no answer yet: a card payment could be a second one. */
+  saldoUnknown?: boolean;
 }
 
 /**
@@ -31,6 +35,8 @@ export default function BillActions({
   reasonKey,
   onPayOnline,
   onPayAtTable,
+  onPaySaldo,
+  saldoUnknown = false,
 }: BillActionsProps) {
   const t = useT();
   if (called) {
@@ -59,7 +65,7 @@ export default function BillActions({
       ) : (
         <button
           className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
-          disabled={busy}
+          disabled={busy || saldoUnknown}
           onClick={onPayOnline}
         >
           {/* The pair of buttons is a choice between two ways to settle, so
@@ -67,6 +73,16 @@ export default function BillActions({
               amount is on the total line directly above, and repeating it
               here made the buttons read as "pay" versus something else. */}
           {busy ? t("cart.redirecting") : t("bill.payNow")}
+        </button>
+      )}
+      {onPaySaldo && (
+        <button
+          type="button"
+          className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
+          disabled={busy}
+          onClick={onPaySaldo}
+        >
+          {t(saldoUnknown ? "customerSaldo.check" : "customerSaldo.action")}
         </button>
       )}
       <button

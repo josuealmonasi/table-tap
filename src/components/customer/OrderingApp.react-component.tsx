@@ -66,6 +66,7 @@ export default function OrderingApp({
   dietaryTags = null,
   identity = null,
   pickupOffer = null,
+  canOfferCustomerSaldo = false,
 }: {
   restaurant: Restaurant;
   table: RestaurantTable | null;
@@ -95,6 +96,8 @@ export default function OrderingApp({
   trackOrder?: TrackedOrder | null;
   /** Order ahead, open right now: only the restaurant's general link passes it. */
   pickupOffer?: PickupOffer | null;
+  /** A visit card's balance can pay here; decided on the server. */
+  canOfferCustomerSaldo?: boolean;
 }) {
   const t = useT();
   const membership = useTableMembership(restaurant.id, table?.id ?? null);
@@ -339,6 +342,8 @@ export default function OrderingApp({
             party={party}
             dividing={dividing}
             splitPoll={splitPoll}
+            canOfferSaldo={canOfferCustomerSaldo}
+            onSaldoSettled={reloadBill}
           />
         )}
         <OwingElsewhereModal owing={owingElsewhere} currency={restaurant.currency} restaurantId={restaurant.id} />
