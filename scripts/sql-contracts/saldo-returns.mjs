@@ -199,9 +199,40 @@ export const saldoReturnCases = [
     await db.query(`insert into payments (restaurant_id, order_id, amount, method, actor_email) values ($1, $2, 100, 'cash', $3)`,
       [f.tenant, cancelled, actor]);
     await db.query("update orders set paid = true where id = $1", [cancelled]);
-    await cancel(db, f, cancelled);
+    // The sale commits before anybody cancels it: its payment is tied to the order by then.
+    await flush(db);
+    assert.equal((await cancel(db, f, cancelled)).outcome, "cancelled");
     await flush(db);
     assert.deepEqual(await operations(db, cancelled), [{ source: "cash", cents: 10000, tip: 0, status: "pending" }]);
     assert.deepEqual(await credits(db, f), []);
+  }],
+  // Two cashiers give the same sale back at once: the second waits for the
+  // first, so it reads what is left after it. Nothing is committed here.
+  ["returns_wait_for_the_restaurant_money_lock", async (db, connect) => {
+    const { rows: [restaurant] } = await db.query("select id from restaurants order by created_at limit 1");
+    assert.ok(restaurant, "a restaurant to lock");
+    const none = randomUUID();
+    const calls = [
+      ["prepare_order_refund($1, $2, $3, '[]', true, null, null, null)", [restaurant.id, none, actor]],
+      ["return_on_order_v1($1, $2, 100, $3, 'Contract race', null, $4, 100, 0, 0)", [restaurant.id, none, actor, randomUUID()]],
+    ];
+    const second = await connect();
+    try {
+      for (const [call, values] of calls) {
+        const attempt = async () => {
+          await second.query("begin");
+          try {
+            await second.query("set local lock_timeout = '500ms'");
+            return (await second.query(`select ${call} as value`, values)).rows[0].value.outcome;
+          } finally { await second.query("rollback"); }
+        };
+        await db.query("savepoint first_cashier");
+        await db.query("select lock_restaurant_money($1)", [restaurant.id]);
+        await assert.rejects(attempt, { code: "55P03" }, `${call} must wait for the other cashier`);
+        // Rolling back to the savepoint frees the lock, and the same call goes through.
+        await db.query("rollback to savepoint first_cashier");
+        assert.equal(await attempt(), "missing");
+      }
+    } finally { second.release(); }
   }],
 ];
