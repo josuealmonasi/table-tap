@@ -377,7 +377,8 @@ export const STATES = [
     as: "kitchen",
     path: "/dashboard",
     apply: moveToCaja,
-    says: /para recoger ·|pickup ·/i,
+    // What the board's card says. "Para recoger ·" is only on the printed ticket.
+    says: /se entrega en caja|handed over at the counter/i,
   },
   {
     // A payment failed and Stripe is retrying. The terms promise the owner is
