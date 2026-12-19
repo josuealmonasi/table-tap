@@ -105,7 +105,7 @@ export default function TerminalDeposits({ terminal, currency, timeZone }: Termi
                   <ul className="tt-terminal-payments">
                     {(terminal.payments[d.day] ?? []).map(p => (
                       <li key={p.id}>
-                        <span>{timeLabel(p.at)}{p.code && `${SEP}${p.code}`}</span>
+                        <span>{timeLabel(p.at)}{p.code && `${SEP}${p.code}`}{p.saldo && `${SEP}${t("terminal.topUp")}`}</span>
                         <span>
                           {money(p.amount)}{p.tip > 0 && `${SEP}${t("terminal.tip", { amount: money(p.tip) })}`}
                           {p.voided && `${SEP}${t("terminal.voided")}`}

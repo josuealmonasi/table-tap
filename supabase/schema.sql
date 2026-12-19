@@ -13528,10 +13528,18 @@ alter table public.terminal_deposits add column if not exists return_ids text[];
 alter table public.terminal_deposits add column if not exists fee_pct numeric;
 
 -- Allocation dates distinguish a same-day void (fee reversed) from a later refund.
+-- Saldo's terminal money is in the same deposits (PR 5c): a top-up charged on the
+-- terminal is a receipt, and one given back there is its return. An online top-up
+-- given back on the terminal has no receipt here: it carries no payment and an
+-- earlier date, so no day's sales absorb it and the bank's debit is counted whole.
+-- plpgsql, because the Saldo tables are created further down this file.
 create or replace function public.terminal_deposit_ledger_v1(p_restaurant uuid, p_currency text)
 returns table(id text, payment_id uuid, amount numeric, tip numeric, created_at timestamptz,
   recorded_at timestamptz, voided_at timestamptz, returned_at timestamptz, order_id uuid, terminal_ref text)
-language sql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  return query
   select p.id::text, p.id, p.amount,
     case when p.tip > 0 then p.tip when abs(o.total - p.amount) < 0.005 then coalesce(o.tip, 0) else 0 end,
     p.created_at, p.recorded_at,
@@ -13550,7 +13558,21 @@ language sql stable security definer set search_path = public as $$
   join payments p on p.id = pa.payment_id and p.restaurant_id = p_restaurant
   where r.restaurant_id = p_restaurant and r.currency = p_currency and r.source = 'terminal'
     and r.status = 'succeeded' and r.completed_at is not null
-    and p.currency = p_currency and p.method = 'card' and p.stripe_payment_intent is null;
+    and p.currency = p_currency and p.method = 'card' and p.stripe_payment_intent is null
+  union all
+  select f.id::text, f.id, f.amount_cents / 100.0, 0::numeric, f.credited_at, f.credited_at,
+    null::timestamptz, null::timestamptz, null::uuid, f.source_ref
+  from saldo_fundings f
+  where f.restaurant_id = p_restaurant and f.currency = p_currency and f.rail = 'terminal' and f.status = 'credited'
+  union all
+  select 'saldo:' || x.id, f.id, x.amount_cents / 100.0, 0::numeric,
+    coalesce(f.credited_at, x.paid_at - interval '2 days'), x.paid_at,
+    null::timestamptz, x.paid_at, null::uuid, x.terminal_ref
+  from saldo_refund_payouts x
+  left join saldo_refunds g on g.id = x.refund_id and g.restaurant_id = p_restaurant
+  left join saldo_fundings f on f.id = g.funding_id and f.restaurant_id = p_restaurant and f.rail = 'terminal'
+  where x.restaurant_id = p_restaurant and x.currency = p_currency and x.method = 'terminal';
+end;
 $$;
 revoke all on function public.terminal_deposit_ledger_v1(uuid, text) from public, anon, authenticated;
 grant execute on function public.terminal_deposit_ledger_v1(uuid, text) to service_role;
@@ -25023,7 +25045,7 @@ grant execute on function public.saldo_expire_online_load_v1(uuid, uuid, text, t
 -- A load at the till, its evidence and its credit in one transaction. Cash
 -- goes into the open MXN shift's drawer (cash_shift_totals counts it as money
 -- in, never as a sale); a terminal load names its voucher reference, used once
--- per restaurant. The cashier is an owner, manager or cashier here, re-read
+-- per restaurant and by no return. The cashier is an owner, manager or cashier here, re-read
 -- under the lock, and every cap applies, the cashier's own included.
 create or replace function public.saldo_till_load_v1(p_restaurant uuid, p_account uuid, p_digest text,
   p_amount_cents bigint, p_rail text, p_cashier uuid, p_terminal_ref text, p_client_key text)
@@ -25056,7 +25078,8 @@ begin
     v_ref := pg_catalog.btrim(p_terminal_ref);
     if v_ref is null or char_length(v_ref) not between 4 and 100 then raise exception 'saldo_refused:terminal_ref'; end if;
     if exists (select 1 from public.saldo_fundings f
-        where f.restaurant_id = p_restaurant and f.rail = 'terminal' and f.source_ref = v_ref) then
+        where f.restaurant_id = p_restaurant and f.rail = 'terminal' and f.source_ref = v_ref)
+      or exists (select 1 from public.saldo_refund_payouts p where p.restaurant_id = p_restaurant and p.terminal_ref = v_ref) then
       raise exception 'saldo_refused:terminal_ref_used';
     end if;
   end if;
