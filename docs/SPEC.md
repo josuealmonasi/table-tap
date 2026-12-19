@@ -4905,6 +4905,15 @@ receipt folio (`folio`, per restaurant). Loads stay outside `orders` and
 `payments`: a top-up is a liability, never a sale. Fundings and refund
 obligations only move forward, by trigger.
 
+**The till's screen (2026-12-19).** Cuentas has a top-up card for owner, manager
+and cashier (`SaldoLoadCard`, `SaldoLoadDialog`), shown only where
+`saldo_available_v1` answers true: after the switch is off, old balances can
+still be spent and refunded but not topped up. The customer's acceptance is a
+box the cashier ticks under the full terms, and the version shown is the one
+sent. The request holds the card's code, so it is never stored: while an answer
+is missing the window stays open and only the same request, under the same key,
+can be sent again.
+
 **Online** (`POST /api/saldo/load { restaurantId, code, amountCents,
 termsVersion, key }`, a diner). The card's code is the credential, read from
 the body only and digested at once. Refused unless saldo is available here

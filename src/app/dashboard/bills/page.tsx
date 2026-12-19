@@ -26,6 +26,10 @@ import type { Order } from "@/lib/types";
 import { billRequestCurrencies } from "@/lib/bill-request-currency";
 import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 import SaldoRefunds from "@/components/dashboard/SaldoRefunds.react-component";
+import SaldoLoadCard from "@/components/dashboard/SaldoLoadCard.react-component";
+import { SALDO_TERMS_TEXT, SALDO_TERMS_VERSION } from "@/lib/legal/saldo-terms";
+import { saldoAvailable } from "@/lib/saldo/ledger";
+import { canLoadSaldoAtTill } from "@/lib/saldo/till-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -119,6 +123,9 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
     : null;
   const till = myPayments ? tillFrom(myPayments) : EMPTY_TILL;
   const canOfferSaldo = await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null);
+  // Narrower than canOfferSaldo, which stays true for old balances after the
+  // switch is off: a new top-up needs Saldo on now, as the route checks.
+  const canLoadSaldo = canOfferSaldo && canLoadSaldoAtTill(membership.role, await saldoAvailable(db, r.id));
   // Saldo money still owed outlives the switch, the plan and the card. A count
   // that fails shows the block anyway: it reads the list itself and says why.
   const owesSaldo = MANAGES(membership.role) && !canOfferSaldo && (await Promise.all([
@@ -229,6 +236,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
           refunds={refunds}
           canRefund={Boolean(stripeAccount?.stripe_account_id)}
         />
+        {canLoadSaldo && <SaldoLoadCard terms={{ version: SALDO_TERMS_VERSION, text: SALDO_TERMS_TEXT }} />}
         {MANAGES(membership.role) && (canOfferSaldo || owesSaldo) && me && (
           <SaldoRefunds restaurantId={r.id} userId={me.id} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
         )}
