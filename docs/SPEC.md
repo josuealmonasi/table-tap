@@ -5319,3 +5319,23 @@ the restaurant has any Saldo account, whatever the switch or the plan say.
 `GET /api/saldo/report?month=YYYY-MM` is one month as a CSV, day by day with a
 running balance, for the accountant. It is separate from the invoice export: a
 top-up is not a sale. Checked by `pnpm sql` (`saldo-report.mjs`).
+
+### A lost Saldo card (2026-12-19)
+
+Cuentas has a lost-card block for owner and manager, wherever top-ups can be
+given back. The customer has no code, so the balance is found by a top-up's
+receipt number or terminal voucher (or by the card, if it was read).
+
+1. **Freeze** (`POST /api/saldo/card/freeze`): one person, at once.
+2. **Ask** (`POST /api/saldo/card/request`): the same card again, or a new one
+   backed by that top-up. One pending request per balance (`saldo_card_requests`).
+3. **Decide** (`POST /api/saldo/card/decide`): a different owner or manager, from
+   their own login. SQL refuses the person who asked, who can only withdraw it. A
+   restaurant with a single owner or manager therefore cannot reissue a card.
+
+Approving a new card replaces the code in the same transaction, so the old card
+and any phone that saved it stop working; the balance and its history stay. The
+new card is shown only to whoever approved it, for 15 minutes, and its code is
+never logged. `saldo_audit` keeps both people, the receipt and the reason. What
+waits for a second person counts in the Cuentas badge of everyone who may
+approve it.

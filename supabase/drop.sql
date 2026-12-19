@@ -1,4 +1,7 @@
 -- Saldo, PR 5c: disputes of a top-up, and refunds made in Stripe's dashboard.
+drop table if exists saldo_card_requests cascade;
+drop function if exists public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean);
+drop function if exists public.saldo_request_card_change_v1(uuid, uuid, uuid, text, uuid, text, text);
 drop table if exists saldo_charge_reads cascade;
 drop table if exists saldo_clawbacks cascade;
 drop function if exists public.saldo_stuck_cases_v1(int);

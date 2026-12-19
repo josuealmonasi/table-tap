@@ -86,6 +86,10 @@ export const SALDO_REFUSALS = [
   "not_in_review", // settled already, by Stripe or by someone else
   "evidence_moved", // Stripe reported something since the admin looked
   "refund_attempt", // the attempt is not this restaurant's
+  // A lost card, changed by two people
+  "card_request", // the request is not this restaurant's, or asks for something else
+  "request_pending", // this account already has a request waiting
+  "request_decided", // someone already decided it
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",
 ] as const;

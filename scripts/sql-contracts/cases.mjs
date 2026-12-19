@@ -13,6 +13,7 @@ import { handoffCases as pickupHandoffCases } from "./pickup-handoff.mjs";
 import { readyCases as pickupReadyCases } from "./pickup-ready.mjs";
 import { menuComboCases } from "./menu-combos.mjs";
 import { saldoStuckCases } from "./saldo-stuck.mjs";
+import { saldoLostCardCases } from "./saldo-lost-card.mjs";
 import { saldoReportCases } from "./saldo-report.mjs";
 import { walletCases } from "./wallet.mjs";
 import { saldoLedgerCases } from "./saldo.mjs";
@@ -63,4 +64,5 @@ export const cases = [
   ...saldoDashboardRefundCases,
   ...saldoReportCases,
   ...saldoStuckCases,
+  ...saldoLostCardCases,
 ];

@@ -49,9 +49,9 @@ export async function actingStaff(): Promise<Actor | null> {
 }
 
 /** Any shift role, with the restaurant already loaded by the membership lookup. */
-export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant } | null> {
+export async function actingStaffWithRestaurant(): Promise<{ actor: Actor; restaurant: Restaurant; userId: string } | null> {
   const found = await member();
-  return found && found.actor.role !== "support" ? { actor: found.actor, restaurant: found.restaurant } : null;
+  return found && found.actor.role !== "support" ? { actor: found.actor, restaurant: found.restaurant, userId: found.userId } : null;
 }
 
 /**

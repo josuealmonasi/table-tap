@@ -72,7 +72,7 @@ for (const table of [
   // Saldo: prepaid balances, their journal and who approved what. Server only.
   "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
   "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_lot_returns", "saldo_audit", "saldo_fundings", "saldo_refund_obligations", "saldo_quotes",
-  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads",
+  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads", "saldo_card_requests",
   "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
   "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
   // A customer's name and what they owe: read only through the routes.
@@ -246,6 +246,8 @@ for (const [method, path, body] of [
   ["POST", "/api/table-payment", { tableId: crypto.randomUUID(), settlement: "cash" }],
   ["POST", "/api/settings", { name: "hacked" }],
   ["POST", "/api/saldo/refund/read", {}],
+  ["POST", "/api/saldo/card/find", { proof: "folio", value: "1" }],
+  ["POST", "/api/saldo/card/decide", { requestId: crypto.randomUUID(), approve: true }],
   ["POST", "/api/menu/duplicate", {}],
   ["POST", "/api/coupons", { code: "AAA-BBB", kind: "percent", value: 10 }],
   ["POST", "/api/staff", { email: "x@y.z", role: "owner" }],

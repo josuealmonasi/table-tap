@@ -21,7 +21,7 @@ function queryResult(result: ReadResult | Promise<ReadResult>) {
   // Supabase queries are awaitable even when the last operation is a filter.
   return Object.assign(Promise.resolve(result), {
     select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(),
-    not: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(),
+    not: vi.fn().mockReturnThis(), neq: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(),
     update: vi.fn().mockReturnThis(),
   });
@@ -31,10 +31,10 @@ function queue(results: (ReadResult | Promise<ReadResult>)[]): void {
   for (const result of results) from.mockReturnValueOnce(queryResult(result));
 }
 
-const badgeReads = (): ReadResult[] => [2, 3, 4, 5].map(count => ({ count, error: null }));
+const badgeReads = (): ReadResult[] => [2, 3, 4, 5, 6].map(count => ({ count, error: null }));
 
 function member(role = "owner", settings: object = {}): void {
-  getMember.mockResolvedValue({ user: { email: "staff@example.com" }, membership: {
+  getMember.mockResolvedValue({ user: { id: "me", email: "staff@example.com" }, membership: {
     role, restaurant: { id: "r1", badges_enabled: true, timezone: "Asia/Tokyo", ...settings },
   } });
 }
@@ -44,7 +44,7 @@ beforeEach(() => {
   member();
 });
 
-it.each([0, 1, 2, 3])("refuses a failed badge read at step %s rather than publishing empty or partial counts", async index => {
+it.each([0, 1, 2, 3, 4])("refuses a failed badge read at step %s rather than publishing empty or partial counts", async index => {
   const reads = badgeReads();
   reads[index] = { data: null, count: null, error: { message: "database unavailable" } };
   queue(reads);
@@ -57,9 +57,11 @@ it("keeps successful role-scoped badge totals", async () => {
   queue(badgeReads());
   const response = await badges();
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ badges: { "/dashboard/orders": 5, "/dashboard/bills": 9 } });
+  expect(await response.json()).toEqual({ badges: { "/dashboard/orders": 5, "/dashboard/bills": 15 } });
+  // Whoever asked for a lost card's change cannot approve it, so it is not work for them.
+  expect(from.mock.results[4].value.neq).toHaveBeenCalledWith("requested_by", "me");
   for (const index of [0, 1]) expect(from.mock.results[index].value.eq).toHaveBeenCalledWith("written_off", false);
-  for (const index of [2, 3]) expect(from.mock.results[index].value.eq).not.toHaveBeenCalledWith("written_off", false);
+  for (const index of [2, 3, 4]) expect(from.mock.results[index].value.eq).not.toHaveBeenCalledWith("written_off", false);
 });
 
 it("keeps an explicit disabled setting empty without counting work", async () => {
@@ -93,7 +95,7 @@ it("executes only the badge counts each role uses, preserving all five response 
   for (const role of roles) {
     from.mockReset();
     member(role);
-    queue(Array.from({ length: 4 }, () => ({ count: 7, error: null })));
+    queue(Array.from({ length: 5 }, () => ({ count: 7, error: null })));
     const response = await badges();
     results.push({ role, status: response.status, body: await response.json(),
       queries: from.mock.calls.map(([table], i) => {
@@ -108,9 +110,9 @@ it("executes only the badge counts each role uses, preserving all five response 
   // A waiter never carries a pickup out, so their ready count leaves pickups out.
   const waiterReady = count("orders", [["written_off", false], ["status", "ready"], ["fulfilment", "standard"]]);
   const cooking = count("orders", [["written_off", false]], [["status", ["received", "preparing"]]]);
-  const approvals = ["discount_requests", "write_off_requests"].map(table => count(table, [["status", "pending"]]));
+  const approvals = ["discount_requests", "write_off_requests", "saldo_card_requests"].map(table => count(table, [["status", "pending"]]));
   expect(results).toEqual(roles.map(role => ({ role, status: 200,
-    body: { badges: role === "owner" || role === "manager" ? { "/dashboard/orders": 14, "/dashboard/bills": 14 } : { "/dashboard/orders": 7 } },
+    body: { badges: role === "owner" || role === "manager" ? { "/dashboard/orders": 14, "/dashboard/bills": 21 } : { "/dashboard/orders": 7 } },
     queries: role === "owner" || role === "manager" ? [cooking, ready, ...approvals] : [role === "kitchen" ? cooking : role === "waiter" ? waiterReady : ready],
   })));
 });
