@@ -21,6 +21,7 @@ import { saldoReturnCases } from "./saldo-returns.mjs";
 import { saldoReturnSafetyCases } from "./saldo-returns-safety.mjs";
 import { saldoRefundCases } from "./saldo-refunds.mjs";
 import { saldoRefundSettleCases } from "./saldo-refunds-settle.mjs";
+import { saldoTerminalCases } from "./saldo-terminal.mjs";
 
 export const cases = [
   ...allocationCases,
@@ -51,4 +52,5 @@ export const cases = [
   ...saldoReturnSafetyCases,
   ...saldoRefundCases,
   ...saldoRefundSettleCases,
+  ...saldoTerminalCases,
 ];
