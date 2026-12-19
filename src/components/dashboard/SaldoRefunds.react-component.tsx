@@ -49,7 +49,7 @@ export default function SaldoRefunds({ restaurantId, userId, timeZone }: SaldoRe
         <h3 className="tt-serif tt-m-0">{t("saldoRefund.title")}</h3>
         <span className="tt-muted tt-text-12">{t("saldoRefund.intro")}</span>
       </div>
-      <div className="tt-saldo-spend">
+      <div className="tt-saldo-spend tt-mb-3">
         {unanswered && (
           <div className="tt-bill-row tt-bill-approval">
             <div className="tt-bill-main">
@@ -69,13 +69,15 @@ export default function SaldoRefunds({ restaurantId, userId, timeZone }: SaldoRe
             value={typed} onChange={e => setTyped(e.target.value)} />
           <button type="submit" className="tt-btn tt-btn-outline" disabled={!code}>{t("saldoRefund.look")}</button>
         </form>
-        <QrScanner label={t("loyaltyAdmin.scan")} title={t("saldoRefund.title")} hint={t("loyaltyAdmin.scanning")} noCamera={t("loyalty.noCamera")}
-          onRead={raw => {
-            const scanned = codeFromScan(raw);
-            if (!scanned) return "keep-looking";
-            look(scanned);
-            return "taken";
-          }} />
+        <div className="tt-bill-actions-row">
+          <QrScanner label={t("loyaltyAdmin.scan")} title={t("saldoRefund.title")} hint={t("loyaltyAdmin.scanning")} noCamera={t("loyalty.noCamera")}
+            onRead={raw => {
+              const scanned = codeFromScan(raw);
+              if (!scanned) return "keep-looking";
+              look(scanned);
+              return "taken";
+            }} />
+        </div>
         {refunds.readError && <p role="alert" className="tt-field-error">{refunds.readError}</p>}
         {account === null && <p className="tt-muted">{t("saldoRefund.noAccount")}</p>}
         {account && (

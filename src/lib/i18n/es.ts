@@ -779,7 +779,7 @@ myBill: "Ver mi cuenta",
   saldoRefund: {
     title: "Devolver una recarga de saldo",
     intro: "Se devuelve lo que el cliente no ha usado, igual que lo pagó. El saldo de regalo no se devuelve.",
-    code: "Código de la tarjeta del cliente",
+    code: "Código de la tarjeta",
     look: "Buscar",
     noAccount: "Esa tarjeta no tiene saldo en este restaurante.",
     balance: "Saldo disponible: {amount}",

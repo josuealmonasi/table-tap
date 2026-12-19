@@ -784,7 +784,7 @@ myBill: "View my bill",
   saldoRefund: {
     title: "Refund a balance top-up",
     intro: "Gives back what the customer has not used, the way they paid it. Bonus balance is not refunded.",
-    code: "Customer's card code",
+    code: "Card code",
     look: "Look up",
     noAccount: "That card has no balance at this restaurant.",
     balance: "Available balance: {amount}",
