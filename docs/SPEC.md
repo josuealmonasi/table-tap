@@ -4770,6 +4770,15 @@ Notes for later PRs.
 
 ## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
 
+**The owner's switch and the pilot (2026-12-19).** Ajustes has a Saldo card for
+the owner: the switch, and every limit. `POST /api/saldo/settings` saves them
+with `saldo_configure_v1`. Switching on needs the restaurant's id in the
+server-only `SALDO_PILOT_RESTAURANTS` (comma-separated ids; unset, or with
+anything in it that is not an id, it allows nobody), besides the plan and MXN
+the database checks. The card is absent outside the pilot, unless Saldo is on:
+switching off never needs the list. Nobody is on it until Stripe and an
+accountant have signed off in writing.
+
 Saldo is a prepaid balance in MXN that the issuing restaurant accepts for its
 own sales. The restaurant receives the money and owes the balance. This PR is
 the ledger only: no top-up, no spending, no screen. PR 3 (loads) and PR 4

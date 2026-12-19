@@ -8,6 +8,9 @@ import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import SettingsForm from "@/components/dashboard/settings/SettingsForm.react-component";
 import type { MenuSchedule } from "@/lib/menu-schedule";
 import { PICKUP_PREP_DEFAULT } from "@/lib/pickup-limits";
+import { saldoPilotAllows } from "@/lib/saldo/pilot";
+import { SALDO_CAP_KEYS } from "@/lib/saldo/caps";
+import { SALDO_PILOT_CAPS, type SaldoSettings } from "@/lib/saldo/types";
 
 export const dynamic = "force-dynamic";
 
@@ -88,6 +91,18 @@ export default async function SettingsPage() {
     hours: (pickupRow.data?.hours as MenuSchedule | null | undefined) ?? null,
   };
 
+  // Saldo: the owner's, shown in the pilot, or wherever it is still on so it
+  // can be switched off. No row means off, with the pilot's limits.
+  const saldoCanEnable = membership.role === "owner" && saldoPilotAllows(membership.restaurant.id)
+    && membership.restaurant.currency === "MXN" && Boolean(plan && can(plan.limits, "saldo"));
+  let saldo: SaldoSettings | undefined;
+  if (membership.role === "owner") {
+    const row = await createAdminClient().from("saldo_settings").select(["enabled", ...SALDO_CAP_KEYS].join(", "))
+      .eq("restaurant_id", membership.restaurant.id).maybeSingle<SaldoSettings>();
+    if (row.error) throw new Error(`Could not read the saldo settings: ${row.error.message}`);
+    if (saldoCanEnable || row.data?.enabled) saldo = row.data ?? { enabled: false, ...SALDO_PILOT_CAPS };
+  }
+
   // ConfirmProvider so the coupons panel can ask before deleting a code.
   return (
     <ConfirmProvider>
@@ -105,6 +120,8 @@ export default async function SettingsPage() {
         pickup={pickup}
         pickupAllowed={pickupAllowed}
         pickupUnlocksWith={pickupUnlocksWith}
+        saldo={saldo}
+        saldoCanEnable={saldoCanEnable}
       />
     </ConfirmProvider>
   );
