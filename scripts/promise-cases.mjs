@@ -140,6 +140,26 @@ const setPickupHours = async (admin, c, hours) => {
     .eq("restaurant_id", c.restaurantId);
   if (error) throw new Error(`could not set the pickup hours: ${error.message}`);
 };
+const moveToCaja = (admin, c) =>
+  admin.from("restaurants").update({ plan: "caja", plan_status: "active" }).eq("id", c.restaurantId);
+// Set aside the demo's live paid pickups: back to waiting for payment, the one
+// status a live pickup can leave for and return from unchanged.
+const parkPickups = async (admin, c) => {
+  const { data, error } = await admin.from("orders").select("id, status").eq("restaurant_id", c.restaurantId)
+    .eq("fulfilment", "pickup").eq("paid", true).in("status", ["received", "preparing", "ready"]);
+  if (error) throw new Error(`could not read the demo pickups: ${error.message}`);
+  kept.pickups = data;
+  for (const { id } of data) {
+    const { error: parked } = await admin.from("orders").update({ status: "pending_payment" }).eq("id", id);
+    if (parked) throw new Error(`could not set a demo pickup aside: ${parked.message}`);
+  }
+};
+const returnPickups = async admin => {
+  for (const { id, status } of kept.pickups ?? []) {
+    const { error } = await admin.from("orders").update({ status }).eq("id", id);
+    if (error) throw new Error(`could not return a demo pickup: ${error.message}`);
+  }
+};
 const ALL_DAY = { enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] };
 const closedPickupHours = async (admin, c) => {
   const { data: restaurant } = await admin.from("restaurants").select("timezone").eq("id", c.restaurantId).single();
@@ -346,8 +366,19 @@ export const STATES = [
     name: "Caja · a kitchen login",
     as: "kitchen",
     path: "/dashboard",
-    apply: (admin, c) => admin.from("restaurants").update({ plan: "caja", plan_status: "active" }).eq("id", c.restaurantId),
+    apply: async (admin, c) => { await parkPickups(admin, c); await moveToCaja(admin, c); },
+    undo: returnPickups,
     says: /no tiene pantalla en caja|has no screen on caja/i,
+  },
+  {
+    // …unless a paid pickup is still waiting: it was accepted on the old tier,
+    // so the board stays open until it is handed over. The demo has one.
+    name: "Caja · a kitchen login with a pickup waiting",
+    as: "kitchen",
+    path: "/dashboard",
+    apply: moveToCaja,
+    // What the board's card says. "Para recoger ·" is only on the printed ticket.
+    says: /se entrega en caja|handed over at the counter/i,
   },
   {
     // A payment failed and Stripe is retrying. The terms promise the owner is

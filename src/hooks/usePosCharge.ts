@@ -27,6 +27,9 @@ import { orderCode } from "@/lib/types";
 import { useLocale } from "@/lib/i18n/context";
 import { dateLocale } from "@/lib/format";
 import { MAX_TILL_LINES } from "@/lib/cart-limits";
+import { useSaldoRecovery } from "@/hooks/useSaldoRecovery";
+import type { SaldoTender } from "@/hooks/useSaldoSpend";
+import { spendOutcome, type SpendOutcome } from "@/lib/saldo/spend-outcome";
 
 export interface PendingAccountSale extends PendingOrderDetails {
   name: string;
@@ -78,6 +81,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
   // Whether the account request now on its way is a retry of one that went unconfirmed.
   const accountResent = useRef(false);
   const inFlight = useRef(false);
+  const saldoOutcome = useRef<SpendOutcome>({ state: "unknown" });
   const [busy, setBusy] = useState(false);
   const [, refreshAccount] = useState(0);
   const [ticket, setTicket] = useState<PosTicket | null>(null);
@@ -95,6 +99,11 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     refreshAccount(n => n + 1);
   }, [restoredAccount]);
 
+  const saldoUnknown = useSaldoRecovery(cart.restoredSaldo, collected => {
+    cart.holdSaldo?.(null);
+    if (collected) { cart.clear(); details.reset(); refresh(); }
+  });
+
   /** The account request is answered for good: forget it here and on the device. */
   function settleAccount(): void {
     accountRequest.current = null;
@@ -111,6 +120,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
 
   /** Asking how the customer pays is the moment before money changes hands. */
   function ask(method: "cash" | "card" | null): void {
+    if (method && saldoUnknown) { toast(t("saldoSpend.checking"), "error"); return; }
     if (method && overLimit()) return;
     setPending(method);
   }
@@ -183,16 +193,18 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
 
   /** Ring it up. The money is already in the drawer by the time this runs. */
   async function charge(
-    method: "cash" | "card" | "account",
+    method: "cash" | "card" | "account" | "saldo",
     account?: AccountListItem,
+    saldo?: { quoteId: string; posRef: string; terminalRef: string; resent: boolean },
   ): Promise<void> {
+    if (saldoUnknown) { toast(t("saldoSpend.checking"), "error"); return; }
     if (inFlight.current || busy || (lines.length === 0 && !accountRequest.current)) return;
     if (overLimit()) return;
     if (accountRequest.current) method = "account";
     setPending(null);
     // One reference per sale, made before anything is sent: a request that
     // dies on the way and is held and sent again is the same sale, rung once.
-    const posRef = accountRequest.current ? JSON.parse(accountRequest.current).posRef as string : crypto.randomUUID();
+    const posRef = saldo?.posRef ?? (accountRequest.current ? JSON.parse(accountRequest.current).posRef as string : crypto.randomUUID());
     // A held account request has been sent before: this is its retry.
     const retriedAccount = accountRequest.current !== null;
     accountResent.current = retriedAccount;
@@ -200,12 +212,12 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
       ? details.email.trim() || undefined : undefined;
     // The one-sale email already delivers this ticket. A lost card-save reply must not send it twice.
     const skipTicketEmail = details.skipTicketEmail || details.noTicket || Boolean(details.loyaltyCard && saleEmail) || undefined;
-    const sale: HeldSale | null = method === "account" ? null : {
+    const sale: HeldSale | null = method === "account" || saldo ? null : {
       loyaltyAttachment: details.loyaltyCard?.attachment,
       loyaltyLabel: details.loyaltyCard?.attachment ? details.loyaltyCard.suffix : undefined,
       skipTicketEmail,
       preparationPending: navigator.onLine,
-      posRef, collector, collectorContext, restaurantId: restaurant.id, at: new Date().toISOString(), method, items: orderItemsWithRevenue(lines, pricing),
+      posRef, collector, collectorContext, restaurantId: restaurant.id, at: new Date().toISOString(), method: method === "card" ? "card" : "cash", items: orderItemsWithRevenue(lines, pricing),
       // The tax rate it was sold under travels with it: replayed tomorrow, a
       // sale took today's rate (C6, end-to-end review).
       charge: { subtotal: pricing.subtotal, serviceFee: pricing.serviceFee, tip: pricing.tip, discount: pricing.discount, total: pricing.total, taxPct: Number(restaurant.tax_pct) || 0 }, currency: restaurant.currency, tipPct: tipCustom === null ? tipPct : undefined, tipAmount: tipCustom ?? undefined,
@@ -249,7 +261,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     const resumeRefresh = liveRefresh?.hold();
     try {
       // Saving a card address is optional: a failed save must never hold up collected money.
-      if (!retriedAccount && canEmailReceipt && details.saveCardEmail && details.emailConsent && details.loyaltyCard && details.email.trim() && !details.noTicket && details.cardEmail === null) {
+      if (!retriedAccount && !saldo?.resent && canEmailReceipt && details.saveCardEmail && details.emailConsent && details.loyaltyCard && details.email.trim() && !details.noTicket && details.cardEmail === null) {
         const outcome = await saveSaleEmail(details.loyaltyCard.code, details.email.trim());
         if (outcome === "failed") toast(t("cardEmail.saveFailed"), "error");
         if (outcome === "submitted") toast(t("cardEmail.pending"));
@@ -266,6 +278,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           collected: sale ? { at: sale.at, ...sale.charge } : undefined,
           items: lines,
           method,
+          saldoQuote: saldo?.quoteId,
           accountId: account?.id,
           customerName: details.customerName.trim() || undefined,
           note: details.note.trim() || undefined,
@@ -274,7 +287,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           tipAmount: account ? undefined : (tipCustom ?? undefined),
           email: saleEmail,
           noReceipt: details.noTicket || undefined,
-          terminalRef: method === "card" ? details.terminalRef.trim() || undefined : undefined,
+          terminalRef: method === "card" ? (saldo ? saldo.terminalRef : details.terminalRef.trim()) || undefined : undefined,
         });
         if (method === "account" && !accountRequest.current) {
           accountRequest.current = request;
@@ -282,6 +295,11 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           // Saved before it leaves: a reload after the server committed must
           // retry this request and reference, not ring the cart again.
           cart.holdAccount?.({ request, review: accountReview.current });
+        }
+        if (saldo) {
+          // From here the sale may exist: a reload must ask before it sells this cart again.
+          saldoOutcome.current = { state: "unknown" };
+          cart.holdSaldo?.(saldo.quoteId);
         }
         res = await fetch("/api/pos/order", {
           method: "POST",
@@ -294,7 +312,7 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
         // with the sale it already rang.
         offline.setOnline(false);
         if (sale) showHeld(sale, false, paper, Boolean(saleEmail));
-        else toast(t("done.networkError"), "error");
+        else if (!saldo) toast(t("done.networkError"), "error");
         return;
       }
       // The charging marker stays until the body is read and the attempt is
@@ -319,6 +337,11 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           offline.discard(sale);
           // Refused: the cart stays to fix, so it is no longer being charged.
           cart.charging?.(null);
+        }
+        if (saldo) {
+          const short = data.code === "outOfStock" ? shortMessage(data.short ?? [], t) : undefined;
+          saldoOutcome.current = spendOutcome(res.status, short ? { ...data, error: short } : data, saldo.resent, t("done.networkError"));
+          return;
         }
         if (data.code === "outOfStock") {
           // With the numbers in it. The refusal has always known how many are
@@ -348,6 +371,8 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
           }),
         );
       }
+      // Recorded, whatever happens to the paper below.
+      if (saldo) saldoOutcome.current = spendOutcome(res.status, data, saldo.resent, "");
       if (data.receipt === "failed") toast(t("pos.receiptFailed"), "error");
       else if (data.receipt === "sent") toast(t("pos.receiptSent"));
       // No address, or an address the mail never reached: it prints.
@@ -385,6 +410,15 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     }
   }
 
+  /** Ring the cart against a quote. Paid, refused, or not known: the dialog waits for one of the first two. */
+  async function chargeSaldo(quoteId: string, posRef: string, tender: SaldoTender, resent: boolean): Promise<SpendOutcome> {
+    // Nothing leaves when charge() turns back early, so a first send is refused, not lost.
+    saldoOutcome.current = resent ? { state: "unknown" } : { state: "refused", error: t("done.networkError") };
+    await charge(tender.method, undefined, { quoteId, posRef, terminalRef: tender.terminalRef, resent });
+    if (saldoOutcome.current.state !== "unknown") cart.holdSaldo?.(null);
+    return saldoOutcome.current;
+  }
+
   // Not while the first send is on its way: the request is held from the
   // moment it goes out, and «no se confirmó» over a sale being rung read as a
   // sale that had failed. Only once a send ended unconfirmed, and its retries.
@@ -397,5 +431,5 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     // Refs alone do not redraw the panel when the warning is confirmed.
     refreshAccount(n => n + 1);
   }
-  return { charge, busy, pending, setPending: ask, ticket, setTicket, accountRetry, discardAccount };
+  return { charge, chargeSaldo, busy, pending, setPending: ask, ticket, setTicket, accountRetry, discardAccount };
 }

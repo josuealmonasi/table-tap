@@ -1539,12 +1539,16 @@ on the costs screen, and one screen for the whole team:
   valuation. Never counted, the shelf estimate is unknown. New counts use a serial cutoff; older counts retain their date boundary.
   The upgrade freezes legacy rows using the recipe still available then; it
   cannot recover recipes already overwritten before the upgrade.
-- **What to buy**: what a day took over the last 14 days, times the
+- **What to buy**: what a day needed over the last 14 days, times the
   supplier's delivery days plus the days the restaurant buys for (7 unless it
   says otherwise), less what the shelf should hold, rounded up to whole packs
   and grouped by supplier, each list ready to copy into a message. One that
   runs out before a delivery ordered today would arrive says "Pídelo hoy"; one
-  never counted is listed as though the shelf were empty, and says so.
+  never counted is listed as though the shelf were empty, and says so. Sales,
+  kitchen mistakes and staff meals count as need. What spoiled or went unsold
+  does not, because buying for it again repeats the loss; each line shows it as
+  a share of all that left the shelf. It still lowers what the shelf should
+  hold. A returned dish was already counted by its sale.
 
 The tables are server-only — revoked from `anon` and `authenticated`, read and
 written with the secret key scoped to the restaurant — and every read the
@@ -4298,9 +4302,9 @@ the adder's staff row until the insert commits, so a demotion in between makes
 the add refuse.
 
 Products qualify as low at or below the restaurant's stock threshold. Product
-use is the past 14 days of paid, noncancelled orders and recorded product
-waste. Ingredients use the stock screen's purchase suggestions and net use
-from sales and waste. Each section ranks items by estimated days remaining
+use is the past 14 days of paid, noncancelled orders, kitchen mistakes and
+staff meals. Ingredients use the stock screen's purchase suggestions and the
+same use. Neither counts what spoiled or went unsold. Each section ranks items by estimated days remaining
 and gives a buy-by date one day before projected depletion, rounded down and
 clamped to today. Days remaining are clamped at zero even if an estimate shows
 a negative balance. An ingredient without a count shows an unknown balance.
@@ -4965,8 +4969,8 @@ obligation is settled as PR 5b describes, below.
 processor, voucher, drawer or customer account (`payments_saldo_shape`), is
 allocated to its orders like any receipt, and has exactly one debit in the
 journal: `saldo_entries.source_type = 'payment'`, `source_ref` the payment's id.
-`saldo_check_payment_link` checks both directions at commit. Server only: no
-screen offers it yet.
+`saldo_check_payment_link` checks both directions at commit. Staff screens
+offer the shared spend flow described below.
 
 **Staff spend in two steps.** `POST /api/saldo/quote { code, key, maxCents?,
 posRef, items, tipPct?, tipAmount? }` (owner, manager, cashier) or `{ code, key,
@@ -4987,6 +4991,34 @@ otherwise): the bill then stays owed whole, and what a terminal already took is
 recorded as an ordinary partial collection. A quote ends after two hours. A
 newer quote of the same card for the same sale replaces the older one, and
 `POST /api/saldo/cancel { quoteId }` gives the held part back.
+The staff screens share one quote dialog (`useSaldoSpend`). It scans or accepts
+the card code, shows what the balance covers and what is left, then records the
+rest as cash or the restaurant's terminal payment. The till submits the same
+`posRef` and quote to `/api/pos/order`; bills submit the quote to
+`/api/saldo/collect`. The code stays in component memory.
+
+A collection, once sent, ends only as recorded or refused. While its answer is
+lost the tender cannot change, "try again" repeats the same request, and
+leaving asks `/api/saldo/cancel` first: under the money lock that either gives
+the quote back, so it can never be collected, or answers `quote_settled`, and
+the dialog then repeats the request to finish the sale. With no answer the
+dialog stays open. After an unanswered send, only a refusal that names the
+quote counts as one (`spendOutcome`); a rate limit or a closed kitchen does
+not. The till keeps the quote's id on the device (`tt-pos-cart:<id>:saldo`,
+never the card's code) from before the send until it is resolved. A reload asks
+the same question and charges nothing until it is answered
+(`useSaldoRecovery`): a collected cart is cleared, any other is charged again.
+A refusal after a terminal charge says what to do with it: a partial payment on
+a bill, a cancelled terminal charge at the till, which has no bill. The
+confirmation says what is left on the card, except on a replayed till sale,
+whose stored ticket does not carry it.
+
+The button is decided on the server: it is shown for MXN when the plan carries
+Saldo and its owner switch is on, or when this restaurant already has an
+account. Account data and the account count are not sent to the browser.
+Counter staff who can ring sales see it at the till; all roles that can settle
+bills, including waiters, may see it on bills. Offline and non-MXN screens do
+not offer it. Open-account charges remain refused.
 While a bill's quote is open and inside its 15 minutes no card page opens on
 those orders (`saldo_block_checkout_v1`, `checkout_scope_busy`), so a diner
 cannot pay by card what staff are collecting. A repeated collection with another

@@ -24,6 +24,7 @@ import RefundsDue from "@/components/dashboard/RefundsDue.react-component";
 import { refundsDue } from "@/lib/refunds/due-list";
 import type { Order } from "@/lib/types";
 import { billRequestCurrencies } from "@/lib/bill-request-currency";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -200,6 +201,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
         canCollectInParts={Boolean(plan && can(plan.limits, "waiterService"))}
         canDiscount={Boolean(plan && can(plan.limits, "staffDiscounts"))}
         canChargeAccount={Boolean(plan && can(plan.limits, "openAccounts"))}
+        canOfferSaldo={await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null)}
         askedToPay={(asking ?? []).map(a => a.table_id).filter(Boolean) as string[]}
         loyalty={await loyaltyOn(r.id, plan?.limits ?? null)}
       >

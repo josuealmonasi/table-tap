@@ -10187,3 +10187,11 @@ made it owed again, and paid twice. The first try's failure now counts only
 while nothing else has tried or paid, and the row's guard refuses it too. Caught
 by the `pnpm sql` case
 `saldo_old_failure_never_reopens_an_obligation_settled_another_way`.
+## A demo pickup that quietly broke a check nobody ran (2026-12-18)
+
+The seed gained a paid pickup waiting at the counter, and on Caja a waiting
+pickup rightly keeps the kitchen's board open. "Caja · a kitchen login" still
+expected the sentence that says there is no screen, but no later change had
+that page in its scope, so it first failed on two unrelated pull requests. The
+case now sets the pickup aside, and a second one checks that the board stays
+open while a pickup waits. Caught by `pnpm promises`.

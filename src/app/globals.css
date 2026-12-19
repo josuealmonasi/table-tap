@@ -666,8 +666,8 @@ a.tt-btn {
 }
 .tt-corte-table {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) auto auto auto auto;
-  min-width: 460px;
+  grid-template-columns: minmax(150px, 1fr) auto auto auto auto auto;
+  min-width: 540px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
@@ -687,6 +687,11 @@ a.tt-btn {
 .tt-corte-row > * {
   padding: var(--tt-space-3) 0;
   border-bottom: 1px solid var(--tt-line);
+}
+.tt-corte-head > *:not(:first-child),
+.tt-corte-row > *:not(:first-child),
+.tt-corte-sum > *:not(:first-child) {
+  white-space: nowrap;
 }
 .tt-corte-sum > * {
   padding: var(--tt-space-3) 0 0;
@@ -971,6 +976,7 @@ a.tt-btn {
 .tt-till-main strong {
   font-size: 26px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .tt-till-main .tt-muted {
   font-size: 13px;
@@ -985,6 +991,7 @@ a.tt-btn {
 .tt-till-split strong {
   color: var(--tt-ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ── The counter till ──────────────────────────────────────────────────────
@@ -2506,6 +2513,32 @@ a.tt-btn {
 /* The waiter's calculator: what the table ordered, what is in, what is left. */
 .tt-calc-figures {
   margin-bottom: var(--tt-space-4);
+}
+/* Paying with Saldo: one column of steps, evenly apart. */
+.tt-saldo-spend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-4);
+}
+.tt-saldo-spend .tt-field-error {
+  margin: 0;
+}
+.tt-saldo-figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+  margin: 0;
+}
+.tt-saldo-figures > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--tt-space-3);
+}
+.tt-saldo-figures dd {
+  margin: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 /* The three answers to "how much are they paying?", as one set of options.
    Same pills as the tip chips, which is what they are — a row of choices — so
