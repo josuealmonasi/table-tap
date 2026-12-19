@@ -4985,21 +4985,27 @@ otherwise): the bill then stays owed whole, and what a terminal already took is
 recorded as an ordinary partial collection. A quote ends after two hours. A
 newer quote of the same card for the same sale replaces the older one, and
 `POST /api/saldo/cancel { quoteId }` gives the held part back.
-The staff screens share one quote dialog. It scans or accepts the card code,
-shows the held amount and remainder, then records the remainder as cash or the
-restaurant's terminal payment. The till submits the same `posRef` and quote to
-`/api/pos/order`; bills submit the quote to `/api/saldo/collect`. A retry keeps
-the same quote and till reference. Leaving the quote step cancels its hold;
-changing the sale cancels it before starting a new attempt. The code stays in
-component memory. A lost response is retried against that same quote, never
-quoted again automatically after the other tender may have been taken. A
-terminal payment followed by a refused collection leaves the bill owed and the
-terminal amount must be recorded as a partial payment.
-The POS route's normal settlement answer includes the remaining balance. Its
-`existingTicket` replay after a lost response does not include that value, so
-the staff screen says to check the card balance on that replay; returning the
-same exact figure would require an API response change, which this UI change
-does not make.
+The staff screens share one quote dialog (`useSaldoSpend`). It scans or accepts
+the card code, shows what the balance covers and what is left, then records the
+rest as cash or the restaurant's terminal payment. The till submits the same
+`posRef` and quote to `/api/pos/order`; bills submit the quote to
+`/api/saldo/collect`. The code stays in component memory.
+
+A collection, once sent, ends only as recorded or refused. While its answer is
+lost the tender cannot change, "try again" repeats the same request, and
+leaving asks `/api/saldo/cancel` first: under the money lock that either gives
+the quote back, so it can never be collected, or answers `quote_settled`, and
+the dialog then repeats the request to finish the sale. With no answer the
+dialog stays open. After an unanswered send, only a refusal that names the
+quote counts as one (`spendOutcome`); a rate limit or a closed kitchen does
+not. The till keeps the quote's id on the device (`tt-pos-cart:<id>:saldo`,
+never the card's code) from before the send until it is resolved. A reload asks
+the same question and charges nothing until it is answered
+(`useSaldoRecovery`): a collected cart is cleared, any other is charged again.
+A refusal after a terminal charge says what to do with it: a partial payment on
+a bill, a cancelled terminal charge at the till, which has no bill. The
+confirmation says what is left on the card, except on a replayed till sale,
+whose stored ticket does not carry it.
 
 The button is decided on the server: it is shown for MXN when the plan carries
 Saldo and its owner switch is on, or when this restaurant already has an

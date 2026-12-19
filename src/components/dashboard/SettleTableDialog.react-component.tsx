@@ -299,7 +299,7 @@ export default function SettleTableDialog({
             >
               {t("settle.card")}
             </button>
-            {canOfferSaldo && online && currency === "MXN" && slotSplits.length === 0 && <button className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2" disabled={busy} onClick={() => setSaldoOpen(true)}>{t("till.saldo")}</button>}
+            {canOfferSaldo && online && currency === "MXN" && slotSplits.length === 0 && <button className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2" disabled={busy} onClick={() => setSaldoOpen(true)}>{t("saldoSpend.paid")}</button>}
             {/* Tables only: a counter order is one person at a till paying
                 for one thing, and offering to divide it is offering something
                 nobody standing there has ever asked for. */}

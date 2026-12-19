@@ -116,7 +116,7 @@ export default function PosSalePanel({
         >
           {t("pos.chargeCard")}
         </button>
-        {canOfferSaldo && <button type="button" className="tt-btn tt-btn-outline" disabled={locked} onClick={onSaldo}>{t("till.saldo")}</button>}
+        {canOfferSaldo && <button type="button" className="tt-btn tt-btn-outline" disabled={locked} onClick={onSaldo}>{t("saldoSpend.charge")}</button>}
         {canChargeAccount && (
           <PosAccountCharge
             amount={accountAmount}

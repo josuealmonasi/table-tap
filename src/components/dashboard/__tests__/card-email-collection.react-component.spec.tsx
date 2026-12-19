@@ -59,7 +59,7 @@ it("the part calculator preserves the skip chosen on the collection sheet", asyn
 it("offers Saldo on a bill when the server enables it, including the waiter bill route", async () => {
   await render(<SettleTableDialog open tableId="table" restaurantId="r" tableLabel="1" currency="MXN" canApprove={false}
     canOfferSaldo onSettled={vi.fn()} onClose={vi.fn()} />);
-  expect(host.textContent).toContain(t("till.saldo"));
+  expect(host.textContent).toContain(t("saldoSpend.paid"));
 });
 it("shares the attachment read and leaves only the calculator polling the bill", async () => {
   vi.useFakeTimers();

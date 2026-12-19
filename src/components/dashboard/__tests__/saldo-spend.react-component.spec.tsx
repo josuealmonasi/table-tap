@@ -52,7 +52,7 @@ it("adds cash, card and Saldo to the collected total, and hides the till option 
   expect(host.textContent).toContain(formatMoney(30, "MXN"));
   await render(<PosSalePanel lines={[]} items={[]} currency="MXN" total={0} accountAmount={0} locked={false} canChargeAccount={false}
     onCharge={vi.fn()} onChargeAccount={vi.fn()} onChangeQty={vi.fn()} onEdit={vi.fn()} canOfferSaldo={false} />);
-  expect(host.textContent).not.toContain("Saldo");
+  expect(host.textContent).not.toContain("Cobrar con saldo");
 });
 
 it("keeps waiters eligible for bill settlement and out of the till", () => {
