@@ -12,19 +12,19 @@ import { account, bonus, debit, figures, hold, key, load, login, venue } from ".
 // commit in under lock_restaurant_money.
 
 /** A venue with a cashier and a card holding `cents`. */
-async function wallet(db, cents, { role = "cashier" } = {}) {
+export async function wallet(db, cents, { role = "cashier" } = {}) {
   const { id: tenant, owner } = await venue(db);
   const card = await account(db, tenant);
   await load(db, tenant, card.id, cents);
   return { tenant, owner, card, staff: await login(db, tenant, role) };
 }
 
-const quoteBill = (db, f, orders, { table = null, tip = 0, ceiling = null, clientKey = key(), digest = f.card.digest,
+export const quoteBill = (db, f, orders, { table = null, tip = 0, ceiling = null, clientKey = key(), digest = f.card.digest,
   user = f.staff, tenant = f.tenant } = {}) =>
   value(db, "select saldo_quote_bill_v1($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10) as value",
     [tenant, f.card.id, digest, user, actor, table, orders, tip, ceiling, clientKey]);
 
-const settle = (db, f, quote, method = null, { shift = null, terminal = null, user = f.staff } = {}) =>
+export const settle = (db, f, quote, method = null, { shift = null, terminal = null, user = f.staff } = {}) =>
   value(db, "select saldo_settle_quote_v1($1, $2, $3, $4, $5, $6, $7, null) as value",
     [f.tenant, quote.quote_id, user, actor, method, terminal, shift]);
 
@@ -363,16 +363,6 @@ export const saldoSpendCases = [
     // Paying with what is left is never a way around the remaining figure.
     await hold(db, f.tenant, f.card.id, f.card.digest, 2000);
     await refused(db, "saldo_refused:insufficient", () => payBill(db, f, place.table, [two], 10000));
-  }],
-  ["saldo_sale_refund_is_refused_by_name_until_pr_5", async db => {
-    const f = await wallet(db, 4000);
-    const id = await order(db, f.tenant);
-    await settle(db, f, await quoteBill(db, f, [id]), "cash");
-    await flush(db);
-    await refused(db, "saldo_refused:refund_deferred", () => db.query(
-      "select prepare_order_refund($1, $2, $3, '[]', true, null, null, null)", [f.tenant, id, actor]));
-    assert.equal((await sale(db, id)).paid, true);
-    assert.equal(await count(db, "refund_operations where restaurant_id = $1", [f.tenant]), 0);
   }],
   ["saldo_payment_and_debit_exist_only_together", async db => {
     const f = await wallet(db, 20000);

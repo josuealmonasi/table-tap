@@ -54,7 +54,7 @@ const SPEND_REFUSALS: Partial<Record<SaldoRefusal | "offline", [string, number]>
   rest_tender: ["apiErr.saldoRestTender", 400],
   tip_tender: ["apiErr.saldoTipTender", 409],
   online_mixed: ["apiErr.saldoOnlineMixed", 409],
-  refund_deferred: ["apiErr.saldoRefundDeferred", 409],
+  return_unmatched: ["apiErr.saldoReturnUnmatched", 409],
   key_reused: ["apiErr.saldoSpendRetryChanged", 409],
   client_key: ["apiErr.saldoSpendFailed", 400],
 };

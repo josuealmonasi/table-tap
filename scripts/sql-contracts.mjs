@@ -46,7 +46,8 @@ function developmentConnection() {
     database: decodeURIComponent(database.pathname.slice(1)),
     ssl: { rejectUnauthorized: false },
     connectionTimeoutMillis: 5_000,
-    max: 1,
+    // The case's own connection, and one more for a case about two people at once.
+    max: 2,
   };
 }
 
@@ -56,7 +57,7 @@ async function runCase(pool, test) {
   try {
     await db.query("begin");
     await db.query("set local statement_timeout = '15s'");
-    await test(db);
+    await test(db, () => pool.connect());
     await db.query("set constraints all immediate");
   } finally {
     try {
