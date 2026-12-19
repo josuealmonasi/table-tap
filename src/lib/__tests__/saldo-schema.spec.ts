@@ -57,11 +57,14 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_queue_charge_read_v1", "text, boolean, text"],
   ["saldo_finish_charge_read_v1", "uuid, uuid, int"],
   ["saldo_count_charge_read_failure_v1", "uuid, uuid, int, int"],
+  // A lost card, changed by two people
+  ["saldo_request_card_change_v1", "uuid, uuid, uuid, text, uuid, text, text"],
+  ["saldo_decide_card_request_v1", "uuid, uuid, uuid, boolean"],
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
   "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
   "saldo_refund_obligations", "saldo_quotes", "saldo_lot_returns",
-  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads"];
+  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads", "saldo_card_requests"];
 
 describe("saldo's SQL is server-only and torn down", () => {
   it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
@@ -92,7 +95,7 @@ describe("saldo's SQL is server-only and torn down", () => {
       "saldo_finish_refund_obligation_v1", "saldo_quote_till_v1", "saldo_quote_bill_v1", "saldo_settle_quote_v1",
       "saldo_cancel_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1", "saldo_refund_load_v1",
       "saldo_settle_refund_v1", "saldo_record_attempt_v1", "saldo_record_dashboard_refund_v1", "saldo_finish_charge_read_v1",
-      "saldo_resolve_clawback_v1", "saldo_retry_charge_read_v1"]) {
+      "saldo_resolve_clawback_v1", "saldo_retry_charge_read_v1", "saldo_request_card_change_v1", "saldo_decide_card_request_v1"]) {
       const fn = body(name);
       const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
       expect(lock, name).toBeGreaterThan(0);

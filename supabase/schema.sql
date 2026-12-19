@@ -12291,7 +12291,9 @@ begin
     -- Top-ups given back, each Stripe attempt, and what was paid by hand (PR 5b).
     'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts',
     -- What Stripe took back on a top-up's charge, and what was short (PR 5c).
-    'saldo_clawbacks'
+    'saldo_clawbacks',
+    -- Who asked for a lost card's change, and who decided it.
+    'saldo_card_requests'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -27211,3 +27213,116 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.saldo_stuck_cases_v1(int) from public, anon, authenticated;
 grant execute on function public.saldo_stuck_cases_v1(int) to service_role;
+
+
+-- Saldo, a lost card: what one manager asks and a different one decides.
+-- Freezing needs one person; using the balance again needs two, each from
+-- their own login. saldo_audit keeps the decision itself.
+create table if not exists saldo_card_requests (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  action text not null check (action in ('unfreeze', 'reissue')),
+  -- The top-up whose receipt the claimant showed: required for a new card.
+  funding_id uuid,
+  reason text not null check (char_length(btrim(reason)) between 3 and 500),
+  requested_by uuid not null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  decided_by uuid,
+  decided_at timestamptz,
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  constraint saldo_card_requests_proof check (action <> 'reissue' or funding_id is not null),
+  constraint saldo_card_requests_decided check ((status = 'pending') = (decided_by is null)
+    and (decided_by is null) = (decided_at is null)),
+  constraint saldo_card_requests_second_person check (status <> 'approved' or decided_by <> requested_by)
+);
+create unique index if not exists saldo_card_requests_one_pending on saldo_card_requests (restaurant_id, account_id)
+  where status = 'pending';
+alter table saldo_card_requests enable row level security;
+revoke all on saldo_card_requests from anon;
+revoke all on saldo_card_requests from public, authenticated, service_role;
+grant select on saldo_card_requests to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.saldo_request_card_change_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
+  p_action text, p_funding uuid, p_reason text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_row public.saldo_card_requests; v_account public.saldo_accounts;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'actor', p_actor, 'action', p_action,
+    'funding', p_funding, 'reason', p_reason)::text);
+  select * into v_row from public.saldo_card_requests q where q.restaurant_id = p_restaurant and q.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'replayed', true);
+  end if;
+  if public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  if p_action is null or p_action not in ('unfreeze', 'reissue') then raise exception 'saldo_refused:card_request'; end if;
+  if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'frozen' then raise exception 'saldo_refused:not_frozen'; end if;
+  if p_action = 'reissue' and v_account.card_id is null then raise exception 'saldo_refused:card'; end if;
+  if (p_action = 'reissue' or p_funding is not null) and not exists (select 1 from public.saldo_fundings f
+      where f.restaurant_id = p_restaurant and f.id = p_funding and f.account_id = p_account and f.status = 'credited') then
+    raise exception 'saldo_refused:evidence';
+  end if;
+  if exists (select 1 from public.saldo_card_requests q
+      where q.restaurant_id = p_restaurant and q.account_id = p_account and q.status = 'pending') then
+    raise exception 'saldo_refused:request_pending';
+  end if;
+  insert into public.saldo_card_requests (restaurant_id, account_id, action, funding_id, reason, requested_by, client_key, request_hash)
+    values (p_restaurant, p_account, p_action, p_funding, btrim(p_reason), p_actor, p_client_key, v_hash)
+    returning * into v_row;
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'replayed', false);
+end $$;
+revoke all on function public.saldo_request_card_change_v1(uuid, uuid, uuid, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_request_card_change_v1(uuid, uuid, uuid, text, uuid, text, text) to service_role;
+
+-- The second person's answer. Anyone who may decide may also reject, the one
+-- who asked included: that only withdraws it. Approving a new card answers its
+-- code, and answers it again to the same person for 15 minutes, in case the
+-- first answer was lost; after that the code is readable by nobody.
+create or replace function public.saldo_decide_card_request_v1(p_restaurant uuid, p_request uuid, p_actor uuid, p_approve boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_card_requests; v_done jsonb; v_evidence text; v_key text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  select * into v_row from public.saldo_card_requests q where q.restaurant_id = p_restaurant and q.id = p_request for update;
+  if not found or p_approve is null then raise exception 'saldo_refused:card_request'; end if;
+  if v_row.status <> 'pending' and (v_row.decided_by <> p_actor or p_approve <> (v_row.status = 'approved')
+      or v_row.decided_at < pg_catalog.clock_timestamp() - interval '15 minutes') then
+    raise exception 'saldo_refused:request_decided';
+  end if;
+  if p_approve then
+    if v_row.requested_by = p_actor then raise exception 'saldo_refused:same_approver'; end if;
+    v_key := 'card-request:' || v_row.id;
+    if v_row.action = 'reissue' then
+      select 'Folio ' || f.folio into v_evidence from public.saldo_fundings f
+       where f.restaurant_id = p_restaurant and f.id = v_row.funding_id;
+      v_done := public.saldo_reissue_card_v1(p_restaurant, v_row.account_id, v_row.requested_by, p_actor, v_evidence, v_row.reason, v_key);
+    else
+      v_done := public.saldo_unfreeze_v1(p_restaurant, v_row.account_id, v_row.requested_by, p_actor, v_row.reason, v_key);
+    end if;
+  end if;
+  if v_row.status = 'pending' then
+    update public.saldo_card_requests set status = case when p_approve then 'approved' else 'rejected' end,
+      decided_by = p_actor, decided_at = pg_catalog.clock_timestamp() where id = v_row.id;
+  end if;
+  return jsonb_build_object('id', v_row.id, 'action', v_row.action, 'status', case when p_approve then 'approved' else 'rejected' end,
+    'card_id', v_done->>'card_id', 'code', v_done->>'code', 'replayed', v_row.status <> 'pending');
+end $$;
+revoke all on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) to service_role;

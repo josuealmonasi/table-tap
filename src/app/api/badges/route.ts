@@ -24,7 +24,7 @@ function readyOrders(db: ReturnType<typeof createAdminClient>, restaurantId: str
 export async function GET(): Promise<NextResponse> {
   const staff = await actingStaffWithRestaurant();
   if (!staff) return await apiError("apiErr.forbidden", 403);
-  const { actor, restaurant } = staff;
+  const { actor, restaurant, userId } = staff;
 
   // Switched off for the restaurant means switched off for everyone in it.
   if (restaurant.badges_enabled === false) {
@@ -35,7 +35,7 @@ export async function GET(): Promise<NextResponse> {
   const manages = MANAGES(actor.role);
   const db = createAdminClient();
   const unused = { count: 0, error: null };
-  const [cooking, ready, discounts, writeOffs] = await Promise.all([
+  const [cooking, ready, discounts, writeOffs, lostCards] = await Promise.all([
     manages || actor.role === "kitchen" ? db
       .from("orders")
       .select("id", { count: "exact", head: true })
@@ -53,8 +53,14 @@ export async function GET(): Promise<NextResponse> {
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", actor.restaurantId)
       .eq("status", "pending") : unused,
+    // Somebody else's: whoever asked for a lost card's change cannot approve it.
+    manages ? db
+      .from("saldo_card_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("restaurant_id", actor.restaurantId)
+      .eq("status", "pending").neq("requested_by", userId) : unused,
   ]);
-  if ([cooking, ready, discounts, writeOffs].some(result => result.error)) {
+  if ([cooking, ready, discounts, writeOffs, lostCards].some(result => result.error)) {
     return await apiError("apiErr.generic", 503);
   }
 
@@ -62,7 +68,7 @@ export async function GET(): Promise<NextResponse> {
     badges: badgesFor(actor.role, {
       cooking: cooking.count ?? 0,
       ready: ready.count ?? 0,
-      approvals: (discounts.count ?? 0) + (writeOffs.count ?? 0),
+      approvals: (discounts.count ?? 0) + (writeOffs.count ?? 0) + (lostCards.count ?? 0),
     }),
   });
 }

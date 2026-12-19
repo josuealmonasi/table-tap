@@ -83,6 +83,30 @@ const REFUND_REFUSALS: Partial<Record<SaldoRefusal, [string, number]>> = {
   client_key: ["apiErr.saldoRefundFailed", 400],
 };
 
+/** A refusal about a lost card, as a route answers it. */
+const CARD_REFUSALS: Partial<Record<SaldoRefusal, [string, number]>> = {
+  role: ["apiErr.forbidden", 403],
+  account: ["apiErr.saldoCardNotFound", 404],
+  card: ["apiErr.saldoCardGone", 409],
+  already_frozen: ["apiErr.saldoCardAlreadyFrozen", 409],
+  not_frozen: ["apiErr.saldoCardNotFrozen", 409],
+  same_approver: ["apiErr.saldoCardSamePerson", 409],
+  evidence: ["apiErr.saldoCardEvidence", 400],
+  reason: ["apiErr.saldoCardReason", 400],
+  card_request: ["apiErr.saldoCardRequestGone", 404],
+  request_pending: ["apiErr.saldoCardPending", 409],
+  request_decided: ["apiErr.saldoCardDecided", 409],
+  key_reused: ["apiErr.saldoCardRetryChanged", 409],
+  client_key: ["apiErr.saldoCardFailed", 400],
+};
+
+/** The answer for a refused lost-card step, with its code beside it like a load's. */
+export async function cardRefusal(refusal: SaldoRefusal | null): Promise<NextResponse> {
+  const known = refusal ? CARD_REFUSALS[refusal] : undefined;
+  if (!known) return await apiError("apiErr.saldoCardFailed", 500);
+  return await apiError(known[0], known[1], undefined, { refusal });
+}
+
 /** The answer for a refused refund, with its code beside it like a load's. */
 export async function refundRefusal(refusal: SaldoRefusal | null): Promise<NextResponse> {
   const known = refusal ? REFUND_REFUSALS[refusal] : undefined;

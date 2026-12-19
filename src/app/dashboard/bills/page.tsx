@@ -26,6 +26,8 @@ import type { Order } from "@/lib/types";
 import { billRequestCurrencies } from "@/lib/bill-request-currency";
 import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 import SaldoRefunds from "@/components/dashboard/SaldoRefunds.react-component";
+import SaldoLostCard from "@/components/dashboard/SaldoLostCard.react-component";
+import { pendingCardRequests } from "@/lib/saldo/card-requests";
 
 export const dynamic = "force-dynamic";
 
@@ -230,7 +232,10 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
           canRefund={Boolean(stripeAccount?.stripe_account_id)}
         />
         {MANAGES(membership.role) && (canOfferSaldo || owesSaldo) && me && (
-          <SaldoRefunds restaurantId={r.id} userId={me.id} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
+          <>
+            <SaldoLostCard requests={await pendingCardRequests(createAdminClient(), r.id, me.id)} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
+            <SaldoRefunds restaurantId={r.id} userId={me.id} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
+          </>
         )}
         {/* Above the log, because counting your own drawer is a thing you do
             at the end of a shift and the log is a thing you read afterwards. */}
