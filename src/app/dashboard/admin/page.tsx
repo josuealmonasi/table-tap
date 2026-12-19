@@ -7,6 +7,7 @@ import AdminMfaNudge from "@/components/dashboard/admin/AdminMfaNudge.react-comp
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allPlans } from "@/lib/plan-server";
 import { readPlatformHealth } from "@/lib/admin-health";
+import { readStuckCases } from "@/lib/saldo/stuck-cases";
 import { adminPlanPrices } from "@/lib/admin-prices";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import AdminPanel, {
@@ -118,6 +119,7 @@ export default async function AdminPage() {
         plans={(await allPlans()).map(p => p.plan)}
         // One failed count must not take the console down with it.
         health={await readPlatformHealth().catch(err => { console.error("admin health", err); return null; })}
+        saldoCases={await readStuckCases(createAdminClient()).catch(err => { console.error("admin saldo cases", err); return null; })}
         prices={await adminPlanPrices()}
       />
     </ConfirmProvider>

@@ -127,6 +127,7 @@ const ROUTES = [
   { m: "GET", p: "/api/table-bill?tableId=", allow: SERVES, needsTable: true },
   // No field at all: answered ok before anything is written.
   { m: "POST", p: "/api/settings", body: {}, allow: MANAGES, passes: 200 },
+  { m: "POST", p: "/api/saldo/settings", body: { enabled: false, caps: { max_load_cents: 1.5 }, key: "roles-probe-key" }, allow: OWNER, passes: 400 },
   { m: "POST", p: "/api/coupons", body: { code: "not a code", kind: "percent", value: 5 }, allow: MANAGES, passes: 400 },
   // Not an address at all, so nothing reaches Supabase. The probe was a real
   // address with an account — refused only because the account existed, and
@@ -135,6 +136,7 @@ const ROUTES = [
   { m: "POST", p: "/api/facturas/staff/match", body: {}, allow: MANAGES, passes: 400 },
   { m: "POST", p: "/api/facturas/staff/files", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/facturas/staff/export", allow: MANAGES, passes: 200 },
+  { m: "GET", p: "/api/saldo/report?month=2026-12", allow: MANAGES, passes: 200 },
   { m: "POST", p: "/api/staff", body: { email: "not an address", role: "waiter" }, allow: OWNER, passes: 400 },
   // Customer accounts: everyone who takes money, never the kitchen. Every
   // write probe is refused on its shape — no name, no account, no amount — so
@@ -185,6 +187,7 @@ const ROUTES = [
   { m: "GET", p: "/api/admin/audit", allow: [], passes: 200 },
   { m: "PATCH", p: "/api/admin/restaurants", body: {}, allow: [], passes: 400 },
   { m: "DELETE", p: "/api/admin/restaurants", body: {}, allow: [], passes: 400 },
+  { m: "PATCH", p: "/api/admin/restaurants/saldo-cases", body: {}, allow: [], passes: 400 },
   { m: "POST", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
   { m: "PATCH", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
   { m: "DELETE", p: "/api/admin/users", body: {}, allow: [], passes: 400 },

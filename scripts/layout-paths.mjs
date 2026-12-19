@@ -109,6 +109,7 @@ export const PUBLIC = [
   "/forgot-password",
   "/reset-password",
   "/terminos",
+  "/terminos/saldo",
   "/privacidad",
   // The "stop emailing my tickets" page a ticket email links to.
   "/tickets/stop",
