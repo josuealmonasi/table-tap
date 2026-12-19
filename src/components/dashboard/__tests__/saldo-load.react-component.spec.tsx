@@ -110,6 +110,28 @@ it("repeats a lost request word for word, stays open meanwhile, and stores nothi
   expect(document.querySelector("[role=dialog]")!.textContent).toContain("saldoLoad.folio 3");
 });
 
+it.each([
+  ["the login ended", { status: 403, body: { error: "No access" } }],
+  ["too many tries", { status: 429, body: { error: "Wait" } }],
+  ["Saldo went off meanwhile", { status: 409, body: { error: "Off", refusal: "unavailable" } }],
+])("keeps the same request when a retry is turned away before it is looked up: %s", async (_why, answer) => {
+  answers = [null, answer, { status: 200, body: { amountCents: 50000, folio: 5 } }];
+  await fill();
+  for (let i = 0; i < 3; i++) await act(async () => submit().click());
+  expect(sent[2]).toEqual(sent[0]);
+  expect(document.querySelector("[role=dialog]")!.textContent).toContain("saldoLoad.folio 5");
+});
+
+it("lets a retry go once its refusal proves the first try credited nothing", async () => {
+  answers = [null, { status: 409, body: { error: "Over the limit", refusal: "cap_balance" } }, null];
+  await fill();
+  await act(async () => submit().click());
+  await act(async () => submit().click());
+  expect(document.querySelector<HTMLInputElement>("#saldo-load-amount")!.disabled).toBe(false);
+  await act(async () => submit().click());
+  expect(sent[2].key).not.toBe(sent[0].key);
+});
+
 it("shows a refusal and starts a new request after it", async () => {
   answers = [{ status: 409, body: { error: "Over the limit" } }, { status: 200, body: { amountCents: 10000, folio: 4 } }];
   await fill();
