@@ -166,9 +166,19 @@ async function navigate(request, page, started) {
 }
 self.addEventListener("fetch", event => {
   const request = event.request;
+  const url = new URL(request.url);
+  const path = url.pathname;
+  // A tab with an older bundle can still ask using a query credential.
+  // Ask the clean endpoint for its localized reload response instead.
+  if (url.origin === self.location.origin
+    && ["/api/rewards", "/api/loyalty/lookup", "/api/loyalty/card-email"].includes(path.replace(/\/$/, ""))
+    && (url.searchParams.has("c") || url.searchParams.has("code"))) {
+    event.respondWith(fetch(new URL(path, url.origin), { credentials: "same-origin", cache: "no-store" }));
+    return;
+  }
   if (request.method !== "GET") return;
-  const path = new URL(request.url).pathname;
   if (request.mode === "navigate") {
+    if (path === "/rewards" || path === "/rewards/") return;
     event.respondWith(navigate(request, PAGES.includes(path) ? path : null, generation));
   } else if (path.startsWith("/_next/static/")) {
     event.respondWith((async () => {

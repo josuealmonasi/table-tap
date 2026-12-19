@@ -5,7 +5,9 @@ import { expect, it } from "vitest";
 const schema = readFileSync("supabase/schema.sql", "utf8");
 const proposal = schema;
 function body(sql: string, name: string): string {
-  const start = sql.lastIndexOf(`create or replace function public.${name}(`);
+  // The first definition is the writer; the one after it is the deployed
+  // signature, a one-line delegate kept for the deploy window (2026-11-25).
+  const start = sql.indexOf(`create or replace function public.${name}(`);
   if (start < 0) throw new Error(`Missing function ${name}`);
   return sql.slice(start).split("$$;")[0];
 }
@@ -18,7 +20,7 @@ function preservesDrawerCalculation(sql: string): boolean {
   const withdrawals = totals.split("withdrawals as (")[1]?.split(", unclassified as (")[0]?.trim() ?? "";
   return withdrawals.startsWith("select coalesce(sum(m.amount), 0) amount,")
     && withdrawals.endsWith("and m.kind = 'withdrawal' and m.currency = s.currency )")
-    && totals.includes("'expected', round(s.opening_amount + r.amount + u.amount - f.amount - h.amount - w.amount, 2)");
+    && totals.includes("'expected', round(s.opening_amount + r.amount + u.amount + sl.amount - sr.amount - f.amount - h.amount - w.amount, 2)");
 }
 it("adds a checked non-null purpose defaulting old movements to other", () => {
   expect(schema).toContain("add column if not exists purpose text not null default 'other'\n  check (purpose in ('tips', 'other'))");
@@ -55,7 +57,7 @@ it("reports only tip-purpose withdrawals as tips_out while preserving the full d
   const sql = body(proposal, "cash_shift_totals");
   expect(sql).toContain("coalesce(sum(m.amount) filter (where m.purpose = 'tips'), 0) tips_out");
   expect(sql).toContain("'tips_out', round(w.tips_out, 2)");
-  expect(sql).toContain("'expected', round(s.opening_amount + r.amount + u.amount - f.amount - h.amount - w.amount, 2)");
+  expect(sql).toContain("'expected', round(s.opening_amount + r.amount + u.amount + sl.amount - sr.amount - f.amount - h.amount - w.amount, 2)");
   expect(preservesDrawerCalculation(proposal)).toBe(true);
 });
 it.each([

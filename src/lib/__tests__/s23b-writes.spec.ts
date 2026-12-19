@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { harness } from "./s23b-hook-harness";
 import type { EditorContext } from "@/hooks/menu-editor/types";
-const mocks = vi.hoisted(() => ({ from: vi.fn(), toast: vi.fn(), refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), toast: vi.fn(), refresh: vi.fn() }));
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), ...await import("./s23b-hook-harness").then(h => ({ useState: h.useState })) }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ from: mocks.from }) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => mocks.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
 import { makeWriter } from "@/hooks/menu-editor/writer";
@@ -26,7 +26,7 @@ function query(result: Result) {
   return chain;
 }
 function context() {
-  const base = { supabase: { from: mocks.from }, restaurantId: "r", toast: mocks.toast, t: (key: string) => key, reload, ready: async () => true,
+  const base = { supabase: { from: mocks.from, rpc: mocks.rpc }, restaurantId: "r", toast: mocks.toast, t: (key: string) => key, reload, ready: async () => true,
     menus: [{ id: "m", active: true, schedule: null, sort_order: 0 }], sections: [], products: [], addons: [{ id: "extra", price: 5, available: true }], links: {},
     setMenus: vi.fn(), setProducts: vi.fn(), setAddons: vi.fn(),
   };
@@ -84,9 +84,29 @@ it("5 / Q8: a zero-row import cannot claim a dish was added", async () => {
   expect(await importActions(context()).importRows("m", [{ line: 1, name: "Dish", price: 10, category: null, description: "", emoji: "" }])).toBe(0);
   expect(mocks.toast).toHaveBeenCalledWith("write.importMenu", "error");
 });
+it.each([{ category: "C".repeat(61) }, { emoji: "🍽".repeat(17) }])("validates import fields before any database writes: %j", async fields => {
+  const rows = [{ line: 2, name: "Dish", price: 10, category: "New category", description: "", emoji: "🍽", ...fields }];
+  expect(await importActions(context()).importRows("m", rows)).toBe(0);
+  expect(mocks.from).not.toHaveBeenCalled();
+  expect(mocks.toast).toHaveBeenCalledWith("write.importMenu", "error");
+});
 it("5 / Q8: a bulk delete cannot confirm after changing only one of two rows", async () => {
-  query({ data: [{ id: "a" }], error: null });
+  mocks.rpc.mockResolvedValueOnce({ data: [{ id: "a" }], error: null });
   expect(await addonActions(context()).deleteItems(["a", "b"])).toBe(false);
+  expect(mocks.toast).toHaveBeenCalledWith("write.deleteSelected", "error");
+});
+it("a single dish delete confirms only when the shared RPC returns one row", async () => {
+  const { deleteProduct } = productActions(context());
+  mocks.rpc.mockResolvedValueOnce({ data: [], error: null });
+  expect(await deleteProduct("dish")).toBe(false);
+  expect(mocks.toast).toHaveBeenCalledWith("write.deleteProduct", "error");
+  expect(reload).not.toHaveBeenCalled();
+
+  mocks.rpc.mockResolvedValueOnce({ data: [{ id: "dish" }], error: null });
+  expect(await deleteProduct("dish")).toBe(true);
+  expect(mocks.rpc).toHaveBeenCalledWith("delete_menu_items_v1", { p_restaurant: "r", p_items: ["dish"] });
+  expect(mocks.toast).toHaveBeenCalledWith("done.productDeleted");
+  expect(reload).toHaveBeenCalledOnce();
 });
 it("5 / Q8: a partial reorder cannot confirm even when the other sibling changed", async () => {
   const first = query({ data: [{ id: "a" }], error: null }); const second = query(failures[0]);
@@ -96,8 +116,9 @@ it("5 / Q8: a partial reorder cannot confirm even when the other sibling changed
 it("5 / Q8: both returned reorder ids confirm, and an exact count can confirm a bulk write", async () => {
   query({ data: [{ id: "a" }], error: null });
   expect(await context().w.move("write.reorderExtras", "menu_items", () => [{ id: "a", sort_order: 0 }, { id: "b", sort_order: 1 }], "a", "down")).toBe(true);
-  query({ data: null, count: 2, error: null });
+  mocks.rpc.mockResolvedValueOnce({ data: [{ id: "a" }], count: 2, error: null });
   expect(await addonActions(context()).deleteItems(["a", "b"])).toBe(true);
+  expect(mocks.rpc).toHaveBeenCalledWith("delete_menu_items_v1", { p_restaurant: "r", p_items: ["a", "b"] }, { count: "exact" });
 });
 it.each(failures)("5 / Q8: a duplicate cannot announce success when its extras did not land: %j", async result => {
   query(result); const ctx = context();

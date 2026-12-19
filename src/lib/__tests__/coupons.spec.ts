@@ -7,6 +7,7 @@ import {
   isValidCouponFormat,
   generateCouponCode,
 } from "@/lib/coupons";
+import { zonedInput, zonedTimestamp } from "@/lib/zoned-input";
 
 describe("coupon format", () => {
   it("describes itself as XXX-XXX", () => {
@@ -69,4 +70,12 @@ describe("generateCouponCode", () => {
       expect(generateCouponCode()).not.toMatch(/[01OI]/);
     }
   });
+});
+
+it("coupon times round-trip in the restaurant zone, independent of the device", () => {
+  expect(zonedTimestamp("2026-10-22T12:00", "America/Mexico_City")).toBe("2026-10-22T12:00:00-06:00");
+  expect(zonedInput("2026-10-22T18:00:00Z", "America/Cancun")).toBe("2026-10-22T13:00");
+  expect(zonedTimestamp("2026-07-22T12:00", "America/New_York")).toBe("2026-07-22T12:00:00-04:00");
+  expect(zonedTimestamp("2026-03-08T02:30", "America/New_York")).toBeNull();
+  expect(zonedTimestamp("2026-11-01T01:30", "America/New_York")).toBeNull();
 });

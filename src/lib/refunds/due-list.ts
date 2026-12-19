@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { everyRow } from "@/lib/paged";
+import { everyRow, everyRowByCreation } from "@/lib/paged";
 import { refundDue, type RefundDueRow } from "@/lib/refund-due";
 import { verifyDueCurrency } from "./due-recovery";
 import { stripe } from "@/lib/stripe";
@@ -12,10 +12,9 @@ export async function refundsDue(restaurantId: string): Promise<RefundDueRow[]> 
   // Provider outages must not hold up opening Bills or collecting another sale.
   after(() => recoverRefundDues(restaurantId).catch(error => console.error("Refund due recovery remains pending", error)));
   const db = createAdminClient();
-  return everyRow<RefundDueRow>((a, b) => db.from("refunds_due")
+  return everyRowByCreation<RefundDueRow>(() => db.from("refunds_due")
     .select("id, amount, currency, table_label, account_name, created_at, refunded_at")
-    .eq("restaurant_id", restaurantId).or("refunded_at.is.null,fee_reconciled_at.is.null")
-    .order("id").range(a, b), "the refunds due");
+    .eq("restaurant_id", restaurantId).or("refunded_at.is.null,fee_reconciled_at.is.null"), "the refunds due");
 }
 
 /** A restart must not hide outstanding fees behind customer completion. */
@@ -31,8 +30,24 @@ export async function recoverRefundDues(restaurantId: string, db: Db = createAdm
       const { data: attempt, error } = await db.rpc("start_refund_due_attempt", { p_restaurant: restaurantId, p_due: row.id });
       if (error || !attempt) continue;
       await verifyDueCurrency(db, restaurantId, row.id, attempt, client)
-        .catch(error => console.error("Refund due currency remains unverified", error));
+        .catch(reportUnverifiedCurrency);
     }
-    if (row.refunded_at && !row.fee_reconciled_at) await refundDue(db, restaurantId, row.id, "fee recovery", client);
+    if (row.refunded_at && !row.fee_reconciled_at) await refundDue(db, restaurantId, row.id, "fee recovery", client, undefined, true);
   }
+}
+
+/**
+ * Stripe answers "resource_missing" when the charge is not on the account the
+ * request was made for (for example a made-up demo charge). Asking again will
+ * never find it, so this is a warning to look at, not a server error on every
+ * visit to Bills or Support.
+ */
+function reportUnverifiedCurrency(error: unknown): void {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  if (code === "resource_missing") {
+    console.warn("Refund due currency cannot be verified: Stripe has no such payment on this account",
+      error instanceof Error ? error.message : error);
+    return;
+  }
+  console.error("Refund due currency remains unverified", error);
 }

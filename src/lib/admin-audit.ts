@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { jsonBody } from "@/lib/json-body";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -9,9 +10,16 @@ type Facts = Record<string, string | boolean | number | null>;
 type Action = "login.create" | "login.update" | "login.delete" | "restaurant.delete" | "restaurant.plan" | "plan.price"
   | "restaurant.suspend" | "restaurant.unsuspend" | "restaurant.trial"
   | "restaurant.owner_transfer"
-  | "restaurant.owner_reset";
-export interface AdminAuditContext { targetId?: string }
-type Handler = (req: NextRequest, audit: AdminAuditContext) => Promise<Response>;
+  | "restaurant.owner_reset"
+  | "restaurant.note"
+  | "restaurant.saldo_case";
+type AuditBody = Record<string, unknown>;
+export interface AdminAuditContext<Body extends AuditBody = AuditBody> {
+  targetId?: string;
+  body: Body | null;
+  resultFacts?: Facts;
+}
+type Handler<Body extends AuditBody> = (req: NextRequest, audit: AdminAuditContext<Body>) => Promise<Response>;
 type Db = ReturnType<typeof createAdminClient>;
 
 // Copy named facts only. In particular, neither request bodies, Auth results,
@@ -25,6 +33,14 @@ function requestedFacts(body: Record<string, unknown>, action: Action): Facts {
   if (typeof body.password === "string") facts[action === "login.create" ? "password_set" : "password_reset"] = true;
   // Who receives the restaurant; who it came from is in the before facts.
   if (action === "restaurant.owner_transfer" && typeof body.userId === "string") facts.new_owner_id = body.userId;
+  if (action === "restaurant.saldo_case") {
+    if (typeof body.action === "string") facts.saldo_action = body.action.slice(0, 20);
+    if (typeof body.caseId === "string") facts.saldo_case = body.caseId.slice(0, 36);
+  }
+  if (action === "restaurant.plan") {
+    if (typeof body.billing === "string") facts.billing = body.billing;
+    if (typeof body.extendUntil === "string") facts.extend_until = body.extendUntil;
+  }
   if (action === "plan.price") {
     if (typeof body.newPrice === "number") facts.new_price = body.newPrice;
     if (typeof body.effectiveAt === "string") facts.effective_at = body.effectiveAt;
@@ -53,17 +69,18 @@ async function beforeFacts(db: Db, action: Action, id?: string): Promise<Facts> 
 
 /** Start before any sensitive write. A process crash leaves an explicit
  * unresolved attempt; results append another row, never rewrite history. */
-export function auditedAdminAction(action: Action, handler: Handler) {
+export function auditedAdminAction<Body extends AuditBody>(action: Action, handler: Handler<Body>) {
   return async (req: NextRequest): Promise<Response> => {
     const admin = await getPlatformAdmin();
-    if (!admin) return await apiError("apiErr.forbidden", 403);
-    const body = await jsonBody<Record<string, unknown>>(req.clone()) ?? {};
-    const target = action.startsWith("restaurant.") ? body.id : body.userId;
-    const context: AdminAuditContext = { targetId: typeof target === "string" ? target : undefined };
+    if (!admin) return await adminForbidden();
+    // Use one read for both the audit and the action.
+    const body = await jsonBody<Body>(req);
+    const target = action.startsWith("restaurant.") ? body?.id : body?.userId;
+    const context: AdminAuditContext<Body> = { body, targetId: typeof target === "string" ? target : undefined };
     const db = createAdminClient();
     const attempt = randomUUID();
     let before: Facts;
-    const requested = requestedFacts(body, action);
+    const requested = requestedFacts(body ?? {}, action);
     const append = async (outcome: string, after: Facts) => {
       const { error } = await db.from("platform_admin_audit").insert({
         attempt_id: attempt, actor_id: admin.userId, actor_email: admin.email,
@@ -89,6 +106,7 @@ export function auditedAdminAction(action: Action, handler: Handler) {
     try {
       await append(response.ok ? "succeeded" : response.status < 500 ? "refused" : "uncertain", {
         ...(response.ok ? requested : {}), http_status: response.status,
+        ...context.resultFacts,
         ...(response.ok && action.endsWith(".delete") ? { deleted: true } : {}),
       });
     } catch {

@@ -19,8 +19,8 @@ const { PaymentAttributionRequired } = await import("@/lib/payment-coverage");
 const whole = await import("@/app/api/table-payment/route");
 const part = await import("@/app/api/table-payment/part/route");
 const req = (url: string, data: unknown) => new NextRequest(`http://localhost${url}`, { method: "POST", body: JSON.stringify(data) });
-const wholeBody = { tableId: "t", settlement: "cash", expected: 100, currency: "MXN", ref: "c-1", skipTicketEmail: true };
-const partBody = { tableId: "t", amount: 50, tip: 0, method: "cash", ref: "c-1", expected: 100, currency: "MXN", skipTicketEmail: true };
+const wholeBody = { tableId: "t", settlement: "cash", expected: 100, currency: "MXN", ref: "c-1", skipTicketEmail: true, orderIds: [] };
+const partBody = { tableId: "t", amount: 50, tip: 0, method: "cash", ref: "c-1", expected: 100, currency: "MXN", skipTicketEmail: true, orderIds: [] };
 beforeEach(() => { s.drains = 0; s.actor = true; s.throws = new PaymentAttributionRequired("attribution"); });
 
 it("a whole-table collection that throws never writes a separate mark", async () => {

@@ -39,9 +39,9 @@ export default function FiscalCard({ fiscal, saving, save }: FiscalCardProps): R
   return (
     <section className="tt-section" aria-labelledby={`${id}-title`}>
       <div className="tt-section-head">
-        <h3 id={`${id}-title`} className="tt-serif" style={{ margin: 0 }}>{t("fiscal.title")}</h3>
+        <h3 id={`${id}-title`} className="tt-serif tt-m-0">{t("fiscal.title")}</h3>
       </div>
-      <p className="tt-muted" style={{ fontSize: 12 }}>{t("fiscal.hint")}</p>
+      <p className="tt-muted tt-text-12">{t("fiscal.hint")}</p>
       <form className="tt-prodform" onSubmit={submit} noValidate>
         {FISCAL_KEYS.map(field => {
           const select = field === "tax_regime" || field === "address_state";

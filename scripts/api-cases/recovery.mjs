@@ -11,6 +11,8 @@ async function snapshot(fx) {
 
 export function recoveryCases() {
   return [
+    { name: "GET /api/cron/cfdi-purge (no secret refused)", path: "/api/cron/cfdi-purge", method: "GET",
+      as: "owner", headers: { authorization: "" }, expect: [401] },
     { name: "GET /api/cron/recover (no secret refused)", path: "/api/cron/recover", method: "GET",
       as: "owner", headers: { authorization: "" }, expect: [401], expectError: /Unauthorized/ },
     { name: "GET /api/cron/recover (cron secret and clean seed)", path: "/api/cron/recover", method: "GET",

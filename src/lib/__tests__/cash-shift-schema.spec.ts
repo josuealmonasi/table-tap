@@ -45,7 +45,7 @@ it("I2 uses the same stored-currency sum for the close and review, without doubl
   for (const part of ["p.currency = s.currency", "f.currency = s.currency", "m.currency = s.currency",
     "p.method = 'cash'", "f.status = 'succeeded' and f.source = 'cash'", "nullif(f.payout_actor, '') is not null",
     "f.historical_log_id = l.id", "p.created_at between s.opened_at and s.until_at",
-    "f.completed_at between s.opened_at and s.until_at", "'expected', round(s.opening_amount + r.amount + u.amount - f.amount - h.amount - w.amount, 2)"]) expect(sql).toContain(part);
+    "f.completed_at between s.opened_at and s.until_at", "'expected', round(s.opening_amount + r.amount + u.amount + sl.amount - sr.amount - f.amount - h.amount - w.amount, 2)"]) expect(sql).toContain(part);
   expect(sql).not.toContain("from restaurants");
   expect(readFileSync("src/lib/cash-shift-server.ts", "utf8")).toContain('rpc("cash_shift_totals"');
 });
@@ -70,4 +70,32 @@ it("restricts every new helper to the server and registers it for teardown", () 
     expect(schema).toContain(`grant execute on function public.${name}(${args}) to service_role`);
     expect(drop).toContain(`drop function if exists public.${name}(${args})`);
   }
+});
+
+const latestFunction = (name: string) => schema.slice(schema.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+// The deployed withdrawal signature delegates to the first definition.
+const firstFn = (name: string) => schema.slice(schema.indexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+it.each(["create_cash_withdrawal_once", "close_cash_shift_once"])("%s refuses a changed saved request", name => {
+  const body = name === "create_cash_withdrawal_once" ? firstFn(name) : latestFunction(name);
+  expect(body).toContain("errcode = 'PT409'");
+  expect(body).toContain("is distinct from");
+});
+
+const retrySchema = schema.split("-- S20:")[1].split("-- ── Split by people, model 2")[0];
+const retryFunction = (name: string) => retrySchema.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`))?.[0] ?? "";
+
+it("withdrawals return a previous movement before checking whether its shift is still open", () => {
+  const sql = retryFunction("create_cash_withdrawal_once");
+  expect(sql.indexOf("lock_restaurant_money")).toBeLessThan(sql.indexOf("select * into m"));
+  expect(sql.indexOf("if found then return")).toBeLessThan(sql.indexOf("closed_at is null for update"));
+  expect(sql).toContain("on conflict (shift_id, request_ref)");
+});
+
+it("a saved close is returned before calling the original locked closer on the named shift", () => {
+  const sql = retryFunction("close_cash_shift_once");
+  expect(sql.indexOf("lock_restaurant_money")).toBeLessThan(sql.indexOf("close_ref = p_ref"));
+  expect(sql).toContain("if s.id = p_shift then return s.close_result");
+  expect(sql).toContain("public.close_cash_shift(p_restaurant, p_shift, p_counted, p_actor)");
+  expect(sql).toContain("close_result = v_result");
 });

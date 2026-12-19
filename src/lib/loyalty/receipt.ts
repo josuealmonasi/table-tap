@@ -14,9 +14,9 @@ export function loyaltyReceiptLines(
   const seen = new Set<string>();
   return sources.flatMap(source => {
     const card = source.loyalty;
-    const suffix = (card?.suffix ?? source.loyaltyPending?.suffix)?.slice(-4);
+    const suffix = card?.suffix ?? source.loyaltyPending?.suffix;
     const identity = card?.cardId ?? suffix;
-    if (!suffix || !identity || seen.has(identity)) return [];
+    if (!suffix || !/^[0-9A-HJKMNP-TV-Z]{4,8}$/.test(suffix) || !identity || seen.has(identity)) return [];
     seen.add(identity);
     if (!card) return wrap(t("loyaltyAttach.pending", { code: suffix }));
     const s = card.standing;

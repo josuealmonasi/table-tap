@@ -1,6 +1,7 @@
 import type { MenuItem, OrderLineItem } from "@/lib/types";
 import type { CartItem } from "@/hooks/useCart";
 import type { RememberedLine } from "@/lib/usual";
+import { MAX_LINE_QTY } from "@/lib/pricing";
 
 /**
  * What makes the till fast in a morning rush.
@@ -41,9 +42,9 @@ const plain = (line: OrderLineItem) =>
   !(line.extras?.length) &&
   Object.keys(line.mods ?? {}).length === 0;
 
-/** The plain line of this dish already in the sale, which a tap adds one to. */
+/** The first plain line of this dish that still has room for one more. */
 export function plainTwin(lines: CartItem[], itemId: string): CartItem | undefined {
-  return lines.find(l => l.itemId === itemId && plain(l));
+  return lines.find(l => l.itemId === itemId && l.qty < MAX_LINE_QTY && plain(l));
 }
 
 /** How many of each dish the sale holds, for the tiles to say. */

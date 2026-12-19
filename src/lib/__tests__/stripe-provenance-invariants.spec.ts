@@ -8,7 +8,7 @@ const schema = read("supabase/schema.sql");
 it("every diner session producer saves provenance before exposing its URL", () => {
   for (const file of ["src/lib/checkout/card-session.ts", "src/lib/diner-attempt.ts"]) {
     const source = read(file);
-    const created = source.indexOf("await stripe.checkout.sessions.create(");
+    const created = source.search(/await (stripe|client)\.checkout\.sessions\.create\(/);
     const saved = source.indexOf("await recordDinerCheckout(");
     const returned = source.indexOf("return session");
     expect(created, file).toBeGreaterThan(-1);

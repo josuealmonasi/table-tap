@@ -19,6 +19,17 @@ it("excludes live restaurants from deletion and pending counts", () => {
   expect(body.match(/not exists \(select 1 from restaurants x where x\.id = r\.restaurant_id\)/gi)).toHaveLength(2);
 });
 
+it("checks for an eligible archive before invoking the existing accounting writer", async () => {
+  const sql = readFileSync("supabase/schema.sql", "utf8");
+  const body = sql.split("create or replace function public.recover_accounting_v1(")[1]?.split("$$;")[0] ?? "";
+  expect(body).toMatch(/if not exists \([\s\S]*restaurant_accounting_records[\s\S]*retained_at[\s\S]*end if;\s*return public\.purge_expired_accounting_records\(\)/);
+  const { purgeAccounting } = await import("../accounting-purge");
+  const f = fixture();
+  f.rpc.mockResolvedValue({ data: { deleted: 0, pending: 0, oldest: null }, error: null });
+  expect(await purgeAccounting(f.context)).toMatchObject({ done: 0, pending: 0, oldest_pending_at: null });
+  expect(f.rpc).toHaveBeenCalledExactlyOnceWith("recover_accounting_v1", { p_before: expect.any(String) });
+});
+
 it("reports pending age from when the retention period ended", async () => {
   const sql = readFileSync("supabase/schema.sql", "utf8");
   const body = sql.split("create or replace function public.purge_expired_accounting_records()").at(-1)?.split("$$;")[0] ?? "";

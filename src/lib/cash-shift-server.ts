@@ -19,7 +19,7 @@ const TRAIL: Record<string, string[]> = {
   order: ["cancelled", "refunded"],
   bill: ["written_off"],
   discount: ["discounted", "approved"],
-  cash: ["created", "deleted"],
+  cash: ["created", "deleted", "requested", "approved", "rejected"],
 };
 
 const numbers = (s: Record<string, unknown>): CashShift => ({
@@ -40,11 +40,13 @@ export async function openShift(restaurantId: string): Promise<CashShift | null>
 }
 
 /** Today's shifts — opened, closed, still open, or corrected today — oldest first. */
-export async function todaysShifts(restaurantId: string, dayStart: Date): Promise<CashShift[]> {
+export async function todaysShifts(restaurantId: string, dayStart: Date, dayEnd?: Date): Promise<CashShift[]> {
   const db = createAdminClient();
-  const rows = await everyRow<Record<string, unknown>>((a, b) => db.rpc("cash_shifts_for_day", {
-    p_restaurant: restaurantId, p_day_start: dayStart.toISOString(),
-  }).order("opened_at", { ascending: true }).order("id").range(a, b), "today's shifts");
+  const since = dayStart.toISOString();
+  const rows = await everyRow<Record<string, unknown>>((a, b) => (dayEnd
+    ? db.rpc("cash_shifts_for_day_v2", { p_restaurant: restaurantId, p_day_start: since, p_day_end: dayEnd.toISOString() })
+    : db.rpc("cash_shifts_for_day", { p_restaurant: restaurantId, p_day_start: since }))
+    .order("opened_at", { ascending: true }).order("id").range(a, b), "today's shifts");
   return rows.map(numbers);
 }
 
@@ -56,7 +58,7 @@ export async function todaysShifts(restaurantId: string, dayStart: Date): Promis
 export async function shiftWithdrawals(restaurantId: string, shiftId: string): Promise<CashMovement[]> {
   const db = createAdminClient();
   const { data, error } = await db
-    .from("cash_movements").select("id, currency, kind, amount, note, actor_email, created_at, purpose")
+    .from("cash_movements").select("id, currency, kind, amount, note, actor_email, created_at, purpose, status, reviewed_by")
     .eq("restaurant_id", restaurantId).eq("shift_id", shiftId).eq("kind", "withdrawal")
     .order("created_at", { ascending: true });
   if (error) throw new Error(`the shift's withdrawals: ${error.message}`);
@@ -93,13 +95,15 @@ export async function shiftSumOf(restaurantId: string, shift: CashShift, until: 
     tips: Number(data.tips ?? 0), tips_out: Number(data.tips_out ?? 0),
     unclassifiedCash: Number(data.unclassifiedCash ?? 0),
     unclassifiedCashByCurrency: Object.fromEntries(Object.entries(data.unclassifiedCashByCurrency ?? {}).map(([currency, amount]) => [currency, Number(amount)])),
+    saldoLoads: Number(data.saldoLoads ?? 0),
+    saldoRefunds: Number(data.saldoRefunds ?? 0),
     withdrawn: Number(data.withdrawn), expected: Number(data.expected),
   };
 }
 
 /** What happened to the money during a shift: refunds, discounts, cancellations, withdrawals. */
-export async function shiftTrail(restaurantId: string, shift: CashShift): Promise<TrailLine[]> {
-  const to = shift.closed_at ?? new Date().toISOString();
+export async function shiftTrail(restaurantId: string, shift: CashShift, until = new Date()): Promise<TrailLine[]> {
+  const to = shift.closed_at && Date.parse(shift.closed_at) <= until.getTime() ? shift.closed_at : until.toISOString();
   const db = createAdminClient();
   const data = await everyRow<TrailLine>((a, b) => db
     .from("user_logs").select("entity, action, detail, actor_email, created_at")
@@ -113,15 +117,16 @@ export async function shiftTrail(restaurantId: string, shift: CashShift): Promis
 }
 
 /** Today's shifts as the register close shows them, each with its sum and trail. */
-export async function todaysShiftViews(restaurantId: string, dayStart: Date): Promise<ShiftView[]> {
-  const shifts = await todaysShifts(restaurantId, dayStart);
+export async function todaysShiftViews(restaurantId: string, dayStart: Date, dayEnd: Date, now: Date): Promise<ShiftView[]> {
+  const shifts = await todaysShifts(restaurantId, dayStart, dayEnd);
   return await Promise.all(
     shifts.map(async shift => {
+      const otherCurrencyEnd = shift.closed_at && Date.parse(shift.closed_at) <= now.getTime() ? shift.closed_at : now.toISOString();
       const [sum, withdrawals, trail, otherCurrencies] = await Promise.all([
-        shiftSumOf(restaurantId, shift),
+        shiftSumOf(restaurantId, shift, now),
         shiftWithdrawals(restaurantId, shift.id),
-        shiftTrail(restaurantId, shift),
-        otherCurrencyTakings(restaurantId, shift.currency, shift.opened_at, shift.closed_at ?? undefined),
+        shiftTrail(restaurantId, shift, now),
+        otherCurrencyTakings(restaurantId, shift.currency, shift.opened_at, otherCurrencyEnd),
       ]);
       return { shift, sum, withdrawals, trail, otherCurrencies };
     }),

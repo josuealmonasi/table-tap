@@ -1,4 +1,5 @@
-import { normalizeEmail, setCardEmail, type SetEmailResult } from "@/lib/loyalty/card-email";
+import { normalizeEmail, setCardEmailById } from "@/lib/loyalty/card-email";
+import { sendCardEmailConfirmation } from "@/lib/loyalty/card-email-confirmation";
 import { openSittingAt, tableMember } from "@/lib/table-membership";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
@@ -6,7 +7,9 @@ import { jsonBody } from "@/lib/json-body";
 import { PHONES_PER_ADDRESS, clientKey, isRateLimited } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPlan } from "@/lib/plan-server";
-import { newCode } from "@/lib/loyalty/code";
+import { codeDigest } from "@/lib/loyalty/credential";
+import { keepDeviceCard } from "@/lib/loyalty/card-handles";
+import { hashOwnerSecret, keepOwnerSecret, newOwnerSecret } from "@/lib/loyalty/owner-secret";
 import { cardFace } from "@/lib/loyalty/face";
 import { qrGrid } from "@/lib/loyalty/qr-grid";
 import { loyaltyOn, programOf } from "@/lib/loyalty/server";
@@ -35,7 +38,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function POST(req: NextRequest) {
   // The room, not one phone: a restaurant's Wi-Fi is one address, and the old
   // five a minute refused the sixth diner who paid in the same minute.
-  if (await isRateLimited(`loyalty-card:${clientKey(req)}`, PHONES_PER_ADDRESS, 600)) {
+  if (await isRateLimited(`loyalty-card:${clientKey(req)}`, PHONES_PER_ADDRESS, 600, "refuse")) {
     return await apiError("apiErr.tooManyWait", 429);
   }
 
@@ -70,11 +73,11 @@ export async function POST(req: NextRequest) {
 
   // Spent before the place is counted, so sending one pass again is refused
   // without using up its table's cards.
-  if (await isRateLimited(`loyalty-pass:${pass.nonce}`, 1, PASS_SECONDS)) {
+  if (await isRateLimited(`loyalty-pass:${pass.nonce}`, 1, PASS_SECONDS, "refuse")) {
     return await apiError("apiErr.loyaltyCardMade", 409);
   }
   const place = placeLimit(restaurantId, pass.place);
-  if (await isRateLimited(place.bucket, place.limit, place.windowSeconds)) {
+  if (await isRateLimited(place.bucket, place.limit, place.windowSeconds, "refuse")) {
     return await apiError("apiErr.loyaltyTooManyHere", 429);
   }
 
@@ -88,27 +91,30 @@ export async function POST(req: NextRequest) {
   // no reward cannot be kept (the database refuses it); such a card reads the
   // program's reward instead, as every card did before the ladder.
   const steps = program.steps.every(s => s.reward) ? program.steps : null;
+  const secret = newOwnerSecret();
+  const ownerSecretHash = hashOwnerSecret(secret);
 
-  // Sixty random bits collide essentially never; three tries is for "never".
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const code = newCode();
-    const { error } = await db
-      .from("loyalty_cards").insert({ restaurant_id: restaurantId, code, goal: program.goal, steps });
-    if (!error) {
-      const face = cardFace(restaurant, { code, progress: 0, ladder: program.steps }, req.nextUrl.origin);
-      // An address given with the new card, for its tickets (paperless): only
-      // with the consent tick. Each card keeps its own address and stop link.
-      let emailLinked: SetEmailResult["outcome"] | undefined;
-      const email = normalizeEmail(body?.email);
-      if (email && body?.consent === true) emailLinked = (await setCardEmail(restaurantId, code, email, "diner").catch(() => null))?.outcome;
-      // The answer describes this card only, never another card.
-      const emailAnswer = emailLinked === "saved" ? "submitted" : emailLinked;
-      return NextResponse.json({ code, face, qr: qrGrid(face.qrPayload), ...(emailAnswer ? { email: emailAnswer } : {}) });
-    }
-    if (error.code !== "23505") {
-      console.error("loyalty card create failed:", error.message);
-      return await apiError("apiErr.generic", 500);
+  const { data: created, error } = await db.rpc("loyalty_issue_card", {
+    p_restaurant: restaurantId, p_goal: program.goal, p_steps: steps, p_owner_hash: ownerSecretHash,
+  });
+  if (error || typeof created?.code !== "string" || typeof created?.id !== "string") {
+    console.error("loyalty card create failed");
+    return await apiError("apiErr.generic", 500);
+  }
+  const { id, code } = created as { id: string; code: string };
+  const face = cardFace(restaurant, { code, progress: 0, ladder: program.steps }, req.nextUrl.origin);
+  let emailAnswer: "submitted" | "failed" | undefined;
+  const email = normalizeEmail(body?.email);
+  if (email && body?.consent === true) {
+    try {
+      const result = await setCardEmailById(id, email, { restaurantId, ownerHash: ownerSecretHash });
+      if (result.outcome === "submitted") await sendCardEmailConfirmation(req, email, result.token);
+      emailAnswer = result.outcome === "submitted" || result.outcome === "pending" ? "submitted" : "failed";
+    } catch {
+      emailAnswer = "failed";
     }
   }
-  return await apiError("apiErr.generic", 500);
+  const response = NextResponse.json({ code, face, qr: qrGrid(face.qrPayload), ...(emailAnswer ? { email: emailAnswer } : {}) });
+  await keepDeviceCard(response, restaurantId, { id, digest: codeDigest(code) });
+  return keepOwnerSecret(response, code, secret, undefined, id);
 }

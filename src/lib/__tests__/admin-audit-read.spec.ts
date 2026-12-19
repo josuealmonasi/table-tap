@@ -7,7 +7,7 @@ let error: object | null = null;
 let rows: Record<string, unknown>[] = [];
 const or = vi.fn();
 const read = vi.fn();
-vi.mock("@/lib/admin", () => ({ getPlatformAdmin: async () => allowed ? { userId: "admin" } : null }));
+vi.mock("@/lib/admin", () => ({ getPlatformAdmin: async () => allowed ? { userId: "admin" } : null, pendingPlatformAdmin: async () => false }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (table: string) => {
   read(table);

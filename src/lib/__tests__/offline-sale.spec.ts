@@ -101,7 +101,7 @@ describe("the receipt printed offline", () => {
       (key, vars) => `${key} ${JSON.stringify(vars ?? {})}`,
     );
     expect(html).toContain("Latte");
-    expect(html).toContain("ORD-4F6C");
+    expect(html).toContain("ORD-4F6C2A");
   });
 });
 
@@ -144,4 +144,29 @@ it("N4: keeps preparation notes and component extras without adding flattened ex
   expect(line.components?.[0].extras).toEqual([extra]);
   expect(line.extras).toEqual([extra]);
   expect(offlineLines([{ itemId: "x", qty: 1, notes: "x".repeat(1000) }])[0].notes?.length).toBeLessThanOrEqual(500);
+});
+
+describe("the tip ceiling is the till's (security sweep 2026-11-24)", () => {
+  const sale = (tip: number) => ({ at: new Date().toISOString(), subtotal: 100, serviceFee: 10, tip, discount: 0, total: 110 + tip });
+  it("takes a tip up to the discounted subtotal, offline or approved", () => {
+    expect(offlineCharge(sale(100))?.tip).toBe(100);
+    expect(heldApprovalCharge(sale(100))?.tip).toBe(100);
+  });
+  it("refuses a tip above it, even with a manager's approval", () => {
+    // MX$100 of food, MX$150 tip: total MX$260 passed the old "tip <= total" check.
+    expect(offlineCharge(sale(150))).toBeNull();
+    expect(heldApprovalCharge(sale(150))).toBeNull();
+  });
+});
+
+it("retains all 21 combo components and flattened extras for held approval", async () => {
+  const { stockDemand } = await import("@/lib/stock");
+  const components = Array.from({ length: 21 }, (_, i) => ({ itemId: `dish-${i}`, qty: i === 0 ? 100 : 1 }));
+  const extras = Array.from({ length: 21 }, (_, i) => ({ id: `extra-${i}`, price: 5 }));
+  const lines = offlineLines([{ itemId: "combo", comboId: "combo", qty: 2, components, extras }]);
+  const stock = stockDemand(lines);
+  expect(stock).toHaveLength(42);
+  expect(stock).toContainEqual({ itemId: "dish-0", qty: 200 });
+  expect(stock).toContainEqual({ itemId: "dish-20", qty: 2 });
+  expect(stock).toContainEqual({ itemId: "extra-20", qty: 2 });
 });

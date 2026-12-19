@@ -11,9 +11,9 @@ describe("a read that grows with time reads every row", () => {
     // because the cap wins. A window over a growing table pages
     // (`everyRow`), or says how few it wants (a limit at or under the cap),
     // or only counts.
-    const GROWING = ["orders", "payments", "user_logs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions",
+    const GROWING = ["orders", "payments", "user_logs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments",
       "waste_entries", "ingredient_purchases", "ingredient_counts", "ingredient_prices", "cash_movements",
-      "coupon_redemptions", "dish_ratings", "print_jobs", "notifications", "terminal_deposits"];
+      "coupon_redemptions", "dish_ratings", "print_jobs", "notifications", "terminal_deposits", "menu_stockouts"];
     const files = walk("src").filter(f => /\.(ts|tsx)$/.test(f) && !f.includes("__tests__"));
     const offenders: string[] = [];
     let windows = 0;
@@ -29,7 +29,10 @@ describe("a read that grows with time reads every row", () => {
         // other — a row type's own semicolons make "the statement" useless.
         const before = src.slice(Math.max(0, m.index - 400), m.index);
         const call = before.lastIndexOf("everyRow");
-        const limit = /\.limit\((\d[\d_]*)\)/.exec(chain);
+        // A named limit counts when the same file sets it to a number (SUPPORT_RECORDS = 10).
+        const named = /\.limit\(([A-Z_][A-Z0-9_]*)\)/.exec(chain);
+        const constant = named ? new RegExp(`const ${named[1]} = (\\d[\\d_]*);`).exec(src) : null;
+        const limit = /\.limit\((\d[\d_]*)\)/.exec(chain) ?? constant;
         const paged = call !== -1 && !before.slice(call).includes(".from(") && /\.range\(/.test(chain);
         // One table's bill, one sitting, one order or one account is a
         // handful of rows whatever the window says.

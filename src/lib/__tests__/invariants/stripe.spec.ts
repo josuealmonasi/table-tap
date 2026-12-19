@@ -189,7 +189,7 @@ describe("every fact sent to Stripe is read back", () => {
   function keysWritten(file: string): string[] {
     const source = read(file);
     const keys = new Set<string>();
-    for (const at of [...source.matchAll(/metadata:\s*\{/g)]) {
+    for (const at of [...source.matchAll(/metadata\s*[:=]\s*\{/g)]) {
       let depth = 1;
       let i = (at.index ?? 0) + at[0].length;
       const from = i;
@@ -225,7 +225,9 @@ describe("every fact sent to Stripe is read back", () => {
         ? read("supabase/schema.sql").split("create or replace function public.settle_card_orders_v2(")[1]?.split("$$;")[0] ?? "" : "";
       const quoteSql = fn === "settleBill"
         ? read("supabase/schema.sql").split("create or replace function public.diner_checkout_open(")[1]?.split("$$;")[0] ?? "" : "";
-      const body = bodyOf(settle, fn) + everyShape + couponSql + quoteSql;
+      const singleSql = fn === "settleOrder"
+        ? read("supabase/schema.sql").split("create or replace function public.settle_single_card_order_v1(")[1]?.split("$$;")[0] ?? "" : "";
+      const body = bodyOf(settle, fn) + everyShape + couponSql + quoteSql + singleSql;
       // A file that writes no metadata would pass this by saying nothing.
       expect(keysWritten(route).length, `${route} writes no Stripe metadata — has the session moved?`).toBeGreaterThan(0);
       for (const key of keysWritten(route)) {
@@ -272,21 +274,25 @@ describe("Stripe's limits are respected where we build its payloads", () => {
     // fetch of the dishes it prices. Two copies are two answers waiting to
     // happen: a dish one price at the counter and another on a phone, or a
     // menu closed for diners that the till could still ring.
+    // Both now go through the one order guard, which asks both questions.
+    const guard = read("src/lib/order-guard.ts");
+    expect(guard, "the order guard no longer prices the cart with verifiedLines").toMatch(/await verifiedLines\(/);
+    expect(guard, "the order guard no longer asks orderableNow which menus are open").toMatch(/await orderableNow\(/);
     for (const route of ["src/app/api/checkout/route.ts", "src/app/api/pos/order/route.ts"]) {
       const src = read(route);
-      expect(src, `${route} no longer prices the cart with verifiedLines`).toMatch(/await verifiedLines\(/);
-      expect(src, `${route} no longer asks orderableNow which menus are open`).toMatch(/await orderableNow\(/);
-      expect(src, `${route} decides open menus by itself again`).not.toMatch(/openMenuIds\(/);
-      expect(src, `${route} fetches the dishes it prices by itself again`).not.toMatch(/from\("menu_items"\)/);
+      expect(src, `${route} no longer checks its cart through the order guard`).toMatch(/await guard\.state\([\s\S]*await guard\.lines\(/);
+      expect(src, `${route} decides open menus by itself again`).not.toMatch(/openMenuIds\(|orderableNow\(/);
+      expect(src, `${route} fetches the dishes it prices by itself again`).not.toMatch(/from\("menu_items"\)|verifiedLines\(/);
     }
   });
 
   it("caps the card cart below Stripe's line-item ceiling", () => {
     // Checkout emits one line item per cart line plus the service charge and
     // the tip, and Stripe Checkout takes 100 of them.
-    const checkout = read("src/app/api/checkout/route.ts");
+    // The diner channel's lines step, in the order guard, is the card path.
+    const checkout = read("src/lib/order-guard.ts");
     expect(
-      checkout.includes("MAX_CARD_CART_LINES"),
+      /diner\s*\?\s*\{ items, promotions, onOpenMenu: this\.onOpenMenu, maxLines: MAX_CARD_CART_LINES \}/.test(checkout),
       "checkout must cap the cart at the card path's own limit, not the general one",
     ).toBe(true);
   });

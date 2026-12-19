@@ -3,7 +3,7 @@ import { drainTicketEmails } from "@/lib/ticket-email";
 import { ordersTipBase, tipFromPercent } from "@/lib/tip-base";
 import { ownBillAccess } from "@/lib/legacy-bill-access";
 import { dinerCurrency } from "@/lib/diner-currency";
-import { openDinerAttempt, resumeDinerAttempt } from "@/lib/diner-attempt";
+import { DinerCouponChanged, DinerQuoteChanged, DinerScopeBusy, DinerSplitLocked, matchesDinerScope, openDinerAttempt, resumeDinerAttempt, type MatchDinerQuote } from "@/lib/diner-attempt";
 import { remainingPrincipal, billEntitlements } from "@/lib/bill-principal";
 import { fetchTableBill } from "@/lib/bill-data";
 import { NextResponse, type NextRequest } from "next/server";
@@ -14,14 +14,16 @@ import { MAX_BILL_ORDERS } from "@/lib/table-bill";
 import { packOrderIds, stripeProductName } from "@/lib/stripe-limits";
 import { staffOpenedBill } from "@/lib/table-session";
 import { splitInProgress } from "@/lib/split-service";
-import { isRoomLimited, isTableLimited } from "@/lib/rate-limit";
+import { isCouponGuessLimited, isRoomLimited, isTableLimited } from "@/lib/rate-limit";
 import { PaymentAttributionRequired } from "@/lib/payment-coverage";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPlan } from "@/lib/plan-server";
 import { NO_FEE, feeMetadata, reserveFee } from "@/lib/platform-fee";
 import { applyCoupon } from "@/lib/pricing";
+import { couponBase } from "@/lib/coupon-base";
 import {
   couponProblem,
+  couponQuote,
   findCoupon,
   toAppliedCoupon,
 } from "@/lib/coupon-service";
@@ -125,11 +127,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (orders.length !== wanted.size) return await apiError("apiErr.billChanged", 409);
   if (!orders.length) return await apiError("apiErr.billSettled", 409);
   const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
-  const scopeKey = `bill:${[...wanted].sort().join(",")}`;
-  try {
-    const prior = await resumeDinerAttempt(stripe, restaurantId, scopeKey);
-    if (prior) return NextResponse.json({ url: prior.url });
-  } catch { return await apiError("apiErr.checkoutFailed", 502); }
+  // Only the phone opening the payment can resume it. The database also
+  // excludes competing open attempts whose orders overlap this bill.
+  const scopeKey = `bill:${[...wanted].sort().join(",")}` + (member.id ? `:${member.id}` : "");
 
   const currency = dinerCurrency(orders);
   if (!currency) return await apiError("apiErr.mixedCurrencies", 409);
@@ -137,6 +137,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (couponCode && orders.some(o => Number(o.collected ?? 0) > 0)) return await apiError("apiErr.couponAlreadyUsed", 409);
   const food = round2(orders.reduce((sum, o) => sum + Number(o.total) - Number(o.collected ?? 0), 0));
   const principal = remainingPrincipal(orders);
+  // A coupon is judged on the dishes alone, as the cart, the bill screen and
+  // the floor's discount judge it: service never counts toward a minimum
+  // (security sweep 2026-11-24; one helper for all of them since 2026-11-26).
+  // Coupons are refused once anything was collected, so nothing is netted here.
+  const dishes = couponBase(orders);
 
   // A coupon here discounts the share being settled, which is what lets two
   // people at one table each use their own on their own food. Two rules keep
@@ -153,15 +158,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (orders.some(o => o.coupon_code)) {
       return await apiError("apiErr.couponAlreadyUsed", 409);
     }
+    if (await isCouponGuessLimited(req)) return await apiError("apiErr.tooManyRequests", 429);
     const found = await findCoupon(restaurantId, couponCode).catch(() => undefined);
     if (found === undefined) return await apiError("apiErr.couponLookupFailed", 503);
     coupon = found;
     if (!coupon || coupon.staff_only) return await apiError("apiErr.couponNotFound", 400);
-    if (couponProblem(coupon, principal)) return await apiError("apiErr.couponNotValid", 400);
 
     // The attempt transaction reserves the last use together with its scope,
     // before a payable page exists; a losing request never owns another use.
-    discount = applyCoupon(toAppliedCoupon(coupon), principal);
+    discount = applyCoupon(toAppliedCoupon(coupon), dishes);
   }
 
   const payable = round2(food - discount);
@@ -178,6 +183,23 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const amount = round2(payable + tip);
   const cents = Math.round(amount * 100);
+  const selectedIds = orders.map(o => o.id);
+  const matchesPrior: MatchDinerQuote = attempt => {
+    const metadata = attempt.stripe_params.metadata;
+    return matchesDinerScope(attempt, selectedIds, currency, cents, restaurant.stripe_account_id)
+      && Number(metadata?.settle_tip) === tip
+      && Number(metadata?.settle_discount) === discount
+      && metadata?.settle_coupon === (coupon?.code ?? "");
+  };
+  try {
+    const prior = await resumeDinerAttempt(stripe, restaurantId, scopeKey, matchesPrior);
+    if (prior) return NextResponse.json({ url: prior.url });
+  } catch (err) {
+    if (err instanceof DinerQuoteChanged) return await apiError("apiErr.checkoutQuoteChanged", 409);
+    return await apiError("apiErr.checkoutFailed", 502);
+  }
+  // An exact retry can use the coupon already reserved by its own page.
+  if (coupon && couponProblem(coupon, dishes)) return await apiError("apiErr.couponNotValid", 400);
   // Our cut of this settlement, from the restaurant's tier. Settling a table
   // is one card payment for one bill, so it carries the same single fee an
   // order does rather than one per order on the bill — and it is capped
@@ -261,16 +283,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       },
       {
         restaurantId, stripeAccount: restaurant.stripe_account_id, currency, amountCents: cents,
-        orderIds: orders.map(o => o.id), payableIds: orders.map(o => o.id), scopeKey,
-        ...billEntitlements(orders, discount), couponId: coupon?.id, foodPrincipal: round2(principal - discount),
-      },
+        orderIds: selectedIds, payableIds: selectedIds, scopeKey,
+        payerMemberId: member.id || undefined,
+        wholeBillSessionId: member.sessionId,
+        ...billEntitlements(orders, discount), coupon: coupon ? couponQuote(coupon, dishes) : undefined,
+        foodPrincipal: round2(principal - discount),
+      }, matchesPrior,
     );
 
     // Reserved, not yet real: only this attempt's verified payment confirms
     // its coupon, and only this attempt's expiry gives that reservation back.
 
     return NextResponse.json({ url: session.url });
-  } catch {
+  } catch (err) {
+    if (err instanceof DinerQuoteChanged) return await apiError("apiErr.checkoutQuoteChanged", 409);
+    // Another phone at the table already has a page open on these orders.
+    if (err instanceof DinerScopeBusy) return await apiError("apiErr.billBeingPaid", 409);
+    if (err instanceof DinerSplitLocked) return await apiError("apiErr.splitInProgress", 409);
+    if (err instanceof DinerCouponChanged) return await apiError("apiErr.billCouponChanged", 409);
     // The attempt owns its coupon and fee. Only its initial outright refusal
     // or verified expiry releases them; an unknown answer can still be payable.
     return await apiError("apiErr.checkoutFailed", 502);

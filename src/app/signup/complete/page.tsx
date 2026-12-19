@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/current-user";
 import { createAdminClient } from "@/lib/supabase/admin";
-import SignupCompletionError from "@/components/auth/SignupCompletionError";
+import SignupCompletionError from "@/components/auth/SignupCompletionError.react-component";
 
 export const dynamic = "force-dynamic";
 

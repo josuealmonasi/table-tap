@@ -3,11 +3,14 @@ import { deadline } from "./browser-jobs.mjs";
 import { navigate, overlay, ready, trackData } from "./browser-ready.mjs";
 
 /** What a person would call this button. */
+// Never the language switch's options: once buttons a menu reveals were
+// clicked too, "English" turned the page English mid-sweep, and every Spanish
+// label still queued (the admin's delete, suspend, edit) was never found.
 const LABELS = `
   [...document.querySelectorAll("button, [role=button]")]
-    .filter(b => b.offsetParent !== null && !b.disabled)
+    .filter(b => b.offsetParent !== null && !b.disabled && !b.closest(".tt-lang-option"))
     .map(b => (b.textContent || b.getAttribute("aria-label") || b.getAttribute("title") || "").trim())
-    .filter(t => t.length > 0 && t.length < 40)
+    .filter(t => t.length > 0 && t.length < 80)
 `;
 
 const clickByLabel = (tab, label) =>
@@ -17,6 +20,28 @@ const clickByLabel = (tab, label) =>
       .find(x => ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)});
     if (!b) return false; b.click(); return true;
   })()`);
+
+const HAS_LABEL = label => `[...document.querySelectorAll("button, [role=button]")]
+  .some(x => x.offsetParent !== null && !x.disabled &&
+    ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)})`;
+
+export const LIVE_CLOCK = /hace\s+\d|\d+\s*(?:min|h)\s*ago/i;
+
+const REVEALS = label => `[...document.querySelectorAll("[role=tab], [aria-expanded], [aria-haspopup]")]
+  .some(x => ((x.textContent||x.getAttribute("aria-label")||x.getAttribute("title")||"").trim()) === ${JSON.stringify(label)})`;
+
+/** Every open menu that runs past either side of the screen, as a sentence. */
+export const MENUS_OFF_SCREEN = `
+  [...document.querySelectorAll("[role=menu], [role=listbox]")]
+    .filter(m => m.getClientRects().length > 0)
+    // Scrolled to first, as a person would: a click on a card in a board
+    // column scrolled out of view opens its menu out of view too, and that is
+    // the column, not the menu. Nothing scrolls a page left of its own edge,
+    // so a menu that opens past the left side is still reported.
+    .map(m => (m.scrollIntoView({ block: "nearest", inline: "nearest" }), { m, r: m.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && (r.left < -1 || r.right > innerWidth + 1))
+    .map(({ m, r }) => "menu off screen: «" + (m.textContent || "").trim().slice(0, 40) + "» spans " + Math.round(r.left) + "–" + Math.round(r.right) + "px of " + innerWidth + "px")
+`;
 
 /**
  * Nothing here may hang.
@@ -63,7 +88,11 @@ export async function typingFaults(tab, scope = "[role=dialog]", most = 4) {
     const field = fields.nth(i);
     if (!(await field.isVisible())) continue;
     const name = await field.evaluate(e => e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.name || e.type);
-    const chars = (await field.getAttribute("type")) === "number" ? "12" : "ab";
+    // A field that says it takes digits (a number, or inputmode numeric/decimal
+    // such as the admin's 6-digit code) rightly drops letters: type digits.
+    const numeric = (await field.getAttribute("type")) === "number"
+      || ["numeric", "decimal"].includes((await field.getAttribute("inputmode")) ?? "");
+    const chars = numeric ? "12" : "ab";
     try {
       await field.click({ timeout: 3000 });
       await tab.keyboard.type(chars, { delay: 40 });
@@ -143,7 +172,31 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
   pageFaults.length ? bad(pageWhere, pageFaults) : ok(pageWhere);
   await navigate(tab, url, phase, pending);
   const seen = new Set();
-  for (const label of await tab.evaluate(LABELS)) {
+  // A tab or a menu shows its buttons only once it is clicked, and the labels
+  // were read once, on arrival: when the admin console moved its logins into
+  // a tab and a row's delete into a menu, four dialogs the sweep had always
+  // opened went unchecked and the run still passed. A click that opens no
+  // dialog may reveal buttons; they join the queue, remembering what revealed
+  // them so it can be clicked again first.
+  const queue = [...await tab.evaluate(LABELS)];
+  const revealedBy = new Map();
+  // What revealed it may be a toggle that is still open, so one click closes
+  // it: a second click opens it again.
+  const reach = async label => {
+    if (await clickByLabel(tab, label)) return true;
+    const via = revealedBy.get(label);
+    if (!via || !(await reach(via))) return false;
+    if (await clickByLabel(tab, label)) return true;
+    return Boolean((await clickByLabel(tab, via)) && (await clickByLabel(tab, label)));
+  };
+  // Whether it, or what revealed it, can be clicked from here. An earlier
+  // click may have hidden both: a second tab hides the first one's rows.
+  const findable = async label => {
+    for (let at = label; at; at = revealedBy.get(at)) if (await tab.evaluate(HAS_LABEL(at))) return true;
+    return false;
+  };
+  for (let i = 0; i < queue.length; i++) {
+    const label = queue[i];
     if (seen.has(label) || LEAVES_THE_APP.test(label)) continue;
     seen.add(label);
     // A click that navigated (a link-like button) left every later label to be
@@ -151,11 +204,41 @@ export async function probeDialogs({ tab, log, phase, stop }, { url, role, path 
     // «Main Menu Abrir →» went first, so the menus' rename, copy and delete
     // dialogs were never checked by any run. Come back before the next click,
     // outside the probe's deadline so a slow page is not a timed-out probe.
-    if (!samePage(tab.url(), url)) await navigate(tab, url, phase, pending);
+    if (!samePage(tab.url(), url) || !(await findable(label))) await navigate(tab, url, phase, pending);
     await deadline(20000, async () => {
-      if (!(await clickByLabel(tab, label))) return;
+      const reached = await reach(label);
+      // DIALOGS_TRACE=1 says what became of each button, for a sweep that
+      // opened fewer dialogs than it should have.
+      if (process.env.DIALOGS_TRACE) log(`      trace ${role} · ${path}: «${label}» ${reached ? "clicked" : "NOT FOUND"}${revealedBy.has(label) ? ` (via «${revealedBy.get(label)}»)` : ""}`);
+      // A control the sweep saw revealed and then could not reach again is a
+      // dialog nobody checked: say so instead of passing (Codex review).
+      // Not when the label carries a live clock ("hace 1 h 18 min", "42 min
+      // ago"): the order card is still there, its text has moved on, and
+      // that is not a dialog nobody checked (#865's CI, 2026-12-09).
+      if (!reached && revealedBy.has(label) && !LIVE_CLOCK.test(label)) {
+        bad(`${role} · ${path} → «${label}»`, [`could not reach it again through «${revealedBy.get(label)}»`]);
+      }
+      if (!reached) return;
       // A button can legitimately open nothing. Observe the full window then.
-      if (!(await dialogOpened(tab, pending, phase))) return;
+      if (!(await dialogOpened(tab, pending, phase))) {
+        // Only a control that says it reveals something: a tab, a disclosure
+        // or a menu button. Following every click let the till's product
+        // buttons (each one adds a cart line with its own buttons) grow the
+        // queue until the visit timed out at ten minutes.
+        if (samePage(tab.url(), url) && (await tab.evaluate(REVEALS(label)))) {
+          // A menu is an overlay too, and was measured by nothing: the admin
+          // row's ⋯ menu opened 110px off the left edge of a phone, over the
+          // next restaurant, and every run passed (owner's iPhone, 2026-12-10).
+          const offScreen = await tab.evaluate(MENUS_OFF_SCREEN);
+          if (offScreen.length) bad(`${role} · ${path} → «${label}» (menu)`, offScreen);
+          for (const more of await tab.evaluate(LABELS)) {
+            if (seen.has(more) || queue.includes(more)) continue;
+            queue.push(more);
+            revealedBy.set(more, label);
+          }
+        }
+        return;
+      }
       await phase("readiness", () => ready(tab, { pending }));
       opened++;
       const where = `${role} · ${path} → «${label}»`;

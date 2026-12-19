@@ -63,7 +63,7 @@ describe("every public endpoint has a ceiling", () => {
 
     const naked = routes.filter(
       f =>
-        !/acting(Staff|FrontOfHouse|Manager|Owner)|deskMutation|isRateLimited|isRoomLimited|getPlatformAdmin|stripe-signature|readStripeEvent|cronAuthorized/.test(
+        !/acting(Staff|FrontOfHouse|Manager|Owner|Decider|CardKeeper|Counter)|withFacturasStaff|deskMutation|cardCaller|is(Rate|Room|CouponGuess)Limited|getPlatformAdmin|stripe-signature|readStripeEvent|cronAuthorized/.test(
           read(f),
         ),
     );
@@ -101,7 +101,7 @@ describe("each module sits behind the right guard", () => {
   // can open, and into bills, which a waiter can open. Getting the host
   // right is the whole permission story, and nothing in the types says so.
   const HOSTED_BY = {
-    OrderHistory: "src/components/dashboard/analytics/AnalyticsView.tsx",
+    OrderHistory: "src/components/dashboard/analytics/AnalyticsView.react-component.tsx",
     // The log comes in as children from the page, not from inside the panel.
     UserLogs: "src/app/dashboard/bills/page.tsx",
   };
@@ -114,7 +114,7 @@ describe("each module sits behind the right guard", () => {
     // The activity log must not keep an audience it lost. Returns deliberately
     // put history back on Pedidos, behind its own manager predicate.
     const old = {
-      UserLogs: "src/components/dashboard/staff/StaffPanel.tsx",
+      UserLogs: "src/components/dashboard/staff/StaffPanel.react-component.tsx",
     };
     for (const [mod, file] of Object.entries(old)) {
       expect(read(file), `${file} still renders ${mod}`).not.toMatch(new RegExp(`<${mod}[\\s/>]`));
@@ -122,7 +122,7 @@ describe("each module sits behind the right guard", () => {
   });
 
   it("keeps completed-sale returns behind the board's manager predicate", () => {
-    const board = read("src/components/dashboard/OrdersBoard.tsx");
+    const board = read("src/components/dashboard/OrdersBoard.react-component.tsx");
     expect(board).toMatch(/canApprove && !kitchen && <>\s*<OrderReturnsPanel[^>]*\/>\s*<OrderHistory[^>]*canReturn/);
     expect(read("src/app/dashboard/orders/page.tsx")).toContain("canApprove={MANAGES(membership.role)}");
   });
@@ -153,14 +153,11 @@ describe("each module sits behind the right guard", () => {
 
 describe("what the customer page reads, the customer may read", () => {
   it("grants anon every restaurant column the ordering page selects", () => {
-    // Three places have to agree on one list: the select in ordering-data, the
-    // column grant in schema.sql, and the checkout route's own select. Adding
-    // a setting to the first and forgetting the second gives a column that is
-    // simply null in the browser — no error anywhere, the feature just never
-    // turns on. That is how this file's rule reads: two places that must agree
-    // with nothing checking.
-    const select = read("src/lib/ordering-data.ts").match(
-      /"(id, name, tagline[^"]*)"/,
+    // Both menu loaders use the shared projection. Its columns must all be
+    // readable through the public grant.
+    expect(read("src/lib/menu-shell.ts")).toContain(".select(PUBLIC_RESTAURANT_COLUMNS)");
+    const select = read("src/lib/public-menu-rows.ts").match(
+      /PUBLIC_RESTAURANT_COLUMNS = "([^"]*)"/,
     );
     expect(select, "the ordering select moved or changed shape").toBeTruthy();
     const wanted = select![1].split(",").map(c => c.trim());
@@ -185,8 +182,6 @@ describe("a role is known everywhere or nowhere", () => {
     // the bills screen. The list is derived from one constant now — this keeps
     // the places that repeat it by hand in step.
     const { ROLES } = await import("@/lib/membership");
-    const hired = ROLES.filter(r => r !== "owner");
-
     const api = read("src/app/api/staff/route.ts");
     for (const role of ROLES) {
       expect(api, `POST /api/staff refuses "${role}"`).toContain(`"${role}"`);
@@ -195,11 +190,11 @@ describe("a role is known everywhere or nowhere", () => {
     // The options are drawn from one list, and a tier narrows it
     // (`assignableRoles` — Caja has no kitchen board and no tables), so the
     // list itself is what must name every role.
-    const picker = read("src/components/dashboard/staff/StaffPanel.tsx");
+    const picker = read("src/components/dashboard/staff/StaffPanel.react-component.tsx");
     const listed = picker.match(/const ALL_ROLES: StaffRole\[\] = \[([^\]]*)\]/);
     expect(listed, "the team screen no longer draws its roles from one list").toBeTruthy();
-    expect(picker, "the invite form does not render the list it was given").toMatch(/roles\.map\(r =>/);
-    for (const role of hired) {
+    expect(picker, "the invite form must filter and render the roles it was given").toMatch(/inviteRoles = roles\.filter\(offered\)[\s\S]*inviteRoles\.map\(/);
+    for (const role of ROLES) {
       expect(listed![1], `no way to hire a "${role}"`).toContain(`"${role}"`);
     }
 
@@ -350,5 +345,24 @@ describe("a link the app sends is built on its own address", () => {
     const offenders = sources.filter(f => !f.endsWith("same-site-post.ts") && /headers\.get\(\s*["']origin["']\s*\)/i.test(read(f)));
     expect(offenders).toEqual([]);
     expect(sources.filter(f => /siteOrigin\(req\)/.test(read(f))).length).toBeGreaterThanOrEqual(9);
+  });
+});
+
+describe("who collects a pickup is read by the people who hand it over", () => {
+  const schema = read("supabase/schema.sql");
+  const contact = schema.split("create or replace function public.pickup_contact_v1(")[1].split("$$;")[0];
+
+  it("answers only the owner, a manager or a cashier of the order's own restaurant", () => {
+    expect(contact).toContain("r.id = p_restaurant and r.owner_id = p_user for share");
+    expect(contact).toContain("st.restaurant_id = p_restaurant and st.user_id = p_user");
+    expect(contact).toContain("st.role in ('owner', 'manager', 'cashier') for share");
+    expect(contact).toContain("p.restaurant_id = p_restaurant and p.order_id = p_order");
+    // Row locks are refused in a stable function.
+    expect(contact).toContain("language plpgsql volatile security definer");
+  });
+
+  it("never reaches a browser key", () => {
+    expect(schema).not.toMatch(/grant [^;]*on function public\.pickup_contact_v1[^;]* to (anon|authenticated)/);
+    expect(read("scripts/rls-check.mjs")).toContain('["order_pickup_private", "customer_name"]');
   });
 });

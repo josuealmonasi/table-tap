@@ -14,7 +14,7 @@ export function useSlotReceiptOffer(scope?: SplitScope, settled: boolean | null 
   const [paidNow, setPaidNow] = useState(false);
   const [split, setSplit] = useState(false);
   const decision = useMemo(() => ({ settled }), [settled]);
-  const [discovery, setDiscovery] = useState<{ decision: typeof decision; key: string; ids: string[] } | null>(null);
+  const [discovery, setDiscovery] = useState<{ decision: typeof decision; key: string; ids: string[]; closed: boolean } | null>(null);
   const latestDecision = useRef(decision);
   const refresh = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
@@ -38,18 +38,18 @@ export function useSlotReceiptOffer(scope?: SplitScope, settled: boolean | null 
     let pending = new URLSearchParams(window.location.search).get("settled") === "1"
       && saved?.restaurantId === restaurantId && saved.tableId === tableId && saved.sessionId === sessionId
       && Array.isArray(saved.slots) ? saved : null;
-    let stopped = false, busy = false;
+    let stopped = false, busy = false, closed = false;
     async function reload(signal?: AbortSignal): Promise<void> {
-      if (busy || document.visibilityState === "hidden") return;
+      if (busy || closed || document.visibilityState === "hidden") return;
       busy = true;
       const forDecision = latestDecision.current;
-      setDiscovery(null);
       try {
         const response = await fetch(`/api/receipt/payments?${params}`, { signal });
         if (!response.ok) return;
-        const data = await response.json() as { payments: SlotReceiptTarget[]; split: boolean; splitOrderIds: string[] };
+        const data = await response.json() as { payments: SlotReceiptTarget[]; split: boolean; splitOrderIds: string[]; closed?: boolean };
         if (stopped || !Array.isArray(data.payments) || !Array.isArray(data.splitOrderIds)) return;
-        setSplit(data.split); setDiscovery({ decision: forDecision, key, ids: data.splitOrderIds });
+        closed = data.closed === true;
+        setSplit(data.split); setDiscovery({ decision: forDecision, key, ids: data.splitOrderIds, closed });
         const ids = data.payments.map(p => p.paymentId);
         const returned = pending ? data.payments.find(p => p.splitId === pending!.splitId
           && pending!.slots.length === p.slots.length && pending!.slots.every(n => p.slots.includes(n))) : null;
@@ -65,6 +65,7 @@ export function useSlotReceiptOffer(scope?: SplitScope, settled: boolean | null 
           writeReceiptMemory(`${key}:queue`, current.current.ids.slice(1));
           setQueue(current.current.ids); setPaidNow(true);
         }
+        if (closed) poll.stop();
       } catch {
         // A failed read is not a payment and cannot replace the last known bill.
       } finally {
@@ -73,7 +74,9 @@ export function useSlotReceiptOffer(scope?: SplitScope, settled: boolean | null 
         if (!stopped && latestDecision.current !== forDecision) await reload();
       }
     }
-    const poll = pollAfterSettle(reload, BILL_POLL_MS, { pauseWhenHidden: true, refreshOnVisible: true, refreshOnFocus: true });
+    const poll = pollAfterSettle(reload, BILL_POLL_MS, {
+      pauseWhenHidden: true, refreshOnVisible: true, refreshOnFocus: true, cancelOnStop: true,
+    });
     refresh.current = poll.refresh;
     return () => { stopped = true; refresh.current = null; poll.stop(); };
   }, [restaurantId, tableId, sessionId]);
@@ -83,6 +86,6 @@ export function useSlotReceiptOffer(scope?: SplitScope, settled: boolean | null 
     setQueue(current.current.ids);
   }, []);
   const key = `tt.receipt.slots:${restaurantId}:${tableId}:${sessionId}`;
-  const splitOrderIds = discovery?.decision === decision && discovery.key === key ? discovery.ids : null;
+  const splitOrderIds = discovery?.key === key && (discovery.closed || discovery.decision === decision) ? discovery.ids : null;
   return { paymentId: queue[0] ?? null, dismiss, paidNow, split, splitOrderIds: restaurantId && tableId && sessionId ? splitOrderIds : [] };
 }

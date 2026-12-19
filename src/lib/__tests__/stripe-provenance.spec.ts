@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import Stripe from "stripe";
 import { NextRequest } from "next/server";
+import { RecoveryEvidenceError } from "@/lib/recovery/evidence-error";
 
 const state = vi.hoisted(() => ({ record: null as unknown, restaurant: "acct_a", orderRestaurant: "r1", orderCurrency: "MXN", missing: false, writes: [] as string[], down: false }));
 vi.mock("@/lib/stripe", async () => {
@@ -83,6 +84,17 @@ it("fails closed when the provenance read fails", async () => {
   state.down = true;
   await deliver();
   expect(state.writes).toEqual([]);
+  const { verifyDinerCheckout } = await import("@/lib/diner-checkout");
+  const raw = { ...session } as unknown as Stripe.Checkout.Session;
+  await expect(verifyDinerCheckout(raw, { account: "acct_a", livemode: false }))
+    .rejects.toThrow("Could not read checkout provenance: offline");
+});
+
+it("identifies a verified read with mismatched checkout evidence as a permanent refusal", async () => {
+  const { verifyDinerCheckout } = await import("@/lib/diner-checkout");
+  const raw = { ...session, amount_total: 1000 } as unknown as Stripe.Checkout.Session;
+  await expect(verifyDinerCheckout(raw, { account: "acct_a", livemode: false })).rejects.toThrow(RecoveryEvidenceError);
+  expect(state.writes).toEqual([]);
 });
 it("checks the restaurant's current connected account too", async () => {
   state.restaurant = "acct_replaced";
@@ -95,7 +107,7 @@ it("verifies expiry before releasing fees, stock or coupons", async () => {
 });
 it("settles a recorded session on the right account in test mode", async () => {
   await deliver();
-  expect(state.writes).toContain("settle_card_orders_v2");
+  expect(state.writes).toContain("settle_single_card_order_v1");
 });
 
 it("refuses persisted scopes whose orders now belong to another restaurant", async () => {
@@ -112,7 +124,21 @@ it("accepts live events only when the secret key and durable record are live", a
   vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_provenance");
   state.record = { ...(state.record as object), livemode: true };
   await deliver({ livemode: true }, { livemode: true });
-  expect(state.writes).toContain("settle_card_orders_v2");
+  expect(state.writes).toContain("settle_single_card_order_v1");
+});
+it("acknowledges another mode's event with 200 so Stripe stops retrying it", async () => {
+  // A live Connect endpoint also receives connected accounts' test events.
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_provenance");
+  for (const type of ["checkout.session.completed", "checkout.session.expired"]) {
+    const body = JSON.stringify({ id: "evt_test", object: "event", type, account: "acct_a",
+      livemode: false, data: { object: session } });
+    const signature = Stripe.webhooks.generateTestHeaderString({ payload: body, secret: "whsec_provenance" });
+    const res = await POST(new NextRequest("http://localhost/api/webhooks/stripe/connect", {
+      method: "POST", headers: { "stripe-signature": signature }, body,
+    }));
+    expect(res.status).toBe(200);
+  }
+  expect(state.writes).toEqual([]);
 });
 it("cannot settle directly through an exported helper without provenance", async () => {
   const { settleCardOrders } = await import("@/lib/card-settle");
@@ -143,10 +169,21 @@ it.each([
 });
 
 it("authenticates repeated expiry even after its pending order was deleted", async () => {
-  await deliver({ payment_status: "unpaid" }, { type: "checkout.session.expired" });
-  expect(state.writes).toContain("abandon_checkout");
+  await deliver({ status: "expired", payment_status: "unpaid" }, { type: "checkout.session.expired" });
+  expect(state.writes).toContain("abandon_pay_now_order_v1");
   state.writes = [];
   state.missing = true;
-  await deliver({ payment_status: "unpaid" }, { type: "checkout.session.expired" });
-  expect(state.writes).toEqual(["fee released", "finish_diner_checkout"]);
+  await deliver({ status: "expired", payment_status: "unpaid" }, { type: "checkout.session.expired" });
+  expect(state.writes).toEqual(["abandon_pay_now_order_v1"]);
+});
+
+it.each(["no_payment_required", "paid"] as const)("fulfills a verified zero-total order with payment status %s and no intent", async payment_status => {
+  state.record = { ...(state.record as object), amount_cents: 0 };
+  await deliver({ status: "complete", payment_status, amount_total: 0, payment_intent: null });
+  expect(state.writes).toEqual(["settle_single_card_order_v1", "finish_diner_checkout"]);
+});
+
+it("refuses a zero-total provider session if the frozen order was quoted above zero", async () => {
+  await deliver({ status: "complete", payment_status: "no_payment_required", amount_total: 0, payment_intent: null });
+  expect(state.writes).toEqual([]);
 });

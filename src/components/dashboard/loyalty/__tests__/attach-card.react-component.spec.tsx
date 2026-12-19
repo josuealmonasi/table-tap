@@ -8,7 +8,7 @@ const f = vi.hoisted(() => ({ availability: { enabled: true, card: null as objec
   fetch: vi.fn(), scan: null as null | ((raw: string) => string), key: null as unknown }));
 vi.mock("swr", () => ({ useSWRConfig: () => ({ mutate: f.mutate }), default: (key: unknown) => { f.key = key; return { data: key ? f.availability : undefined, mutate: f.mutate }; } }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<string, string | number>) => translate(messagesFor("es"), key, vars) }));
-vi.mock("@/components/dashboard/QrScanner", () => ({ default: ({ onRead }: { onRead: typeof f.scan }) => { f.scan = onRead; return <span data-scanner />; } }));
+vi.mock("@/components/dashboard/QrScanner.react-component", () => ({ default: ({ onRead }: { onRead: typeof f.scan }) => { f.scan = onRead; return <span data-scanner />; } }));
 import AttachCard from "../AttachCard.react-component";
 import DeviceBillCard from "@/components/customer/DeviceBillCard.react-component";
 let root: Root, el: HTMLDivElement;
@@ -39,7 +39,7 @@ it("scans the QR bearer code and selects the returned standing", async () => {
 });
 it("shows masked progress and removes a draft before charging", async () => {
   await render({ selection: { suffix: "K7P2", code: "K7QM3XW9K7P2", progress: 5, goal: 8 } });
-  expect(el.textContent).toContain("Tarjeta ···· K7P2 · 5 de 8"); expect(el.textContent).not.toContain("K7QM");
+  expect(el.textContent).toContain("Tarjeta K7P2 · 5 de 8"); expect(el.textContent).not.toContain("K7QM");
   await act(async () => button("Quitar tarjeta").click()); expect(picked).toHaveBeenCalledWith(null); expect(f.fetch).not.toHaveBeenCalled();
 });
 it("does not allow scan attachment while charging", async () => {

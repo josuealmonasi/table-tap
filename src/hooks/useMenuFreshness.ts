@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { pollAfterSettle } from "@/lib/poll-after-settle";
 
@@ -31,16 +31,19 @@ const EVERY_MS = 45_000;
  * polling — and immediately when the diner comes back to it, which is the
  * moment they are about to act on what they see.
  */
-export function useMenuFreshness(): void {
+export function useMenuFreshness(enabled = true): void {
   const router = useRouter();
+  const covered = useRef(false);
 
   useEffect(() => {
+    if (!enabled) { covered.current = true; return; }
     // A server render is a network read like any other, so it shares the
     // poll every other reader uses rather than a fixed setInterval (audit of
     // #648). Hidden tabs skip their turn; coming back refreshes at once.
     const poll = pollAfterSettle(async () => router.refresh(), EVERY_MS, {
-      immediate: false, pauseWhenHidden: true, refreshOnVisible: true, refreshOnFocus: true,
+      immediate: covered.current, pauseWhenHidden: true, refreshOnVisible: true, refreshOnFocus: true,
     });
+    covered.current = false;
     return () => poll.stop();
-  }, [router]);
+  }, [enabled, router]);
 }

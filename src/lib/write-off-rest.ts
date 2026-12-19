@@ -22,7 +22,7 @@ export { owedCents } from "@/lib/write-off-cents";
 export type RestOutcome =
   | { outcome: "forgiven"; forgivenCents: number; writtenOffCents: number; orderIds: string[] }
   | { outcome: "repeat"; forgivenCents: number }
-  | { outcome: "changed" | "paying" | "split" | "unresolved" | "conflict" | "invalid" | "failed" };
+  | { outcome: "changed" | "paying" | "split" | "unresolved" | "conflict" | "invalid" | "pickup" | "failed" };
 
 /**
  * Writes a walked-out table off when part of it was paid (paths audit #5
@@ -48,7 +48,7 @@ export async function applyWriteOffRest(p: {
     return { outcome: "forgiven", forgivenCents: Number(r.forgiven_cents ?? 0), writtenOffCents: Number(r.written_off_cents ?? 0), orderIds: r.orderIds ?? [] };
   }
   if (r.outcome === "repeat") return { outcome: "repeat", forgivenCents: Number(r.forgiven_cents ?? 0) };
-  const known = ["changed", "paying", "split", "unresolved", "conflict", "invalid"] as const;
+  const known = ["changed", "paying", "split", "unresolved", "conflict", "invalid", "pickup"] as const;
   return { outcome: (known as readonly string[]).includes(r.outcome) ? (r.outcome as (typeof known)[number]) : "failed" };
 }
 
@@ -60,6 +60,7 @@ export const REST_REFUSAL: Record<string, string> = {
   unresolved: "apiErr.writeOffUnresolved",
   conflict: "apiErr.retryConflict",
   invalid: "apiErr.invalidRequest",
+  pickup: "apiErr.pickupNotOwed",
   failed: "apiErr.generic",
 };
 

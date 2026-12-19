@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import LegalDoc from "@/components/legal/LegalDoc";
+import LegalDoc from "@/components/legal/LegalDoc.react-component";
 import { TERMS_ES, TERMS_ES_META } from "@/lib/legal/terms-es";
 
 export const metadata: Metadata = { title: "Términos y Condiciones · TableTap" };

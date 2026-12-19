@@ -1,5 +1,5 @@
-import { Skeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /** Loading state shaped like the admin view: two tables of rows, not menus. */
 export default function AdminLoading() {
@@ -7,7 +7,7 @@ export default function AdminLoading() {
     Array.from({ length: n }).map((_, i) => (
       <div
         key={i}
-        style={{ display: "flex", gap: 12, alignItems: "center", padding: "10px 4px" }}
+        className="tt-admin-skeleton-row"
       >
         <Skeleton width="28%" height={14} />
         <Skeleton width="34%" height={12} />
@@ -24,12 +24,12 @@ export default function AdminLoading() {
         </header>
 
         <div className="tt-section">
-          <Skeleton width={140} height={18} style={{ marginBottom: 12 }} />
+          <Skeleton width={140} height={18} className="tt-mb-3" />
           {rows(4)}
         </div>
 
         <div className="tt-section">
-          <Skeleton width={100} height={18} style={{ marginBottom: 12 }} />
+          <Skeleton width={100} height={18} className="tt-mb-3" />
           {rows(6)}
         </div>
       </div>

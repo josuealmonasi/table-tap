@@ -1,32 +1,45 @@
+import { staffWriteLimited } from "@/lib/staff-request-guard";
 import { orderItemsWithRevenue } from "@/lib/order-line-revenue";
-import { suspensionRefusal } from "@/lib/restaurant-suspension";
+import { randomUUID } from "node:crypto";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { orderRequestScope } from "@/lib/order-request";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { rejectionMessage } from "@/lib/cart-rejection";
 import { jsonBody } from "@/lib/json-body";
 import { actingStaff } from "@/lib/api-guard";
 import { TAKES_TABLE_ORDERS } from "@/lib/membership";
-import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
+import { guardOrder } from "@/lib/order-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { capNote } from "@/lib/notes";
 import { priceCart } from "@/lib/pricing";
-import { verifiedLines } from "@/lib/checkout/verified-lines";
-import { orderableNow } from "@/lib/checkout/orderable-now";
-import { promotionsOnSale } from "@/lib/promotions-on-sale";
 import { getPlan } from "@/lib/plan-server";
 import { toCartPromos } from "@/lib/promotions";
-import { raiseStockNotifications, releaseStock, reserveStock } from "@/lib/stock-service";
+import { raiseStockNotifications } from "@/lib/stock-service";
 import { openSession } from "@/lib/table-session";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
+import { recordOrderTaker } from "@/lib/order-taker";
 import { can } from "@/lib/plan";
 import { uuidOf } from "@/lib/costs/guard";
 import { readOrderIntent, writeOrderIntent } from "@/lib/order-intent";
 import { orderCode, type OrderLineItem } from "@/lib/types";
+import { readWaiterTables } from "@/lib/read-waiter-tables";
 
 export const runtime = "nodejs";
+
+export async function GET() {
+  const actor = await actingStaff();
+  if (!actor || !TAKES_TABLE_ORDERS(actor.role)) return await apiError("apiErr.forbidden", 403);
+  const blocked = await guardOrder({ channel: "waiter", restaurantId: actor.restaurantId }).access();
+  if (blocked) return blocked;
+  try {
+    return NextResponse.json(await readWaiterTables(actor.restaurantId), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch {
+    return await apiError("apiErr.generic", 500);
+  }
+}
 
 /**
  * POST /api/table-order — a waiter takes an order at a table.
@@ -49,13 +62,10 @@ export async function POST(req: NextRequest) {
   if (!actor) return await apiError("apiErr.forbidden", 403);
   if (!TAKES_TABLE_ORDERS(actor.role)) return await apiError("apiErr.forbidden", 403);
 
-  const frozen = await frozenBlocks(actor.restaurantId);
-  if (frozen) return frozen;
-
-  const dineInBlocked = await planBlocks(actor.restaurantId, "dineIn");
-  if (dineInBlocked) return dineInBlocked;
-
-  const blocked = await planBlocks(actor.restaurantId, "waiterService");
+  // Every precondition of a new order, in the waiter's order (ORDER_CHANNELS):
+  // a frozen subscription, then the dine-in and waiter tiers, before the body.
+  const guard = guardOrder({ channel: "waiter", restaurantId: actor.restaurantId });
+  const blocked = await guard.access();
   if (blocked) return blocked;
 
   const body = await jsonBody<{
@@ -76,6 +86,10 @@ export async function POST(req: NextRequest) {
 
   const ref = uuidOf(body.ref);
   if (body.ref !== undefined && !ref) return await apiError("apiErr.invalidRequest", 400);
+  // A per-person ceiling, so a waiter cannot flood the kitchen with tickets
+  // (security sweep 2026-11-24). The screen's retry reference keeps a resend
+  // of one order a replay, not a second ticket.
+  if (await staffWriteLimited(actor.email, "table-order")) return await apiError("apiErr.tooManyWait", 429);
   const surface = `table-order:${body.tableId}`;
   const intent = ref ? { restaurantId: actor.restaurantId, ref, scope: orderRequestScope(surface, body), legacyScope: surface } : null;
   if (intent) {
@@ -101,28 +115,20 @@ export async function POST(req: NextRequest) {
   // to price from the row rather than from what a screen last showed.
   const { data: restaurant } = await db
     .from("restaurants")
-    .select("id, currency, service_pct, service_enabled, tax_pct, timezone, low_stock_threshold, low_stock_alerts_enabled, suspended_at")
+    .select("id, currency, service_pct, service_enabled, tax_pct, timezone, low_stock_threshold, low_stock_alerts_enabled, suspended_at, closing_at")
     .eq("id", actor.restaurantId)
     .maybeSingle();
   if (!restaurant) return await apiError("apiErr.restaurantNotFound", 404);
-  // A suspended restaurant takes no new orders; bills already open stay payable.
-  const suspended = await suspensionRefusal(restaurant.suspended_at);
-  if (suspended) return suspended;
+  // Closing or suspended takes no new orders (bills already open stay
+  // payable), and only a menu serving now can be ordered from: the same
+  // decisions a diner's checkout makes, from the same guard.
+  const closed = await guard.state(db, restaurant);
+  if (closed) return closed;
 
-  // Only what the restaurant is actually serving. A waiter should no more be
-  // able to write down a dish from a menu that closed at lunch than a diner can
-  // order one — the same decision, from the same function.
-  const { closedNow, onOpenMenu } = await orderableNow(db, actor.restaurantId);
-  if (closedNow) return await apiError("apiErr.closedNow", 409);
-
-  const promotions = await promotionsOnSale(db, actor.restaurantId);
-  // Extras have their own menu; a section is only where a dish is shown.
-  const result = await verifiedLines(db, actor.restaurantId, { items, promotions, onOpenMenu });
-  if (!result.ok) {
-    if (!result.rejection) return await apiError("apiErr.verifyItems", 400);
-    const { key, vars } = rejectionMessage(result.rejection);
-    return await apiError(key, 400, vars);
-  }
+  // Priced and checked from the rows; extras have their own menu.
+  const result = await guard.lines(items);
+  if (result.refused) return result.refused;
+  const { promotions } = result;
   const verified = result.lines;
 
   // Prices come from the rows, never from the request — the same rule the
@@ -135,28 +141,10 @@ export async function POST(req: NextRequest) {
     promos: toCartPromos(promotions),
   });
 
-  const reservation = intent ? { ok: true, low: [], reservationId: null, short: [] } : await reserveStock(
-    actor.restaurantId,
-    verified,
-    Number(restaurant.low_stock_threshold) || 0,
-  );
-  if (!reservation.ok) {
-    return await NextResponse.json({ short: reservation.short, code: "outOfStock" }, { status: 409 });
-  }
-
-  // Joins the sitting already open at this table, or opens one. Two waiters
-  // adding to the same table land on the same bill, which is what the diners
-  // sitting there would expect.
-  // Named, because opening the bill is what makes it the waiter's to settle:
-  // the diners can watch it and add to it, and pay the person in front of them
-  // rather than a card field on their phone.
-  let sessionId: string | null;
-  try {
-    sessionId = await openSession(actor.restaurantId, table.id as string, actor.email);
-  } catch (error) {
-    await releaseStock(actor.restaurantId, reservation.reservationId);
-    throw error;
-  }
+  // A round goes onto the sitting the waiter opened or joined. The order
+  // writer holds that sitting open while it saves the round and its stock.
+  const sessionId = await openSession(actor.restaurantId, table.id as string, actor.email);
+  if (!sessionId) return await apiError("apiErr.tableBillUnavailable", 503);
 
   const orderRow = {
     restaurant_id: actor.restaurantId,
@@ -185,53 +173,22 @@ export async function POST(req: NextRequest) {
     items: orderItemsWithRevenue(verified, pricing),
     note: capNote(body.note) ?? null,
   };
-  if (intent) {
-    const plan = await getPlan(actor.restaurantId);
-    const result = await writeOrderIntent(intent, {
-      order: orderRow, lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
-      threshold: Number(restaurant.low_stock_threshold) || 0,
-    });
-    if (result.conflict) return await apiError("apiErr.retryConflict", 409);
-    if (result.short) return NextResponse.json({ short: result.short, code: "outOfStock" }, { status: 409 });
-    if ((result.low ?? []).some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
-    if (!result.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(actor.restaurantId, result.low ?? []);
-    if (!result.repeat) await logEvent({ restaurantId: actor.restaurantId, actor: actor.email, entity: "order", action: "created",
-      detail: logDetail({ code: orderCode(result.orderId), table: String(result.table), amount: result.total.toFixed(2) }) });
-    return NextResponse.json({ ...result, code: orderCode(result.orderId) });
-  }
-
-  const { data: order, error } = await db
-    .from("orders")
-    .insert({ stock_managed: true, stock_reservation_id: reservation.reservationId, ...orderRow })
-    .select("id")
-    .single();
-
-  if (error || !order) {
-    // The food was never ordered, so it goes back on the shelf.
-    await releaseStock(actor.restaurantId, reservation.reservationId);
-    return await apiError("apiErr.orderCreate", 500);
-  }
-
-  if (restaurant.low_stock_alerts_enabled) {
-    await raiseStockNotifications(actor.restaurantId, reservation.low);
-  }
-
-  await logEvent({
-    restaurantId: actor.restaurantId,
-    actor: actor.email,
-    entity: "order",
-    action: "created",
-    detail: logDetail({
-      code: orderCode(order.id as string),
-      table: String(table.label),
-      amount: pricing.total.toFixed(2),
-    }),
+  const plan = await getPlan(actor.restaurantId);
+  const saved = await writeOrderIntent(intent ?? { restaurantId: actor.restaurantId, ref: randomUUID(), scope: surface }, {
+    order: orderRow, lines: verified, inventory: Boolean(plan && can(plan.limits, "inventory")),
+    threshold: Number(restaurant.low_stock_threshold) || 0, catalogRevision: result.catalogRevision,
   });
-
-  return NextResponse.json({
-    orderId: order.id,
-    code: orderCode(order.id as string),
-    total: pricing.total,
-    table: table.label,
-  });
+  if ("closing" in saved) return await guard.refuseClosing();
+  if ("catalogChanged" in saved) return await guard.refuseCatalogChanged();
+  if (saved.conflict) return await apiError("apiErr.retryConflict", 409);
+  if (saved.sittingClosed) return await apiError("apiErr.tableBillClosed", 409);
+  if (saved.short) return await guard.refuseShortStock(saved.short);
+  if (saved.low?.some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
+  if (!saved.repeat && restaurant.low_stock_alerts_enabled) await raiseStockNotifications(actor.restaurantId, saved.low ?? []);
+  const code = orderCode(saved.orderId);
+  // The waiter's name goes on the ticket (owner, 2026-12-08).
+  if (!saved.repeat) await recordOrderTaker(db, actor.restaurantId, saved.orderId, actor.email);
+  if (!saved.repeat) await logEvent({ restaurantId: actor.restaurantId, actor: actor.email, entity: "order", action: "created",
+    detail: logDetail({ code, table: String(saved.table), amount: saved.total.toFixed(2) }) });
+  return NextResponse.json(intent ? { ...saved, code } : { orderId: saved.orderId, code, total: saved.total, table: saved.table });
 }

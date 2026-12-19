@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { actingStaff } from "@/lib/api-guard";
+import { actingStaffWithRestaurant } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { badgesFor } from "@/lib/badges";
 import { MANAGES, SERVES } from "@/lib/membership";
 
 export const dynamic = "force-dynamic";
+
+/** Food on the pass. A waiter never carries a pickup out, so their count leaves pickups out. */
+function readyOrders(db: ReturnType<typeof createAdminClient>, restaurantId: string, waiter: boolean) {
+  const query = db.from("orders").select("id", { count: "exact", head: true })
+    .eq("restaurant_id", restaurantId).eq("written_off", false).eq("status", "ready");
+  return waiter ? query.eq("fulfilment", "standard") : query;
+}
 
 /**
  * GET /api/badges — what this person's sections are waiting on.
@@ -15,38 +22,27 @@ export const dynamic = "force-dynamic";
  * they may see is not something a browser should be trusted to apply.
  */
 export async function GET(): Promise<NextResponse> {
-  const actor = await actingStaff();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
-
-  const db = createAdminClient();
-  const { data: restaurant, error: restaurantError } = await db
-    .from("restaurants")
-    .select("badges_enabled")
-    .eq("id", actor.restaurantId)
-    .maybeSingle();
-  if (restaurantError) return await apiError("apiErr.generic", 503);
+  const staff = await actingStaffWithRestaurant();
+  if (!staff) return await apiError("apiErr.forbidden", 403);
+  const { actor, restaurant, userId } = staff;
 
   // Switched off for the restaurant means switched off for everyone in it.
-  if (restaurant && (restaurant as { badges_enabled: boolean }).badges_enabled === false) {
+  if (restaurant.badges_enabled === false) {
     return NextResponse.json({ badges: {} });
   }
 
   // Only count work this role can act on; keep the same zero defaults for the rest.
   const manages = MANAGES(actor.role);
+  const db = createAdminClient();
   const unused = { count: 0, error: null };
-  const [cooking, ready, discounts, writeOffs] = await Promise.all([
+  const [cooking, ready, discounts, writeOffs, lostCards] = await Promise.all([
     manages || actor.role === "kitchen" ? db
       .from("orders")
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", actor.restaurantId)
       .eq("written_off", false)
       .in("status", ["received", "preparing"]) : unused,
-    manages || SERVES(actor.role) ? db
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .eq("restaurant_id", actor.restaurantId)
-      .eq("written_off", false)
-      .eq("status", "ready") : unused,
+    manages || SERVES(actor.role) ? readyOrders(db, actor.restaurantId, actor.role === "waiter") : unused,
     manages ? db
       .from("discount_requests")
       .select("id", { count: "exact", head: true })
@@ -57,8 +53,14 @@ export async function GET(): Promise<NextResponse> {
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", actor.restaurantId)
       .eq("status", "pending") : unused,
+    // Somebody else's: whoever asked for a lost card's change cannot approve it.
+    manages ? db
+      .from("saldo_card_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("restaurant_id", actor.restaurantId)
+      .eq("status", "pending").neq("requested_by", userId) : unused,
   ]);
-  if ([cooking, ready, discounts, writeOffs].some(result => result.error)) {
+  if ([cooking, ready, discounts, writeOffs, lostCards].some(result => result.error)) {
     return await apiError("apiErr.generic", 503);
   }
 
@@ -66,7 +68,7 @@ export async function GET(): Promise<NextResponse> {
     badges: badgesFor(actor.role, {
       cooking: cooking.count ?? 0,
       ready: ready.count ?? 0,
-      approvals: (discounts.count ?? 0) + (writeOffs.count ?? 0),
+      approvals: (discounts.count ?? 0) + (writeOffs.count ?? 0) + (lostCards.count ?? 0),
     }),
   });
 }

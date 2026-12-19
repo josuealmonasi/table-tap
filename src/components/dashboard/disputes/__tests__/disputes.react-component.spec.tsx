@@ -11,18 +11,18 @@ vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string, vars?: Record<s
   useLocale: () => ({ locale: state.locale }) }));
 vi.mock("swr", () => ({ default: () => ({ data: { order: state.rows }, error: state.error }) }));
 
-vi.mock("@/components/dashboard/costs/FeeCard", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/costs/ProductMargins", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/costs/RecipeDialog", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/analytics/CorteCard", () => ({ default: () => <div>DRAWER</div> }));
-vi.mock("@/components/dashboard/OrderHistory", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/costs/FeeCard.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/costs/ProductMargins.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/costs/RecipeDialog.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/analytics/CorteCard.react-component", () => ({ default: () => <div>DRAWER</div> }));
+vi.mock("@/components/dashboard/OrderHistory.react-component", () => ({ default: () => null }));
 import Summary from "../DisputeSummary.react-component";
 import History from "../DisputeHistory.react-component";
-import MarginsPanel from "@/components/dashboard/costs/MarginsPanel";
-import AnalyticsView from "@/components/dashboard/analytics/AnalyticsView";
+import MarginsPanel from "@/components/dashboard/costs/MarginsPanel.react-component";
+import AnalyticsView from "@/components/dashboard/analytics/AnalyticsView.react-component";
 const report = disputeReport([dispute], [movement], "2026-11-01", "2026-12-01", 0, 0);
 const view: CostsView = { disputes: report, ingredients: [], recipes: [], products: [], margins: [], rises: [], unverifiedFees: 0,
-  fees: { rate: 0, fees: 0, takings: 0, cash: 0, online: 0, terminal: 0 }, terminalFeePct: 0, taxPct: 0,
+  fees: { rate: 0, fees: 0, takings: 0, cash: 0, online: 0, terminal: 0, saldo: 0 }, terminalFeePct: 0, taxPct: 0,
   period: { rows: [], revenue: 0, cost: 0, fees: 0, returned: 0, contribution: 0, uncosted: 0 } };
 beforeEach(() => { vi.stubGlobal("React", React); state.locale = "es"; state.rows = []; state.error = false; });
 it("Costs shows a current-period chargeback below contribution, even with no sales/recipes", () => {
@@ -73,7 +73,7 @@ it("all dispute statuses and reporting labels have English and Spanish copy", ()
 });
 it("manager order history mounts the shared-charge lines for the current page", async () => {
   const { readFileSync } = await import("node:fs");
-  expect(readFileSync("src/components/dashboard/OrderHistory.tsx", "utf8"))
+  expect(readFileSync("src/components/dashboard/OrderHistory.react-component.tsx", "utf8"))
     .toContain("{canReturn && <DisputeHistoryLines disputes={disputes.data?.[order.id] ?? []} />}");
 });
 it("a case set aside for review is its own count and state, in both languages, never pending", () => {
@@ -86,5 +86,18 @@ it("a case set aside for review is its own count and state, in both languages, n
     const history = renderToStaticMarkup(<History disputes={[{ ...dispute, reconciliation_state: "needs_review", shared: false, movements: [] }]} />);
     expect(history).toContain(label);
     expect(history).not.toContain(locale === "es" ? "pendientes de conciliación" : "awaiting reconciliation");
+  }
+});
+
+it("shows what Stripe pulled back from prepaid balances, in both languages, only when there is some", () => {
+  const saldo = { disputed: 150, frozen: 120, openShortfall: 30, refunded: 0, debited: 0, shortfall: 45, review: 1 };
+  for (const [locale, lines] of [["es", ["En disputa: MX$150.00", "Congelado en el saldo de los clientes: MX$120.00",
+    "Ya gastado, en riesgo si pierdes: MX$30.00", "Ya gastado, a cargo del restaurante: MX$45.00", "1 disputa(s) de recargas"]],
+  ["en", ["In dispute: MX$150.00", "Already spent, borne by the restaurant: MX$45.00", "1 top-up dispute(s)"]]] as const) {
+    state.locale = locale;
+    const html = renderToStaticMarkup(<Summary report={{ ...report, saldo }} />);
+    for (const line of lines) expect(html).toContain(line);
+    expect(html).not.toContain(locale === "es" ? "Devuelto desde el panel" : "Refunded from the Stripe dashboard");
+    expect(renderToStaticMarkup(<Summary report={{ ...report, saldo: null }} />)).not.toContain(locale === "es" ? "Recargas de saldo" : "balance top-ups");
   }
 });

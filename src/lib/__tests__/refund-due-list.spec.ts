@@ -84,3 +84,28 @@ it("keeps a newer enqueue through duplicate recovery and lets charge recovery ac
   expect(calls.feeRefund).toHaveBeenCalledTimes(1);
   expect(calls.create).not.toHaveBeenCalled();
 });
+
+it("warns instead of failing when Stripe has no such payment on the account", async () => {
+  const rows = [due({ currency: null, stripe_payment_intent: "pi_demo_paid_twice" })];
+  const { client, calls } = fakeStripe();
+  calls.intent.mockRejectedValueOnce(Object.assign(new Error("No such payment_intent: 'pi_demo_paid_twice'"), { code: "resource_missing" }));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(recoverRefundDues("r1", fakeDb(rows), client)).resolves.toBeUndefined();
+  expect(rows[0].currency).toBeNull();
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("no such payment"), expect.stringContaining("pi_demo_paid_twice"));
+  expect(error).not.toHaveBeenCalledWith("Refund due currency remains unverified", expect.anything());
+  expect(calls.create).not.toHaveBeenCalled();
+  warn.mockRestore(); error.mockRestore();
+});
+
+it("still reports other provider failures as errors", async () => {
+  const rows = [due({ currency: null })];
+  const { client, calls } = fakeStripe();
+  const outage = new Error("Stripe is unavailable");
+  calls.intent.mockRejectedValueOnce(outage);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await recoverRefundDues("r1", fakeDb(rows), client);
+  expect(error).toHaveBeenCalledWith("Refund due currency remains unverified", outage);
+  error.mockRestore();
+});

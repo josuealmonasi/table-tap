@@ -1,3 +1,4 @@
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 import { apiAccountFixtures } from "./api-account-fixtures.mjs";
 import { accountToRestore } from "./lent-stripe-account.mjs";
 // ============================================================================
@@ -37,6 +38,7 @@ export async function setup(env, base) {
   // When this run began: what it reserved in the fee ledger is removed after.
   const startedAt = new Date().toISOString();
   const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY);
+  const cleanups = [];
 
   const cookieFor = async (email, password = demo) => {
     const c = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
@@ -51,6 +53,7 @@ export async function setup(env, base) {
     waiter: await cookieFor("demo-waiter@tabletap.shop"),
     cashier: await cookieFor("demo-cashier@tabletap.shop"),
     kitchen: await cookieFor("demo-kitchen@tabletap.shop"),
+    support: await cookieFor(DEMO_SUPPORT_EMAIL),
     // The platform admin has a password of its own. Missing, the admin cases
     // would sign in as nobody and be refused — which reads as working.
     platformAdmin: env.PLATFORM_ADMIN_PASSWORD
@@ -62,7 +65,7 @@ export async function setup(env, base) {
   const { data: restaurant } = await admin
     .from("restaurants").select("*").eq("name", "Demo Bistro").maybeSingle();
   const { data: tables } = await admin
-    .from("restaurant_tables").select("id, label").eq("restaurant_id", restaurant.id);
+    .from("restaurant_tables").select("id, label, qr_key").eq("restaurant_id", restaurant.id);
   // The demo's visit cards: one for the rewards lookup, one on its way that
   // has no visit today, and one whose next reward is ready — and whose reward
   // after that is not, so spending it leaves a card that is plainly not ready.
@@ -603,6 +606,8 @@ export async function setup(env, base) {
     linePrice: Number(line.price),
     tableBillOrder,
     withCardReader,
+    addCleanup: cleanup => cleanups.push(cleanup),
+    cleanups,
     withStock,
     crewId,
     staffUserId,
@@ -651,6 +656,8 @@ export async function setup(env, base) {
       cards: (cardsBefore ?? []).map(c => c.id),
     },
     paidOrder: await make({ paid: true }),
+    // A sale paid today with no card on it: what a waiter's stamp stands on.
+    stampSale: await make({ paid: true }),
     unpaidOrder: await make({ paid: false }),
     // A bill with a table: discounts and cancellations are asked for by table.
     tableOrder: await make({ paid: false, table_id: tables[0].id, table_label: tables[0].label }),
@@ -667,6 +674,7 @@ export async function setup(env, base) {
 
 /** Everything marked goes, whatever happened to the tests. */
 export async function teardown(fx) {
+  for (const cleanup of [...(fx.cleanups ?? [])].reverse()) await cleanup();
   const sharedCleanup = await Promise.allSettled([fx.splitSlotFixtures?.cleanup(), fx.readOnlyFixtures?.cleanup()]);
   await fx.accountFixture?.cleanup();
   await fx.phoneMembers?.cleanup();

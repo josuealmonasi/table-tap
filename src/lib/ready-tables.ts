@@ -44,6 +44,9 @@ export function readyToDeliver(orders: Order[]): ReadyTable[] {
 
   for (const order of orders) {
     if (order.status !== "ready") continue;
+    // An order-ahead pickup is nobody's trip: the counter hands it over by its
+    // reference, and the database refuses any other completion.
+    if (order.fulfilment === "pickup") continue;
     // A counter order is its own trip: there is no table to group it with, and
     // whoever is standing at the till is waiting for that one bag.
     const key = order.table_id ?? `order:${order.id}`;

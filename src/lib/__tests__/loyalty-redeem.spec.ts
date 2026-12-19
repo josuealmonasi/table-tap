@@ -20,7 +20,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc: async (name: string, args: Record<string, unknown>) => {
     db.calls(name, args);
     if (name === "loyalty_progress") return { data: 4 - db.used * 2, error: null };
-    if (name === "loyalty_redeem_once") {
+    if (name === "loyalty_redeem_once_by_card") {
       const key = String(args.p_request_key);
       const prior = db.saved.get(key);
       if (prior) return { data: prior, error: null };

@@ -4,8 +4,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { SplitState } from "@/hooks/useSplit";
 
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Modal", () => ({ Modal: () => null }));
-import LegacySplitBillCard from "../LegacySplitBillCard";
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: () => null }));
+import LegacySplitBillCard from "../LegacySplitBillCard.react-component";
 
 const split: SplitState = {
   id: "old", status: "locked", shares: 2, amount: 120, proposedBy: "diner", joined: 2,

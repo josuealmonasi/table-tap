@@ -86,6 +86,13 @@ export function ingredientsCases(fx) {
       expect: [404], expectError: /no encontrado|not found/i },
     { name: "PUT  /api/costs/recipe (the kitchen refused)", as: "kitchen", method: "PUT",
       path: "/api/costs/recipe", body: f => ({ itemId: f.costItem, lines: [] }), expect: [403] },
+    // The recipe editor opened from Menú (backlog 118).
+    { name: "GET  /api/costs/recipe (a product's recipe editor)", as: "manager", method: "GET",
+      path: f => `/api/costs/recipe?item=${f.costItem}`, expect: [200] },
+    { name: "GET  /api/costs/recipe (another restaurant's product)", as: "owner", method: "GET",
+      path: f => `/api/costs/recipe?item=${f.foreignItem}`, expect: [404], expectError: /no encontrado|not found/i },
+    { name: "GET  /api/costs/recipe (the kitchen refused)", as: "kitchen", method: "GET",
+      path: f => `/api/costs/recipe?item=${f.costItem}`, expect: [403] },
     { name: "PATCH /api/costs/settings (the terminal's rate)", as: "manager", method: "PATCH",
       path: "/api/costs/settings", body: { terminalFeePct: "4.25" }, expect: [200],
       check: async (_d, f) => {

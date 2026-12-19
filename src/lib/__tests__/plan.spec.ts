@@ -294,8 +294,18 @@ describe("Caja: the register on its own", () => {
   });
 
   it("hands out only the roles it has a screen for", () => {
-    expect(assignableRoles(caja)).toEqual(["cashier", "manager", "owner"]);
-    expect(assignableRoles(servicioTier)).toEqual(["kitchen", "waiter", "cashier", "manager", "owner"]);
-    expect(assignableRoles(null)).toHaveLength(5);
+    expect(assignableRoles(caja)).toEqual(["cashier", "support", "manager", "owner"]);
+    expect(assignableRoles(servicioTier)).toEqual(["kitchen", "waiter", "cashier", "support", "manager", "owner"]);
+    expect(assignableRoles(null)).toHaveLength(6);
+  });
+
+  it("offers order ahead only on a tier that says so, and names Servicio for it", () => {
+    const withPickup = tiers.map(t => ({ ...t, allows_pickup: ["servicio", "casa"].includes(t.plan) }));
+    expect(can(caja, "pickup")).toBe(false);
+    expect(can(withPickup[1], "pickup")).toBe(false);
+    expect(can(withPickup[2], "pickup")).toBe(true);
+    expect(cheapestWith(withPickup, "pickup")?.plan).toBe("servicio");
+    // Caja to Servicio still keeps everything Caja has.
+    expect(nextPlan(withPickup, "caja")?.plan).toBe("servicio");
   });
 });

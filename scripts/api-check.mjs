@@ -69,6 +69,11 @@ try {
       console.log(`    skip     ${c.name} — skipped: no STRIPE_TEST_SECRET`);
       continue;
     }
+    if (c.needsConnectWebhookSecret && !process.env.STRIPE_WEBHOOK_SECRET_CONNECT) {
+      skippedForStripe++;
+      console.log(`    skip     ${c.name} — skipped: STRIPE_WEBHOOK_SECRET_CONNECT is not set`);
+      continue;
+    }
 
     // Some refusals only exist on the far side of a switch. `/api/split/pay`
     // turns everybody away when the restaurant has no card reader, and no
@@ -118,7 +123,7 @@ try {
           body:
             c.body === undefined
               ? undefined
-              : JSON.stringify(body),
+              : c.rawBody ? body : JSON.stringify(body),
         },
         BASE,
       );
@@ -180,7 +185,7 @@ try {
       // The fixture goes with it, so a case can check what the route DID and
       // not only what it said: a write-off answers `{ ok: true }` either way,
       // and what matters is the state it left the orders in.
-      const verdict = await c.check(data, caseFx);
+      const verdict = await c.check(data, caseFx, { response: res, text });
       if (verdict !== true) {
         bad(`${c.name} — answered 200 but ${verdict}`);
         continue;
@@ -210,6 +215,6 @@ try {
 }
 
 reportScope("api");
-if (skippedForStripe) console.log(`\n  ${skippedForStripe} case(s) skipped: no STRIPE_TEST_SECRET — they did not run, so they did not pass.`);
+if (skippedForStripe) console.log(`\n  ${skippedForStripe} case(s) skipped: no STRIPE_TEST_SECRET or webhook secret — they did not run, so they did not pass.`);
 console.log(failed === 0 ? "\nEvery request answers.\n" : `\n${failed} PROBLEM(S).\n`);
 process.exit(failed === 0 ? 0 : 1);

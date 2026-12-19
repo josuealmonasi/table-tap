@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import AccountStatement from "@/components/accounts/AccountStatement";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import AccountStatement from "@/components/accounts/AccountStatement.react-component";
 import { normalizeCode } from "@/lib/accounts";
 
 export const dynamic = "force-dynamic";

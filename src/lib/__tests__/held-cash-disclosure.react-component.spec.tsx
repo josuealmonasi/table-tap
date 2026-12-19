@@ -8,12 +8,12 @@ const state = vi.hoisted(() => ({ locale: "en" as Locale, refresh: vi.fn(), toas
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }) }));
 vi.mock("@/lib/i18n/context", () => ({ useLocale: () => ({ locale: state.locale }), useT: () =>
   (key: string, vars?: Record<string, string | number>) => translate(messagesFor(state.locale), key, vars) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
-vi.mock("@/components/dashboard/cash/CashMovementDialog", () => ({ default: () => null }));
-vi.mock("@/components/dashboard/cash/CloseShiftDialog", () => ({ default: () => null }));
-import ShiftBlock from "@/components/dashboard/cash/ShiftBlock";
-import ShiftRecord from "@/components/dashboard/cash/ShiftRecord";
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => async () => true }));
+vi.mock("@/components/dashboard/cash/CashMovementDialog.react-component", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/cash/CloseShiftDialog.react-component", () => ({ default: () => null }));
+import ShiftBlock from "@/components/dashboard/cash/ShiftBlock.react-component";
+import ShiftRecord from "@/components/dashboard/cash/ShiftRecord.react-component";
 let host: HTMLDivElement, root: Root;
 const view = (closed = false): ShiftView => ({
   shift: { id: "shift", currency: "MXN", opened_by: "cashier", opened_at: "2026-11-11T08:00:00Z",

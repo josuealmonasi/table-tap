@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import CheckPayment from "@/components/dashboard/CheckPayment";
+import CheckPayment from "@/components/dashboard/CheckPayment.react-component";
 import type { PaymentCheckScope } from "@/lib/payment-check";
 
 /** Save the refused scope before a selection, currency or account can change. */

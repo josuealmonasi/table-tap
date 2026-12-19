@@ -2,11 +2,16 @@ import { orderRequestScope } from "@/lib/order-request";
 import { apiError } from "@/lib/api-error";
 import { NextResponse } from "next/server";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { isUuid } from "@/lib/saldo/load-request";
+import { tillQuoteSettled } from "@/lib/saldo/spend";
 import { orderCode, type OrderLineItem } from "@/lib/types";
 
 /** What the till sends when a cashier rings a sale. */
 export interface PosSaleBody {
   loyaltyCode?: string;
+  loyaltyAttachment?: string;
+  /** Resolved by the server, solely for an approved queued receipt. */
+  loyaltyCardId?: string;
   /** The cashier chose not to email this sale's ticket to the card's address. */
   skipTicketEmail?: boolean;
   posRef?: string;
@@ -18,7 +23,10 @@ export interface PosSaleBody {
   /** The money already collected, saved before the first send. */
   collected?: unknown;
   items?: OrderLineItem[];
-  method?: "cash" | "card" | "account";
+  /** "saldo" when the balance pays all of it; with `saldoQuote`, cash or card is the rest. */
+  method?: "cash" | "card" | "account" | "saldo";
+  /** A quote from /api/saldo/quote. Never the card's code: this body may be kept on the device. */
+  saldoQuote?: unknown;
   /** With `method: "account"`: the customer account the sale goes on. */
   accountId?: string;
   customerName?: string;
@@ -34,6 +42,11 @@ export interface PosSaleBody {
    * notice says no card data is stored, and the field asks for none.
    */
   terminalRef?: string;
+  /**
+   * A cash sale held offline: the shift the till had open when it was taken.
+   * Absent on receipts from tills before it was kept, and when none was open.
+   */
+  cashShiftId?: unknown;
 }
 
 /** A voucher reference as typed: trimmed, 1–40 characters, or nothing. */
@@ -79,8 +92,14 @@ export async function existingTicket(
     .eq("pos_ref", posRef).eq("restaurant_id", restaurantId).maybeSingle();
   if (error) return await apiError("apiErr.orderCreate", 503);
   if (!data) return null;
+  // A sale paid with saldo is matched on its quote: a mixed one has no single method.
+  if (expected?.saldoQuote !== undefined) {
+    const quote = isUuid(expected.saldoQuote) ? await tillQuoteSettled(db, restaurantId, expected.saldoQuote, posRef) : null;
+    if (quote === undefined) return await apiError("apiErr.orderCreate", 503);
+    if (!quote || quote.rest_method !== (expected.method === "saldo" ? null : expected.method)) return await apiError("apiErr.retryConflict", 409);
+  }
   if ((typeof expected?.currency === "string" && data.currency !== expected.currency)
-    || (expected?.method && expected.method !== "account" && (data.account_id || data.pay_method !== expected.method))) {
+    || (expected?.saldoQuote === undefined && expected?.method && expected.method !== "account" && (data.account_id || data.pay_method !== expected.method))) {
     return await apiError("apiErr.posMismatch", 409, undefined, { held: true });
   }
   // A sale rung before the request was saved with it has no scope; it is

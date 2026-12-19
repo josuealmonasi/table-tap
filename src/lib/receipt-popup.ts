@@ -1,8 +1,11 @@
 import { printableReceipt } from "@/lib/print-document";
 import { printWhenReady } from "@/lib/print-window";
+import { showPdf } from "@/lib/ticket-print";
 
 export interface ReceiptPopup {
   print: (html: string, title: string) => void;
+  /** The 80 mm ticket PDF, shown in the reserved window with the viewer's print button. */
+  printPdf: (pdf: Blob) => void;
   close: () => void;
 }
 
@@ -20,6 +23,17 @@ export function reserveReceiptPopup(onError: (reason: "blocked" | "failed") => v
 
   return {
     close,
+    printPdf(pdf): void {
+      if (!popup) { onError("blocked"); return; }
+      try {
+        if (popup.closed) throw new Error("Receipt window closed");
+        showPdf(popup, pdf);
+        popup = null;
+      } catch {
+        close();
+        onError("failed");
+      }
+    },
     print(html, title): void {
       if (!popup) {
         // A blocked pop-up must not look like a printed ticket.

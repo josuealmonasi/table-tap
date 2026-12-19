@@ -20,7 +20,7 @@ describe("S18 ingredient SQL contracts", () => {
     expect(snapshot).toContain("-sum(r.quantity * d.quantity)");
     expect(fn("waste_ingredient_usage")).toContain("m->>'type' = 'single'");
     expect(fn("waste_ingredient_usage")).toContain("i.restaurant_id = p_restaurant");
-    const writer = fn("track_ingredient_movement");
+    const writer = fn("track_ingredient_movement_v2");
     expect(writer).toContain("v_usage := v_previous.usage");
     expect(writer).toContain("if v_usage is null or v_changed then");
     expect(writer).toContain("new.items is distinct from old.items");
@@ -28,9 +28,9 @@ describe("S18 ingredient SQL contracts", () => {
 
   it("serializes every source's insert, update and delete, including status changes", () => {
     for (const table of ["orders", "waste_entries", "ingredient_purchases"]) {
-      expect(sql).toContain(`after insert or update or delete on ${table} for each row execute function public.track_ingredient_movement()`);
+      expect(sql).toContain(`after insert or update or delete on ${table} for each row execute function public.track_ingredient_movement_v2()`);
     }
-    const writer = fn("track_ingredient_movement");
+    const writer = fn("track_ingredient_movement_v2");
     expect(writer.indexOf("lock_ingredient_movements")).toBeLessThan(writer.indexOf("insert into ingredient_movements"));
     expect(writer).toContain("'received', 'preparing', 'ready', 'completed'");
     expect(writer).toContain("-value::numeric");
@@ -40,7 +40,7 @@ describe("S18 ingredient SQL contracts", () => {
   it("takes no lock for an update that moves no ingredient", () => {
     // Paid flags and kitchen steps between counted statuses must not queue
     // behind a count or deadlock a payment that writes two orders.
-    const writer = fn("track_ingredient_movement");
+    const writer = fn("track_ingredient_movement_v2");
     const lock = writer.indexOf("perform public.lock_ingredient_movements");
     expect(writer.indexOf("is not distinct from (old.status in")).toBeGreaterThan(-1);
     expect(writer.indexOf("is not distinct from (old.status in")).toBeLessThan(lock);
@@ -51,7 +51,7 @@ describe("S18 ingredient SQL contracts", () => {
     const count = fn("cutoff_ingredient_count");
     expect(count.indexOf("lock_ingredient_movements")).toBeLessThan(count.indexOf("select * into v_last"));
     expect(count).toContain("nextval('public.ingredient_movements_id_seq')");
-    expect(count).toContain("id > v_last.movement_cutoff");
+    expect(count).toContain("coalesce(count_position, id) > v_last.movement_cutoff");
     expect(count).toContain("created_at > v_last.created_at");
     expect(count).toContain("into new.expected");
     expect(sql).toContain("before insert on ingredient_counts");
@@ -94,4 +94,67 @@ describe("S18 ingredient SQL contracts", () => {
     }
     expect(sql).not.toContain("drop function");
   });
+});
+
+const latestFunction = (name: string) => schema.slice(schema.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+
+it("compares a purchase's original packs, ingredient and total before returning its id", () => {
+  const body = latestFunction("record_purchase_once");
+  expect(body).toContain("p.request_packs");
+  expect(body).toContain("p.ingredient_id");
+  expect(body).toContain("p.total");
+  expect(body).toContain("errcode = 'PT409'");
+  expect(body.indexOf("errcode = 'PT409'")).toBeLessThan(body.indexOf("return p.id"));
+  const writer = latestFunction("record_purchase_once_v2");
+  expect(writer).toContain("v_previous is null");
+  expect(writer.indexOf("record_purchase_once(p_restaurant")).toBeLessThan(writer.indexOf("insert into user_logs"));
+  expect(writer).toContain("insert into user_logs");
+  expect(schema).toContain("revoke all on function public.record_purchase_once_v2(uuid, uuid, numeric, numeric, text, uuid) from public, anon, authenticated;");
+  expect(readFileSync("supabase/drop.sql", "utf8")).toContain("drop function if exists public.record_purchase_once_v2(uuid, uuid, numeric, numeric, text, uuid);");
+});
+
+it("all ingredient RPC writes acquire movement lock before row locks and foreign keys", () => {
+  for (const name of ["record_waste_v2", "record_waste_once_v2", "record_purchase", "record_purchase_once", "record_ingredient_counts", "record_ingredient_counts_once"]) {
+    const body = latestFunction(name);
+    const lock = body.indexOf("perform public.lock_ingredient_movements");
+    expect(lock, name).toBeGreaterThan(-1);
+    for (const token of ["from ingredients", "insert into waste_entries", "insert into ingredient_purchases", "insert into ingredient_counts"]) {
+      if (body.includes(token)) expect(lock, `${name}: ${token}`).toBeLessThan(body.indexOf(token));
+    }
+  }
+});
+
+it("rows saved before the request was saved still replay", () => {
+  // Purchases without packs match on ingredient and money; account sales
+  // without a scope match on their account. Refused, the clients in
+  // production forgot the reference and recorded MX$100 twice.
+  const purchase = latestFunction("record_purchase_once");
+  expect(purchase).toContain("p.request_packs is not null and p.request_packs is distinct from p_packs");
+  expect(purchase).not.toMatch(/\(p\.ingredient_id, p\.request_packs, p\.total\) is distinct from/);
+  const account = latestFunction("ring_pos_account_v2");
+  expect(account).toContain("o.request_scope is not null and o.request_scope is distinct from p_order->>'request_scope'");
+  expect(account).not.toMatch(/or o\.request_scope is distinct from p_order->>'request_scope'\n/);
+});
+
+it.each(["record_waste_once_v2", "record_ingredient_counts_once"])("%s refuses a changed saved request", name => {
+  const body = latestFunction(name);
+  expect(body).toContain("errcode = 'PT409'");
+  expect(body).toContain("is distinct from");
+});
+
+const retrySchema = schema.split("-- S20:")[1].split("-- ── Split by people, model 2")[0];
+const retryFunction = (name: string) => retrySchema.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`))?.[0] ?? "";
+
+it("ingredient retries keep the movement-first lock order and return before any new baseline or price", () => {
+  for (const [name, write] of [["record_purchase_once", "insert into ingredient_purchases"], ["record_waste_once_v2", "insert into waste_entries"], ["record_ingredient_counts_once", "insert into ingredient_counts"]]) {
+    const sql = retryFunction(name);
+    expect(sql.indexOf("lock_ingredient_movements")).toBeLessThan(sql.indexOf(write));
+    expect(sql.indexOf("if found then return") >= 0 || sql.indexOf("if v_results is not null then return") >= 0).toBe(true);
+    expect(sql).toContain("on conflict");
+  }
+  expect(retryFunction("record_purchase_once").indexOf("lock_ingredient_movements")).toBeLessThan(retryFunction("record_purchase_once").indexOf("for update"));
+  const waste = retryFunction("record_waste_once_v2");
+  expect(waste.indexOf("lock_ingredient_movements")).toBeLessThan(waste.indexOf("select name into v_name from ingredients"));
+  expect(retryFunction("record_ingredient_counts_once")).toContain("'movement_cutoff', movement_cutoff");
 });

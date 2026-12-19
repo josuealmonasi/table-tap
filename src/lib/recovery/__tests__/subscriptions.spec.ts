@@ -97,6 +97,38 @@ it("backfill: reads at most one page per run", async () => {
   expect(f.client.subscriptions.retrieve.mock.calls.length).toBeLessThanOrEqual(BATCH_SIZE);
 });
 
+const completedCheckout = {
+  mode: "subscription", status: "complete", client_reference_id: "r1",
+  customer: "cus_1", subscription: "sub_first", payment_status: "paid",
+};
+
+it("discovers a paid first subscription from Checkout when no webhook linked it", async () => {
+  const row = paid({ plan: "carta", stripe_subscription_id: null, stripe_customer_id: "cus_1" });
+  f.tables.restaurants = [row];
+  const sub = { id: "sub_first", customer: "cus_1", status: "active", metadata: { restaurant_id: "r1" } };
+  f.client.checkout.sessions.list.mockResolvedValue({ data: [completedCheckout] });
+  f.client.subscriptions.retrieve.mockResolvedValue(sub);
+  apply.mockImplementationOnce(async () => { row.stripe_subscription_id = sub.id; });
+  expect(await recoverSubscriptions(f.context)).toMatchObject({ done: 1, pending: 0, failed: 0 });
+  expect(f.client.checkout.sessions.list).toHaveBeenCalledExactlyOnceWith({ customer: "cus_1", status: "complete", limit: 25 });
+  expect(apply).toHaveBeenCalledExactlyOnceWith(sub, f.context.db, f.context.client, null);
+});
+
+it("discards first checkouts that are unpaid, belong to another restaurant, or were assigned an obsolete tier", async () => {
+  f.tables.restaurants = [paid({ plan: "carta", stripe_subscription_id: null, stripe_customer_id: "cus_1", tier_assignment_id: "new" })];
+  f.client.checkout.sessions.list.mockResolvedValue({ data: [
+    { ...completedCheckout, subscription: "unpaid", payment_status: "unpaid" },
+    { ...completedCheckout, subscription: "foreign", client_reference_id: "r2" },
+    completedCheckout,
+  ] });
+  f.client.subscriptions.retrieve.mockResolvedValue({
+    id: "sub_first", customer: "cus_1", status: "active", metadata: { restaurant_id: "r1", tier_assignment_id: "old" },
+  });
+  expect(await recoverSubscriptions(f.context)).toMatchObject({ done: 0, failed: 0 });
+  expect(f.client.subscriptions.retrieve).toHaveBeenCalledExactlyOnceWith("sub_first");
+  expect(apply).not.toHaveBeenCalled();
+});
+
 afterEach(() => vi.useRealTimers());
 it("N8: reserves time for cancellation and backfill despite sustained unpaid reads", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

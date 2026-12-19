@@ -2,7 +2,7 @@ import { hasTime, type RecoveryContext, type RecoveryResult } from "./job";
 
 export async function purgeAccounting(context: RecoveryContext): Promise<RecoveryResult> {
   if (!hasTime(context)) throw new Error("Accounting purge deadline reached");
-  const { data, error } = await context.db.rpc("purge_expired_accounting_records", {});
+  const { data, error } = await context.db.rpc("recover_accounting_v1", { p_before: new Date().toISOString() });
   if (error) throw new Error(error.message);
   const result = data as { deleted?: unknown; pending?: unknown; oldest?: unknown } | null;
   if (!result || !Number.isSafeInteger(result.deleted) || Number(result.deleted) < 0 || Number(result.deleted) > 1000 ||

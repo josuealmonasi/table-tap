@@ -1,5 +1,5 @@
-import PaymentAttribution from "@/components/dashboard/PaymentAttribution";
-import OrderRefunds from "@/components/dashboard/OrderRefunds";
+import PaymentAttribution from "@/components/dashboard/PaymentAttribution.react-component";
+import OrderRefunds from "@/components/dashboard/OrderRefunds.react-component";
 import { orderRefunds, recoverOrderRefundFeesLater } from "@/lib/refunds/operations";
 import { paymentCoverage } from "@/lib/payment-coverage";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -10,19 +10,28 @@ import { getPlan } from "@/lib/plan-server";
 import { loyaltyOn } from "@/lib/loyalty/server";
 import { can } from "@/lib/plan";
 import { requireSettles } from "@/lib/page-guard";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import BillsPanel from "@/components/dashboard/BillsPanel";
-import UserLogs from "@/components/dashboard/staff/UserLogs";
+import { billsReturnPath } from "@/lib/login-next";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import BillsPanel from "@/components/dashboard/BillsPanel.react-component";
+import UserLogs from "@/components/dashboard/staff/UserLogs.react-component";
 import { openBills, withSplits } from "@/lib/open-bills";
 import { currentUser } from "@/lib/current-user";
 import { startOfLocalDay } from "@/lib/day-window";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { EMPTY_TILL, tillFrom } from "@/lib/till";
-import TillCard from "@/components/dashboard/TillCard";
-import RefundsDue from "@/components/dashboard/RefundsDue";
+import TillCard from "@/components/dashboard/TillCard.react-component";
+import RefundsDue from "@/components/dashboard/RefundsDue.react-component";
 import { refundsDue } from "@/lib/refunds/due-list";
 import type { Order } from "@/lib/types";
 import { billRequestCurrencies } from "@/lib/bill-request-currency";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
+import SaldoRefunds from "@/components/dashboard/SaldoRefunds.react-component";
+import SaldoLostCard from "@/components/dashboard/SaldoLostCard.react-component";
+import { pendingCardRequests } from "@/lib/saldo/card-requests";
+import SaldoLoadCard from "@/components/dashboard/SaldoLoadCard.react-component";
+import { SALDO_TERMS_TEXT, SALDO_TERMS_VERSION } from "@/lib/legal/saldo-terms";
+import { saldoAvailable } from "@/lib/saldo/ledger";
+import { canLoadSaldoAtTill } from "@/lib/saldo/till-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +43,10 @@ export const dynamic = "force-dynamic";
  * searched. The kitchen has no business here; everyone else on the floor does,
  * because a waiter can ask for a discount even though only a manager grants it.
  */
-export default async function BillsPage() {
-  const membership = await requireSettles();
+export default async function BillsPage({ searchParams }: { searchParams: Promise<{ order?: string | string[] }> }) {
+  // A ticket's QR opened by a phone camera, signed out: sign-in brings them
+  // back to that order instead of the dashboard (owner report 2026-12-01).
+  const membership = await requireSettles(billsReturnPath((await searchParams).order));
   const r = membership.restaurant;
   const plan = await getPlan(r.id);
 
@@ -57,6 +68,8 @@ export default async function BillsPage() {
       .eq("paid", false)
       .eq("written_off", false)
       .is("account_id", null)
+      // A pickup has no table and looks like a counter order, but it is prepaid.
+      .neq("fulfilment", "pickup")
       .not("status", "in", "(pending_payment,cancelled)")
       .order("created_at", { ascending: false })
       .order("id")
@@ -102,7 +115,7 @@ export default async function BillsPage() {
   const myPayments = me?.email
     // Every row: a busy counter takes more payments in a day than one read
     // returns, and a till summed from part of them is short money nobody lost.
-    ? await everyRow<{ amount: number; method: "cash" | "card" }>((a, b) => db
+    ? await everyRow<{ amount: number; method: "cash" | "card" | "saldo" }>((a, b) => db
         .from("payments")
         .select("amount, method")
         .eq("restaurant_id", r.id).eq("currency", r.currency)
@@ -111,6 +124,16 @@ export default async function BillsPage() {
         .order("id").range(a, b), "your takings today")
     : null;
   const till = myPayments ? tillFrom(myPayments) : EMPTY_TILL;
+  const canOfferSaldo = await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null);
+  // Narrower than canOfferSaldo, which stays true for old balances after the
+  // switch is off: a new top-up needs Saldo on now, as the route checks.
+  const canLoadSaldo = canOfferSaldo && canLoadSaldoAtTill(membership.role, await saldoAvailable(db, r.id));
+  // Saldo money still owed outlives the switch, the plan and the card. A count
+  // that fails shows the block anyway: it reads the list itself and says why.
+  const owesSaldo = MANAGES(membership.role) && !canOfferSaldo && (await Promise.all([
+    db.from("saldo_refunds").select("id", { count: "exact", head: true }).eq("restaurant_id", r.id).in("status", ["pending", "failed"]),
+    db.from("saldo_refund_obligations").select("id", { count: "exact", head: true }).eq("restaurant_id", r.id).in("status", ["due", "retrying", "failed"]),
+  ])).some(result => result.error !== null || (result.count ?? 0) > 0);
 
   // Card payments that landed on a bill already collected: the diner's money,
   // waiting to be given back. Owner and manager only, the same line as the
@@ -190,10 +213,12 @@ export default async function BillsPage() {
         currency={r.currency}
         canApprove={MANAGES(membership.role)}
         restaurantId={r.id}
+        restaurantName={r.name}
         canSettle={SETTLES(membership.role)}
         canCollectInParts={Boolean(plan && can(plan.limits, "waiterService"))}
         canDiscount={Boolean(plan && can(plan.limits, "staffDiscounts"))}
         canChargeAccount={Boolean(plan && can(plan.limits, "openAccounts"))}
+        canOfferSaldo={canOfferSaldo}
         askedToPay={(asking ?? []).map(a => a.table_id).filter(Boolean) as string[]}
         loyalty={await loyaltyOn(r.id, plan?.limits ?? null)}
       >
@@ -213,6 +238,13 @@ export default async function BillsPage() {
           refunds={refunds}
           canRefund={Boolean(stripeAccount?.stripe_account_id)}
         />
+        {canLoadSaldo && <SaldoLoadCard terms={{ version: SALDO_TERMS_VERSION, text: SALDO_TERMS_TEXT }} />}
+        {MANAGES(membership.role) && (canOfferSaldo || owesSaldo) && me && (
+          <>
+            <SaldoLostCard requests={await pendingCardRequests(createAdminClient(), r.id, me.id)} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
+            <SaldoRefunds restaurantId={r.id} userId={me.id} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
+          </>
+        )}
         {/* Above the log, because counting your own drawer is a thing you do
             at the end of a shift and the log is a thing you read afterwards. */}
         <TillCard till={till} currency={r.currency} />

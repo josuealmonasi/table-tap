@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { heldCashWaiting } from "@/lib/held-cash";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { actingStaff } from "@/lib/api-guard";
@@ -10,12 +9,26 @@ import { shiftNote } from "@/lib/cash-shift";
 import { uuidOf } from "@/lib/costs/guard";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
+import { heldCashWaiting } from "@/lib/held-cash";
 
 export const runtime = "nodejs";
 
+/** The till's close guard needs only the count, before the blind count starts. */
+export async function GET() {
+  const actor = await actingStaff();
+  if (!actor || !HOLDS_THE_DRAWER(actor.role)) return await apiError("apiErr.forbidden", 403);
+  try {
+    return NextResponse.json(await heldCashWaiting(createAdminClient(), actor.restaurantId), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch {
+    return await apiError("apiErr.generic", 500);
+  }
+}
+
 // POST /api/cash-shift — the cash drawer's shifts.
 //
-// { action: "open", amount }                 a shift starts with this cash
+// { action: "open", amount, ref }            a shift starts with this cash
 // { action: "close", shiftId, ref, counted, confirm: true } the closer counted this drawer
 // { action: "explain", id, note }            why a closed shift's count differed
 //
@@ -26,26 +39,40 @@ export const runtime = "nodejs";
 export async function POST(req: NextRequest) {
   const actor = await actingStaff();
   if (!actor || !HOLDS_THE_DRAWER(actor.role)) return await apiError("apiErr.forbidden", 403);
-  const body = await jsonBody<{ action?: unknown; amount?: unknown; counted?: unknown; confirm?: unknown; id?: unknown; note?: unknown; ref?: unknown; shiftId?: unknown }>(req);
+  const body = await jsonBody<{ action?: unknown; amount?: unknown; currency?: unknown; counted?: unknown; confirm?: unknown; id?: unknown; note?: unknown; ref?: unknown; shiftId?: unknown }>(req);
   const db = createAdminClient();
 
   if (body?.action === "open") {
     const amount = cashAmount(body.amount, false);
     if (amount === null) return await apiError("apiErr.cashAmount", 400);
     // Under the money lock, stamped after it: a shift opened while another was
-    // closing cannot start before that one ended (paths audit #6).
-    const { data: id, error } = await db.rpc("open_cash_shift", {
-      p_restaurant: actor.restaurantId, p_actor: actor.email, p_amount: amount,
+    // closing cannot start before that one ended (paths audit #6). The
+    // dialog's reference makes a retry return the shift its first send opened,
+    // even one closed since, instead of opening a second (bl39 finding 5).
+    const ref = uuidOf(body.ref);
+    if (!ref) return await apiError("apiErr.invalidRequest", 400);
+    // The currency the cashier counted in. A switch while they counted is
+    // refused under the money lock, not stamped onto their cash (sweep-bills 4).
+    const currency = typeof body.currency === "string" ? body.currency : null;
+    const { data, error } = await db.rpc("open_cash_shift_v3", {
+      p_restaurant: actor.restaurantId, p_actor: actor.email, p_amount: amount, p_ref: ref, p_currency: currency,
     });
+    if (!error && data?.outcome === "reload") return await apiError("apiErr.shiftReload", 409);
+    if (!error && data?.outcome === "currency_changed") {
+      return await apiError("apiErr.shiftCurrencyChanged", 409, { currency: data.currency }, { currency: data.currency });
+    }
+    if (error?.code === "PT409") return await apiError("apiErr.retryConflict", 409);
     // Somebody opened it first (the one-open-shift index says the same).
-    if (!error && !id) return await apiError("apiErr.shiftAlreadyOpen", 409);
+    if (!error && !data) return await apiError("apiErr.shiftAlreadyOpen", 409);
     if (error?.code === "23505") return await apiError("apiErr.shiftAlreadyOpen", 409);
     if (error) return await apiError("apiErr.generic", 500);
-    await logEvent({
-      restaurantId: actor.restaurantId, actor: actor.email, entity: "cash", action: "opened",
-      detail: logDetail({ opening: amount.toFixed(2) }),
-    });
-    return NextResponse.json({ ok: true, id });
+    if (!data.replayed) {
+      await logEvent({
+        restaurantId: actor.restaurantId, actor: actor.email, entity: "cash", action: "opened",
+        detail: logDetail({ opening: amount.toFixed(2) }),
+      });
+    }
+    return NextResponse.json({ ok: true, id: data.id, closed: data.closed === true });
   }
 
   if (body?.action === "close") {
@@ -58,11 +85,10 @@ export async function POST(req: NextRequest) {
     if (!shiftId || !ref) return await apiError("apiErr.shiftChanged", 409);
     // Held cash awaiting review is reviewed before the drawer is signed (C4).
     // Only a manager can review it: a cashier is told to call one, not sent to
-    // a screen they cannot open (full review, screens #1).
+    // a screen they cannot open (full review, screens #1). The RPC checks it,
+    // after answering a retry with the close it already signed: checked here
+    // first, cash queued since hid a close that had succeeded (bl39 finding 6).
     const heldCash = MANAGES(actor.role) ? "apiErr.shiftHeldCash" : "apiErr.shiftHeldCashCashier";
-    const waiting = await heldCashWaiting(db, actor.restaurantId).catch(() => null);
-    if (waiting === null) return await apiError("apiErr.generic", 503);
-    if (waiting > 0) return await apiError(heldCash, 409, { n: waiting });
     // Only the shift still open: two people closing at once close it once.
     // The sum and the signature belong to one transaction, after every earlier
     // money writer and before another withdrawal can change the drawer.
@@ -74,6 +100,11 @@ export async function POST(req: NextRequest) {
     if (error) return await apiError("apiErr.generic", 500);
     if (!data) return await apiError("apiErr.shiftChanged", 409);
     if (data.outcome === "held_cash") return await apiError(heldCash, 409, { n: data.waiting });
+    // A cashier's withdrawal still awaiting approval: decided before signing,
+    // or the count carries it as a shortage nobody can approve afterwards.
+    if (data.outcome === "pending_withdrawals") {
+      return await apiError(MANAGES(actor.role) ? "apiErr.shiftPendingWithdrawals" : "apiErr.shiftPendingWithdrawalsCashier", 409, { n: data.waiting });
+    }
     await logEvent({
       operationKey: `shift:${shiftId.toLowerCase()}`,
       restaurantId: actor.restaurantId, actor: actor.email, entity: "cash", action: "closed",

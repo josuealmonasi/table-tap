@@ -164,8 +164,8 @@ describe("the offline refusal is only said where it is true", () => {
     // making a card offline was told they needed a connection to take a
     // payment. A plain network error says what happened there.
     const MONEY = [
-      "src/components/dashboard/SettleTableDialog.tsx",
-      "src/components/dashboard/TableCalculator.tsx",
+      "src/components/dashboard/SettleTableDialog.react-component.tsx",
+      "src/components/dashboard/TableCalculator.react-component.tsx",
       "src/hooks/useRestaurantOrders.ts",
     ];
     const users = walkAll("src")
@@ -256,6 +256,87 @@ describe("a scanner dialog spaces its blocks with one gap", () => {
   });
 });
 
+describe("every scan starts from ScanButton", () => {
+  // The till's "Escanear" was a ghost button — loose text — while Lealtad drew
+  // the same act as a bordered button with a camera. Two looks for one action,
+  // so the owner read them as two different things. Now one component draws
+  // every scan entry point, and these fail a plain "Escanear" coming back.
+  const SCAN_BUTTON = "src/components/ui/ScanButton.react-component.tsx";
+  const QR_SCANNER = "src/components/dashboard/QrScanner.react-component.tsx";
+  /** Opens the camera behind a stamp action, named for the stamp, not the scan. */
+  const CAMERA_BEHIND_ANOTHER_ACTION = new Set(["src/components/dashboard/loyalty/StampCard.react-component.tsx"]);
+
+  it("draws ScanButton as a bordered button with the camera", () => {
+    const body = read(SCAN_BUTTON);
+    expect(body).toMatch(/<ScanIcon\b/);
+    expect(body).toMatch(/tt-btn tt-btn-outline/);
+    expect(body, "ScanButton must not take a class from its caller").not.toMatch(/className=\{(?!size)/);
+    expect(read(QR_SCANNER), "QrScanner's trigger must be ScanButton").toMatch(/<ScanButton\b/);
+    expect(read(QR_SCANNER), "QrScanner must not draw a button of its own").not.toMatch(/<button\b/);
+  });
+
+  it("gives every camera a ScanButton", () => {
+    const cameras = sources.filter(f => /\buseQrCamera\(/.test(read(f)) && !f.endsWith("useQrCamera.ts"));
+    const offenders = cameras.filter(
+      f => !CAMERA_BEHIND_ANOTHER_ACTION.has(f) && !/<ScanButton\b/.test(read(f)),
+    );
+    expect(cameras.length, "the scan found no camera at all").toBeGreaterThan(2);
+    expect(offenders, `opens the camera without ScanButton:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  it("never spells an 'Escanear' label outside ScanButton or QrScanner", async () => {
+    const { es } = await import("@/lib/i18n/es");
+    const scanKeys = new Set<string>();
+    const flatten = (node: unknown, prefix: string): void => {
+      if (typeof node === "string") {
+        if (/^Escanear\b/.test(node)) scanKeys.add(prefix);
+      } else if (node && typeof node === "object") {
+        for (const [k, v] of Object.entries(node)) flatten(v, prefix ? `${prefix}.${k}` : k);
+      }
+    };
+    flatten(es, "");
+    expect(scanKeys.size, "no 'Escanear' string found in es.ts").toBeGreaterThan(3);
+
+    const offenders: string[] = [];
+    let uses = 0;
+    for (const file of sources.filter(f => f.endsWith(".tsx"))) {
+      const body = read(file);
+      if (!/\bt\("/.test(body)) continue;
+      const source = ts.createSourceFile(file, body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "t" &&
+          node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && scanKeys.has(node.arguments[0].text)
+        ) {
+          uses++;
+          if (!insideScanTrigger(node)) {
+            const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+            offenders.push(`${file}:${line} t("${node.arguments[0].text}")`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+    expect(uses, "the scan found no scan label in use").toBeGreaterThan(4);
+    expect(offenders, `a scan label drawn outside ScanButton:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  /** The label is a prop of ScanButton or QrScanner, or a dialog's title. */
+  function insideScanTrigger(node: ts.Node): boolean {
+    for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+      if (ts.isJsxAttribute(at)) {
+        if (at.name.getText() === "title") return true;
+        const tag = at.parent.parent;
+        return (ts.isJsxOpeningElement(tag) || ts.isJsxSelfClosingElement(tag)) &&
+          ["ScanButton", "QrScanner"].includes(tag.tagName.getText());
+      }
+      if (ts.isJsxElement(at) || ts.isJsxSelfClosingElement(at)) return false;
+    }
+    return false;
+  }
+});
+
 describe("a field label is a block", () => {
   it("never renders an inline .tt-mod-label outside a .tt-field", () => {
     // `.tt-mod-label` spaces itself with margin-bottom, and an inline
@@ -299,5 +380,46 @@ describe("a field label is a block", () => {
     expect(cssRule(".tt-field"), ".tt-field must space its label with gap").toMatch(/\bgap:/);
     expect(seen, "the scan found no inline field label at all").toBeGreaterThan(10);
     expect(offenders, offenders.join("\n")).toEqual([]);
+  });
+});
+
+describe("one spacing scale", () => {
+  // Owner, 2026-12-08: screens looked piled up in one place and loose in the
+  // next, because the stylesheet used 40 different gap, margin and padding
+  // values. Every spacing value is now one of --tt-space-1..8; 0–2px
+  // hairlines are the only literals, and a geometric exception says why on
+  // its own line with an "off-scale:" comment.
+  it("uses only the spacing tokens in globals.css", () => {
+    const lines = read("src/app/globals.css").split("\n");
+    const offenders: string[] = [];
+    const decl = /(?<![-\w])(gap|row-gap|column-gap|margin(-[a-z-]+)?|padding(-[a-z-]+)?)\s*:\s*([^;}]+)/g;
+    lines.forEach((line, i) => {
+      if (line.includes("off-scale:")) return;
+      for (const m of line.matchAll(decl)) {
+        const literal = (t: string): boolean => /^-?\d*\.?\d+(px|rem|em)$/.test(t);
+        const hairline = (t: string): boolean => /^-?[012](\.\d+)?px$/.test(t);
+        const bad = m[4].split(/\s+/).filter(t => literal(t) && !hairline(t));
+        if (bad.length) offenders.push(`globals.css:${i + 1}: ${line.trim()}`);
+      }
+    });
+    expect(offenders, "use var(--tt-space-N), or add an off-scale: comment saying why").toEqual([]);
+  });
+
+  it("uses only the spacing tokens in inline styles", () => {
+    // 481 inline spacing values sat outside the stylesheet, so a screen could
+    // still pick its own gaps. A literal above 2px in a style={{…}} gap,
+    // margin or padding is refused; use "var(--tt-space-N)".
+    const key = /\b(gap|rowGap|columnGap|margin[A-Z]?\w*|padding[A-Z]?\w*)\s*:\s*(-?\d+(?![\d.\w])|["'][^"'\n]*["'])/g;
+    const offenders: string[] = [];
+    for (const file of walkAll("src").filter(f => f.endsWith(".tsx") && !f.includes("__tests__"))) {
+      for (const style of read(file).matchAll(/style=\{\{([\s\S]*?)\}\}/g)) {
+        for (const m of style[1].matchAll(key)) {
+          const values = m[2].replace(/["']/g, "").split(/\s+/);
+          const bad = values.some(v => /^-?\d+(px)?$/.test(v) && Math.abs(parseInt(v, 10)) > 2);
+          if (bad) offenders.push(`${file}: ${m[0]}`);
+        }
+      }
+    }
+    expect(offenders, "use var(--tt-space-N) in inline spacing").toEqual([]);
   });
 });

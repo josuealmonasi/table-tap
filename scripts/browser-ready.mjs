@@ -1,11 +1,26 @@
 import { deadline } from "./browser-deadline.mjs";
 
+/**
+ * The least time a sample that has started is given to answer.
+ *
+ * The window decides when to stop STARTING samples, not how long a started one
+ * may take. Each sample used to get only what was left of the window, so the
+ * last one raced a timer of a few milliseconds: on the orders board — the
+ * heaviest DOM the gates open — a dialog check for «completed sale return»
+ * started with 6 ms (and once 31 ms) of a 1.5 s window left, took longer, and
+ * threw «readiness sample timed out» instead of answering "no dialog". The
+ * window was `required: false`, so that answer was the expected one and the
+ * visit failed for nothing. A page that truly hangs still fails: a sample that
+ * cannot answer in this long throws, whatever the window.
+ */
+export const SAMPLE_FLOOR = 2000;
+
 /** Node-side polling: production's CSP forbids Playwright's waitForFunction. */
 export async function observe(tab, sample, { timeout = 30000, interval = 100, required = true } = {}) {
   const until = Date.now() + timeout;
   do {
     if (tab.isClosed()) throw new Error("page closed before readiness");
-    if (await deadline(Math.max(1, until - Date.now()), sample, undefined, 5000, "readiness sample")) return true;
+    if (await deadline(Math.max(SAMPLE_FLOOR, until - Date.now()), sample, undefined, 5000, "readiness sample")) return true;
     await new Promise(resolve => setTimeout(resolve, interval));
   } while (Date.now() < until);
   if (required) throw new Error(`page state did not become ready in ${timeout}ms`);
@@ -42,12 +57,22 @@ export function trackData(tab) {
 
 export function contentFor(url) {
   const path = new URL(url).pathname;
+  // The admin's two-step page is a sign-in card, not a dashboard screen: it is
+  // shown before the session is the admin, so there is no dashboard around it.
+  if (path === "/dashboard/admin/mfa") return ".tt-login";
   if (path.startsWith("/dashboard")) return ".tt-dash";
+  // The invoice request is a standalone card like sign-in, not a menu screen.
+  if (/^\/r\/[^/]+\/factura$/.test(path)) return ".tt-landing";
   if (path.startsWith("/r/")) return ".tt-root";
   if (path.startsWith("/order/")) return ".tt-root, .tt-track";
   if (path === "/") return ".tt-landing";
-  if (path === "/rewards") return new URL(url).searchParams.has("c") ? ".tt-rewards" : ".tt-login";
-  if (["/terminos", "/privacidad"].includes(path)) return ".tt-legal";
+  // Printed cards carry the code in the fragment (#c=), which never reaches
+  // the server; old ?c= links are redirected to the same page.
+  if (path === "/rewards") {
+    const u = new URL(url);
+    return u.hash.startsWith("#c=") || u.searchParams.has("c") ? ".tt-rewards" : ".tt-login";
+  }
+  if (["/terminos", "/terminos/saldo", "/privacidad"].includes(path)) return ".tt-legal";
   return ".tt-login";
 }
 
@@ -58,8 +83,10 @@ const snapshot = selector => `(() => {
     const s = getComputedStyle(e), r = e.getBoundingClientRect();
     return s.display !== 'none' && s.visibility !== 'hidden' && r.height > 0;
   };
-  const busy = [...document.querySelectorAll('[aria-busy="true"], .tt-skeleton')].some(visible)
-    || [...root.querySelectorAll('p, [role=status]')].some(e => visible(e) && /^(loading|cargando)[.…\\s]*$/i.test(e.innerText.trim()));
+  const label = e => e.tagName.toLowerCase() + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).join('.') : '');
+  const busyNodes = [...document.querySelectorAll('[aria-busy="true"], .tt-skeleton')].filter(visible)
+    .concat([...root.querySelectorAll('p, [role=status]')].filter(e => visible(e) && /^(loading|cargando)[.…\\s]*$/i.test(e.innerText.trim())));
+  const busy = busyNodes.length > 0;
   const text = root.innerText.trim();
   // Rows, forms, static content and explicit empty/error text are all rendered
   // outcomes. Skeletons and in-flight data must be gone before any count.
@@ -69,8 +96,15 @@ const snapshot = selector => `(() => {
     const r = e.getBoundingClientRect();
     return [e.tagName, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
   });
-  return { ready: content && !busy && images && document.fonts.status === 'loaded',
-    signature: JSON.stringify([text, geometry]) };
+  const fonts = document.fonts.status === 'loaded';
+  const why = [
+    content ? null : 'no content yet',
+    busy ? 'busy: ' + busyNodes.slice(0, 3).map(label).join(', ') : null,
+    images ? null : 'images still loading',
+    fonts ? null : 'fonts still loading',
+  ].filter(Boolean);
+  return { ready: content && !busy && images && fonts,
+    signature: JSON.stringify([text, geometry]), why };
 })()`;
 
 /**
@@ -96,6 +130,8 @@ const snapshot = selector => `(() => {
 export async function ready(tab, { url, pending = new Set(), timeout = 30000, expect } = {}) {
   let previous;
   let stableSince = Date.now();
+  // The last reason a sample was not ready, so a timeout says what held it.
+  let why = "";
   try {
     await observe(tab, async () => {
       if (url) {
@@ -108,19 +144,25 @@ export async function ready(tab, { url, pending = new Set(), timeout = 30000, ex
       // Navigation finishes before sampling. A destroyed page fails this visit
       // rather than standing in for a settled sample.
       const state = await tab.evaluate(snapshot(url ? contentFor(url) : undefined));
-      if (!state?.ready || pending.size || (expect && !(await tab.evaluate(text => document.body.innerText.includes(text), expect)))) {
+      const missing = !pending.size && state?.ready && expect
+        && !(await tab.evaluate(text => document.body.innerText.includes(text), expect));
+      if (!state?.ready || pending.size || missing) {
+        why = !state ? "no page root" : !state.ready ? (state.why?.join("; ") || "not ready")
+          : pending.size ? "requests in flight" : `"${expect}" not shown`;
         previous = undefined;
         stableSince = Date.now();
         return false;
       }
-      if (state.signature !== previous) stableSince = Date.now();
+      if (state.signature !== previous) { stableSince = Date.now(); why = "page still changing"; }
       previous = state.signature;
       return Date.now() - stableSince >= 300;
     }, { timeout });
   } catch (error) {
     // "did not become ready" said nothing about why. Pedidos failed for days
     // because a 5 s poll kept one request in flight; name what still is.
-    throw withPending(error, pending);
+    const named = withPending(error, pending);
+    if (why && named instanceof Error && /did not become ready/.test(named.message)) named.message += ` [${why}]`;
+    throw named;
   }
 }
 

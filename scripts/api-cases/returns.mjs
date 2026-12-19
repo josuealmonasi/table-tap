@@ -8,6 +8,11 @@ export function completedReturnCases(fx) {
       body: f => f.returnCase.body, expect: [200],
       check: async (data, f) => {
         if (data.outcome !== "prepared" || data.operations.length !== 1) return "a full return did not prepare one exact operation";
+        // A sale without saldo keeps its own path: its tender, waiting for a person, and no credit.
+        if (data.operations[0].source !== (method === "cash" ? "cash" : "terminal")) return `a ${method} return went to ${data.operations[0].source}`;
+        const credited = await f.admin.from("saldo_entries").select("id", { count: "exact", head: true })
+          .eq("restaurant_id", fx.restaurant.id).eq("kind", "return");
+        if (credited.error || credited.count !== 0) return credited.error?.message ?? "a cash or terminal return credited saldo";
         const post = async body => {
           const response = await fetch(`${f.base}/api/order-refunds`, { method: "POST",
             headers: { "Content-Type": "application/json", Cookie: f.who.manager }, body: JSON.stringify(body) });

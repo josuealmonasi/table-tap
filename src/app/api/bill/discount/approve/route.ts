@@ -1,14 +1,15 @@
+import { mixesCurrencies } from "@/lib/discount-bill";
 import { checkoutPageRpc } from "@/lib/checkout-page-rpc";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
-import { actingManager } from "@/lib/api-guard";
+import { actingDecider, withinDecisionLimit } from "@/lib/api-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { findCoupon } from "@/lib/coupon-service";
-import { billTotal, discountableOrders } from "@/lib/staff-discount";
-import type { Order } from "@/lib/types";
+import { discountableOrders } from "@/lib/staff-discount";
+import { DISCOUNT_ORDER_COLUMNS, discountApprovalQuote } from "@/lib/discount-approval";
 
 export const runtime = "nodejs";
 
@@ -23,8 +24,9 @@ export const runtime = "nodejs";
  * bill.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const actor = await actingManager();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const decider = await actingDecider();
+  if (!decider) return await apiError("apiErr.forbidden", 403);
+  const { actor } = decider;
 
   const body = await jsonBody<{
     requestId?: string;
@@ -48,6 +50,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     .eq("status", "pending")
     .maybeSingle();
   if (!request) return await apiError("apiErr.requestGone", 409);
+  // Above the owner's limit the request is a manager's, either way it goes.
+  if (!withinDecisionLimit(decider, Math.max(Number(request.amount), approve ? Number(reviewedAmount) : 0))) {
+    return await apiError("apiErr.supportOverLimit", 403);
+  }
 
   const decide = async (status: "rejected") =>
     await db
@@ -76,13 +82,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const { data: rows, error: readError } = await db
     .from("orders")
-    .select("id, total, tip, paid, written_off, status, coupon_code, discount")
-    .is("account_id", null)
+    .select(DISCOUNT_ORDER_COLUMNS)
     .eq("restaurant_id", actor.restaurantId)
     .in("id", request.order_ids);
 
   if (readError) return await apiError("apiErr.verifyOrders", 503);
-  const orders = discountableOrders((rows ?? []) as Order[]);
+  const requested = rows ?? [];
+  // Saved before bills were held to one currency: it can only be rejected.
+  if (mixesCurrencies(requested)) return await apiError("apiErr.discountTwoCurrencies", 409);
+  const orders = discountableOrders(requested);
   if (orders.length === 0) {
     await decide("rejected");
     return await apiError("apiErr.nothingToDiscount", 409);
@@ -92,24 +100,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // perfectly good, so it is kept and the person is asked to try again.
   const coupon = await findCoupon(actor.restaurantId, request.code).catch(() => undefined);
   if (coupon === undefined) return await apiError("apiErr.couponLookupFailed", 503);
-  if (!coupon) return await apiError("apiErr.couponNotFound", 400);
-
-  const { applyCoupon } = await import("@/lib/pricing");
-  const { toAppliedCoupon, couponProblem } = await import("@/lib/coupon-service");
-  const food = billTotal(orders);
-  if (couponProblem(coupon, food)) return await apiError("apiErr.couponNotValid", 400);
-
-  const amount = applyCoupon(toAppliedCoupon(coupon), food);
-  if (amount !== reviewedAmount || orders.length !== request.order_ids.length) {
+  const quote = discountApprovalQuote(coupon, orders, request.order_ids.length, reviewedAmount);
+  if ("problem" in quote) {
+    if (quote.problem === "missingCoupon") return await apiError("apiErr.couponNotFound", 400);
+    if (quote.problem === "invalidCoupon") return await apiError("apiErr.couponNotValid", 400);
     return await apiError("apiErr.approvalChanged", 409);
   }
   // Rechecked under the order and request locks: pricing may have changed since this read.
-  const { data: outcome, error } = await checkoutPageRpc("approve_discount_request_v2", {
+  // Every decision goes through the database's own check, which reads the
+  // actor's role as it is now: Support's is the whole bill, in the restaurant's
+  // currency, against the limit as it is now (sweep-support 1, 3, 4); a
+  // manager demoted mid-request is capped too (review845 finding 3).
+  const { data: outcome, error } = await checkoutPageRpc("approve_discount_request_support_v1", {
     p_request: request.id, p_restaurant: actor.restaurantId,
-    p_actor: actor.email, p_amount: reviewedAmount,
+    p_actor: actor.email, p_amount: reviewedAmount, p_actor_user: actor.userId,
   }, { orderIds: request.order_ids });
   if (error) return await apiError("apiErr.generic", 500);
   // Paid in part since it was asked for (paths audit #2).
+  if (outcome === "over_limit") return await apiError("apiErr.supportOverLimit", 403);
   if (outcome === "paying") return await apiError("apiErr.accountBillPaying", 409);
   if (outcome === "part_paid") return await apiError("apiErr.discountPartPaidLater", 409);
   if (outcome === "split") return await apiError("apiErr.billSplitLive", 409);
@@ -121,7 +129,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     entity: "discount",
     action: "approved",
     orderIds: orders.map(o => o.id),
-    detail: logDetail({ code: coupon.code, amount: amount.toFixed(2) }),
+    detail: logDetail({ code: quote.code, amount: quote.amount.toFixed(2) }),
   });
-  return NextResponse.json({ ok: true, approved: true, amount });
+  return NextResponse.json({ ok: true, approved: true, amount: quote.amount });
 }

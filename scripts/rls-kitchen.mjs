@@ -84,7 +84,7 @@ export async function checkKitchenMoney({ admin, kitchen, home, ok, bad, base })
       "cash_shifts", "cash_movements", "terminal_deposits", "platform_fees", "offline_sale_queue",
       "customer_accounts", "account_checkouts", "ingredients", "ingredient_prices", "recipe_lines",
       "waste_entries", "ingredient_purchases", "ingredient_counts", "restaurant_billing_operations", "restaurant_subscription_prices", "platform_admin_audit", "restaurant_accounting_records", "terms_acceptances", "print_jobs",
-      "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions"]) {
+      "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments"]) {
       const seen = await kitchen.from(name).select("*").limit(1);
       if (seen.error?.code === "42501") ok(`kitchen is denied ${name}`);
       else bad(`kitchen's ${name} query was not denied by grants (${seen.error?.message ?? `${seen.data?.length ?? 0} rows`})`);

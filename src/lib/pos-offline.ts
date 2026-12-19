@@ -3,7 +3,6 @@ import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { getPlan } from "@/lib/plan-server";
 import { can } from "@/lib/plan";
 import { stationsOf } from "@/lib/stations";
-import { MANAGES } from "@/lib/membership";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import type { Actor } from "@/lib/api-guard";
@@ -12,12 +11,31 @@ import { capName, capNote } from "@/lib/notes";
 import { stockDemand, toDemandPayload } from "@/lib/stock";
 import { orderCode } from "@/lib/types";
 import { existingTicket, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
-import { heldApprovalCharge, offlineCharge, offlineDrift, offlineLines } from "@/lib/offline-sale";
+import { heldApprovalCharge, offlineCharge, offlineDrift, offlineLines, tooManyOfflineReferences } from "@/lib/offline-sale";
 import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority";
-import { currentOfflinePrice, sameOfflinePrice, offlineRevenueLines } from "@/lib/offline-pricing";
+import { offlineRevenueLines } from "@/lib/offline-pricing";
+import { RESTAURANT_CLOSING_CODE, RESTAURANT_SUSPENDED_CODE } from "@/lib/restaurant-suspension";
+import { guardOrder } from "@/lib/order-guard";
+import { MAX_CART_LINES } from "@/lib/cart-limits";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export interface OfflineApproval { reason: string; collector?: string; at?: string; currency?: string }
+export interface OfflineApproval { reason: string; collector?: string; at?: string; currency?: string; cashShiftId?: string }
+
+/** Held for Held sales: the shift the till took the cash in closed before it arrived. */
+const shiftReview = () => apiError("apiErr.offlineShiftClosed", 409, undefined, { held: true, reviewReason: "apiErr.offlineShiftClosed" });
+
+/**
+ * The shift a cash receipt is recorded in (bl39 finding 2): the one the till
+ * had open when it took the sale, or on approval the one the manager confirms.
+ * Null keeps the device time, as receipts from older tills always did;
+ * undefined is a receipt that cannot be placed without review.
+ */
+function cashShiftOf(body: PosSaleBody, approval?: OfflineApproval): string | null | undefined {
+  const claimed = body.method === "cash" ? body.cashShiftId ?? null : null;
+  if (claimed === null) return null;
+  if (approval) return approval.cashShiftId && UUID.test(approval.cashShiftId) ? approval.cashShiftId : undefined;
+  return typeof claimed === "string" && UUID.test(claimed) ? claimed : undefined;
+}
 
 /**
  * A sale the till rang without a connection, sent now that it has one.
@@ -34,7 +52,13 @@ export interface OfflineApproval { reason: string; collector?: string; at?: stri
  * is the code the sale has, and a sale sent twice is rung once.
  */
 export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: unknown }, approval?: OfflineApproval): Promise<NextResponse> {
-  if (approval && !MANAGES(actor.role)) return await apiError("apiErr.forbidden", 403);
+  // A receipt from the till is the offline channel; a held one approved by a
+  // manager is recover (ORDER_CHANNELS decides what each skips).
+  const guard = guardOrder({ channel: approval ? "recover" : "offline", restaurantId: actor.restaurantId });
+  if (approval) {
+    const denied = await guard.access(actor.role);
+    if (denied) return denied;
+  }
   const originalAt = (body.offline as { at?: unknown } | null)?.at;
   // A manager approving a stored receipt may accept its legacy text amounts;
   // a receipt arriving from the till must carry numbers.
@@ -48,6 +72,8 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   const db = createAdminClient();
   const already = await existingTicket(db, posRef, actor.restaurantId, body);
   if (already) return already;
+  const cashShift = cashShiftOf(body, approval);
+  if (cashShift === undefined) return approval ? await apiError("apiErr.offlineRecoveryDetails", 400) : await shiftReview();
 
   const context = readOfflineContext(body.collectorContext, actor.restaurantId);
   const collector = context?.collector ?? approval?.collector;
@@ -74,21 +100,28 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   // parts. Recorded as they are on approval, because the sale happened — today's
   // menu repriced every line and, once a promotion had ended, dropped a combo's
   // parts, so stock came off the deal instead of the burger and the fries.
+  if (body.items.length > MAX_CART_LINES) {
+    return await apiError("apiErr.offlineTooManyLines", 409, undefined, { held: true });
+  }
   const savedLines = offlineLines(body.items);
   if (!savedLines.length || savedLines.length !== body.items.length) return await apiError("apiErr.invalidRequest", 400);
-  const current = await currentOfflinePrice(db, actor.restaurantId, body, restaurant).catch(() => undefined);
-  if (current === undefined && !approval) return await apiError("apiErr.verifyOrders", 503, undefined, { held: true });
-  if (!approval && !sameOfflinePrice(charge, savedLines, current ?? null)) {
-    return await apiError("apiErr.offlineApproval", 409, undefined, { held: true, reviewReason: "apiErr.offlineApproval" });
+  if (tooManyOfflineReferences(savedLines)) {
+    return await apiError("apiErr.offlineTooManyRefs", 409, undefined, { held: true, reviewReason: "apiErr.offlineTooManyRefs" });
   }
+  // Repriced on today's menu (the guard's prices step): a changed price, or a
+  // menu that cannot be read, sends the receipt to a manager.
+  const priced = await guard.prices(db, { body, restaurant, charge, savedLines });
+  if (priced.refused) return priced.refused;
+  const { revision, current } = priced;
   const lines = approval ? savedLines : offlineRevenueLines(savedLines, current!.lines);
   const interrupted = (body.offline as { preparationPending?: unknown })?.preparationPending === true;
   const plan = interrupted ? await getPlan(actor.restaurantId) : null;
   // Caja serves at the till; a reconnect must not leave food on a board it cannot open.
   const preparationPending = interrupted && (!plan || can(plan.limits, "kitchenBoard")) && stationsOf({ items: lines }).length > 0;
-  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, true);
+  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, true, body.loyaltyAttachment, approval ? body.loyaltyCardId : undefined);
   if (loyalty.error) return loyalty.error;
-  const { data: ticket, error } = await db.rpc("record_offline_sale", {
+  const { data: ticket, error } = await db.rpc("record_offline_sale_v5", {
+    p_pricing_revision: revision, p_cash_shift: cashShift,
     p_restaurant: actor.restaurantId, p_ref: posRef, p_method: body.method, p_actor: collector,
     p_at: charge.at, p_terminal: body.method === "card" ? terminalRef(body.terminalRef) : null,
     p_demand: toDemandPayload(stockDemand(lines)),
@@ -107,7 +140,18 @@ export async function ringOffline(actor: Actor, body: PosSaleBody & { offline?: 
   // sends racing meet on its lock and the second gets the first one's ticket.
   // An error may be a lost response after commit: deleting would orphan its
   // money, so the device simply sends again.
+  if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
+  if (error?.code === RESTAURANT_SUSPENDED_CODE) {
+    return await apiError("apiErr.restaurantSuspended", 409, undefined, { held: true, reviewReason: "apiErr.restaurantSuspended" });
+  }
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503, undefined, { held: true });
+  // Never moved into the next shift's window: a manager confirms where it goes.
+  if (ticket.outcome === "shift_closed" || ticket.outcome === "shift_mismatch") {
+    return approval ? await apiError("apiErr.offlineShiftMismatch", 409) : await shiftReview();
+  }
+  if (ticket.outcome === "pricing_changed") {
+    return await apiError("apiErr.offlineApproval", 409, undefined, { held: true, reviewReason: "apiErr.offlineApproval" });
+  }
   if (ticket.outcome !== "settled") return await apiError("apiErr.posUnsettled", 409, undefined, { held: true });
   invalidatePublicMenu(actor.restaurantId);
   return NextResponse.json({ ...ticket, currency, method: body.method, code: orderCode(ticket.orderId), offline: true });

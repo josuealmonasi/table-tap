@@ -28,7 +28,7 @@ Two endpoints, same host, because there are two Stripe accounts:
 
 | endpoint | register as | events |
 | --- | --- | --- |
-| `/api/webhooks/stripe` | events on **your account** | `customer.subscription.*` |
+| `/api/webhooks/stripe` | events on **your account** | `customer.subscription.*`, `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `application_fee.created` |
 | `/api/webhooks/stripe/connect` | events on **connected accounts** | `checkout.session.completed`, `checkout.session.expired`, `account.updated`, `refund.failed`, `refund.updated`, `refund.created`, `charge.refunded` |
 
 Then both signing secrets into Vercel as `STRIPE_WEBHOOK_SECRET` and
@@ -51,15 +51,12 @@ Production is on `sk_test_`. Nothing charges a real card until that changes.
 
 ## 3. A mail provider
 
-Two separate things, both currently unset:
-
-- **Receipts, and a customer account's statement by email**, need a real
-  `RESEND_API_KEY` (production reads as a placeholder). Until then neither is
-  offered; the statement still prints and shows on the customer's phone.
-- **Staff invitations do not work at all.** Supabase has no SMTP configured, so
-  it refuses valid addresses or caps at a few an hour. An owner cannot add
-  their team today — the demo team exists only because the seed creates it
-  directly. `pnpm api` reports this as a known skip rather than a failure.
+Receipts, customer account statements, self-serve signup confirmations and
+staff invitations use the shared Resend sender. Verify that the deployment
+has a working `RESEND_API_KEY` and a verified `RECEIPT_FROM_EMAIL` address.
+Account statements can still be printed or opened on the customer's phone.
+In gate environments without mail, `pnpm api` records the staff invite case
+as a known failure and the demo seed creates staff directly.
 
 ## 4. Supabase Auth URLs
 
@@ -84,14 +81,13 @@ owner can: it is their consent, and no script gives it for them.
 - A lawyer's read of the terms and the aviso de privacidad.
 - Since the 2026-11-13 legal review the documents carry marked placeholders
   that must be replaced before launch (grep `«[` in `src/lib/legal/*.json`):
-  `«[RAZÓN SOCIAL]»`, `«[RFC]»`, `«[DOMICILIO]»`, `«[CORREO DE CONTACTO]»`,
+  `«[NOMBRE COMPLETO DE LA PERSONA FÍSICA O RAZÓN SOCIAL]»`, `«[RFC]»`, `«[DOMICILIO]»`, `«[CORREO DE CONTACTO]»`,
   `«[TELÉFONO DE CONTACTO]»`, `«[CORREO DE PRIVACIDAD]»`,
   `«[PERSONA O ÁREA DE DATOS PERSONALES]»`, and `«[CORREO DE FACTURACIÓN]»`. The two restaurant placeholders in the model
   diner notice (privacy clause 13) are for each restaurant to fill.
 - Decided by the owner on 2026-11-13 and written into the texts: IVA is
   included in published prices; TableTap keeps its fee on a lost chargeback;
-  a deleted restaurant's accounting records are kept 10 years, then deleted
-  (the purge job is still to be built); courts of Ciudad de México.
+  a deleted restaurant's accounting records are kept 10 years, then deleted; courts of Ciudad de México.
 - Regenerate the PDFs after any wording change: `node scripts/legal-pdf.mjs`.
 
 ## 7. The kitchen printer, when a restaurant wants one

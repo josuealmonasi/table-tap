@@ -82,8 +82,8 @@ describe("PR1 schema review regressions", () => {
     expect(definition(schema, "order_component_capacity")).toContain("breakdown_unknown");
   });
   it("uses house filenames and explains the retired duplicate receipt initializer", () => {
-    for (const file of ["src/components/dashboard/OrderRefunds.tsx", "src/components/dashboard/PaymentAttribution.tsx",
-      "src/lib/__tests__/allocation-readers.spec.tsx", "src/lib/refunds/__tests__/operations.spec.tsx"]) expect(existsSync(file), file).toBe(true);
+    for (const file of ["src/components/dashboard/OrderRefunds.react-component.tsx", "src/components/dashboard/PaymentAttribution.react-component.tsx",
+      "src/lib/__tests__/allocation-readers.react-component.spec.tsx", "src/lib/refunds/__tests__/operations.react-component.spec.tsx"]) expect(existsSync(file), file).toBe(true);
     expect(schema).toContain("retired receipt initializer");
     expect(readFileSync("src/lib/i18n/en.ts", "utf8")).not.toMatch(/Historical receipt attribution|Cancelled money/);
   });
@@ -92,3 +92,26 @@ describe("PR1 schema review regressions", () => {
 // The production delta is a release artifact, generated and checked at release
 // time (tabletap-release/2026-10-18/build-delta.py), not a file in the repo: a
 // test pinning it to the schema would break every later change to a writer.
+
+it("serializes kitchen reprints with cancellation and keeps the RPC server-only", () => {
+  const writer = definition(schema, "rearm_kitchen_print_v1");
+  expect(writer).toMatch(/where id = p_order and restaurant_id = p_restaurant and status <> 'cancelled'\s+for update;\s+if not found then return false; end if;/);
+  expect(writer.indexOf("for update")).toBeLessThan(writer.indexOf("insert into public.print_jobs"));
+  expect(writer).toContain("delivery_token = excluded.delivery_token");
+  expect(schema).toContain("revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;");
+});
+
+it("keeps CloudPRNT failure tracking atomic, scoped and server-only", () => {
+  const failure = definition(schema, "record_print_failure_v1");
+  expect(failure).toContain("consecutive_failures = consecutive_failures + 1");
+  expect(failure).toMatch(/case when \(consecutive_failures \+ 1\) % 3 = 0\s+then clock_timestamp\(\) else created_at end/);
+  expect(failure).toMatch(/where restaurant_id = p_restaurant and delivery_token = p_delivery\s+and printed_at is null and claimed_at is not null and not claim_failure_recorded;/);
+  const rearm = definition(schema, "rearm_kitchen_print_v2");
+  expect(rearm).toContain("public.rearm_kitchen_print_v1(p_restaurant, p_order)");
+  expect(rearm).toContain("consecutive_failures = 0, claim_failure_recorded = false");
+  for (const name of ["record_print_failure_v1", "rearm_kitchen_print_v2"]) {
+    expect(definition(schema, name)).toContain("security invoker");
+    expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid) from public, anon, authenticated;`);
+    expect(schema).toContain(`grant execute on function public.${name}(uuid, uuid) to service_role;`);
+  }
+});

@@ -1,14 +1,16 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { serviceRequestCutoff } from "@/lib/service-requests";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getMembership, MANAGES, MOVES_ORDERS, SETTLES, TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { getPlan } from "@/lib/plan-server";
 import { can, planLabel } from "@/lib/plan";
 import { getLocale } from "@/lib/i18n/server";
 import { messagesFor, translate } from "@/lib/i18n";
-import { SecureIcon } from "@/components/ui/icons";
-import OrdersBoard from "@/components/dashboard/OrdersBoard";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { SecureIcon } from "@/components/ui/icons.react-component";
+import OrdersBoard from "@/components/dashboard/OrdersBoard.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { currentUser } from "@/lib/current-user";
 import { startOfLocalDay } from "@/lib/day-window";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
@@ -17,6 +19,13 @@ import { LIVE_FLOW } from "@/lib/order-flow";
 import { collectedToday } from "@/lib/collected-today";
 
 export const dynamic = "force-dynamic";
+
+/** Paid pickups still being made or waiting at the counter. A failed read keeps the tier's answer. */
+async function hasLivePickups(restaurantId: string): Promise<boolean> {
+  const { count, error } = await createAdminClient().from("orders").select("id", { count: "exact", head: true })
+    .eq("restaurant_id", restaurantId).eq("fulfilment", "pickup").eq("paid", true).in("status", LIVE_FLOW);
+  return !error && (count ?? 0) > 0;
+}
 
 // /dashboard/orders — live kitchen board for the owner AND their staff.
 // The member-scoped client reads tickets for the kitchen and full orders for
@@ -28,6 +37,9 @@ export default async function OrdersPage() {
 
   const membership = await getMembership();
   if (!membership) redirect("/dashboard");
+  // Everything that sends staff "home" sends them here; Support's home is its queue.
+  if (isFacturasOnlyRole(membership.role)) redirect(FACTURAS_PATH);
+  if (membership.role === "support") redirect("/dashboard/support");
   const r = membership.restaurant;
   const kitchen = membership.role === "kitchen";
 
@@ -35,7 +47,10 @@ export default async function OrdersPage() {
   // staff "home" sends them here, so it goes on to the register rather than
   // to a lock — the till is what they came to work at.
   const plan = await getPlan(r.id);
-  if (plan && !can(plan.limits, "kitchenBoard")) {
+  // Order-ahead pickups accepted before a move to a tier without the board
+  // (Caja) are still made and handed over: while any is live the board stays
+  // open, and on Caja it holds nothing else.
+  if (plan && !can(plan.limits, "kitchenBoard") && !(await hasLivePickups(r.id))) {
     if (TAKES_COUNTER_ORDERS(membership.role)) redirect("/dashboard/pos");
     // A kitchen or waiter login kept through a move down to Caja. This used to
     // send it to /dashboard, which sends every role that does not manage
@@ -120,7 +135,7 @@ export default async function OrdersPage() {
   return (
     <ConfirmProvider>
       <OrdersBoard
-        restaurant={{ id: r.id, currency: r.currency, ticket_warn_minutes: r.ticket_warn_minutes, ticket_late_minutes: r.ticket_late_minutes }}
+        restaurant={{ id: r.id, currency: r.currency, ticket_warn_minutes: r.ticket_warn_minutes, ticket_late_minutes: r.ticket_late_minutes, timezone: r.timezone ?? DEFAULT_TIME_ZONE }}
         initialOrders={(orders as BoardOrder[]) ?? []}
         ordersReadFailed={Boolean(ordersRes.error)}
         requestsReadFailed={Boolean(requestsRes.error)}
@@ -135,6 +150,7 @@ export default async function OrdersPage() {
         showRevenue={showRevenue}
         collectedToday={collected}
         hasStations={(barRes.count ?? 0) > 0}
+        handsOverPickups={TAKES_COUNTER_ORDERS(membership.role)}
       />
     </ConfirmProvider>
   );

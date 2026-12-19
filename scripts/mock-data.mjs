@@ -25,6 +25,7 @@ import { createClient } from "@supabase/supabase-js";
 import { populateMenu } from "./menu-catalog.mjs";
 import { FEED_DEMO, PRICE_SCALE, menuPrice } from "./demo-prices.mjs";
 import { TERMS_VERSION } from "./terms-version.mjs";
+import { seedFacturas } from "./mock-facturas.mjs";
 import { seedLoyalty } from "./mock-loyalty.mjs";
 import { seedAccounts } from "./mock-accounts.mjs";
 import { seedCosts } from "./mock-costs.mjs";
@@ -36,6 +37,7 @@ import { finalizeMockCashShift } from "./mock-cash-shift.mjs";
 import { bulkInsert, randInt, sample } from "./menu-catalog.mjs";
 import { loginSecret } from "./login-secrets.mjs";
 import { resetDemoUser } from "./mock-logins.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 // Replayable when SEED is set (CI sets one); random otherwise.
 installSeed();
@@ -58,6 +60,8 @@ export const DEMO_TEAM = [
   { email: "demo-waiter@tabletap.shop", role: "waiter", name: "Walter Waiter" },
   { email: "demo-cashier@tabletap.shop", role: "cashier", name: "Carmen Cashier" },
   { email: "demo-kitchen@tabletap.shop", role: "kitchen", name: "Carlos Kitchen" },
+  // Support decides discounts and refunds up to the owner's limit (backlog 112–114).
+  { email: DEMO_SUPPORT_EMAIL, role: "support", name: "Sofía Soporte" },
 ];
 const DEMO_EMAILS = [DEMO_OWNER.email, ...DEMO_TEAM.map(t => t.email)];
 
@@ -257,6 +261,18 @@ async function seedDemo(pg, production) {
     console.log(`  Stripe link kept: ${keptStripe.stripe_account_id}`);
   }
 
+  // Pickup is switched on only in the development seed; production seeding
+  // leaves it off. The demo has no card processor, so intake still answers
+  // "off": a gate that needs it open lends a fake account for that check and
+  // takes it back (scripts/lent-stripe-account.mjs says why it must not stay).
+  if (!production) {
+    await pg.query(
+      `insert into restaurant_pickup_settings (restaurant_id, enabled, prep_minutes, hours)
+       values ($1, true, 20, $2)`,
+      [rid, JSON.stringify({ enabled: true, rules: [{ days: [0, 1, 2, 3, 4, 5, 6], allDay: true }] })],
+    );
+  }
+
   const tables = await bulkInsert(
     pg,
     "restaurant_tables",
@@ -337,6 +353,31 @@ async function seedDemo(pg, production) {
     logs.push([rid, DEMO_OWNER.email, "created", member.role, member.email]);
   }
   logs.push([rid, DEMO_OWNER.email, "updated", "manager", DEMO_TEAM[0].email]);
+
+  // ── Daily digest: one confirmed outside recipient and one still pending, so
+  // the owner's settings card has both states to show (example.test never
+  // receives mail). Fixed stop tokens keep reseeds identical. ──
+  await pg.query("delete from digest_recipients where restaurant_id = $1", [rid]);
+  await pg.query(
+    `insert into digest_recipients (restaurant_id, email, status, stop_token, added_by, confirmed_at)
+     values ($1, 'contador@example.test', 'confirmed', $2, $3, now()),
+            ($1, 'socio@example.test', 'pending', $4, $3, null)`,
+    [rid, "demoDigestStopConfirmed00000000000000000000", DEMO_OWNER.email, "demoDigestStopPending0000000000000000000000"],
+  );
+  // Show confirmed and pending addresses with delivery off. Drop/reseed
+  // removes these rows and the historical send through the restaurant FK.
+  const stockConfirmHash = randomBytes(32).toString("hex");
+  await pg.query(
+    `insert into stock_email_recipients (restaurant_id, email, status, stop_token, added_by, confirmed_at, confirm_token_hash)
+     values ($1, 'inventario@example.test', 'confirmed', $2, $3, now(), null),
+            ($1, 'compras@example.test', 'pending', $4, $3, null, $5)`,
+    [rid, randomBytes(32).toString("base64url"), DEMO_OWNER.email, randomBytes(32).toString("base64url"), stockConfirmHash],
+  );
+  await pg.query(
+    `insert into stock_email_sends (restaurant_id, send_day, status, claimed_at, finished_at)
+     values ($1, current_date - 1, 'sent', now() - interval '1 day', now() - interval '1 day')`,
+    [rid],
+  );
   await bulkInsert(
     pg,
     "user_logs",
@@ -473,6 +514,42 @@ async function seedDemo(pg, production) {
   }
   await bulkInsert(pg, "orders", orderCols, orderRows);
 
+  // One ready pickup exercises the counter desk; one completed handoff makes
+  // the tracker and order history show the resolved state. Contacts are fake
+  // and live only in the server-only private table. Their payments come from
+  // the ledger step below, which writes one for every paid order.
+  if (!production) {
+    const pickupDish = products[0];
+    const pickupLines = [{ itemId: pickupDish.id, name: pickupDish.name, price: Number(pickupDish.price),
+      qty: 1, mods: {}, extras: [] }];
+    const total = Number(pickupDish.price);
+    const pickupIds = [randomUUID(), randomUUID()];
+    const readyAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const pickedAt = new Date(Date.now() - 45 * 60_000).toISOString();
+    for (const [i, id] of pickupIds.entries()) {
+      const pickedUp = i === 1;
+      const at = pickedUp ? pickedAt : readyAt;
+      await pg.query(
+        `insert into orders (id, restaurant_id, status, subtotal, service_fee, tip, total, currency,
+           items, paid, pay_method, created_at, fulfilment)
+         values ($1, $2, $3, $4, 0, 0, $4, 'MXN', $5, true, 'card', $6, 'pickup')`,
+        [id, rid, pickedUp ? "completed" : "ready", total, JSON.stringify(pickupLines), at],
+      );
+      await pg.query(
+        `insert into order_pickups (order_id, restaurant_id, status, prep_minutes, promised_at,
+           confirmed_at, ready_at, picked_up_at, picked_up_by)
+         values ($1, $2, $3, 20, $4, $5, $6, $7, $8)`,
+        [id, rid, pickedUp ? "picked_up" : "ready", new Date(new Date(at).getTime() - 20 * 60_000).toISOString(),
+          at, at, pickedUp ? at : null, pickedUp ? DEMO_TEAM.find(t => t.role === "cashier").email : null],
+      );
+      await pg.query(
+        `insert into order_pickup_private (order_id, restaurant_id, customer_name, email)
+         values ($1, $2, $3, $4)`,
+        [id, rid, pickedUp ? "Cliente Demo" : "Ana Demo", "cliente@example.com"],
+      );
+    }
+  }
+
   // ── The ledger, with somebody's name on the cash ───────────────────────
   //
   // Written here rather than left to the backfill in schema.sql. That backfill
@@ -490,7 +567,7 @@ async function seedDemo(pg, production) {
   // backfill skips these, because it only inserts where none exists.
   const takers = DEMO_TEAM.filter(m => m.role === "cashier" || m.role === "waiter").map(m => m.email);
   const { rows: settled } = await pg.query(
-    `select id, restaurant_id, session_id, total, pay_method, created_at
+    `select id, restaurant_id, session_id, total, tip, pay_method, created_at
        from orders where restaurant_id = $1 and account_id is null and paid and total > 0`,
     [rid],
   );
@@ -498,11 +575,14 @@ async function seedDemo(pg, production) {
     await bulkInsert(
       pg,
       "payments",
-      ["restaurant_id", "order_id", "session_id", "amount", "method", "actor_email", "created_at", "recorded_at"],
+      // With its tip: a payment whose tip disagrees with its order's is
+      // flagged breakdown_unknown, and money-check then reported every seeded
+      // sale with a tip as "breakdown unknown" (audit 2026-12-01).
+      ["restaurant_id", "order_id", "session_id", "amount", "tip", "method", "actor_email", "created_at", "recorded_at"],
       settled.map((o, i) => {
         const cash = o.pay_method === "cash";
         return [
-          o.restaurant_id, o.id, o.session_id, o.total, cash ? "cash" : "card",
+          o.restaurant_id, o.id, o.session_id, o.total, o.tip ?? 0, cash ? "cash" : "card",
           // Card is taken by the diner's own phone; nobody is holding it.
           // Chosen by position rather than at random, so the log written below
           // can name the same person without a second roll of the dice.
@@ -683,8 +763,8 @@ async function seedDemo(pg, production) {
   // it was taken: a seed that left `recorded_at` at the moment it ran made
   // every past card sale look like it arrived after its deposit.
   await pg.query(
-    `insert into payments (restaurant_id, order_id, session_id, amount, method, created_at, recorded_at)
-     select o.restaurant_id, o.id, o.session_id, o.total,
+    `insert into payments (restaurant_id, order_id, session_id, amount, tip, method, created_at, recorded_at)
+     select o.restaurant_id, o.id, o.session_id, o.total, coalesce(o.tip, 0),
             case when coalesce(o.pay_method, '') = 'cash' then 'cash' else 'card' end,
             o.created_at, o.created_at
        from orders o
@@ -1014,12 +1094,14 @@ async function seedDemo(pg, production) {
   // Cuentas abiertas has a refund to list and the bell its notice — without
   // one, every gate measures that screen with the list missing. The payment
   // intent is made up and the demo has no Stripe account, so the screen says
-  // to connect one rather than offering a refund Stripe would refuse.
+  // to connect one rather than offering a refund Stripe would refuse. Its
+  // currency is set here so the background check never asks Stripe about a
+  // charge that does not exist, even after the demo connects an account.
   await bulkInsert(
     pg,
     "refunds_due",
-    ["restaurant_id", "stripe_payment_intent", "amount", "table_label"],
-    [[rid, "pi_demo_paid_twice", 84.5, tables[2]?.label ?? "3"]],
+    ["restaurant_id", "stripe_payment_intent", "amount", "currency", "table_label"],
+    [[rid, "pi_demo_paid_twice", 84.5, "MXN", tables[2]?.label ?? "3"]],
   );
   await bulkInsert(
     pg,
@@ -1050,8 +1132,13 @@ async function seedDemo(pg, production) {
   await bulkInsert(
     pg,
     "cash_movements",
-    ["restaurant_id", "kind", "amount", "note", "actor_email", "shift_id"],
-    [[rid, "withdrawal", 120, "Pago al proveedor de verduras", "demo-cashier@tabletap.shop", openShift.id]],
+    ["restaurant_id", "kind", "amount", "note", "actor_email", "shift_id", "status"],
+    [
+      [rid, "withdrawal", 120, "Pago al proveedor de verduras", "demo-cashier@tabletap.shop", openShift.id, "approved"],
+      // A cashier's withdrawal awaiting a manager, so the drawer's approve and
+      // reject controls exist for every gate that opens the register close.
+      [rid, "withdrawal", 40, "Cambio para la caja", "demo-cashier@tabletap.shop", openShift.id, "pending"],
+    ],
   );
 
   // A counter product and a kitchen printer with a ticket already through it,
@@ -1097,6 +1184,7 @@ async function seedDemo(pg, production) {
   await seedLoyalty(pg, rid);
   // Customer accounts, one owing across two days. Its own file too.
   await seedAccounts(pg, rid);
+  await seedFacturas(pg, rid);
   await pg.query("select set_config('tabletap.allocation_origin', '', false)");
   await seedAllocations(pg, rid);
   await seedOffline(pg, rid);
@@ -1120,6 +1208,15 @@ async function seedDemo(pg, production) {
        from orders o
       where o.restaurant_id = $1 and o.platform_fee > 0 and o.paid and o.status <> 'cancelled'
      on conflict (restaurant_id, ref) where ref is not null and status <> 'released' do nothing`,
+    [rid],
+  );
+
+  // Who took each order, for the ticket's Mesero / Cajero line: the demo
+  // waiter took the tables' rounds, the demo cashier rang the counter.
+  await pg.query(
+    `insert into order_takers (order_id, restaurant_id, taker_email)
+     select id, restaurant_id, case when table_label is null then 'demo-cashier@tabletap.shop' else 'demo-waiter@tabletap.shop' end
+       from orders where restaurant_id = $1 on conflict (order_id) do nothing`,
     [rid],
   );
 

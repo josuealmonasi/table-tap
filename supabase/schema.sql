@@ -214,6 +214,12 @@ alter table restaurants add column if not exists stripe_charges_enabled boolean 
 alter table orders add column if not exists stripe_refund_id text;
 alter table orders add column if not exists tip numeric not null default 0;
 alter table orders add column if not exists tax_pct numeric not null default 0;
+-- How the food leaves: 'standard' (a table, the counter, the till, an account)
+-- or 'pickup' (ordered ahead, prepaid online, collected at the counter). Added
+-- this early because the SQL functions below name it; its rules are in the
+-- "Order ahead" section near the end of this file.
+alter table orders add column if not exists fulfilment text not null default 'standard'
+  check (fulfilment in ('standard', 'pickup'));
 
 -- Discounts & promotions.
 alter table menu_items add column if not exists discount_pct numeric not null default 0;
@@ -307,7 +313,7 @@ create table if not exists staff (
 alter table staff add column if not exists role text not null default 'kitchen';
 alter table staff drop constraint if exists staff_role_check;
 alter table staff add constraint staff_role_check
-  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen'));
+  check (role in ('owner', 'manager', 'waiter', 'cashier', 'kitchen', 'support', 'contador'));
 
 create index if not exists staff_restaurant_idx on staff(restaurant_id);
 
@@ -486,6 +492,18 @@ update storage.buckets
        allowed_mime_types = array['image/webp', 'image/jpeg', 'image/png']
  where id = 'menu';
 
+-- Issued invoices (CFDI PDF and XML). Private, and no storage policy names it,
+-- so only the server key reads or writes it; keys are
+-- <restaurant>/<request>/<pdf|xml>, checked again on cfdi_files.
+insert into storage.buckets (id, name, public)
+values ('cfdi-files', 'cfdi-files', false)
+on conflict (id) do nothing;
+update storage.buckets
+   set public = false,
+       file_size_limit = 5 * 1024 * 1024,
+       allowed_mime_types = array['application/pdf', 'application/xml', 'text/xml']
+ where id = 'cfdi-files';
+
 -- Reads the restaurant id out of an object path, or null when the path is not
 -- shaped like one. Kept as a function because a bare `::uuid` cast raises on
 -- anything else, and a policy that can raise is a policy that can be tripped
@@ -526,7 +544,10 @@ stable
 set search_path = public
 as $$
   select owns_restaurant(rid)
-      or exists (select 1 from staff s where s.restaurant_id = rid and s.user_id = auth.uid());
+      -- A contador handles invoices through the server and nothing else: no
+      -- menu, orders or tables through RLS.
+      or exists (select 1 from staff s where s.restaurant_id = rid and s.user_id = auth.uid()
+                   and s.role <> 'contador');
 $$;
 revoke all on function public.works_at(uuid) from public;
 grant execute on function public.works_at(uuid) to anon, authenticated;
@@ -563,11 +584,10 @@ end $$;
 revoke all on function public.storage_restaurant(text) from public;
 grant execute on function public.storage_restaurant(text) to anon, authenticated;
 
-do $$ begin
-  create policy "menu images are public to read" on storage.objects
-    for select using (bucket_id = 'menu');
-exception when duplicate_object then null;
-end $$;
+-- The menu bucket is public: photos are served by their public URL with no
+-- policy at all. A SELECT policy only added listing every restaurant's
+-- uploads, published or not (security sweep 2026-11-24).
+drop policy if exists "menu images are public to read" on storage.objects;
 
 do $$ begin
   create policy "team manages its own menu images" on storage.objects
@@ -728,7 +748,7 @@ create policy "team reads menu items"
 
 drop policy if exists "public read item addons" on item_addons;
 create policy "public read item addons"
-  on item_addons for select using (true);
+  on item_addons for select using (exists (select 1 from menu_items mi where mi.id = product_id));
 
 -- ── Rate limiting ───────────────────────────────────────────────────────────
 -- A tiny shared counter so the public API routes (checkout, service requests,
@@ -794,9 +814,8 @@ create policy "owner reads staff"
   on staff for select
   using (owns_restaurant(restaurant_id));
 drop policy if exists "owner deletes staff" on staff;
-create policy "owner deletes staff"
-  on staff for delete
-  using (owns_restaurant(restaurant_id));
+-- Removing just the membership would leave the login and its credentials.
+revoke delete on public.staff from public, anon, authenticated;
 drop policy if exists "staff reads own membership" on staff;
 create policy "staff reads own membership"
   on staff for select
@@ -827,6 +846,8 @@ create policy "owner reads staff profiles"
 --     and /api/order-status). The publishable key gets no order access at all.
 drop policy if exists "read order by id" on orders;   -- removed: was over-permissive
 drop policy if exists "owner reads orders" on orders; -- superseded by team read below
+-- Not support: its screens read through scoped server readers, and this
+-- policy would hand it raw notes and provider references (sweep-support 5).
 drop policy if exists "team reads orders" on orders;
 create policy "team reads orders"
   on orders for select
@@ -918,7 +939,7 @@ alter table discount_requests enable row level security;
 drop policy if exists "team handles discount requests" on discount_requests;
 create policy "team handles discount requests"
   on discount_requests for select
-  using (has_role(restaurant_id, array['owner', 'manager', 'waiter', 'cashier']));
+  using (has_role(restaurant_id, array['owner', 'manager', 'waiter', 'cashier', 'support']));
 -- Never a customer's business: the ask names staff and carries a code.
 revoke all on discount_requests from anon;
 -- Only guarded routes may set the target, shown amount or decision.
@@ -986,7 +1007,7 @@ create policy "team manages promotions"
 
 drop policy if exists "public read promotion items" on promotion_items;
 create policy "public read promotion items"
-  on promotion_items for select using (true);
+  on promotion_items for select using (exists (select 1 from promotions p where p.id = promotion_id));
 
 drop policy if exists "team manages promotion items" on promotion_items;
 create policy "team manages promotion items"
@@ -1007,36 +1028,62 @@ create policy "team manages coupons"
   using (has_role(restaurant_id, array['manager']))
   with check (has_role(restaurant_id, array['manager']));
 
+-- Row policies restrict the restaurant. Column grants keep the redemption
+-- counter out of direct authenticated writes, including inserts and upserts.
+revoke insert, update on coupons from public, authenticated;
+grant insert (restaurant_id, code, kind, value, min_subtotal, max_uses, active, starts_at, ends_at, staff_only),
+      update (kind, value, min_subtotal, max_uses, active, starts_at, ends_at, staff_only)
+  on coupons to authenticated;
+
 -- Redemptions are written server-side only (secret key), so read-only here.
 drop policy if exists "team reads coupon redemptions" on coupon_redemptions;
 create policy "team reads coupon redemptions"
   on coupon_redemptions for select
   using (has_role(restaurant_id, array['manager']));
 
--- Claim one use of a coupon, atomically. The eligibility test lives in the
--- UPDATE's WHERE clause so Postgres row-locking serialises concurrent callers —
--- two customers racing for the last use cannot both win. Returns the new count,
--- or NULL when the coupon didn't qualify (limit reached, inactive, or expired).
--- Same hardening as rate_limit_hit: SECURITY DEFINER with a pinned search_path,
--- and executable only by the secret key.
-create or replace function public.redeem_coupon(p_coupon_id uuid)
+-- Lock before checking the quoted terms, schedule, and remaining uses. A
+-- waiting claim sees the committed edits and the time it actually got the row.
+-- A restaurant-scoped claim is for diners. A null quote supports deployed bill
+-- callers, which pass the coupon id without its priced terms.
+create or replace function public.redeem_coupon(p_coupon_id uuid, p_restaurant uuid, p_quote jsonb)
 returns int
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
+  v_coupon coupons;
+  v_now timestamptz;
   v_uses int;
 begin
-  update coupons set uses_count = uses_count + 1
-   where id = p_coupon_id
-     and active
-     and (max_uses is null or uses_count < max_uses)
-     and (starts_at is null or starts_at <= now())
-     and (ends_at   is null or ends_at   >  now())
-  returning uses_count into v_uses;
+  select * into v_coupon from coupons
+    where id = p_coupon_id and (p_restaurant is null or restaurant_id = p_restaurant)
+    for update;
+  if not found then return null; end if;
+  if p_quote is not null and (
+      (v_coupon.staff_only, v_coupon.kind, v_coupon.value, v_coupon.min_subtotal, v_coupon.code) is distinct from
+      ((p_quote->>'staff_only')::boolean, p_quote->>'kind', (p_quote->>'value')::numeric,
+       (p_quote->>'min_subtotal')::numeric, p_quote->>'code')
+      or (v_coupon.min_subtotal <= (p_quote->>'eligible_subtotal')::numeric) is not true
+    ) then raise exception using errcode = 'PT022', message = 'checkout_coupon_changed'; end if;
+  if p_restaurant is not null and v_coupon.staff_only then return null; end if;
+
+  v_now := clock_timestamp();
+  if not v_coupon.active or v_coupon.uses_count >= v_coupon.max_uses
+    or v_coupon.starts_at > v_now or v_coupon.ends_at <= v_now then return null; end if;
+
+  update coupons set uses_count = uses_count + 1 where id = v_coupon.id returning uses_count into v_uses;
   return v_uses;
 end;
+$$;
+revoke all on function public.redeem_coupon(uuid, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.redeem_coupon(uuid, uuid, jsonb) to service_role;
+
+-- Keep the deployed signature for claims without a diner quote, including
+-- staff discounts. They still use the same locked schedule and counter checks.
+create or replace function public.redeem_coupon(p_coupon_id uuid)
+returns int language sql security definer set search_path = public as $$
+  select public.redeem_coupon(p_coupon_id, null, null);
 $$;
 revoke all on function public.redeem_coupon(uuid) from public, anon, authenticated;
 grant execute on function public.redeem_coupon(uuid) to service_role;
@@ -1139,6 +1186,11 @@ as $$
          count(*)                          as rating_count
     from dish_ratings r
    where r.restaurant_id = p_restaurant_id
+     -- Diners see averages only for dishes they can see; the server key (the
+     -- owner's analytics, staff menus) sees every dish (security sweep 2026-11-24).
+     and (auth.role() = 'service_role' or exists (
+       select 1 from menu_items mi join menus m on m.id = mi.menu_id
+        where mi.id = r.item_id and mi.restaurant_id = p_restaurant_id and mi.available and m.active))
    group by r.item_id
   having count(*) >= 3;
 $$;
@@ -1517,8 +1569,14 @@ declare
 begin
   if tg_op = 'UPDATE' then
     if old.restaurant_id = new.restaurant_id then
-      if v_what <> 'items' then return new; end if;
-      if not old.is_addon or new.is_addon then return new; end if;
+      if v_what = 'staff' then
+        -- A role change only matters when it crosses into or out of a
+        -- Support seat: those are counted apart from the team's (owner
+        -- 2026-12-04). Nested under 'staff': the other tables have no role.
+        if (new.role = 'support') = (old.role = 'support') then return new; end if;
+      elsif v_what <> 'items' then return new;
+      elsif not old.is_addon or new.is_addon then return new;
+      end if;
     end if;
   end if;
   -- Lock before counting, including secret-key staff invites. The weaker row
@@ -1530,6 +1588,16 @@ begin
     from restaurants r
    where r.id = new.restaurant_id;
 
+  -- Support has its own seats (max_support), apart from the team's max_staff.
+  -- Nested, never `v_what = 'staff' and new.role = …`: PL/pgSQL does not
+  -- promise to skip the second half, and tables/menus/items have no role.
+  if v_what = 'staff' then
+    if new.role = 'support' then
+      v_what := 'support';
+      select l.max_support into v_max from plan_limits l where l.plan = v_plan;
+    end if;
+  end if;
+
   if v_max is null then return new; end if;  -- unlimited, or no such restaurant
 
   if v_what = 'tables' then
@@ -1537,7 +1605,9 @@ begin
   elsif v_what = 'menus' then
     select count(*) into v_used from menus where restaurant_id = new.restaurant_id;
   elsif v_what = 'staff' then
-    select count(*) into v_used from staff where restaurant_id = new.restaurant_id;
+    select count(*) into v_used from staff where restaurant_id = new.restaurant_id and role <> 'support';
+  elsif v_what = 'support' then
+    select count(*) into v_used from staff where restaurant_id = new.restaurant_id and role = 'support';
   else
     -- "30 dishes" means dishes. An add-on rides along with the product that
     -- offers it and is not what an owner is counting when they read the limit.
@@ -1875,20 +1945,23 @@ create or replace function public.claim_founding_price(p_restaurant uuid, p_limi
 returns int language plpgsql security definer set search_path = public as $$
 declare v_next int;
 begin
+  -- Everything under the lock, the existing-seat check included: two retries
+  -- for one restaurant both passed a check made before it, and the second
+  -- returned a number it had computed but never written (review 1118).
+  perform pg_advisory_xact_lock(hashtext('tabletap:founding'));
+
   -- Already a founder: they keep their number, whatever happens.
   select founding_number into v_next from restaurants where id = p_restaurant;
   if v_next is not null then return v_next; end if;
-
-  perform pg_advisory_xact_lock(hashtext('tabletap:founding'));
 
   -- The limit counts places held, not the highest number: a tester's place
   -- given back (admin "cuenta de prueba") is free again at once. Numbers keep
   -- rising, so they still record who arrived in what order.
   if (select count(*) from restaurants where founding_number is not null) >= p_limit then return null; end if;
-  select coalesce(max(founding_number), 0) + 1 into v_next from restaurants;
 
-  update restaurants set founding_number = v_next
-   where id = p_restaurant and founding_number is null;
+  update restaurants set founding_number = (select coalesce(max(founding_number), 0) + 1 from restaurants)
+   where id = p_restaurant and founding_number is null
+  returning founding_number into v_next;
   return v_next;
 end; $$;
 revoke all on function public.claim_founding_price(uuid, int)
@@ -2026,12 +2099,25 @@ grant execute on function public.open_table_session(uuid, uuid, int, text) to se
 
 -- Closes a sitting once nothing on it is owed. Called after every way money
 -- stops being outstanding: a card, cash at the table, or a debt written off.
-create or replace function public.close_session_if_clear(
+--
+-- Holds the sitting row for update BEFORE it counts what is owed. A waiter's
+-- round is inserted under a share lock on the same row
+-- (create_table_order_v2), so the two serialize: either the round commits
+-- first and the count sees it, or the sitting closes first and the round is
+-- refused instead of reaching the kitchen under a closed bill (bl33 #1).
+create or replace function public.close_session_if_clear_v2(
   p_session uuid,
   p_reason text
 ) returns boolean language plpgsql security definer set search_path = public as $$
-declare v_owing int;
+declare v_owing int; v_restaurant uuid;
 begin
+  select restaurant_id into v_restaurant from table_sessions where id = p_session;
+  if v_restaurant is null then return false; end if;
+  -- Money first, then the sitting: the order every other writer takes them in.
+  perform public.lock_restaurant_money(v_restaurant);
+  perform 1 from table_sessions where id = p_session and closed_at is null for update;
+  if not found then return false; end if;
+
   select count(*) into v_owing
     from orders
    where session_id = p_session
@@ -2039,7 +2125,12 @@ begin
      and written_off = false
      and account_id is null
      and status <> 'cancelled'
-     and status <> 'pending_payment';
+     -- A pay-now order still being paid keeps the sitting open: closing under
+     -- it sent that order to the kitchen under a closed sitting once its
+     -- payment landed (security sweep 2026-11-25). Its payment closes the
+     -- sitting (closeSessionsFor). Past a checkout page's 30-minute life it no
+     -- longer holds the sitting, so an abandoned one cannot hold it forever.
+     and (status <> 'pending_payment' or created_at > now() - interval '35 minutes');
 
   if v_owing > 0 then
     return false;
@@ -2050,9 +2141,53 @@ begin
    where id = p_session and closed_at is null;
   return true;
 end; $$;
+revoke all on function public.close_session_if_clear_v2(uuid, text)
+  from public, anon, authenticated;
+grant execute on function public.close_session_if_clear_v2(uuid, text) to service_role;
+
+-- The deployed signature, kept for the deploy window and for account_charge_v2.
+-- It takes the same locks, so no caller closes a sitting under a waiter's round.
+create or replace function public.close_session_if_clear(
+  p_session uuid,
+  p_reason text
+) returns boolean language sql security definer set search_path = public as $$
+  select public.close_session_if_clear_v2(p_session, p_reason);
+$$;
 revoke all on function public.close_session_if_clear(uuid, text)
   from public, anon, authenticated;
 grant execute on function public.close_session_if_clear(uuid, text) to service_role;
+
+-- A waiter's round, saved only into a sitting that is still open.
+--
+-- The sitting row is held FOR SHARE while the order is inserted, so
+-- close_session_if_clear_v2 (FOR UPDATE) cannot count the bill between the
+-- check and the insert. Returns the order id, or null when the sitting is
+-- closed or is not this table's: the route refuses and puts the stock back.
+create or replace function public.create_table_order_v2(
+  p_restaurant uuid, p_order jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_session uuid := (p_order->>'session_id')::uuid; v_id uuid;
+begin
+  if v_session is null or p_order->>'table_id' is null then raise exception 'table order needs a sitting'; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from table_sessions
+   where id = v_session and restaurant_id = p_restaurant
+     and table_id = (p_order->>'table_id')::uuid and closed_at is null
+   for share;
+  if not found then return null; end if;
+  insert into orders(restaurant_id, table_id, table_label, session_id, status, paid, pay_method,
+    subtotal, service_fee, tip, tax_pct, discount, platform_fee, promo_detail, total, currency,
+    items, note, stock_managed, stock_reservation_id)
+  values(p_restaurant, (p_order->>'table_id')::uuid, p_order->>'table_label', v_session,
+    'received', false, null, (p_order->>'subtotal')::numeric, (p_order->>'service_fee')::numeric,
+    (p_order->>'tip')::numeric, (p_order->>'tax_pct')::numeric, (p_order->>'discount')::numeric,
+    0, p_order->'promo_detail', (p_order->>'total')::numeric, p_order->>'currency',
+    p_order->'items', p_order->>'note', true, (p_order->>'stock_reservation_id')::uuid)
+  returning id into v_id;
+  return v_id;
+end; $$;
+revoke all on function public.create_table_order_v2(uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.create_table_order_v2(uuid, jsonb) to service_role;
 
 -- Orders that predate sittings still have to belong to one, or a debt already
 -- on the floor becomes invisible to the diner who owes it. Idempotent: it only
@@ -2245,6 +2380,10 @@ create policy "managers mark notifications read"
   with check (has_role(restaurant_id, array['manager']));
 
 revoke all on notifications from anon;
+-- A table-level UPDATE (Supabase's default grant) outranks the column grant
+-- below: managers could rewrite an alert's kind and data, not just mark it
+-- read (security sweep 2026-11-24). Revoke the table-level rights first.
+revoke insert, update, delete, truncate, references, trigger on notifications from authenticated;
 grant select (restaurant_id, id, kind, data, read_at, created_at) on notifications to authenticated;
 grant update (read_at) on notifications to authenticated;
 
@@ -2398,7 +2537,7 @@ create table if not exists payments (
   order_id      uuid references orders(id) on delete set null,
   session_id    uuid references table_sessions(id) on delete set null,
   amount        numeric not null check (amount > 0),
-  method        text not null check (method in ('card', 'cash')),
+  method        text not null check (method in ('card', 'cash', 'saldo')),
   stripe_payment_intent text,
   -- Who took it. Null when the diner paid online and nobody was holding a till.
   actor_email   text,
@@ -2484,6 +2623,8 @@ drop policy if exists "the floor reads payments" on payments;
 -- the table itself; but this policy let any waiter or cashier select every
 -- collector's receipts for the restaurant directly, while the takings route
 -- refused them (Codex sweep 2). Owners pass through has_role.
+-- Not support: its payment history is ten rows through a server reader, not
+-- the whole ledger (sweep-support 5, 2026-12-05).
 drop policy if exists "management reads payments" on payments;
 create policy "management reads payments"
   on payments for select
@@ -2925,7 +3066,7 @@ revoke all on refunds_due from anon;
 drop policy if exists "managers read refunds due" on refunds_due;
 create policy "managers read refunds due"
   on refunds_due for select
-  using (has_role(restaurant_id, array['manager']));
+  using (has_role(restaurant_id, array['manager', 'support']));
 
 -- The bell says so: money a diner must be given back is the owner's to act on.
 alter table notifications drop constraint if exists notifications_kind_check;
@@ -3256,6 +3397,8 @@ create table if not exists print_jobs (
 -- The row stays the same on a reprint, but each requested copy has its own
 -- token. A late confirmation of the old paper must not close the new copy.
 alter table print_jobs add column if not exists delivery_token uuid not null default gen_random_uuid();
+alter table print_jobs add column if not exists consecutive_failures integer not null default 0;
+alter table print_jobs add column if not exists claim_failure_recorded boolean not null default false;
 create unique index if not exists print_jobs_delivery_token_once
   on print_jobs (delivery_token);
 
@@ -3272,6 +3415,60 @@ create unique index if not exists print_jobs_once
 -- what the kitchen is printing, and staff read the board, not this table.
 alter table print_jobs enable row level security;
 revoke all on print_jobs from anon, authenticated;
+
+-- Serialize reprints with cancellation at the order row. A fresh generation
+-- keeps an old printer confirmation from closing the newly queued copy.
+create or replace function public.rearm_kitchen_print_v1(p_restaurant uuid, p_order uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+begin
+  perform 1 from public.orders
+    where id = p_order and restaurant_id = p_restaurant and status <> 'cancelled'
+    for update;
+  if not found then return false; end if;
+  if not exists (select 1 from public.restaurants where id = p_restaurant and print_token is not null) then
+    return null;
+  end if;
+  insert into public.print_jobs (restaurant_id, order_id, kind, created_at)
+    values (p_restaurant, p_order, 'kitchen', clock_timestamp())
+  on conflict (order_id, kind) do update set
+    delivery_token = excluded.delivery_token, created_at = excluded.created_at,
+    claimed_at = null, printed_at = null;
+  return true;
+end;
+$$;
+revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.rearm_kitchen_print_v1(uuid, uuid) to service_role;
+
+-- Keep the deployed reprint RPC while using its order lock and fresh token.
+create or replace function public.rearm_kitchen_print_v2(p_restaurant uuid, p_order uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare
+  v_queued boolean := public.rearm_kitchen_print_v1(p_restaurant, p_order);
+begin
+  if v_queued then
+    update public.print_jobs set consecutive_failures = 0, claim_failure_recorded = false
+    where restaurant_id = p_restaurant and order_id = p_order and kind = 'kitchen';
+  end if;
+  return v_queued;
+end;
+$$;
+revoke all on function public.rearm_kitchen_print_v2(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.rearm_kitchen_print_v2(uuid, uuid) to service_role;
+
+-- Count a failed fetch once. Keep the claim so a success from another printer
+-- that fetched this same copy can still close it.
+create or replace function public.record_print_failure_v1(p_restaurant uuid, p_delivery uuid)
+returns void language sql security invoker set search_path = '' as $$
+  update public.print_jobs
+  set consecutive_failures = consecutive_failures + 1,
+      claim_failure_recorded = true,
+      created_at = case when (consecutive_failures + 1) % 3 = 0
+        then clock_timestamp() else created_at end
+  where restaurant_id = p_restaurant and delivery_token = p_delivery
+    and printed_at is null and claimed_at is not null and not claim_failure_recorded;
+$$;
+revoke all on function public.record_print_failure_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.record_print_failure_v1(uuid, uuid) to service_role;
 
 -- An order reaches the pass from several directions — a diner paying online, a
 -- table ordering to settle later, a cashier ringing a sale — and every one of
@@ -3328,7 +3525,8 @@ revoke all on function public.enqueue_kitchen_ticket() from public, anon, authen
 create or replace function public.complete_when_paid()
 returns trigger language plpgsql set search_path = public as $$
 begin
-  if new.paid and not old.paid and old.status = 'ready' and new.status = 'ready' then
+  -- Never a pickup: it is completed only by its handoff (order ahead PR 4).
+  if new.paid and not old.paid and old.status = 'ready' and new.status = 'ready' and new.fulfilment = 'standard' then
     new.status := 'completed';
   end if;
   return new;
@@ -3433,7 +3631,7 @@ create table if not exists loyalty_programs (
 create table if not exists loyalty_cards (
   id            uuid primary key default gen_random_uuid(),
   restaurant_id uuid not null references restaurants(id) on delete cascade,
-  code          text not null unique check (code ~ '^[0-9A-HJKMNP-TV-Z]{12}$'),
+  code          text not null unique check (code ~ '^[0-9A-HJKMNP-TV-Z]{12}$' or code ~ '^[0-9A-F]{32}$'),
   goal          int not null check (goal between 2 and 50),
   created_at    timestamptz not null default now()
 );
@@ -3476,6 +3674,38 @@ revoke all on loyalty_programs from anon, authenticated;
 revoke all on loyalty_cards from anon, authenticated;
 revoke all on loyalty_visits from anon, authenticated;
 revoke all on loyalty_redemptions from anon, authenticated;
+
+-- The printed code identifies the card. Only the phone holding the deletion
+-- secret can delete it through /rewards. Older cards keep a null hash.
+alter table public.loyalty_cards add column if not exists owner_secret_hash text;
+
+-- Manager deletion and its activity record are one transaction. The server
+-- derives the restaurant and actor from the owner/manager's membership. The
+-- route resolves the card by its keyed digest and passes its id; the log names
+-- the card by its independent label (the id's first eight hex digits), never
+-- by any part of the printed code (loyalty QR credential, 2026-12-09).
+create or replace function public.loyalty_delete_card_by_card(p_restaurant uuid, p_card uuid, p_actor text)
+returns boolean language sql security definer set search_path = '' as $$
+  with removed as (
+    delete from public.loyalty_cards where restaurant_id = p_restaurant and id = p_card returning id
+  ), logged as (
+    insert into public.user_logs (restaurant_id, actor_email, entity, action, detail)
+    select p_restaurant, p_actor, 'loyalty', 'deleted', 'card=' || upper(substr(replace(id::text, '-', ''), 1, 8))
+    from removed returning id
+  )
+  select exists (select 1 from logged);
+$$;
+revoke all on function public.loyalty_delete_card_by_card(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.loyalty_delete_card_by_card(uuid, uuid, text) to service_role;
+
+-- The old signature stays callable during rollout and logs the same label.
+create or replace function public.loyalty_delete_card(p_restaurant uuid, p_code text, p_actor text)
+returns boolean language sql security definer set search_path = '' as $$
+  select coalesce((select public.loyalty_delete_card_by_card(p_restaurant, c.id, p_actor)
+    from public.loyalty_cards c where c.restaurant_id = p_restaurant and c.code = p_code), false);
+$$;
+revoke all on function public.loyalty_delete_card(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.loyalty_delete_card(uuid, text, text) to service_role;
 
 -- The reward ladder: several steps on one card — 4 visits a coffee, 8 a
 -- dessert, 12 a meal — each redeemed once per round, in order. The last step's
@@ -3558,6 +3788,89 @@ alter table loyalty_cards add constraint loyalty_cards_steps_check check (
   steps is null
   or (public.loyalty_steps_ok(steps) and jsonb_array_length(steps) > 0 and goal = (steps->-1->>'visits')::int));
 
+-- ============================================================================
+-- The printed code is a bearer credential (loyalty QR credential, 2026-12-09).
+-- Routes never filter by it: they look a card up by `credential_digest`, an
+-- HMAC-SHA256 of 'loyalty-code|' || code keyed with the Vault secret
+-- `loyalty_credential_key` (the same text as the app's LOYALTY_CREDENTIAL_KEY),
+-- and every writer below takes the card's id. New and reissued cards carry 128
+-- random bits as 32 hex digits; the twelve-character Crockford codes already
+-- printed stay valid. Inserting a card without the Vault secret fails loudly.
+-- ============================================================================
+create or replace function public.loyalty_set_digest() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare secret text;
+begin
+  select s.decrypted_secret into strict secret from vault.decrypted_secrets s where s.name = 'loyalty_credential_key';
+  if secret is null or length(secret) < 32 then raise exception 'Invalid loyalty credential key'; end if;
+  new.credential_digest := encode(extensions.hmac('loyalty-code|' || new.code, secret, 'sha256'), 'hex');
+  return new;
+end;
+$$;
+revoke all on function public.loyalty_set_digest() from public, anon, authenticated, service_role;
+
+alter table public.loyalty_cards add column if not exists credential_digest text;
+alter table public.loyalty_cards drop constraint if exists loyalty_cards_code_check;
+alter table public.loyalty_cards add constraint loyalty_cards_code_check
+  check (code ~ '^[0-9A-HJKMNP-TV-Z]{12}$' or code ~ '^[0-9A-F]{32}$');
+drop trigger if exists loyalty_card_digest on public.loyalty_cards;
+create trigger loyalty_card_digest before insert or update of code on public.loyalty_cards
+  for each row execute function public.loyalty_set_digest();
+-- One-time backfill: only cards still without a digest, so a re-run is a no-op.
+update public.loyalty_cards set code = code where credential_digest is null;
+alter table public.loyalty_cards alter column credential_digest set not null;
+create unique index if not exists loyalty_cards_credential_digest_key on public.loyalty_cards (credential_digest);
+
+-- Issuance generates the bearer here, so it never travels in a request.
+create or replace function public.loyalty_issue_card(p_restaurant uuid, p_goal int, p_steps jsonb, p_owner_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare issued uuid; bearer text;
+begin
+  for attempt in 1..3 loop
+    bearer := upper(encode(extensions.gen_random_bytes(16), 'hex'));
+    insert into public.loyalty_cards (restaurant_id, code, goal, steps, owner_secret_hash)
+    values (p_restaurant, bearer, p_goal, p_steps, p_owner_hash)
+    on conflict do nothing returning id into issued;
+    if found then return jsonb_build_object('id', issued, 'code', bearer); end if;
+  end loop;
+  raise exception 'Could not issue loyalty card';
+end;
+$$;
+revoke all on function public.loyalty_issue_card(uuid, int, jsonb, text) from public, anon, authenticated;
+grant execute on function public.loyalty_issue_card(uuid, int, jsonb, text) to service_role;
+
+-- Manual reissue after verifying the recipient and before accepting funds.
+-- Run only from the SQL editor; keep its result out of operator logs and drains.
+create or replace function public.loyalty_reissue_card(p_card uuid, p_restaurant uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare reissued text;
+begin
+  update public.loyalty_cards
+     set code = upper(encode(extensions.gen_random_bytes(16), 'hex'))
+   where id = p_card and restaurant_id = p_restaurant
+  returning code into reissued;
+  return reissued;
+end;
+$$;
+revoke all on function public.loyalty_reissue_card(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- The /rewards phone saves or removes its own card by id plus its secret hash.
+create or replace function public.loyalty_owner_write_by_card(p_card uuid, p_owner_hash text, p_remove boolean)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_remove is true then
+    delete from public.loyalty_cards where id = p_card and owner_secret_hash = p_owner_hash;
+  elsif p_remove is false then
+    update public.loyalty_cards set saved_at = now() where id = p_card and owner_secret_hash = p_owner_hash;
+  else
+    return false;
+  end if;
+  return found;
+end;
+$$;
+revoke all on function public.loyalty_owner_write_by_card(uuid, text, boolean) from public, anon, authenticated;
+grant execute on function public.loyalty_owner_write_by_card(uuid, text, boolean) to service_role;
+
 -- Where a card stands: visits not yet spent on a reward, against its goal.
 create or replace function public.loyalty_progress(p_card uuid)
 returns int
@@ -3592,7 +3905,7 @@ begin
     select 1
       from loyalty_programs p
       join restaurants r on r.id = p.restaurant_id
-      join plan_limits l on l.plan = r.plan
+      join plan_limits l on l.plan = public.effective_restaurant_plan(r.id)
      where p.restaurant_id = p_restaurant and p.active and l.allows_loyalty
   ) then
     return;
@@ -3622,7 +3935,7 @@ grant execute on function public.loyalty_stamp(uuid, text, text) to service_role
 -- earned on, and taking it back left the card owing visits (a count below
 -- zero that every screen showed as nought). Locked on the card like the stamp
 -- and the redemption, so an undo and a redemption at the same instant cannot
--- both go through. Answers what happened: done, gone, old or spent.
+-- both go through. Answers what happened: done, gone, old, spent or adjusted.
 create or replace function public.loyalty_unstamp(p_restaurant uuid, p_visit uuid, p_today date)
 returns text
 language plpgsql
@@ -3647,6 +3960,9 @@ begin
               where r.card_id = v_visit.card_id and r.created_at >= v_visit.created_at) then
     return 'spent';
   end if;
+  -- A stamp already taken back by hand (loyalty_adjustments) leaves nothing to
+  -- undo: removing the visit too left the card at -1 (sweep-support 7).
+  if public.loyalty_progress(v_visit.card_id) < 1 then return 'adjusted'; end if;
 
   delete from loyalty_visits v where v.id = p_visit;
   return 'done';
@@ -3672,7 +3988,7 @@ alter table table_sessions add column if not exists loyalty_card_id uuid referen
 create or replace function public.loyalty_open(p_restaurant uuid)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (select 1 from loyalty_programs p join restaurants r on r.id = p.restaurant_id
-    join plan_limits l on l.plan = r.plan
+    join plan_limits l on l.plan = public.effective_restaurant_plan(r.id)
     where p.restaurant_id = p_restaurant and p.active and l.allows_loyalty);
 $$;
 revoke all on function public.loyalty_open(uuid) from public, anon, authenticated;
@@ -3759,6 +4075,50 @@ end;
 $$;
 revoke all on function public.attach_loyalty_card_v2(uuid, text, uuid, uuid, text, boolean, text) from public, anon, authenticated;
 grant execute on function public.attach_loyalty_card_v2(uuid, text, uuid, uuid, text, boolean, text) to service_role;
+
+-- attach_loyalty_card_v2 by card id: the route resolves both cards by digest
+-- (the replaced one through the diner's HttpOnly handle) and passes their ids.
+create or replace function public.attach_loyalty_card_by_card(
+  p_restaurant uuid, p_card uuid, p_order uuid, p_session uuid, p_actor text, p_staff boolean, p_current_card uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_card public.loyalty_cards%rowtype; v_paid boolean; v_status text; v_current uuid;
+begin
+  if num_nonnulls(p_order, p_session) <> 1 or nullif(btrim(coalesce(p_actor, '')), '') is null or p_staff is null then
+    raise exception 'invalid loyalty attachment';
+  end if;
+  if not public.loyalty_open(p_restaurant) then return jsonb_build_object('outcome', 'off'); end if;
+  select * into v_card from public.loyalty_cards
+    where restaurant_id = p_restaurant and id = p_card;
+  if not found then return jsonb_build_object('outcome', 'unknown'); end if;
+  if p_order is not null then
+    -- Read under the lock: a cancellation that commits after the route's
+    -- own check must still answer "gone" (Codex review of #620).
+    select paid, status, loyalty_card_id into v_paid, v_status, v_current
+      from public.orders where id = p_order and restaurant_id = p_restaurant for update;
+    if not found or v_status = 'cancelled' then return jsonb_build_object('outcome', 'gone'); end if;
+    if v_paid then return jsonb_build_object('outcome', 'paid'); end if;
+  else
+    select loyalty_card_id into v_current from public.table_sessions
+      where id = p_session and restaurant_id = p_restaurant and closed_at is null for update;
+    if not found then return jsonb_build_object('outcome', 'gone'); end if;
+  end if;
+  if not p_staff and v_current is not null and v_current <> v_card.id and not exists (
+    select 1 from public.loyalty_cards c where c.id = v_current and c.restaurant_id = p_restaurant
+      and c.id = p_current_card) then
+    return jsonb_build_object('outcome', 'taken');
+  end if;
+  if p_order is not null then
+    update public.orders set loyalty_card_id = v_card.id where id = p_order and restaurant_id = p_restaurant;
+  else
+    update public.table_sessions set loyalty_card_id = v_card.id
+      where id = p_session and restaurant_id = p_restaurant and closed_at is null;
+  end if;
+  return jsonb_build_object('outcome', 'attached', 'cardId', v_card.id,
+    'progress', public.loyalty_progress(v_card.id), 'goal', v_card.goal);
+end;
+$$;
+revoke all on function public.attach_loyalty_card_by_card(uuid, uuid, uuid, uuid, text, boolean, uuid) from public, anon, authenticated;
+grant execute on function public.attach_loyalty_card_by_card(uuid, uuid, uuid, uuid, text, boolean, uuid) to service_role;
 
 -- The moment a sale becomes paid it takes its sitting's card, if it has none
 -- of its own, and keeps it: the receipt and every reprint then name the card
@@ -3856,10 +4216,21 @@ alter table loyalty_cards add constraint loyalty_cards_email_consented check (em
 drop index if exists loyalty_cards_email_once;
 create unique index if not exists loyalty_cards_email_unsubscribe on loyalty_cards(email_unsubscribe) where email_unsubscribe is not null;
 
+-- A pending address never appears in the active email fields read by the outbox.
+alter table loyalty_cards add column if not exists pending_email text;
+alter table loyalty_cards add column if not exists pending_email_token_hash text;
+alter table loyalty_cards add column if not exists pending_email_expires_at timestamptz;
+alter table loyalty_cards add column if not exists pending_email_notice_version text;
+alter table loyalty_cards add column if not exists pending_email_set_by text;
+create unique index if not exists loyalty_cards_pending_email_token
+  on public.loyalty_cards(pending_email_token_hash) where pending_email_token_hash is not null;
+
 -- A repeated save of the same address keeps its stop link, so a ticket already
 -- delivered can still stop it (review 1117b, finding 5). Consent is given again
 -- with every save, so its time, notice version and author always record the
 -- latest one: a re-save under a newer notice must not keep the older version.
+-- The previous writer stays while deployed code may still call it (new SQL
+-- is added beside the old, never in place of it).
 create or replace function public.set_card_email(p_restaurant uuid, p_code text, p_email text, p_set_by text, p_notice text)
 returns boolean language plpgsql security definer set search_path = public as $$
 begin
@@ -3871,10 +4242,148 @@ begin
     email = p_email
   where restaurant_id = p_restaurant and code = p_code;
   return found;
-end;
-$$;
+end $$;
 revoke all on function public.set_card_email(uuid, text, text, text, text) from public, anon, authenticated;
 grant execute on function public.set_card_email(uuid, text, text, text, text) to service_role;
+create or replace function public.set_card_email_v2(
+  p_restaurant uuid, p_code text, p_email text, p_actor text, p_notice text,
+  p_owner_hash text, p_token_hash text
+)
+returns text language plpgsql security invoker set search_path = '' as $$
+declare
+  card public.loyalty_cards%rowtype;
+  outcome text;
+begin
+  select * into card from public.loyalty_cards
+    where (p_restaurant is null or restaurant_id = p_restaurant) and code = p_code
+    for update;
+  if not found then return 'unknown'; end if;
+  if p_actor is null then
+    if p_owner_hash is null or card.owner_secret_hash is distinct from p_owner_hash then return 'forbidden'; end if;
+  elsif p_restaurant is null then
+    return 'forbidden';
+  end if;
+
+  if p_email is null or p_email = card.email then
+    outcome := case when p_email is null then 'removed' else 'saved' end;
+    update public.loyalty_cards set
+      email = p_email,
+      email_unsubscribe = case when p_email is null then null else card.email_unsubscribe end,
+      email_consent_at = case when p_email is null then null else now() end,
+      email_notice_version = case when p_email is null then null else p_notice end,
+      email_set_by = case when p_email is null then null else coalesce(p_actor, 'diner') end,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where id = card.id;
+  elsif p_actor is not null then
+    -- Staff type the address the guest gives them at the till: trusted as typed
+    -- (owner decision, card email plan 2026-11-11), logged below.
+    outcome := 'saved';
+    update public.loyalty_cards set
+      email = p_email, email_unsubscribe = gen_random_uuid(), email_consent_at = now(),
+      email_notice_version = p_notice, email_set_by = p_actor,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where id = card.id;
+  elsif p_email = card.pending_email and card.pending_email_expires_at > clock_timestamp() then
+    return 'pending';
+  else
+    outcome := 'submitted';
+    update public.loyalty_cards set
+      pending_email = p_email, pending_email_token_hash = p_token_hash,
+      pending_email_expires_at = clock_timestamp() + interval '7 days',
+      pending_email_notice_version = p_notice, pending_email_set_by = coalesce(p_actor, 'diner')
+    where id = card.id;
+  end if;
+
+  if p_actor is not null then
+    insert into public.user_logs (restaurant_id, actor_email, entity, action, detail)
+    values (card.restaurant_id, p_actor, 'loyalty', 'updated', 'card_email=' || outcome || ' card_id=' || card.id);
+  end if;
+  return outcome;
+end;
+$$;
+revoke all on function public.set_card_email_v2(uuid, text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.set_card_email_v2(uuid, text, text, text, text, text, text) to service_role;
+
+-- set_card_email_v2 by card id (the route resolves the card by digest).
+create or replace function public.set_card_email_by_card(
+  p_restaurant uuid, p_card uuid, p_email text, p_actor text, p_notice text,
+  p_owner_hash text, p_token_hash text
+)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  card public.loyalty_cards%rowtype;
+  outcome text;
+begin
+  select * into card from public.loyalty_cards
+    where (p_restaurant is null or restaurant_id = p_restaurant) and id = p_card
+    for update;
+  if not found then return 'unknown'; end if;
+  if p_actor is null then
+    if p_owner_hash is null or card.owner_secret_hash is distinct from p_owner_hash then return 'forbidden'; end if;
+  elsif p_restaurant is null then
+    return 'forbidden';
+  end if;
+
+  if p_email is null or p_email = card.email then
+    outcome := case when p_email is null then 'removed' else 'saved' end;
+    update public.loyalty_cards set
+      email = p_email,
+      email_unsubscribe = case when p_email is null then null else card.email_unsubscribe end,
+      email_consent_at = case when p_email is null then null else now() end,
+      email_notice_version = case when p_email is null then null else p_notice end,
+      email_set_by = case when p_email is null then null else coalesce(p_actor, 'diner') end,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where id = card.id;
+  elsif p_actor is not null then
+    -- Staff type the address the guest gives them at the till: trusted as typed
+    -- (owner decision, card email plan 2026-11-11), logged below.
+    outcome := 'saved';
+    update public.loyalty_cards set
+      email = p_email, email_unsubscribe = gen_random_uuid(), email_consent_at = now(),
+      email_notice_version = p_notice, email_set_by = p_actor,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where id = card.id;
+  elsif p_email = card.pending_email and card.pending_email_expires_at > clock_timestamp() then
+    return 'pending';
+  else
+    outcome := 'submitted';
+    update public.loyalty_cards set
+      pending_email = p_email, pending_email_token_hash = p_token_hash,
+      pending_email_expires_at = clock_timestamp() + interval '7 days',
+      pending_email_notice_version = p_notice, pending_email_set_by = coalesce(p_actor, 'diner')
+    where id = card.id;
+  end if;
+
+  if p_actor is not null then
+    insert into public.user_logs (restaurant_id, actor_email, entity, action, detail)
+    values (card.restaurant_id, p_actor, 'loyalty', 'updated', 'card_email=' || outcome || ' card_id=' || card.id);
+  end if;
+  return outcome;
+end;
+$$;
+revoke all on function public.set_card_email_by_card(uuid, uuid, text, text, text, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.set_card_email_by_card(uuid, uuid, text, text, text, text, text) to service_role;
+
+-- One atomic promotion consumes the inbox token and rotates the stop link.
+create or replace function public.confirm_card_email(p_token_hash text)
+returns boolean language sql security invoker set search_path = '' as $$
+  with confirmed as (
+    update public.loyalty_cards set
+      email = pending_email, email_unsubscribe = gen_random_uuid(), email_consent_at = clock_timestamp(),
+      email_notice_version = pending_email_notice_version, email_set_by = pending_email_set_by,
+      pending_email = null, pending_email_token_hash = null, pending_email_expires_at = null,
+      pending_email_notice_version = null, pending_email_set_by = null
+    where pending_email_token_hash = p_token_hash and pending_email_expires_at > clock_timestamp()
+    returning id
+  )
+  select exists (select 1 from confirmed);
+$$;
+revoke all on function public.confirm_card_email(text) from public, anon, authenticated;
+grant execute on function public.confirm_card_email(text) to service_role;
 
 -- The cashier's choice not to email one sale's ticket, written with it.
 alter table orders add column if not exists ticket_email_skip boolean not null default false;
@@ -3911,6 +4420,11 @@ alter table ticket_email_outbox add column if not exists failure_reason text;
 -- the identical body under the same idempotency key, which the provider
 -- answers with the original email instead of refusing a changed payload.
 alter table ticket_email_outbox add column if not exists mail_body jsonb;
+-- The settlement a ticket belongs to: card, sitting (or the sale itself) and
+-- address generation, written when it is queued. A claim takes every waiting
+-- row of a group together, so a table of 21 orders settled at once is one
+-- email, never 20 and then 1 (review 2026-11-25, finding 3).
+alter table ticket_email_outbox add column if not exists group_key text;
 create index if not exists ticket_email_outbox_pending on ticket_email_outbox(created_at) where finished_at is null;
 alter table ticket_email_outbox enable row level security;
 revoke all on ticket_email_outbox from anon, authenticated;
@@ -3923,8 +4437,10 @@ begin
     or public.settled_by_write_off(new.restaurant_id, new.id) then
     return null;
   end if;
-  insert into ticket_email_outbox (restaurant_id, card_id, order_id, session_id, address_key)
-  select new.restaurant_id, c.id, new.id, new.session_id, c.email_unsubscribe from loyalty_cards c
+  insert into ticket_email_outbox (restaurant_id, card_id, order_id, session_id, address_key, group_key)
+  select new.restaurant_id, c.id, new.id, new.session_id, c.email_unsubscribe,
+         c.id::text || ':' || coalesce(new.session_id, new.id)::text || ':' || c.email_unsubscribe::text
+    from loyalty_cards c
    where c.id = new.loyalty_card_id and c.restaurant_id = new.restaurant_id and c.email is not null
   on conflict (order_id) do nothing;
   return null;
@@ -3950,8 +4466,8 @@ begin
   -- sender holds part of it.
   update ticket_email_outbox o set finished_at = now(), outcome = 'expired', mail_body = null
    where o.finished_at is null
-     and coalesce(o.batch_key, o.id::text) in (
-       select coalesce(t.batch_key, t.id::text) from ticket_email_outbox t
+     and coalesce(o.batch_key, o.group_key, o.id::text) in (
+       select coalesce(t.batch_key, t.group_key, t.id::text) from ticket_email_outbox t
         where t.finished_at is null
         group by 1
        having min(t.created_at) < now() - interval '24 hours'
@@ -3959,17 +4475,23 @@ begin
   -- A keyed batch is claimed whole: the limit must not split it, or its retry
   -- would reuse the key with fewer orders. A failed send waits out its
   -- backoff, and fresh tickets come before retries, so rows that keep failing
-  -- never fill every claim ahead of newer ones.
+  -- never fill every claim ahead of newer ones. A fresh row brings every
+  -- waiting row of its settlement (`group_key`) with it, past the limit if
+  -- need be, so one payment is one email; a retrying batch never takes new
+  -- rows in.
   return query
   with seed as (
-    select t.id, t.batch_key from ticket_email_outbox t
+    select t.id, t.batch_key, t.group_key from ticket_email_outbox t
      where t.finished_at is null and (t.claimed_at is null or t.claimed_at < now() - interval '5 minutes')
        and (t.next_attempt_at is null or t.next_attempt_at <= now())
      order by t.attempts, t.created_at limit greatest(1, least(p_limit, 50))
      for update
   ), mates as (
     select t.id from ticket_email_outbox t
-     where t.finished_at is null and t.batch_key in (select s.batch_key from seed s where s.batch_key is not null)
+     where t.finished_at is null
+       and (t.batch_key in (select s.batch_key from seed s where s.batch_key is not null)
+         or (t.batch_key is null
+             and t.group_key in (select s.group_key from seed s where s.batch_key is null and s.group_key is not null)))
        and (t.claimed_at is null or t.claimed_at < now() - interval '5 minutes')
      for update
   )
@@ -4038,8 +4560,12 @@ begin
   if public.loyalty_progress(v_card.id) < v_visits then return; end if;
 
   v_used := case when v_visits = v_last then v_last else 0 end;
-  insert into loyalty_redemptions (card_id, restaurant_id, visits_used, reward, actor_email, step, round_no)
-  values (v_card.id, p_restaurant, v_used, coalesce(v_next->>'reward', ''), p_actor, v_visits, v_card.round_no);
+  -- Timed after the card lock, not at the transaction's start: a redemption
+  -- that waited on the lock behind a stamp would otherwise carry a time before
+  -- that visit, and the undo guard (r.created_at >= visit's created_at) would
+  -- let the spent visit be taken back (review 2026-11-25, finding 4).
+  insert into loyalty_redemptions (card_id, restaurant_id, visits_used, reward, actor_email, step, round_no, created_at)
+  values (v_card.id, p_restaurant, v_used, coalesce(v_next->>'reward', ''), p_actor, v_visits, v_card.round_no, clock_timestamp());
 
   -- The last step closes the round: the card starts the next one on the
   -- program's ladder as it is now.
@@ -4134,6 +4660,325 @@ end;
 $$;
 revoke all on function public.loyalty_redeem_once(uuid, text, text, int, int, uuid) from public, anon, authenticated;
 grant execute on function public.loyalty_redeem_once(uuid, text, text, int, int, uuid) to service_role;
+
+-- loyalty_redeem and loyalty_redeem_once by card id. Every lock, refusal and
+-- replay check is the same; only the lookup changes. The inner function is
+-- called by the outer one alone.
+create or replace function public.loyalty_redeem_by_card(p_restaurant uuid, p_card uuid, p_actor text, p_step int)
+returns table (card_id uuid, progress int, goal int, reward text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card     public.loyalty_cards%rowtype;
+  v_steps    jsonb;
+  v_next     jsonb;
+  v_visits   int;
+  v_last     int;
+  v_used     int;
+  v_program  public.loyalty_programs%rowtype;
+  v_goal     int;
+begin
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+  select * into v_program from public.loyalty_programs p where p.restaurant_id = p_restaurant;
+
+  -- A card from before the ladder has none of its own: it is the one step its
+  -- goal and the program's reward make.
+  v_steps := coalesce(v_card.steps, jsonb_build_array(jsonb_build_object(
+    'visits', v_card.goal, 'reward', coalesce(v_program.reward, ''))));
+  v_last := (v_steps->-1->>'visits')::int;
+
+  select s into v_next from jsonb_array_elements(v_steps) s
+   where not exists (
+     select 1 from public.loyalty_redemptions r
+      where r.card_id = v_card.id
+        and r.round_no = v_card.round_no
+        and r.step = (s->>'visits')::int)
+   order by (s->>'visits')::int
+   limit 1;
+  if v_next is null then return; end if;
+  v_visits := (v_next->>'visits')::int;
+  if p_step is not null and p_step <> v_visits then return; end if;
+  if public.loyalty_progress(v_card.id) < v_visits then return; end if;
+
+  v_used := case when v_visits = v_last then v_last else 0 end;
+  -- Timed after the card lock, not at the transaction's start: a redemption
+  -- that waited on the lock behind a stamp would otherwise carry a time before
+  -- that visit, and the undo guard (r.created_at >= visit's created_at) would
+  -- let the spent visit be taken back (review 2026-11-25, finding 4).
+  insert into public.loyalty_redemptions (card_id, restaurant_id, visits_used, reward, actor_email, step, round_no, created_at)
+  values (v_card.id, p_restaurant, v_used, coalesce(v_next->>'reward', ''), p_actor, v_visits, v_card.round_no, clock_timestamp());
+
+  -- The last step closes the round: the card starts the next one on the
+  -- program's ladder as it is now.
+  v_goal := v_card.goal;
+  if v_used > 0 then
+    -- The program's ladder, or the one step a program from before the ladder
+    -- makes; none at all if it has no reward written.
+    v_steps := coalesce(nullif(v_program.steps, '[]'::jsonb), case when coalesce(v_program.reward, '') <> '' then
+      jsonb_build_array(jsonb_build_object('visits', v_program.goal, 'reward', v_program.reward)) end);
+    v_goal := coalesce((v_steps->-1->>'visits')::int, v_program.goal, v_card.goal);
+    update public.loyalty_cards c set steps = v_steps, goal = v_goal, round_no = c.round_no + 1,
+           ladder_at = case when c.steps is distinct from v_steps then now() else c.ladder_at end
+     where c.id = v_card.id;
+  end if;
+
+  return query
+    select v_card.id, public.loyalty_progress(v_card.id), v_goal, coalesce(v_next->>'reward', '');
+end;
+$$;
+revoke all on function public.loyalty_redeem_by_card(uuid, uuid, text, int) from public, anon, authenticated, service_role;
+
+create or replace function public.loyalty_redeem_once_by_card(
+  p_restaurant uuid, p_card uuid, p_actor text, p_step int, p_round int, p_request_key uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card public.loyalty_cards%rowtype;
+  v_prior public.loyalty_redemptions%rowtype;
+  v_spent record;
+  v_result jsonb;
+  v_steps jsonb;
+  v_reward text;
+begin
+  if p_step is null or p_step not between 2 and 50
+     or p_round is null or p_round < 0 or p_request_key is null then
+    return jsonb_build_object('error', 'invalidRequest');
+  end if;
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant for update;
+  if not found then return jsonb_build_object('error', 'notHere'); end if;
+
+  -- Check replay before the current round: the original tap may have closed it.
+  select * into v_prior from public.loyalty_redemptions r
+   where r.card_id = v_card.id and r.request_key = p_request_key;
+  if found then
+    if v_prior.round_no <> p_round or v_prior.step <> p_step then
+      return jsonb_build_object('error', 'invalidRequest');
+    end if;
+    return v_prior.request_result;
+  end if;
+  if v_card.round_no <> p_round then
+    return jsonb_build_object('error', 'roundChanged');
+  end if;
+
+  -- Stamp, undo and both redemption callers all take this same card lock.
+  select * into v_spent from public.loyalty_redeem_by_card(p_restaurant, p_card, p_actor, p_step);
+  if not found then
+    if exists (select 1 from public.loyalty_redemptions r
+                where r.card_id = v_card.id and r.round_no = p_round and r.step = p_step) then
+      return jsonb_build_object('error', 'alreadyRedeemed');
+    end if;
+    return jsonb_build_object('error', 'notReady');
+  end if;
+
+  select * into v_card from public.loyalty_cards c where c.id = v_card.id;
+  select p.reward into v_reward from public.loyalty_programs p where p.restaurant_id = p_restaurant;
+  v_steps := coalesce(v_card.steps, jsonb_build_array(jsonb_build_object(
+    'visits', v_card.goal, 'reward', coalesce(v_reward, ''))));
+  v_result := jsonb_build_object(
+    'progress', v_spent.progress, 'goal', v_spent.goal, 'reward', v_spent.reward,
+    'round_no', v_card.round_no, 'steps', v_steps,
+    'done', coalesce((select jsonb_agg(r.step) from public.loyalty_redemptions r
+                      where r.card_id = v_card.id and r.round_no = v_card.round_no), '[]'::jsonb));
+  update public.loyalty_redemptions r set request_key = p_request_key, request_result = v_result
+   where r.card_id = v_card.id and r.round_no = p_round and r.step = p_step;
+  return v_result;
+end;
+$$;
+revoke all on function public.loyalty_redeem_once_by_card(uuid, uuid, text, int, int, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.loyalty_redeem_once_by_card(uuid, uuid, text, int, int, uuid) to service_role;
+
+-- ============================================================================
+-- The address a ticket goes to, read again right before the provider is called
+-- (review 2026-11-25, finding 2). The sender used to read the card once, then
+-- render the PDF, then send: an address removed meanwhile still got the email.
+-- This takes a share lock on the card, which `set_card_email`'s update waits
+-- on and which waits on it: a removal that commits first answers `no_email`
+-- here and nothing is sent. It also confirms this sender still owns every row
+-- of the group under its claim (`lost` otherwise) and renews the lease, so the
+-- group is not reclaimed while the provider call is in flight.
+-- ============================================================================
+create or replace function public.ticket_email_address_for_send(
+  p_restaurant uuid, p_card uuid, p_claim uuid, p_ids uuid[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_email text;
+  v_key   uuid;
+  v_owned int;
+begin
+  if p_claim is null or coalesce(cardinality(p_ids), 0) = 0 then
+    return jsonb_build_object('outcome', 'lost');
+  end if;
+  select c.email, c.email_unsubscribe into v_email, v_key from loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for share;
+  select count(*) into v_owned from (
+    select 1 from ticket_email_outbox o
+     where o.id = any(p_ids) and o.restaurant_id = p_restaurant and o.card_id = p_card
+       and o.claim = p_claim and o.finished_at is null
+     for update) owned;
+  if v_owned <> cardinality(p_ids) then return jsonb_build_object('outcome', 'lost'); end if;
+  if v_email is null or v_key is null or exists (
+    select 1 from ticket_email_outbox o where o.id = any(p_ids) and o.address_key is distinct from v_key) then
+    return jsonb_build_object('outcome', 'no_email');
+  end if;
+  update ticket_email_outbox o set claimed_at = now() where o.id = any(p_ids) and o.claim = p_claim;
+  return jsonb_build_object('outcome', 'ready', 'email', v_email);
+end;
+$$;
+revoke all on function public.ticket_email_address_for_send(uuid, uuid, uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.ticket_email_address_for_send(uuid, uuid, uuid, uuid[]) to service_role;
+
+-- ============================================================================
+-- "Sellar tarjeta" is tied to a sale (review 2026-11-25, finding 1). The old
+-- stamp took a card code and nothing else, so a waiter could give a two-visit
+-- card its visits on two days with no purchase and redeem the reward. A waiter
+-- or a cashier now names a paid sale: this restaurant's, not cancelled or
+-- written off, paid today in the restaurant's zone, and not already behind a
+-- stamp on another card — including the card the sale carried when it was
+-- paid, which the payment itself stamped. The route lets a manager or the
+-- owner stamp without a sale (null `p_order`) and records it as an override.
+-- `loyalty_stamp` keeps its signature for the deployed route during rollout.
+-- Answers nothing when the card is not here or the program is off, as before;
+-- `refusal` names why a sale did not qualify (saleNotPaid, saleNotToday,
+-- saleUsed).
+-- ============================================================================
+alter table loyalty_visits add column if not exists order_id uuid references orders(id) on delete set null;
+create unique index if not exists loyalty_visits_order_once on loyalty_visits(order_id) where order_id is not null;
+
+create or replace function public.loyalty_stamp_v2(p_restaurant uuid, p_code text, p_actor text, p_order uuid)
+returns table (card_id uuid, progress int, goal int, stamped boolean, refusal text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_card     loyalty_cards%rowtype;
+  v_order    orders%rowtype;
+  v_zone     text;
+  v_day      date;
+  v_refusal  text;
+  v_inserted int;
+begin
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from restaurants r where r.id = p_restaurant;
+  v_day := (now() at time zone v_zone)::date;
+
+  -- The sale before the card: a payment holds the order and then touches the
+  -- card (its visit's key), so this order of locks cannot deadlock with it.
+  -- Two stamps naming one sale are served one after the other.
+  if p_order is not null then
+    select * into v_order from orders o where o.id = p_order and o.restaurant_id = p_restaurant for update;
+  end if;
+  select * into v_card from loyalty_cards c
+   where c.code = p_code and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  if p_order is not null then
+    if v_order.id is null or not v_order.paid or v_order.status = 'cancelled' or v_order.written_off
+       or public.settled_by_write_off(p_restaurant, p_order) then
+      v_refusal := 'saleNotPaid';
+    elsif (coalesce(v_order.offline_at, v_order.created_at) at time zone v_zone)::date <> v_day and not exists (
+      select 1 from payments p
+       where p.restaurant_id = p_restaurant
+         and (p.order_id = p_order or (v_order.session_id is not null and p.session_id = v_order.session_id))
+         and (p.created_at at time zone v_zone)::date = v_day) then
+      v_refusal := 'saleNotToday';
+    elsif (v_order.loyalty_card_id is not null and v_order.loyalty_card_id <> v_card.id)
+       or exists (select 1 from loyalty_visits v where v.order_id = p_order and v.card_id <> v_card.id) then
+      v_refusal := 'saleUsed';
+    end if;
+    if v_refusal is not null then
+      return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, false, v_refusal;
+      return;
+    end if;
+  end if;
+
+  -- Timed after the lock, like a redemption, so the undo guard compares
+  -- the order things really happened in.
+  insert into loyalty_visits (card_id, restaurant_id, visit_day, actor_email, order_id, created_at)
+  values (v_card.id, p_restaurant, v_day, p_actor, p_order, clock_timestamp())
+  on conflict do nothing;
+  get diagnostics v_inserted = row_count;
+
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, v_inserted = 1, null::text;
+end;
+$$;
+revoke all on function public.loyalty_stamp_v2(uuid, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.loyalty_stamp_v2(uuid, text, text, uuid) to service_role;
+
+-- loyalty_stamp_v2 by card id: same sale checks, same lock order.
+create or replace function public.loyalty_stamp_by_card(p_restaurant uuid, p_card uuid, p_actor text, p_order uuid)
+returns table (card_id uuid, progress int, goal int, stamped boolean, refusal text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card     public.loyalty_cards%rowtype;
+  v_order    public.orders%rowtype;
+  v_zone     text;
+  v_day      date;
+  v_refusal  text;
+  v_inserted int;
+begin
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r where r.id = p_restaurant;
+  v_day := (now() at time zone v_zone)::date;
+
+  -- The sale before the card: a payment holds the order and then touches the
+  -- card (its visit's key), so this order of locks cannot deadlock with it.
+  -- Two stamps naming one sale are served one after the other.
+  if p_order is not null then
+    select * into v_order from public.orders o where o.id = p_order and o.restaurant_id = p_restaurant for update;
+  end if;
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  if p_order is not null then
+    if v_order.id is null or not v_order.paid or v_order.status = 'cancelled' or v_order.written_off
+       or public.settled_by_write_off(p_restaurant, p_order) then
+      v_refusal := 'saleNotPaid';
+    elsif (coalesce(v_order.offline_at, v_order.created_at) at time zone v_zone)::date <> v_day and not exists (
+      select 1 from public.payments p
+       where p.restaurant_id = p_restaurant
+         and (p.order_id = p_order or (v_order.session_id is not null and p.session_id = v_order.session_id))
+         and (p.created_at at time zone v_zone)::date = v_day) then
+      v_refusal := 'saleNotToday';
+    elsif (v_order.loyalty_card_id is not null and v_order.loyalty_card_id <> v_card.id)
+       or exists (select 1 from public.loyalty_visits v where v.order_id = p_order and v.card_id <> v_card.id) then
+      v_refusal := 'saleUsed';
+    end if;
+    if v_refusal is not null then
+      return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, false, v_refusal;
+      return;
+    end if;
+  end if;
+
+  -- Timed after the lock, like a redemption, so the undo guard compares
+  -- the order things really happened in.
+  insert into public.loyalty_visits (card_id, restaurant_id, visit_day, actor_email, order_id, created_at)
+  values (v_card.id, p_restaurant, v_day, p_actor, p_order, clock_timestamp())
+  on conflict do nothing;
+  get diagnostics v_inserted = row_count;
+
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, v_inserted = 1, null::text;
+end;
+$$;
+revoke all on function public.loyalty_stamp_by_card(uuid, uuid, text, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.loyalty_stamp_by_card(uuid, uuid, text, uuid) to service_role;
 
 -- ── Customer accounts ("cuenta abierta") ───────────────────────────────────
 -- A customer the restaurant trusts to pay later: food goes out now and is paid
@@ -4245,6 +5090,8 @@ grant select, insert, update on diner_checkouts to service_role;
 -- A quote exists before Stripe answers, so its session id starts empty.
 alter table diner_checkouts alter column stripe_session_id drop not null;
 alter table diner_checkouts add column if not exists status text not null default 'open' check (status in ('open', 'paid', 'expired'));
+-- Scheduled recovery leaves a streak of three for manual review.
+alter table diner_checkouts add column if not exists recovery_failures smallint check (recovery_failures between 1 and 3);
 alter table diner_checkouts add column if not exists scope_key text;
 alter table diner_checkouts add column if not exists payable_order_ids uuid[] not null default '{}';
 alter table diner_checkouts add column if not exists idempotency_key text unique;
@@ -4261,6 +5108,8 @@ create index if not exists diner_checkouts_open_account_idx
 alter table coupon_redemptions add column if not exists checkout_attempt_id uuid references diner_checkouts(id);
 create index if not exists coupon_checkout_attempt on coupon_redemptions(checkout_attempt_id);
 alter table bill_splits add column if not exists food_principal numeric;
+alter table bill_splits add column if not exists food_tip_principal numeric
+  check (food_tip_principal is null or food_tip_principal >= 0);
 
 -- No currency conversion happens anywhere in diner checkout. Refuse an old
 -- unsupported value rather than silently relabelling somebody's money.
@@ -4557,6 +5406,53 @@ end;
 $$;
 revoke all on function public.mark_station_ready(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.mark_station_ready(uuid, uuid, text) to service_role;
+
+-- Which preparation cycle the order is on. Sending a ticket back on the board
+-- starts a new one: every station has to finish again. A station's "done"
+-- carries the revision its screen showed, so a completion sent before the
+-- rewind and delivered after it cannot count toward the new cycle and call
+-- the order ready while the other station is still cooking (bl33 #3).
+alter table orders add column if not exists prep_revision int not null default 0;
+
+-- Bumped in the same write as the backward move, whoever makes it.
+create or replace function public.bump_prep_revision_v1()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if array_position(array['received', 'preparing', 'ready'], new.status)
+     < array_position(array['received', 'preparing', 'ready'], old.status) then
+    new.prep_revision := old.prep_revision + 1;
+  end if;
+  return new;
+end; $$;
+revoke all on function public.bump_prep_revision_v1() from public, anon, authenticated;
+drop trigger if exists orders_bump_prep_revision on orders;
+create trigger orders_bump_prep_revision before update of status on orders
+  for each row execute function public.bump_prep_revision_v1();
+
+-- mark_station_ready, refusing a completion from an earlier preparation cycle.
+-- Checked under the order's lock, after the stage checks, so a stale "done"
+-- answers `stale` and changes nothing.
+create or replace function public.mark_station_ready_v2(
+  p_restaurant uuid, p_order uuid, p_station text, p_revision int
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_order orders;
+begin
+  if p_station not in ('kitchen', 'bar') then return jsonb_build_object('outcome', 'invalid'); end if;
+  select * into v_order from orders where id = p_order and restaurant_id = p_restaurant for update;
+  if v_order.id is null then return jsonb_build_object('outcome', 'missing'); end if;
+  if v_order.written_off then return jsonb_build_object('outcome', 'inactive'); end if;
+  if v_order.status not in ('received', 'preparing') then
+    return jsonb_build_object('outcome', 'moved', 'status', v_order.status);
+  end if;
+  if p_revision is distinct from v_order.prep_revision then
+    return jsonb_build_object('outcome', 'stale', 'revision', v_order.prep_revision);
+  end if;
+  -- Same transaction, same lock: the original writer does the rest.
+  return public.mark_station_ready(p_restaurant, p_order, p_station);
+end;
+$$;
+revoke all on function public.mark_station_ready_v2(uuid, uuid, text, int) from public, anon, authenticated;
+grant execute on function public.mark_station_ready_v2(uuid, uuid, text, int) to service_role;
 
 -- ── Last, on purpose ────────────────────────────────────────────────────────
 -- The table-shaping privileges, taken from every table once more. The revoke
@@ -4987,7 +5883,7 @@ create table if not exists waste_entries (
   id            uuid primary key default gen_random_uuid(),
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   ingredient_id uuid references ingredients(id) on delete cascade,
-  item_id       uuid references menu_items(id) on delete cascade,
+  item_id       uuid,
   name          text not null check (char_length(name) <= 160),
   quantity      numeric not null check (quantity > 0 and quantity <= 100000),
   reason        text not null check (reason in ('spoiled', 'unsold', 'mistake', 'staff')),
@@ -4998,6 +5894,10 @@ create table if not exists waste_entries (
   check ((ingredient_id is null) <> (item_id is null))
 );
 create index if not exists waste_entries_recent_idx on waste_entries(restaurant_id, created_at desc);
+-- The writer validates and locks the dish when recording waste. Its id is a
+-- historical reference thereafter, just like the saved name and quantity.
+-- Menu deletion must not remove this row or reverse its ingredient movement.
+alter table waste_entries drop constraint if exists waste_entries_item_id_fkey;
 -- `returned`: a dish a customer sent back. Its loss is reported; its food
 -- left with the sale, so only a product can be returned.
 alter table waste_entries drop constraint if exists waste_entries_reason_check;
@@ -5054,6 +5954,34 @@ grant all on ingredient_counts to service_role;
 -- milk for an oat latte (sweep 7, finding 6). A new name, so the deployed
 -- signature below keeps serving the code that calls it.
 alter table waste_entries add column if not exists choices jsonb;
+create or replace function public.assert_waste_stock_v1(p_stock int, p_quantity numeric, p_reason text)
+returns void language plpgsql set search_path = public as $$
+begin
+  if p_reason <> 'returned' and p_stock is not null and ceil(p_quantity) > p_stock then
+    raise exception 'waste exceeds counted stock' using errcode = 'PT400', detail = p_stock::text;
+  end if;
+end;
+$$;
+
+-- Every stock writer inserts under its dish lock. A replay finds its saved
+-- waste row before inserting, so a changed stock count cannot refuse it.
+create or replace function public.guard_waste_stock_v1()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_stock int;
+begin
+  select stock into v_stock from menu_items
+    where restaurant_id = new.restaurant_id and id = new.item_id for update;
+  if not found then raise exception 'wasted dish missing' using errcode = '23503'; end if;
+  perform public.assert_waste_stock_v1(v_stock, new.quantity, new.reason);
+  return new;
+end;
+$$;
+revoke all on function public.guard_waste_stock_v1() from public, anon, authenticated;
+drop trigger if exists guard_waste_stock on waste_entries;
+create trigger guard_waste_stock before insert on waste_entries
+  for each row when (new.item_id is not null) execute function public.guard_waste_stock_v1();
+revoke all on function public.assert_waste_stock_v1(int, numeric, text) from public, anon, authenticated;
+
 create or replace function public.record_waste_v2(
   p_restaurant uuid, p_ingredient uuid, p_item uuid, p_quantity numeric,
   p_reason text, p_note text, p_cost numeric, p_actor text, p_choices jsonb
@@ -5077,6 +6005,10 @@ begin
      where id = p_item and restaurant_id = p_restaurant for update;
   end if;
   if v_name is null then return null; end if;
+  insert into waste_entries (restaurant_id, ingredient_id, item_id, name, quantity, reason, note, cost, recorded_by, choices)
+  values (p_restaurant, p_ingredient, p_item, v_name, p_quantity, p_reason, p_note, p_cost, p_actor,
+    case when p_item is not null then p_choices end)
+  returning id into v_id;
   -- A returned plate's portion left with its sale (sweep 7, finding 1).
   if v_stock is not null and p_reason <> 'returned' then
     update menu_items
@@ -5085,10 +6017,6 @@ begin
            stock_auto_off = case when v_stock - ceil(p_quantity)::int <= 0 and available then true else stock_auto_off end
      where id = p_item;
   end if;
-  insert into waste_entries (restaurant_id, ingredient_id, item_id, name, quantity, reason, note, cost, recorded_by, choices)
-  values (p_restaurant, p_ingredient, p_item, v_name, p_quantity, p_reason, p_note, p_cost, p_actor,
-    case when p_item is not null then p_choices end)
-  returning id into v_id;
   return v_id;
 end;
 $$;
@@ -5936,7 +6864,7 @@ create table if not exists refund_operations (
   id uuid primary key default gen_random_uuid(),
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   adjustment_id uuid not null,
-  source text not null check (source in ('stripe', 'cash', 'terminal', 'review')),
+  source text not null check (source in ('stripe', 'cash', 'terminal', 'review', 'saldo')),
   amount numeric not null check (amount > 0 and amount = round(amount, 2)),
   tip numeric not null check (tip >= 0 and tip <= amount and tip = round(tip, 2)),
   currency text not null,
@@ -6002,6 +6930,7 @@ alter table refund_attempts drop constraint if exists refund_attempts_operation_
 -- separately. Manual rows never POST; their key only names the evidence.
 alter table refund_attempts add column if not exists origin text not null default 'app';
 alter table refund_attempts add column if not exists currency text;
+alter table refund_attempts add column if not exists recovery_failures smallint check (recovery_failures between 1 and 3);
 alter table refund_attempts add column if not exists attribution_ref uuid;
 -- When this refund was first verified as succeeded. Retries and replays never
 -- move it, so a partial refund is reported on its own day (returns audit 7).
@@ -6516,7 +7445,10 @@ begin
   perform public.append_account_credit_movement_v1(v_adjustment);
   c := public.order_refund_coverage(p_restaurant, o.id);
   for g in select
-      case when x->>'currency' is distinct from o.currency then 'review'
+      -- Balance money never waits in a drawer or a terminal: it goes back to
+      -- its own account here, below (Saldo, PR 5a).
+      case when x->>'method' = 'saldo' then 'saldo'
+        when x->>'currency' is distinct from o.currency then 'review'
         when x->>'allocation_quality' <> 'exact' and x->>'stripe_payment_intent' is not null then 'review'
         when x->>'stripe_payment_intent' is not null and x->>'stripe_account_id' is not null then 'stripe'
         when x->>'stripe_payment_intent' is not null then 'review'
@@ -6535,6 +7467,7 @@ begin
     insert into refund_allocations(restaurant_id, operation_id, allocation_id, amount, tip)
       select p_restaurant, v_operation, (x->>'id')::uuid, (x->>'amount')::numeric, (x->>'tip')::numeric
         from jsonb_array_elements(g.entries) x;
+    if g.source = 'saldo' then perform public.saldo_return_operation_v1(p_restaurant, v_operation, p_actor); end if;
     v_covered := v_covered + g.amount;
   end loop;
   -- Historical pooled money stays visible, but no provider/drawer is guessed.
@@ -6552,6 +7485,37 @@ end;
 $$;
 revoke all on function public.prepare_order_refund(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid) from public, anon, authenticated;
 grant execute on function public.prepare_order_refund(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid) to service_role;
+
+-- The same cancellation, but an unpaid order still on an open whole-bill card
+-- page answers `paying`, decided under the order lock. prepare_order_refund
+-- answered `changed` there, and checkoutPageRpc only asks Stripe whether a
+-- page really closed on `paying`: a page Stripe had expired kept blocking the
+-- manager's cancel for ever (bl33 #2). Locks in prepare_order_refund's order
+-- (money, account, order); the call below takes them again in this transaction.
+create or replace function public.prepare_order_refund_v2(
+  p_restaurant uuid, p_order uuid, p_actor text, p_legacy_demand jsonb,
+  p_expected_paid boolean, p_expected_account uuid, p_expected_hold timestamptz, p_expected_checkout uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare o orders;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform public.backfill_payment_allocations(p_restaurant);
+  if p_expected_account is not null then
+    perform 1 from customer_accounts where id = p_expected_account and restaurant_id = p_restaurant for update;
+  end if;
+  select * into o from orders where restaurant_id = p_restaurant and id = p_order for update;
+  if o.id is not null and not o.paid
+    and not exists (select 1 from order_adjustments where order_id = o.id and kind = 'cancel')
+    and not coalesce((public.order_coverage(p_restaurant, array[o.id])->0->>'unresolved')::boolean, false)
+    and public.whole_bill_card_open_v1(p_restaurant, array[o.id]) then
+    return jsonb_build_object('outcome', 'paying');
+  end if;
+  return public.prepare_order_refund(p_restaurant, p_order, p_actor, p_legacy_demand,
+    p_expected_paid, p_expected_account, p_expected_hold, p_expected_checkout);
+end;
+$$;
+revoke all on function public.prepare_order_refund_v2(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid) from public, anon, authenticated;
+grant execute on function public.prepare_order_refund_v2(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid) to service_role;
 
 -- An attempt is saved before a provider is called. The same immutable request
 -- and key survive a lost HTTP response, process crash, or repeated button tap.
@@ -7204,6 +8168,29 @@ drop trigger if exists guard_return_money on refund_operations;
 create trigger guard_return_money before update on refund_operations for each row execute function public.guard_return_money();
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
+-- Match ordersTipBase: retained collections cover each order's food and service in proportion.
+create or replace function public.split_food_tip_principal(p_restaurant uuid, p_orders uuid[])
+returns numeric language sql stable set search_path = public as $$
+  select round(coalesce(sum(
+    greatest(b.principal - coalesce(o.service_fee, 0), 0)
+    * (b.principal - least(b.principal, greatest(b.covered_principal, 0)))
+    / nullif(b.principal, 0)
+  ), 0), 2)
+  from orders o
+  cross join lateral (
+    select greatest(o.total - coalesce(o.tip, 0), 0) as principal,
+      public.retained_order_coverage(p_restaurant, o.id) - (
+        select coalesce(sum(a.tip - coalesce(r.tip, 0)), 0)
+        from payment_allocations a
+        left join lateral (select sum(tip) tip from refund_allocations where allocation_id = a.id) r on true
+        where a.restaurant_id = p_restaurant and a.order_id = o.id
+      ) as covered_principal
+  ) b
+  where o.restaurant_id = p_restaurant and o.id = any(p_orders);
+$$;
+revoke all on function public.split_food_tip_principal(uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.split_food_tip_principal(uuid, uuid[]) to service_role;
+
 -- Versioned writers keep the deployed application working during overlap.
 create or replace function public.join_bill_split_v2(
   p_split uuid, p_diner text, p_restaurant uuid, p_table uuid, p_session uuid
@@ -7215,6 +8202,7 @@ declare
   v_next int;
   v_amount numeric;
   v_freeze timestamptz;
+  v_order_ids uuid[];
 begin
   perform public.lock_restaurant_money(p_restaurant);
   perform set_config('tabletap.allocation_writer', 'v1', true);
@@ -7251,16 +8239,16 @@ begin
   v_next := v_taken;
   insert into bill_split_claims (split_id, share_no, diner) values (p_split, v_next, p_diner);
   if v_taken + 1 = v_split.shares then
+    v_order_ids := array(select id from orders where session_id = v_split.session_id
+      and restaurant_id = v_split.restaurant_id and table_id = v_sitting.table_id
+      and not paid and not written_off and account_id is null
+      and status not in ('cancelled', 'pending_payment') and created_at < v_freeze order by created_at, id);
     update bill_splits set status = 'locked', locked_at = v_freeze, amount = round(v_amount, 2),
       food_principal = (select coalesce(sum(greatest(o.total - public.retained_order_coverage(p_restaurant, o.id)
         - greatest(o.tip - coalesce((select sum(a.tip) from payment_allocations a where a.order_id = o.id), 0), 0), 0)), 0)
-        from orders o where o.session_id = v_split.session_id and o.restaurant_id = v_split.restaurant_id
-          and o.table_id = v_sitting.table_id and not o.paid and not o.written_off and o.account_id is null
-          and o.status not in ('cancelled', 'pending_payment') and o.created_at < v_freeze),
-      order_ids = array(select id from orders where session_id = v_split.session_id
-        and restaurant_id = v_split.restaurant_id and table_id = v_sitting.table_id
-        and not paid and not written_off and account_id is null
-        and status not in ('cancelled', 'pending_payment') and created_at < v_freeze order by created_at, id)
+        from orders o where o.restaurant_id = v_split.restaurant_id and o.id = any(v_order_ids)),
+      food_tip_principal = public.split_food_tip_principal(p_restaurant, v_order_ids),
+      order_ids = v_order_ids
      where id = p_split;
     -- Shares are ready before the lock becomes visible to a paying phone.
     update bill_split_claims
@@ -7604,6 +8592,8 @@ begin
        and written_off = false
        and status <> 'pending_payment'
        and status <> 'cancelled'
+       -- A pickup is paid online before it is made; never collected in person.
+       and fulfilment = 'standard'
     returning id, session_id, total
   ), written as (
     insert into payments (restaurant_id, order_id, session_id, amount, method, actor_email, created_at)
@@ -7910,6 +8900,13 @@ begin
   perform set_config('tabletap.allocation_writer', 'v1', true);
   if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
   perform set_config('tabletap.allocation_scope', '', true);
+  -- A pickup is prepaid online and never owed: it is not put on an account.
+  -- Said here rather than left to orders_pickup_shape, which answered a raw
+  -- check violation (order ahead PR 1 review).
+  if exists (select 1 from orders where restaurant_id = p_restaurant and id = any(p_orders)
+    and fulfilment <> 'standard') then
+    return jsonb_build_object('outcome', 'pickup');
+  end if;
   select * into v_account from customer_accounts
    where id = p_account and restaurant_id = p_restaurant for update;
   if v_account.id is null or v_account.status <> 'open' then
@@ -8428,6 +9425,9 @@ begin
   select * into v_request from write_off_requests
    where id = p_request and restaurant_id = p_restaurant for update;
   if not found or v_request.status <> 'pending' then return 'gone'; end if;
+  -- A pickup is prepaid and never owed, so never written off (order ahead).
+  if exists (select 1 from orders where restaurant_id = p_restaurant and id = any(v_request.order_ids)
+    and fulfilment <> 'standard') then return 'pickup'; end if;
   if p_amount is null or p_amount <= 0 or v_request.amount <> p_amount then return 'changed'; end if;
   perform 1 from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
    order by id for update;
@@ -8484,6 +9484,9 @@ begin
   perform public.backfill_payment_allocations(p_restaurant);
   perform set_config('tabletap.allocation_scope', '', true);
   perform 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant order by id for update;
+  -- A pickup is prepaid and never owed, so never written off (order ahead).
+  if exists (select 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant
+    and fulfilment <> 'standard') then return jsonb_build_object('outcome', 'pickup'); end if;
   select coalesce(sum(public.retained_order_coverage(p_restaurant, id)), 0) into v_paid
     from orders where id = any(p_orders) and restaurant_id = p_restaurant;
   if v_paid > 0 then return jsonb_build_object('outcome', 'part_paid', 'paid', round(v_paid, 2)); end if;
@@ -8778,6 +9781,7 @@ alter table refund_due_attempts enable row level security;
 revoke all on refund_due_attempts from anon, authenticated;
 revoke all on refund_due_attempts from public;
 grant select, insert, update, delete on refund_due_attempts to service_role;
+alter table refund_due_attempts add column if not exists recovery_failures smallint check (recovery_failures between 1 and 3);
 
 -- Customer completion and our fee completion are separate facts. A failed fee
 -- lookup must remain recoverable even after the diner's money is back.
@@ -9267,6 +10271,84 @@ $$;
 revoke all on function public.finish_refund_due_attempt_v2(uuid, uuid, uuid, text, jsonb, text) from public, anon, authenticated;
 grant execute on function public.finish_refund_due_attempt_v2(uuid, uuid, uuid, text, jsonb, text) to service_role;
 
+create or replace function public.finish_refund_due_attempt_v3(
+  p_restaurant uuid, p_due uuid, p_attempt uuid, p_actor text, p_refunds jsonb, p_status text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  d refunds_due;
+  a refund_due_attempts;
+  e jsonb;
+  v_due int;
+  v_covered int;
+  v_first text;
+  v_failed text;
+  v_status text;
+  v_any_failed boolean := false;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant for update;
+  if d.id is null then return jsonb_build_object('outcome', 'missing'); end if;
+  select * into a from refund_due_attempts where due_id = d.id order by attempt_no desc limit 1;
+  if a.id is null or p_attempt is distinct from a.id then
+    return jsonb_build_object('outcome', 'stale');
+  end if;
+  if p_status is null or p_status not in ('succeeded', 'pending', 'requires_action', 'failed', 'canceled') then raise exception 'invalid provider outcome'; end if;
+  if p_refunds is null or jsonb_typeof(p_refunds) <> 'array' then raise exception 'provider evidence required'; end if;
+  -- Pending, requires_action or failed: the id is this attempt's own refund
+  -- and is kept for its retry (verification 3). Success picks below.
+  v_first := case when p_status <> 'succeeded' and not public.refund_owned_by_return_v1(p_restaurant, p_refunds->0->>'id')
+    then p_refunds->0->>'id' end;
+  v_due := round(d.amount * 100);
+  if p_status = 'succeeded' then
+    if jsonb_array_length(p_refunds) = 0 then raise exception 'provider evidence required'; end if;
+    for e in select * from jsonb_array_elements(p_refunds) loop
+      if coalesce(e->>'id', '') = '' or (e->>'amount_cents')::int is null or (e->>'amount_cents')::int <= 0 then
+        raise exception 'invalid refund evidence';
+      end if;
+      if exists (select 1 from refund_failures f where f.restaurant_id = p_restaurant and f.stripe_refund_id = e->>'id') then
+        v_any_failed := true;
+      end if;
+      -- A refund a return operation counts is that return's (returns audit 1).
+      continue when public.refund_owned_by_return_v1(p_restaurant, e->>'id');
+      -- The due names a refund it counted, never one a return owns (verification 2, V1).
+      v_first := coalesce(v_first, e->>'id');
+      -- Once a refund failed it stays inactive, however often it is reported.
+      insert into refund_due_coverage (restaurant_id, due_id, attempt_id, stripe_refund_id, amount_cents, active)
+        values (p_restaurant, d.id, p_attempt, e->>'id', (e->>'amount_cents')::int,
+          not exists (select 1 from refund_failures f where f.restaurant_id = p_restaurant and f.stripe_refund_id = e->>'id'))
+        on conflict (due_id, stripe_refund_id) do update set active = refund_due_coverage.active and excluded.active;
+    end loop;
+  end if;
+  -- The webhook shares the money lock and keeps the terminal provider status.
+  -- Prefer the attempt's saved refund id; the webhook can also arrive before it is linked.
+  select f.provider_status into v_failed from refund_failures f
+    where f.restaurant_id = p_restaurant
+      and f.stripe_refund_id = coalesce(a.stripe_refund_id, p_refunds->0->>'id');
+  v_status := coalesce(v_failed, p_status);
+  if v_failed is not null then v_first := coalesce(a.stripe_refund_id, v_first); end if;
+  if v_status = 'succeeded' and v_any_failed then v_status := 'failed'; end if;
+
+  update refund_due_attempts set stripe_refund_id = coalesce(v_first, stripe_refund_id),
+    provider_status = v_status, updated_at = now()
+    where id = p_attempt and restaurant_id = p_restaurant;
+  select coalesce(sum(amount_cents), 0) into v_covered from refund_due_coverage where due_id = d.id and active;
+  if v_status <> 'succeeded' then
+    return jsonb_build_object('outcome', 'failed', 'outstanding_cents', greatest(v_due - v_covered, 0));
+  end if;
+  if v_covered >= v_due then
+    if d.refunded_at is null then
+      update refunds_due set refunded_at = now(), refunded_by = p_actor, stripe_refund_id = v_first,
+        fee_verification_pending = true where id = d.id;
+      return jsonb_build_object('outcome', 'completed', 'marked', true, 'outstanding_cents', 0);
+    end if;
+    return jsonb_build_object('outcome', 'completed', 'marked', false, 'outstanding_cents', 0);
+  end if;
+  return jsonb_build_object('outcome', 'partial', 'outstanding_cents', v_due - v_covered);
+end;
+$$;
+revoke all on function public.finish_refund_due_attempt_v3(uuid, uuid, uuid, text, jsonb, text) from public, anon, authenticated;
+grant execute on function public.finish_refund_due_attempt_v3(uuid, uuid, uuid, text, jsonb, text) to service_role;
+
 -- Paths audit #7: a refund made by hand in Stripe.
 --
 -- A MX$100 duplicate-charge due, of which the restaurant had already returned
@@ -9397,22 +10479,31 @@ alter table offline_sale_queue drop constraint if exists offline_queue_one_decis
 alter table offline_sale_queue add constraint offline_queue_one_decision
   check (approved_at is null or resolved_at is null);
 
+-- A legacy device may still send `loyaltyCode`: it is resolved to this
+-- restaurant's card id before storing, and replay compares the receipt without
+-- the card, so the first attachment is kept (loyalty QR credential, 2026-12-09).
 create or replace function public.queue_offline_sale(
   p_restaurant uuid, p_ref uuid, p_body jsonb, p_collector text,
   p_currency text, p_actor text, p_reason text
-) returns jsonb language plpgsql security definer set search_path = public as $$
-declare q offline_sale_queue%rowtype; v_ticket jsonb;
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare q public.offline_sale_queue%rowtype; v_ticket jsonb;
 begin
   perform public.lock_restaurant_money(p_restaurant);
   if p_ref is null or lower(p_body->>'posRef') is distinct from p_ref::text
     or (p_body ? 'restaurantId' and p_body->>'restaurantId' is distinct from p_restaurant::text)
     or p_body->>'method' not in ('cash','card') or p_body->'offline' is null
     or nullif(btrim(p_actor),'') is null then raise exception 'invalid held receipt'; end if;
-  select * into q from offline_sale_queue where pos_ref = p_ref for update;
+  if p_body ? 'loyaltyCode' then
+    p_body := (p_body - array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId']) ||
+      coalesce((select jsonb_build_object('loyaltyCardId', c.id) from public.loyalty_cards c
+        where c.restaurant_id = p_restaurant
+          and c.code = translate(regexp_replace(upper(p_body->>'loyaltyCode'), '[[:space:]-]', '', 'g'), 'OIL', '011')), '{}'::jsonb);
+  end if;
+  select * into q from public.offline_sale_queue where pos_ref = p_ref for update;
   if found then
-    if q.restaurant_id <> p_restaurant or q.body <> p_body then return jsonb_build_object('outcome','conflict'); end if;
+    if q.restaurant_id <> p_restaurant or (q.body - 'loyaltyCardId') <> (p_body - 'loyaltyCardId') then return jsonb_build_object('outcome','conflict'); end if;
     -- Even after approval, this exact receipt is safely retained on the server.
-    return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',q.body);
+    return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',q.body - 'loyaltyCardId');
   end if;
   v_ticket := public.pos_ticket(p_restaurant,p_ref);
   if v_ticket is not null then
@@ -9422,9 +10513,9 @@ begin
       and v_ticket->>'method' = p_body->>'method' then return v_ticket; end if;
     return jsonb_build_object('outcome','conflict');
   end if;
-  insert into offline_sale_queue(restaurant_id,pos_ref,body,collector,currency,submitted_by,reason)
+  insert into public.offline_sale_queue(restaurant_id,pos_ref,body,collector,currency,submitted_by,reason)
     values(p_restaurant,p_ref,p_body,p_collector,p_currency,p_actor,p_reason);
-  return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',p_body);
+  return jsonb_build_object('queued',true,'orderId',p_ref,'receipt',p_body - 'loyaltyCardId');
 end;
 $$;
 revoke all on function public.queue_offline_sale(uuid,uuid,jsonb,text,text,text,text) from public,anon,authenticated;
@@ -9438,6 +10529,174 @@ alter table orders add column if not exists offline_approved_at timestamptz;
 alter table orders add column if not exists offline_recovery_reason text;
 alter table orders add column if not exists offline_original_at text;
 alter table orders add column if not exists offline_authority text;
+
+-- Recover paid receipts using the quantity and generation observed under each
+-- dish lock. Only food still awaiting preparation has stock to release.
+create or replace function public.take_offline_stock_v1(
+  p_restaurant uuid, p_ref uuid, p_demand jsonb, p_at timestamptz, p_preparation_pending boolean
+) returns text[] language plpgsql security definer set search_path = public as $$
+declare
+  v_counted text[];
+  v_demand jsonb;
+begin
+  with wanted as (
+    select lower(d->>'item_id') id, sum((d->>'qty')::bigint) qty
+    from jsonb_array_elements(p_demand) d group by 1
+  ), locked as materialized (
+    select m.id, m.stock_epoch as epoch, least(m.stock, w.qty) as qty,
+      not p_preparation_pending and m.stock_epoch_at > p_at as counted
+    from wanted w join menu_items m on m.id = case
+      when w.id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then w.id::uuid end
+    where m.restaurant_id = p_restaurant and m.stock is not null and w.qty > 0
+    order by m.id for update of m
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('item_id', id, 'qty', qty, 'epoch', epoch))
+      filter (where counted is not true and qty > 0), '[]'),
+    coalesce(array_agg(id::text) filter (where counted), '{}')
+  into v_demand, v_counted from locked;
+  perform public.take_stock_floor(p_restaurant, v_demand);
+  if p_preparation_pending then
+    insert into stock_reservations(id, restaurant_id, demand, result)
+    values (p_ref, p_restaurant, v_demand, '{"ok":true,"low":[]}');
+  end if;
+  return v_counted;
+end;
+$$;
+revoke all on function public.take_offline_stock_v1(uuid, uuid, jsonb, timestamptz, boolean) from public, anon, authenticated;
+
+create or replace function public.settle_offline_sale_v3(
+  p_restaurant uuid, p_order uuid, p_method text, p_actor text, p_at timestamptz, p_status text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare
+  v_total numeric;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
+  perform set_config('tabletap.allocation_scope', '', true);
+  perform set_config('tabletap.allocation_scope', to_json(array[p_order])::text, true);
+  if p_method not in ('cash', 'card') then
+    raise exception 'settle_offline_sale: unknown method %', p_method;
+  end if;
+  update orders
+     set paid = true, pay_method = p_method, status = p_status
+   where id = p_order and restaurant_id = p_restaurant and paid = false and status = 'pending_payment'
+  returning total into v_total;
+  if not found then
+    raise exception 'not_owed';
+  end if;
+  if v_total > 0 then
+    insert into payments (restaurant_id, order_id, amount, method, actor_email, created_at)
+    values (p_restaurant, p_order, round(v_total, 2), p_method, p_actor, p_at);
+  end if;
+  return true;
+end;
+$$;
+revoke all on function public.settle_offline_sale_v3(uuid, uuid, text, text, timestamptz, text) from public, anon, authenticated;
+
+-- The offline queue writer owns the money lock and has checked the ticket.
+create or replace function public.ring_offline_ticket_v1(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb, p_preparation_pending boolean
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_counted text[];
+  v_status text := case when p_preparation_pending then 'received' else 'completed' end;
+begin
+  v_counted := public.take_offline_stock_v1(p_restaurant, p_ref, p_demand, p_at, p_preparation_pending);
+  perform public.pos_insert_order(p_restaurant, p_ref, p_order, 'pending_payment', p_at,
+    case when p_preparation_pending then p_ref end);
+  -- The compatibility writer temporarily uses 'completed' for interrupted sales.
+  -- Only this writer sets the final stage directly.
+  perform set_config('tabletap.offline_inventory_writer', p_ref::text, true);
+  perform public.settle_offline_sale_v3(p_restaurant, p_ref, p_method, p_actor, p_at, v_status);
+  perform set_config('tabletap.offline_inventory_writer', '', true);
+  if p_method = 'card' and p_terminal is not null then
+    update payments set terminal_ref = p_terminal
+     where restaurant_id = p_restaurant and order_id = p_ref and method = 'card';
+  end if;
+  if cardinality(v_counted) > 0 then
+    insert into user_logs(restaurant_id,actor_email,entity,action,detail)
+      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' items=' || array_to_string(v_counted, ','));
+  end if;
+  return jsonb_build_object('outcome', 'settled', 'settled', true, 'orderId', p_ref,
+    'total', (p_order->>'total')::numeric, 'low', '[]'::jsonb, 'handedOver', not p_preparation_pending);
+end;
+$$;
+revoke all on function public.ring_offline_ticket_v1(uuid, uuid, jsonb, text, text, timestamptz, text, jsonb, boolean) from public, anon, authenticated;
+
+create or replace function public.record_offline_receipt_v1(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_manager text, p_reason text, p_original_at text, p_authority text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_ticket jsonb; q offline_sale_queue%rowtype;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into q from offline_sale_queue where pos_ref = p_ref for update;
+  if q.pos_ref is not null and (q.restaurant_id <> p_restaurant or p_manager is null) then
+    raise exception 'manager approval required';
+  end if;
+  -- Resolved without a sale: its cash is already in the drawer's books.
+  if q.resolved_at is not null then raise exception 'held receipt resolved without a sale'; end if;
+  if p_at is null or p_at > now() + interval '5 minutes' or p_at < '2000-01-01'::timestamptz
+    or p_method is null or p_method not in ('cash','card') or nullif(btrim(p_actor),'') is null
+    or p_authority is null or p_authority not in ('signed','manager_attested') then raise exception 'invalid offline receipt'; end if;
+  if p_manager is null then
+    if p_authority <> 'signed' or p_reason is not null or p_at < now() - interval '30 days' then
+      raise exception 'manager approval required';
+    end if;
+  else
+    if not exists(select 1 from restaurants r join auth.users u on u.id = r.owner_id
+      where r.id = p_restaurant and u.email = p_manager)
+      and not exists(select 1 from staff where restaurant_id = p_restaurant and email = p_manager and role in ('owner','manager')) then
+      raise exception 'manager approval required';
+    end if;
+    if length(btrim(coalesce(p_reason,''))) not between 8 and 500 then raise exception 'recovery reason required'; end if;
+  end if;
+  if p_manager is null and (p_order->>'currency') is distinct from (select currency from restaurants where id = p_restaurant) then
+    raise exception 'manager approval required';
+  end if;
+  if p_manager is not null then
+    if q.pos_ref is null or p_method is distinct from q.body->>'method'
+      or (q.collector is not null and q.collector <> p_actor)
+      or (q.currency is not null and q.currency is distinct from p_order->>'currency')
+      or (p_order->>'subtotal')::numeric <> round((q.body->'offline'->>'subtotal')::numeric,2)
+      or (p_order->>'service_fee')::numeric <> round((q.body->'offline'->>'serviceFee')::numeric,2)
+      or (p_order->>'discount')::numeric <> round((q.body->'offline'->>'discount')::numeric,2)
+      or (p_order->>'tip')::numeric <> round((q.body->'offline'->>'tip')::numeric,2)
+      or (p_order->>'total')::numeric <> round((q.body->'offline'->>'total')::numeric,2) then
+      raise exception 'held receipt changed';
+    end if;
+  end if;
+  v_ticket := public.pos_ticket(p_restaurant, p_ref);
+  if v_ticket is not null then
+    if v_ticket->>'outcome' = 'settled' and exists(select 1 from orders where id = p_ref and restaurant_id = p_restaurant
+      and (total <> (p_order->>'total')::numeric or currency <> p_order->>'currency' or pay_method <> p_method or account_id is not null)) then
+      raise exception 'contradictory held receipt';
+    end if;
+    return v_ticket;
+  end if;
+  perform set_config('tabletap.offline_queue_writer', p_ref::text, true);
+  v_ticket := public.ring_offline_ticket_v1(p_restaurant, p_ref, p_order, p_method, p_actor,
+    p_at, p_terminal, coalesce(p_demand, '[]'), coalesce((p_order->>'preparation_pending')::boolean, false));
+  perform set_config('tabletap.offline_audit_writer', p_ref::text, true);
+  update orders set offline_collector = p_actor, offline_authority = p_authority,
+    offline_approved_by = p_manager, offline_approved_at = case when p_manager is not null then now() end,
+    offline_recovery_reason = p_reason, offline_original_at = left(p_original_at,80)
+    where id = p_ref and restaurant_id = p_restaurant;
+  insert into user_logs(restaurant_id,actor_email,entity,action,detail)
+    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
+  if p_manager is not null then
+    insert into user_logs(restaurant_id,actor_email,entity,action,detail)
+      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' note=' || replace(p_reason,' ','_'));
+  end if;
+  update offline_sale_queue set approved_by = p_manager, approved_at = now()
+    where restaurant_id = p_restaurant and pos_ref = p_ref;
+  return v_ticket || jsonb_build_object('currency',p_order->>'currency','method',p_method);
+end;
+$$;
+revoke all on function public.record_offline_receipt_v1(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text) from public, anon, authenticated;
 
 create or replace function public.record_offline_sale(
   p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
@@ -9515,14 +10774,14 @@ begin
     offline_recovery_reason = p_reason, offline_original_at = left(p_original_at,80)
     where id = p_ref and restaurant_id = p_restaurant;
   insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(p_ref::text,4)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
+    values(p_restaurant,p_actor,'bill','paid','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' amount=' || to_char((p_order->>'total')::numeric,'FM999999990.00') || ' currency=' || (p_order->>'currency') || ' method=' || p_method);
   if cardinality(v_counted) > 0 then
     insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(p_ref::text,4)) || ' items=' || array_to_string(v_counted, ','));
+      values(p_restaurant,p_actor,'stock','offline_counted','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' items=' || array_to_string(v_counted, ','));
   end if;
   if p_manager is not null then
     insert into user_logs(restaurant_id,actor_email,entity,action,detail)
-      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(p_ref::text,4)) || ' note=' || replace(p_reason,' ','_'));
+      values(p_restaurant,p_manager,'order','offline_recovered','code=ORD-' || upper(left(replace(p_ref::text, '-', ''), 6)) || ' note=' || replace(p_reason,' ','_'));
   end if;
   update offline_sale_queue set approved_by = p_manager, approved_at = now()
     where restaurant_id = p_restaurant and pos_ref = p_ref;
@@ -9649,6 +10908,26 @@ create trigger guard_held_resolution before update or delete on offline_sale_que
   for each row execute function public.guard_held_resolution();
 revoke all on function public.guard_held_resolution() from public, anon, authenticated;
 
+-- One-time scrub of loyalty credentials from held receipts (loyalty QR
+-- credential, 2026-12-09). Each financial field is kept; a legacy
+-- `loyaltyCode` becomes the restaurant-scoped `loyaltyCardId` when the card
+-- still exists. The held-receipt guard refuses body changes, so it is lifted
+-- for this statement only, and only when a legacy body is left: a re-run finds
+-- none, touches nothing and takes no lock.
+do $$ begin
+  if exists (select 1 from public.offline_sale_queue where body ?| array['loyaltyCode', 'loyaltyAttachment']) then
+    lock table public.offline_sale_queue in share row exclusive mode;
+    alter table public.offline_sale_queue disable trigger guard_held_resolution;
+    update public.offline_sale_queue q set body =
+      (q.body - array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId']) ||
+      coalesce((select jsonb_build_object('loyaltyCardId', c.id) from public.loyalty_cards c
+        where c.restaurant_id = q.restaurant_id
+          and c.code = translate(regexp_replace(upper(q.body->>'loyaltyCode'), '[[:space:]-]', '', 'g'), 'OIL', '011')), '{}'::jsonb)
+    where q.body ?| array['loyaltyCode', 'loyaltyAttachment'];
+    alter table public.offline_sale_queue enable trigger guard_held_resolution;
+  end if;
+end $$;
+
 create or replace function public.resolve_held_sale(
   p_restaurant uuid, p_ref uuid, p_actor text, p_reason text, p_disposition text,
   p_collector text, p_amount numeric, p_currency text, p_collected_at timestamptz,
@@ -9736,8 +11015,10 @@ begin
       if p_disposition = 'returned_cash' then
         -- A tips payout is staff money, not a customer's cash handed back:
         -- linked here, the shift showed a refund as tips paid (full review M2).
+        -- Only cash that actually left the drawer: never one awaiting approval or rejected.
         if p_payout is null or not exists(select 1 from cash_movements where restaurant_id = p_restaurant and id = p_payout
-          and kind = 'withdrawal' and purpose = 'other' and shift_id = s.id and currency = p_currency and amount = p_amount) then
+          and kind = 'withdrawal' and purpose = 'other' and shift_id = s.id and currency = p_currency and amount = p_amount
+          and status = 'approved') then
           raise exception 'matching recorded payout required';
         end if;
       elsif p_payout is not null then raise exception 'unexpected payout'; end if;
@@ -9801,16 +11082,20 @@ create table if not exists kitchen_tickets (
   created_at timestamptz not null
 );
 create index if not exists kitchen_tickets_board on kitchen_tickets(restaurant_id, status, created_at);
+-- The preparation cycle the pass is looking at (orders.prep_revision).
+alter table kitchen_tickets add column if not exists prep_revision int not null default 0;
 alter table kitchen_tickets enable row level security;
 revoke all on kitchen_tickets from anon;
 revoke all on kitchen_tickets from public, authenticated;
 grant select on kitchen_tickets to authenticated;
 grant all on kitchen_tickets to service_role;
+-- The floor and the pass; support has no screen that reads these (sweep-support 5).
 drop policy if exists "team reads kitchen tickets" on kitchen_tickets;
 create policy "team reads kitchen tickets" on kitchen_tickets for select to authenticated
   -- The pass keeps its wider team audience without a lookup per ticket.
   using (restaurant_id = any (array(
-    select r.id from public.restaurants r where public.works_at(r.id)
+    select r.id from public.restaurants r
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'kitchen'])
   )));
 
 -- Build from an allowlist at every depth: removing just price missed extras,
@@ -9830,6 +11115,11 @@ $$;
 revoke all on function public.kitchen_items(jsonb) from public, anon, authenticated;
 grant execute on function public.kitchen_items(jsonb) to service_role;
 
+-- `code` is the first six hex characters of the order id: the same code
+-- orderCode (src/lib/order-code.ts) prints on every ticket, so the pass and the
+-- till read one code. It was four until 2026-12-02; the backfill below rewrites
+-- live tickets on the next apply.
+--
 -- Atomic with the order: status, station readiness, edits and cancellation all
 -- reach the same feed. Terminal updates remain readable so the board removes
 -- finished tickets; pending checkouts never reach the pass.
@@ -9839,7 +11129,7 @@ begin
   if new.status <> 'pending_payment' then
     insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
       status, stations_ready, items, note, created_at)
-    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 4),
+    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
       new.table_label, new.customer_name,
       case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
       kitchen_items(new.items), new.note, new.created_at)
@@ -9852,9 +11142,32 @@ begin
 end; $$;
 revoke all on function public.sync_kitchen_ticket() from public, anon, authenticated;
 grant execute on function public.sync_kitchen_ticket() to service_role;
+
+-- The same copy, carrying the preparation revision the station's "done" must
+-- send back (mark_station_ready_v2).
+create or replace function public.sync_kitchen_ticket_v2()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.status <> 'pending_payment' then
+    insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
+      status, stations_ready, prep_revision, items, note, created_at)
+    values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
+      new.table_label, new.customer_name,
+      case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
+      new.prep_revision, kitchen_items(new.items), new.note, new.created_at)
+    on conflict (id) do update set restaurant_id = excluded.restaurant_id,
+      code = excluded.code, table_label = excluded.table_label, customer_name = excluded.customer_name,
+      status = excluded.status, stations_ready = excluded.stations_ready,
+      prep_revision = excluded.prep_revision,
+      items = excluded.items, note = excluded.note, created_at = excluded.created_at;
+  end if;
+  return new;
+end; $$;
+revoke all on function public.sync_kitchen_ticket_v2() from public, anon, authenticated;
+grant execute on function public.sync_kitchen_ticket_v2() to service_role;
 drop trigger if exists orders_sync_kitchen_ticket on orders;
 create trigger orders_sync_kitchen_ticket after insert or update on orders
-  for each row execute function public.sync_kitchen_ticket();
+  for each row execute function public.sync_kitchen_ticket_v2();
 
 -- Lock the initial copy against concurrent moves, or an older snapshot could
 -- overwrite a newer trigger result on a busy pass during rollout.
@@ -9862,7 +11175,7 @@ do $$ begin
   lock table orders in share row exclusive mode;
   insert into kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
     status, stations_ready, items, note, created_at)
-  select kitchen_ticket_id, restaurant_id, left(replace(id::text, '-', ''), 4),
+  select kitchen_ticket_id, restaurant_id, left(replace(id::text, '-', ''), 6),
     table_label, customer_name, case when written_off then 'cancelled' else status end,
     stations_ready, kitchen_items(items), note, created_at
   from orders where status in ('received', 'preparing', 'ready')
@@ -9892,11 +11205,13 @@ revoke all on kitchen_requests from anon;
 revoke all on kitchen_requests from public, authenticated;
 grant select on kitchen_requests to authenticated;
 grant all on kitchen_requests to service_role;
+-- The floor and the pass; support has no screen that reads these (sweep-support 5).
 drop policy if exists "team reads kitchen calls" on kitchen_requests;
 create policy "team reads kitchen calls" on kitchen_requests for select to authenticated
   -- Match ticket access without checking membership again for every call.
   using (restaurant_id = any (array(
-    select r.id from public.restaurants r where public.works_at(r.id)
+    select r.id from public.restaurants r
+    where public.has_role(r.id, array['manager', 'waiter', 'cashier', 'kitchen'])
   )));
 
 create or replace function public.sync_kitchen_request()
@@ -9929,6 +11244,9 @@ exception when duplicate_object then null;
 end $$;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 revoke truncate, references, trigger on all tables in schema public from public, anon, authenticated;
+
+-- The verified phone opening a whole-bill or split checkout.
+alter table diner_checkouts add column if not exists payer_member_id uuid;
 
 -- Every payable attempt has one owner, including fee-free plans. Its Stripe
 -- request is kept intact so a lost response is retried with the same key.
@@ -9968,6 +11286,21 @@ begin
      where o.id is null or o.restaurant_id <> v_new.restaurant_id or o.currency <> v_new.currency
   ) then raise exception 'checkout_scope_changed'; end if;
   perform 1 from orders where id = any(v_new.order_ids) order by id for update;
+  -- A split share is paid only while its split is still locked and none of its
+  -- orders was settled another way. The opener checked only the diner's own
+  -- add-on orders (often none), so a page opened just after the cashier took
+  -- the whole bill in cash blocked the table's close and could charge twice
+  -- (security sweep 2026-11-25). Checked under the money lock, after the
+  -- orders are locked, so collection and this cannot interleave.
+  if coalesce(v_new.metadata->>'split_id', '') <> '' then
+    if not exists (select 1 from bill_splits where id = (v_new.metadata->>'split_id')::uuid
+        and restaurant_id = v_new.restaurant_id and status = 'locked') then
+      raise exception 'checkout_scope_changed';
+    end if;
+    if exists (select 1 from orders where id = any(v_new.order_ids) and (paid or written_off)) then
+      raise exception 'checkout_scope_changed';
+    end if;
+  end if;
   if not v_new.payable_order_ids <@ v_new.order_ids then raise exception 'checkout_scope_changed'; end if;
   for v_order in select * from orders where id = any(v_new.payable_order_ids) loop
     if v_order.paid or v_order.written_off or v_order.status in ('cancelled', 'pending_payment') then
@@ -9996,15 +11329,18 @@ begin
   end if;
   if v_coupon is not null then
     if exists (select 1 from orders where id = any(v_new.payable_order_ids)
-      and (coupon_code is not null or public.retained_order_coverage(v_new.restaurant_id, id) > 0))
-      or not exists (select 1 from coupons where id = v_coupon and restaurant_id = v_new.restaurant_id and not staff_only)
-      or public.redeem_coupon(v_coupon) is null then raise exception 'checkout_coupon_unavailable'; end if;
+      and (coupon_code is not null or public.retained_order_coverage(v_new.restaurant_id, id) > 0)) then
+      raise exception 'checkout_coupon_unavailable';
+    end if;
+    if public.redeem_coupon(v_coupon, v_new.restaurant_id, p_record->'coupon_quote') is null then
+      raise exception 'checkout_coupon_unavailable';
+    end if;
   end if;
   insert into diner_checkouts (id, restaurant_id, stripe_account_id, livemode, currency, amount_cents,
-    metadata, order_ids, payable_order_ids, scope_key, idempotency_key, stripe_params, entitlements, order_discounts, food_principal)
+    metadata, order_ids, payable_order_ids, scope_key, idempotency_key, stripe_params, entitlements, order_discounts, food_principal, payer_member_id)
   values (v_new.id, v_new.restaurant_id, v_new.stripe_account_id, v_new.livemode, v_new.currency, v_new.amount_cents,
     v_new.metadata, v_new.order_ids, v_new.payable_order_ids, v_new.scope_key, v_new.idempotency_key,
-    v_new.stripe_params, v_new.entitlements, v_new.order_discounts, v_new.food_principal);
+    v_new.stripe_params, v_new.entitlements, v_new.order_discounts, v_new.food_principal, v_new.payer_member_id);
   if v_coupon is not null then
     insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, checkout_attempt_id)
     values (v_new.restaurant_id, v_coupon, v_new.payable_order_ids[1], v_new.metadata->>'settle_coupon', v_discount, v_new.id);
@@ -10034,6 +11370,30 @@ begin
 end; $$;
 revoke all on function public.diner_checkout_bind(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.diner_checkout_bind(uuid, jsonb) to service_role;
+
+-- The bind above checks whose page it is, never whether the attempt still
+-- owns anything. A retry that retired the attempt (its split share, coupon and
+-- fee given back) let the first request's late page bind and be shown, so the
+-- share could be paid twice (bl43 #2). Only an open attempt takes a page; the
+-- caller expires a refused one. A paid attempt answers its own page again.
+create or replace function public.diner_checkout_bind_open_v1(p_attempt uuid, p_record jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+declare c diner_checkouts;
+begin
+  select * into c from diner_checkouts where id = p_attempt for update;
+  if not found or (c.stripe_session_id is not null and c.stripe_session_id <> p_record->>'stripe_session_id')
+    or c.restaurant_id::text <> p_record->>'restaurant_id'
+    or c.stripe_account_id <> p_record->>'stripe_account_id'
+    or c.currency <> p_record->>'currency' or c.amount_cents <> (p_record->>'amount_cents')::int
+    or c.livemode <> (p_record->>'livemode')::boolean or c.metadata <> p_record->'metadata' then
+    raise exception 'checkout_provenance_changed';
+  end if;
+  if c.status = 'paid' and c.stripe_session_id = p_record->>'stripe_session_id' then return; end if;
+  if c.status <> 'open' then raise exception 'checkout_attempt_closed'; end if;
+  update diner_checkouts set stripe_session_id = p_record->>'stripe_session_id' where id = p_attempt;
+end; $$;
+revoke all on function public.diner_checkout_bind_open_v1(uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.diner_checkout_bind_open_v1(uuid, jsonb) to service_role;
 
 create or replace function public.finish_diner_checkout(p_attempt uuid, p_paid boolean)
 returns void language plpgsql security definer set search_path = public as $$
@@ -10175,6 +11535,59 @@ end; $$;
 revoke all on function public.request_table_member(uuid, uuid, text, boolean) from public, anon, authenticated;
 grant execute on function public.request_table_member(uuid, uuid, text, boolean) to service_role;
 
+-- v2: the phone that opens an empty table is approved only when its order is
+-- paid up front. A pay-later order from a saved photo of the table's QR could
+-- otherwise open the sitting and send unpaid food to the kitchen from anywhere
+-- (security sweep 2026-11-24): that phone now waits for staff like any other.
+create or replace function public.request_table_member_v2(
+  p_restaurant uuid, p_table uuid, p_hash text, p_open boolean, p_first_approved boolean
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_session uuid;
+  v_created boolean := false;
+  v_member table_session_members%rowtype;
+begin
+  if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then raise exception 'Invalid member credential'; end if;
+  perform 1 from restaurant_tables where id = p_table and restaurant_id = p_restaurant for update;
+  if not found then raise exception 'Table not found'; end if;
+  if p_open then
+    update table_sessions set closed_at = now(), close_reason = 'expired'
+      where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+        and opened_at < now() - interval '8 hours';
+  end if;
+  select id into v_session from table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and opened_at >= now() - interval '8 hours';
+  if v_session is null and not p_open then
+    return jsonb_build_object('status', 'empty', 'sessionId', null, 'diner', null);
+  end if;
+  if v_session is null then
+    insert into table_sessions(restaurant_id, table_id) values (p_restaurant, p_table)
+      on conflict do nothing returning id into v_session;
+    v_created := v_session is not null;
+    if v_session is null then
+      select id into v_session from table_sessions
+        where table_id = p_table and restaurant_id = p_restaurant and closed_at is null;
+    end if;
+  end if;
+  if v_session is null then raise exception 'Could not open sitting'; end if;
+  -- Existing phones keep their admission and polling even when five wait.
+  -- New phones share the table lock above, so they cannot overfill the list.
+  select * into v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  if not found and not v_created and
+    (select count(*) from table_session_members where session_id = v_session and status = 'pending') >= 5 then
+    return jsonb_build_object('status', 'full', 'sessionId', v_session, 'diner', null);
+  end if;
+  insert into table_session_members(session_id, token_hash, status, decided_at)
+    values (v_session, p_hash, case when v_created and p_first_approved then 'approved' else 'pending' end,
+      case when v_created and p_first_approved then now() else null end)
+    on conflict (session_id, token_hash) do nothing;
+  select * into strict v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  return jsonb_build_object('status', v_member.status, 'sessionId', v_session, 'diner', v_member.id);
+end; $$;
+revoke all on function public.request_table_member_v2(uuid, uuid, text, boolean, boolean) from public, anon, authenticated;
+grant execute on function public.request_table_member_v2(uuid, uuid, text, boolean, boolean) to service_role;
+
 -- A decision can only change a pending phone in this sitting. Serializing on
 -- the sitting also prevents an approval from reviving a closed party.
 create or replace function public.decide_table_member(
@@ -10268,6 +11681,55 @@ create or replace view trial_reminders_due with (security_invoker = true) as
 revoke all on trial_reminders_due from anon, authenticated, public, service_role;
 grant select on trial_reminders_due to service_role;
 
+-- One owner digest per restaurant's completed local day.
+alter table restaurants add column if not exists digest_sent_for date;
+
+-- Record actual stock transitions even when the bell's alerts are off, and
+-- keep the item's name when it is restocked, renamed, or removed.
+create table if not exists menu_stockouts (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  item_id uuid not null,
+  name text not null,
+  created_at timestamptz not null default statement_timestamp(),
+  primary key (restaurant_id, created_at, item_id)
+);
+alter table menu_stockouts enable row level security;
+revoke all on menu_stockouts from anon, authenticated, public, service_role;
+grant select on menu_stockouts to service_role;
+
+create or replace function public.record_menu_stockout() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.menu_stockouts (restaurant_id, item_id, name)
+    values (new.restaurant_id, new.id, new.name) on conflict do nothing;
+  return new;
+end;
+$$;
+revoke all on function public.record_menu_stockout() from anon, authenticated, public, service_role;
+drop trigger if exists record_menu_stockout on menu_items;
+create trigger record_menu_stockout after update of stock on menu_items
+  for each row when (old.stock > 0 and new.stock = 0)
+  execute function public.record_menu_stockout();
+
+-- This view reads the Auth table with the view owner's privileges. Only the
+-- service role may read these confirmed addresses and their mail preferences.
+create or replace view daily_digest_recipients as
+  with recipients as (
+    select r.id as restaurant_id, r.owner_id as user_id, true as is_owner
+      from restaurants r where r.owner_id is not null
+    union all
+    select s.restaurant_id, s.user_id, s.role = 'owner' from staff s
+      join restaurants r on r.id = s.restaurant_id
+      where s.role in ('owner', 'manager') and s.user_id is distinct from r.owner_id
+  )
+  select r.restaurant_id, r.user_id, r.is_owner, u.email, u.raw_user_meta_data->>'locale' as locale
+    from recipients r join auth.users u on u.id = r.user_id
+    where u.email_confirmed_at is not null and nullif(u.email, '') is not null
+      and case when r.is_owner then u.raw_user_meta_data->'digest' is distinct from 'false'::jsonb
+        else u.raw_user_meta_data->'digest' = 'true'::jsonb end;
+revoke all on daily_digest_recipients from anon, authenticated, public, service_role;
+grant select on daily_digest_recipients to service_role;
+
 -- One free trial per RFC. A restaurant's RFC is recorded here once it has had
 -- a trial (no FK: it outlives the restaurant, which is the point). Saving an
 -- RFC that another restaurant already used for a trial ends this one's trial
@@ -10287,13 +11749,17 @@ language plpgsql security definer set search_path = public as $$
 begin
   if new.rfc is null or new.rfc is not distinct from old.rfc then return new; end if;
   if new.stripe_subscription_id is not null or new.tier_assignment_id is not null then return new; end if;
-  if exists (select 1 from trial_rfcs where rfc = new.rfc and restaurant_id <> new.id) then
-    if new.plan_status = 'trialing' then
-      new.plan := 'carta'; new.plan_status := 'active'; new.trial_ends_at := null;
-      new.subscription_sync_revision := coalesce(new.subscription_sync_revision, 0) + 1;
-    end if;
-  elsif new.trial_ends_at is not null then
+  if new.trial_ends_at is not null and not exists (select 1 from trial_rfcs where rfc = new.rfc and restaurant_id <> new.id) then
+    -- Whoever's insert lands owns the claim. Two restaurants saving the same
+    -- RFC at once both saw no claim; the loser's insert finds the winner's row
+    -- (review 1118), so it falls through and ends its own trial below.
     insert into trial_rfcs (rfc, restaurant_id) values (new.rfc, new.id) on conflict (rfc) do nothing;
+    if found then return new; end if;
+  end if;
+  if new.plan_status = 'trialing'
+     and exists (select 1 from trial_rfcs where rfc = new.rfc and restaurant_id <> new.id) then
+    new.plan := 'carta'; new.plan_status := 'active'; new.trial_ends_at := null;
+    new.subscription_sync_revision := coalesce(new.subscription_sync_revision, 0) + 1;
   end if;
   return new;
 end; $$;
@@ -10336,13 +11802,20 @@ grant select, insert, delete on restaurant_admin_notes to service_role;
 -- and owner_id moves. Refused for anyone not on this team.
 create or replace function public.admin_transfer_ownership(p_restaurant uuid, p_new_owner uuid)
 returns text language plpgsql security definer set search_path = public as $$
-declare v_old uuid; v_email text;
+declare v_old uuid; v_email text; v_member uuid;
 begin
   select owner_id into v_old from restaurants where id = p_restaurant for update;
   if not found then return 'not_found'; end if;
   if v_old = p_new_owner then return 'already_owner'; end if;
-  if not exists (select 1 from staff where restaurant_id = p_restaurant and user_id = p_new_owner) then return 'not_on_team'; end if;
-  delete from staff where restaurant_id = p_restaurant and user_id = p_new_owner;
+  -- A login that also owns another restaurant cannot stay on here as staff: it
+  -- would be owner of one and manager of the other (review 1118).
+  if v_old is not null and exists (select 1 from restaurants where owner_id = v_old and id <> p_restaurant) then
+    return 'owns_another';
+  end if;
+  -- The removal IS the eligibility check: a member removed concurrently after
+  -- an EXISTS test was still promoted (review 1118).
+  delete from staff where restaurant_id = p_restaurant and user_id = p_new_owner returning user_id into v_member;
+  if v_member is null then return 'not_on_team'; end if;
   if v_old is not null then
     select email into v_email from auth.users where id = v_old;
     insert into staff (restaurant_id, user_id, email, role) values (p_restaurant, v_old, coalesce(v_email, ''), 'manager');
@@ -10527,6 +12000,41 @@ grant select, delete on restaurant_accounting_records to service_role;
 -- Retention starts when the accounting copy is made in the deletion transaction.
 create index if not exists restaurant_accounting_records_retained_at_idx on restaurant_accounting_records (retained_at);
 
+-- Retained copies never keep a loyalty credential (loyalty QR credential,
+-- 2026-12-09): a held receipt's body loses its loyalty fields, and an activity
+-- line that named a card by the first four characters of its printed code
+-- reads `redacted=true` instead. Lines written now name the card by its id
+-- label, eight hex digits, which this pattern does not match.
+create or replace function public.redact_accounting_loyalty() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.source_table = 'offline_sale_queue' and jsonb_typeof(new.row_data->'body') = 'object' then
+    new.row_data := jsonb_set(new.row_data, '{body}',
+      (new.row_data->'body') - array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId']);
+  elsif new.source_table = 'user_logs' and new.row_data->>'entity' = 'loyalty'
+    and new.row_data->>'detail' ~ '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)' then
+    new.row_data := jsonb_set(new.row_data, '{detail}', to_jsonb(regexp_replace(
+      new.row_data->>'detail', '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)', '\1redacted=true\2', 'g')));
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.redact_accounting_loyalty() from public, anon, authenticated, service_role;
+drop trigger if exists redact_accounting_loyalty on public.restaurant_accounting_records;
+create trigger redact_accounting_loyalty before insert or update of row_data on public.restaurant_accounting_records
+  for each row execute function public.redact_accounting_loyalty();
+
+-- One-time rewrites, each limited to rows still holding a credential so that
+-- a re-run matches nothing. The accounting update only re-fires the trigger.
+update public.restaurant_accounting_records set row_data = row_data
+where (source_table = 'offline_sale_queue' and (row_data->'body') ?| array['loyaltyCode', 'loyaltyAttachment', 'loyaltyCardId'])
+   or (source_table = 'user_logs' and row_data->>'entity' = 'loyalty'
+       and row_data->>'detail' ~ '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)');
+update public.user_logs set detail = regexp_replace(detail, '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)', '\1redacted=true\2', 'g')
+where entity = 'loyalty' and detail ~ '(^| )card=[0-9A-HJKMNP-TV-Z]{4}( |$)';
+-- The card-email limiter used to key its bucket on the plaintext code.
+delete from public.rate_limits where bucket ~* '^card-email:[0-9A-HJKMNP-TV-Z]{12}$';
+
 create or replace function public.purge_expired_accounting_records()
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -10553,6 +12061,24 @@ end;
 $$;
 revoke all on function public.purge_expired_accounting_records() from public, anon, authenticated;
 grant execute on function public.purge_expired_accounting_records() to service_role;
+
+-- An empty retention queue only needs an indexed existence check. The old
+-- writer still handles locking, bounded deletion and the remaining count.
+create or replace function public.recover_accounting_v1(p_before timestamptz)
+returns jsonb language plpgsql volatile security invoker set search_path = '' as $$
+begin
+  if not exists (
+    select 1 from public.restaurant_accounting_records r
+    where r.retained_at < greatest(p_before, now()) - interval '10 years'
+      and not exists (select 1 from public.restaurants x where x.id = r.restaurant_id)
+  ) then
+    return jsonb_build_object('deleted', 0, 'pending', 0, 'oldest', null);
+  end if;
+  return public.purge_expired_accounting_records();
+end;
+$$;
+revoke all on function public.recover_accounting_v1(timestamptz) from public, anon, authenticated;
+grant execute on function public.recover_accounting_v1(timestamptz) to service_role;
 
 -- A missing fee row is not evidence of no fee. A saved checkout that asked
 -- for no application fee, or a fee returned in full, is. This also releases
@@ -10585,6 +12111,8 @@ update refund_operations r set fee_verification_pending = false
   where r.status = 'succeeded' and r.fee_verification_pending
     and (r.source <> 'stripe' or r.fee_reconciled_at is not null
       or public.refund_fee_proven_clear(r.restaurant_id, r.stripe_payment_intent));
+
+alter table restaurants add column if not exists closing_at timestamptz;
 
 create or replace function public.admin_delete_restaurant(p_restaurant uuid, p_check_only boolean default true)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -10700,7 +12228,45 @@ begin
   -- Retain completed refunds too. Closing a real business does not make its
   -- receipts disposable, but completed books past the refund window must not
   -- prevent its deletion.
+  -- Customers who still owe on open accounts are the restaurant's receivable:
+  -- deleting would leave that debt only in an archive purged after ten years
+  -- (security sweep 2026-11-25). Settle or write the balances off first.
+  if exists (select 1 from orders where restaurant_id = p_restaurant and account_id is not null
+      and not paid and not written_off and status not in ('cancelled', 'pending_payment')) then
+    return jsonb_build_object('outcome', 'accountsOwed');
+  end if;
+  if exists (select 1 from orders where restaurant_id = p_restaurant and account_id is null
+      and status = 'completed' and not paid and not written_off) then
+    return jsonb_build_object('outcome', 'ordersOwed');
+  end if;
+  -- A pay-now order exists before its provider checkout is recorded. Give
+  -- that checkout the same 35-minute window as table close to finish binding.
+  if exists (select 1 from orders where restaurant_id = p_restaurant and status = 'pending_payment'
+      and created_at > clock_timestamp() - interval '35 minutes') then
+    return jsonb_build_object('outcome', 'provider');
+  end if;
+  -- Saldo is what the restaurant owes its customers: a balance, a pending
+  -- load or a live hold keeps it (Saldo PR 2). The delete trigger refuses too.
+  if public.saldo_outstanding_v1(p_restaurant, null) then
+    return jsonb_build_object('outcome', 'saldo');
+  end if;
   if p_check_only is distinct from false then return jsonb_build_object('outcome', 'ready'); end if;
+  -- Invoice documents live in storage, not in rows: queue every key this
+  -- restaurant could have written before its requests cascade away.
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select r.restaurant_id::text || '/' || r.id::text || '/' || k.kind, r.restaurant_id, r.id
+      from public.cfdi_requests r cross join (values ('pdf'), ('xml')) k(kind)
+     where r.restaurant_id = p_restaurant
+       and not exists (select 1 from public.cfdi_purge_queue q
+                        where q.object_key = r.restaurant_id::text || '/' || r.id::text || '/' || k.kind);
+  -- Every registered file too (per-upload keys), and every upload still
+  -- reserved: expired now, so the next purge queues its key.
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select f.object_key, f.restaurant_id, f.request_id from public.cfdi_files f
+     where f.restaurant_id = p_restaurant
+       and not exists (select 1 from public.cfdi_purge_queue q where q.object_key = f.object_key);
+  update public.cfdi_upload_reservations set expires_at = clock_timestamp()
+   where restaurant_id = p_restaurant;
   foreach v_table in array array[
     'stripe_disputes', 'stripe_dispute_movements', 'stripe_dispute_events',
     'orders', 'payments', 'payment_allocations', 'refund_operations',
@@ -10712,7 +12278,22 @@ begin
     -- returned, discounts and losses someone approved, coupons and rewards
     -- given as money off, and how a bill was divided (review bg8).
     'fee_returns', 'coupon_redemptions', 'write_off_requests', 'discount_requests',
-    'loyalty_redemptions', 'bill_splits', 'terms_acceptances'
+    'loyalty_redemptions', 'bill_splits', 'terms_acceptances',
+    -- Saldo's books: the journal, its lots and draws, and who approved what.
+    'saldo_accounts', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_holds',
+    'saldo_load_reservations', 'saldo_terms_acceptances', 'saldo_audit',
+    -- How each load's money came in, and any captured load owed back (PR 3).
+    'saldo_fundings', 'saldo_refund_obligations',
+    -- What each balance payment was quoted and how it settled (PR 4).
+    'saldo_quotes',
+    -- What each returned sale gave back to the lots it drew (PR 5a).
+    'saldo_lot_returns',
+    -- Top-ups given back, each Stripe attempt, and what was paid by hand (PR 5b).
+    'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts',
+    -- What Stripe took back on a top-up's charge, and what was short (PR 5c).
+    'saldo_clawbacks',
+    -- Who asked for a lost card's change, and who decided it.
+    'saldo_card_requests'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -10763,12 +12344,145 @@ begin
     select p_restaurant, 'bill_split_claims', md5(concat_ws(':', t.split_id, t.share_no))::uuid, to_jsonb(t)
     from (select c.* from bill_split_claims c join bill_splits s on s.id = c.split_id
       where s.restaurant_id = p_restaurant for update of c) t;
+  -- Capture the final staff rows while ownership transfer is locked out.
+  -- Use a new key so a retry never consumes the old route's pre-delete list.
+  update restaurant_billing_operations set state = state || jsonb_build_object(
+    'deleted_staff_ids', coalesce((
+      select jsonb_agg(m.user_id) from (
+        select s.user_id from staff s where s.restaurant_id = p_restaurant and s.role <> 'owner'
+          and not exists (select 1 from restaurants r where r.owner_id = s.user_id)
+        for update of s
+      ) m
+    ), '[]'::jsonb))
+    where restaurant_id = p_restaurant;
   delete from restaurants where id = p_restaurant;
   return jsonb_build_object('outcome', 'deleted');
 end;
 $$;
 revoke all on function public.admin_delete_restaurant(uuid, boolean) from public, anon, authenticated;
 grant execute on function public.admin_delete_restaurant(uuid, boolean) to service_role;
+
+-- Claim closing under the same locks as the checks, then commit before Stripe.
+-- The final check may still see provider events about an existing sale.
+create or replace function public.admin_close_restaurant_v1(p_restaurant uuid, p_token uuid, p_finalize boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_result jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurant_billing_operations
+    where restaurant_id = p_restaurant and token = p_token
+      and started_at > now() - interval '15 minutes' for update;
+  if not found then return jsonb_build_object('outcome', 'billingBusy'); end if;
+
+  if p_finalize is true then
+    if exists (select 1 from public.restaurants where id = p_restaurant and closing_at is null) then
+      return jsonb_build_object('outcome', 'notClosing');
+    end if;
+    return public.admin_delete_restaurant(p_restaurant, false);
+  end if;
+
+  v_result := public.admin_delete_restaurant(p_restaurant, true);
+  if v_result->>'outcome' = 'ready' then
+    update public.restaurants set closing_at = coalesce(closing_at, clock_timestamp())
+      where id = p_restaurant;
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.admin_close_restaurant_v1(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.admin_close_restaurant_v1(uuid, uuid, boolean) to service_role;
+
+-- Preserve collectible bills at every kitchen stage, including when resuming
+-- an existing closure. Keep the original refund, provider and archive checks.
+create or replace function public.admin_close_restaurant_v2(p_restaurant uuid, p_token uuid, p_finalize boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_closing_at timestamptz;
+  v_result jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurant_billing_operations
+    where restaurant_id = p_restaurant and token = p_token
+      and started_at > now() - interval '15 minutes' for update;
+  if not found then return jsonb_build_object('outcome', 'billingBusy'); end if;
+
+  select closing_at into v_closing_at from public.restaurants where id = p_restaurant for update;
+  if not found then return jsonb_build_object('outcome', 'gone'); end if;
+  if p_finalize is true and v_closing_at is null then
+    return jsonb_build_object('outcome', 'notClosing');
+  end if;
+
+  -- Match the table and counter bill readers' unpaid order predicate.
+  if exists (select 1 from public.orders where restaurant_id = p_restaurant and account_id is null
+      and not paid and not written_off and status not in ('cancelled', 'pending_payment')) then
+    return jsonb_build_object('outcome', 'ordersOwed');
+  end if;
+
+  if p_finalize is true then
+    return public.admin_delete_restaurant(p_restaurant, false);
+  end if;
+
+  v_result := public.admin_delete_restaurant(p_restaurant, true);
+  if v_result->>'outcome' = 'ready' then
+    update public.restaurants set closing_at = coalesce(closing_at, clock_timestamp())
+      where id = p_restaurant;
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.admin_close_restaurant_v2(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.admin_close_restaurant_v2(uuid, uuid, boolean) to service_role;
+
+create or replace function public.admin_cleanup_restaurant_logins_v1(p_restaurant uuid, p_token uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare v_staff jsonb;
+begin
+  select state->'deleted_staff_ids' into v_staff from public.restaurant_billing_operations
+    where restaurant_id = p_restaurant and token = p_token
+      and started_at > now() - interval '15 minutes' for update;
+  if not found or exists (select 1 from public.restaurants where id = p_restaurant) then return false; end if;
+
+  -- Lock each Auth row against new memberships/ownership via their FKs. Recheck
+  -- in a new statement so a relationship committed while waiting is visible.
+  perform 1 from auth.users where id in (select value::uuid from jsonb_array_elements_text(v_staff))
+    order by id for update;
+  delete from auth.users u where u.id in (select value::uuid from jsonb_array_elements_text(v_staff))
+    and not exists (select 1 from public.restaurants r where r.owner_id = u.id)
+    and not exists (select 1 from public.staff s where s.user_id = u.id)
+    and not exists (select 1 from public.platform_admins a where a.user_id = u.id);
+
+  update public.restaurant_billing_operations set state = (state - 'staff_ids')
+    || jsonb_build_object('deleted', true, 'deleted_staff_ids', '[]'::jsonb)
+    where restaurant_id = p_restaurant;
+  return true;
+end;
+$$;
+revoke all on function public.admin_cleanup_restaurant_logins_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.admin_cleanup_restaurant_logins_v1(uuid, uuid) to service_role;
+
+create or replace function public.guard_order_during_restaurant_closure()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_closing_at timestamptz;
+begin
+  -- Conflicts with the close's FOR UPDATE, including for legacy direct inserts.
+  select closing_at into v_closing_at from public.restaurants where id = new.restaurant_id for key share;
+  if v_closing_at is not null then
+    -- Manager approval can still settle an already-retained offline receipt.
+    if new.pos_ref is not null and current_setting('tabletap.offline_queue_writer', true) = new.pos_ref::text
+      and exists (select 1 from public.offline_sale_queue q
+        where q.restaurant_id = new.restaurant_id and q.pos_ref = new.pos_ref
+          and q.approved_at is null and q.resolved_at is null) then
+      return new;
+    end if;
+    raise exception 'restaurant is closing' using errcode = 'PT423';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_order_during_restaurant_closure() from public, anon, authenticated, service_role;
+drop trigger if exists a_guard_order_during_restaurant_closure on orders;
+create trigger a_guard_order_during_restaurant_closure before insert on orders
+  for each row execute function public.guard_order_during_restaurant_closure();
 
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 -- S14: an offer's terms and products commit together. Additive for old callers.
@@ -10975,6 +12689,11 @@ grant all on ingredient_consumption, ingredient_movements to service_role;
 revoke all on sequence ingredient_movements_id_seq from public, anon, authenticated;
 grant usage, select on sequence ingredient_movements_id_seq to service_role;
 alter table ingredient_counts add column if not exists movement_cutoff bigint;
+-- A correction of a waste or purchase record is a new row with a new id, but
+-- it belongs where the record it corrects stood relative to counts: null is
+-- the movement's own id. The record keeps that place on its consumption row.
+alter table ingredient_movements add column if not exists count_position bigint;
+alter table ingredient_consumption add column if not exists movement_position bigint;
 
 -- A separate lock name keeps this out of the money and stock-reservation locks.
 create or replace function public.lock_ingredient_movements(p_restaurant uuid)
@@ -11091,6 +12810,20 @@ with added as (
   select a.restaurant_id, u.key::uuid, u.value::numeric, a.source_kind, p.created_at
     from added a join ingredient_purchases p on p.id = a.source_id cross join lateral jsonb_each_text(a.usage) u;
 
+-- Retain the same movement for historical reporting, but put it on the
+-- covered side of each ingredient's first physical count after the sale.
+create or replace function public.offline_ingredient_position_v1(
+  p_restaurant uuid, p_ingredient uuid, p_sale_at timestamptz
+) returns bigint language sql stable set search_path = public as $$
+  select c.movement_cutoff from ingredient_counts c
+   where c.restaurant_id = p_restaurant and c.ingredient_id = p_ingredient
+     and c.created_at > p_sale_at and c.movement_cutoff is not null
+   order by c.movement_cutoff limit 1;
+$$;
+revoke all on function public.offline_ingredient_position_v1(uuid, uuid, timestamptz) from public, anon, authenticated;
+
+alter table waste_entries add column if not exists ingredient_usage jsonb;
+
 -- Keep the old callers: every write, including waste taken back and a pending
 -- checkout becoming food, records its delta under the same count lock.
 create or replace function public.track_ingredient_movement()
@@ -11103,6 +12836,8 @@ declare
   v_usage jsonb;
   v_active boolean := tg_op <> 'DELETE';
   v_changed boolean := false;
+  v_position bigint;
+  v_first bigint;
 begin
   if tg_op = 'UPDATE' and new.restaurant_id is distinct from old.restaurant_id then
     raise exception 'ingredient history belongs to one restaurant';
@@ -11141,39 +12876,181 @@ begin
     else v_usage := jsonb_build_object(v_row->>'ingredient_id', (v_row->>'quantity')::numeric); end if;
   end if;
   if v_kind = 'sale' then v_active := v_active and v_row->>'status' in ('received', 'preparing', 'ready', 'completed'); end if;
-  insert into ingredient_movements(restaurant_id, ingredient_id, quantity, kind, created_at)
+  -- Dating a correction with its record is not enough: its new id still came
+  -- after a count that had already seen the true shelf, so deleting a spill
+  -- from before a 1,000 ml count expected 1,200 ml from the stock report and
+  -- the next blind count (2026-11-25). It takes the record's place instead.
+  -- Records from before this column find their first movement by its date.
+  if tg_op <> 'INSERT' and v_kind <> 'sale' then
+    v_position := coalesce(v_previous.movement_position, (
+      select min(coalesce(m.count_position, m.id)) from ingredient_movements m
+        where m.restaurant_id = v_restaurant and m.kind = v_kind
+          and m.ingredient_id in (select key::uuid from jsonb_each_text(coalesce(v_previous.usage, '{}')))
+          and m.created_at = (to_jsonb(old)->>'created_at')::timestamptz));
+  end if;
+  with moved as (
+  insert into ingredient_movements(restaurant_id, ingredient_id, quantity, kind, created_at, count_position)
     select v_restaurant, key::uuid, sum(quantity), v_kind,
       -- A sale's cancellation is a real event, dated now. Editing or deleting a
       -- waste or purchase record corrects that record, so it is dated with it:
       -- dated now, it landed after a recount that had already seen the true
       -- shelf, and deleting a mistaken 200 ml spill showed 1,200 ml for a
       -- counted 1,000 (sweep 6/7, finding 2).
-      case when tg_op = 'INSERT' or v_kind <> 'sale' then (v_row->>'created_at')::timestamptz else clock_timestamp() end from (
+      case when tg_op = 'INSERT' or v_kind <> 'sale' then (v_row->>'created_at')::timestamptz else clock_timestamp() end,
+      v_position from (
       select key, value::numeric as quantity from jsonb_each_text(v_usage) where v_active
       union all
       select key, -value::numeric from jsonb_each_text(coalesce(v_previous.usage, '{}')) where coalesce(v_previous.active, false)
-    ) delta group by key having sum(quantity) <> 0;
+    ) delta group by key having sum(quantity) <> 0
+    returning id
+  ) select min(id) into v_first from moved;
+  -- A record that moved nothing yet still takes a place, for a later edit.
+  if v_kind <> 'sale' then
+    v_position := coalesce(v_position, v_first, nextval('public.ingredient_movements_id_seq'));
+  end if;
   -- A sale's lines are valued once, when their usage is worked out: today's
   -- recipe and today's ingredient prices, frozen with the sale's currency. A
   -- later cancellation keeps them; history never reprices old food (sweep 7,
   -- finding 3).
-  insert into ingredient_consumption(restaurant_id, source_kind, source_id, usage, active, cost_currency, line_costs)
+  insert into ingredient_consumption(restaurant_id, source_kind, source_id, usage, active, cost_currency, line_costs, movement_position)
     values(v_restaurant, v_kind, (v_row->>'id')::uuid, v_usage, v_active,
       case when v_kind = 'sale' and (v_previous.usage is null or v_changed) then v_row->>'currency' end,
-      case when v_kind = 'sale' and (v_previous.usage is null or v_changed) then public.sale_line_costs(v_restaurant, v_row->'items') end)
+      case when v_kind = 'sale' and (v_previous.usage is null or v_changed) then public.sale_line_costs(v_restaurant, v_row->'items') end,
+      v_position)
     on conflict (source_kind, source_id) do update set usage = excluded.usage, active = excluded.active,
       cost_currency = coalesce(excluded.cost_currency, ingredient_consumption.cost_currency),
-      line_costs = coalesce(excluded.line_costs, ingredient_consumption.line_costs);
+      line_costs = coalesce(excluded.line_costs, ingredient_consumption.line_costs),
+      movement_position = coalesce(ingredient_consumption.movement_position, excluded.movement_position);
+  return null;
+end;
+$$;
+
+create or replace function public.track_ingredient_movement_v2()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_row jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_restaurant uuid := (v_row->>'restaurant_id')::uuid;
+  v_kind text := case tg_table_name when 'orders' then 'sale' when 'waste_entries' then 'waste' else 'purchase' end;
+  v_previous ingredient_consumption;
+  v_usage jsonb;
+  v_active boolean := tg_op <> 'DELETE';
+  v_changed boolean := false;
+  v_position bigint;
+  v_first bigint;
+  v_offline_at timestamptz;
+  v_served_offline boolean := false;
+begin
+  if tg_op = 'UPDATE' and new.restaurant_id is distinct from old.restaurant_id then
+    raise exception 'ingredient history belongs to one restaurant';
+  end if;
+  -- An update that changes neither what a row used nor whether it counts moves
+  -- no ingredient, so it takes no lock. Otherwise the kitchen walking an order
+  -- from preparing to ready queues behind a count, and can deadlock a payment
+  -- that writes two orders: each would hold what the other one waits for.
+  if tg_op = 'UPDATE' then
+    if v_kind = 'sale' then
+      v_changed := new.items is distinct from old.items;
+      if not v_changed and (new.status in ('received', 'preparing', 'ready', 'completed'))
+          is not distinct from (old.status in ('received', 'preparing', 'ready', 'completed')) then
+        return null;
+      end if;
+    elsif v_kind = 'waste' then
+      v_changed := (new.ingredient_id, new.item_id, new.quantity, new.reason, new.choices) is distinct from (old.ingredient_id, old.item_id, old.quantity, old.reason, old.choices);
+      if not v_changed then return null; end if;
+    else
+      v_changed := (new.ingredient_id, new.quantity) is distinct from (old.ingredient_id, old.quantity);
+      if not v_changed then return null; end if;
+    end if;
+  end if;
+  if v_kind = 'sale' then
+    v_offline_at := (v_row->>'offline_at')::timestamptz;
+    -- The offline ticket enters as pending_payment and is then settled
+    -- directly into its final kitchen stage in the same transaction.
+    if v_offline_at is not null and v_row->>'status' = 'pending_payment' then return null; end if;
+  end if;
+  -- A restaurant deletion already removes both books by cascade.
+  if not exists(select 1 from restaurants where id = v_restaurant) then return null; end if;
+  perform public.lock_ingredient_movements(v_restaurant);
+  select * into v_previous from ingredient_consumption where source_kind = v_kind and source_id = (v_row->>'id')::uuid;
+  v_usage := v_previous.usage;
+  if v_usage is null or v_changed then
+    if v_kind = 'sale' then v_usage := public.sale_ingredient_usage(v_restaurant, v_row->'items');
+    -- A plate a customer sent back was consumed by its sale: recorded as a
+    -- loss, it must not take the same 200 ml again (sweep 7, finding 1).
+    elsif v_kind = 'waste' and v_row->>'reason' = 'returned' then v_usage := '{}'::jsonb;
+    elsif v_kind = 'waste' then
+      v_usage := case when tg_op = 'INSERT' then v_row->'ingredient_usage' end;
+      v_usage := coalesce(nullif(v_usage, 'null'::jsonb), public.waste_ingredient_usage_v2(v_restaurant,
+        (v_row->>'ingredient_id')::uuid, (v_row->>'item_id')::uuid, (v_row->>'quantity')::numeric, nullif(v_row->'choices', 'null'::jsonb)));
+    else v_usage := jsonb_build_object(v_row->>'ingredient_id', (v_row->>'quantity')::numeric); end if;
+  end if;
+  if v_kind = 'sale' then v_active := v_active and v_row->>'status' in ('received', 'preparing', 'ready', 'completed'); end if;
+  v_served_offline := v_offline_at is not null and v_row->>'status' = 'completed'
+    and current_setting('tabletap.offline_inventory_writer', true) = v_row->>'id'
+    and v_previous.usage is null and v_active;
+  -- Dating a correction with its record is not enough: its new id still came
+  -- after a count that had already seen the true shelf, so deleting a spill
+  -- from before a 1,000 ml count expected 1,200 ml from the stock report and
+  -- the next blind count (2026-11-25). It takes the record's place instead.
+  -- Records from before this column find their first movement by its date.
+  if tg_op <> 'INSERT' and v_kind <> 'sale' then
+    v_position := coalesce(v_previous.movement_position, (
+      select min(coalesce(m.count_position, m.id)) from ingredient_movements m
+        where m.restaurant_id = v_restaurant and m.kind = v_kind
+          and m.ingredient_id in (select key::uuid from jsonb_each_text(coalesce(v_previous.usage, '{}')))
+          and m.created_at = (to_jsonb(old)->>'created_at')::timestamptz));
+  end if;
+  with moved as (
+  insert into ingredient_movements(restaurant_id, ingredient_id, quantity, kind, created_at, count_position)
+    select v_restaurant, key::uuid, sum(quantity), v_kind,
+      -- A sale's cancellation is a real event, dated now. Editing or deleting a
+      -- waste or purchase record corrects that record, so it is dated with it:
+      -- dated now, it landed after a recount that had already seen the true
+      -- shelf, and deleting a mistaken 200 ml spill showed 1,200 ml for a
+      -- counted 1,000 (sweep 6/7, finding 2).
+      case when v_served_offline then v_offline_at
+        when v_offline_at is not null then clock_timestamp()
+        when tg_op = 'INSERT' or v_kind <> 'sale' then (v_row->>'created_at')::timestamptz else clock_timestamp() end,
+      case when v_served_offline then public.offline_ingredient_position_v1(v_restaurant, key::uuid, v_offline_at)
+        else v_position end from (
+      select key, value::numeric as quantity from jsonb_each_text(v_usage) where v_active
+      union all
+      select key, -value::numeric from jsonb_each_text(coalesce(v_previous.usage, '{}')) where coalesce(v_previous.active, false)
+    ) delta group by key having sum(quantity) <> 0
+    returning id
+  ) select min(id) into v_first from moved;
+  -- A record that moved nothing yet still takes a place, for a later edit.
+  if v_kind <> 'sale' then
+    v_position := coalesce(v_position, v_first, nextval('public.ingredient_movements_id_seq'));
+  end if;
+  -- A sale's lines are valued once, when their usage is worked out: today's
+  -- recipe and today's ingredient prices, frozen with the sale's currency. A
+  -- later cancellation keeps them; history never reprices old food (sweep 7,
+  -- finding 3).
+  insert into ingredient_consumption(restaurant_id, source_kind, source_id, usage, active, cost_currency, line_costs, movement_position)
+    values(v_restaurant, v_kind, (v_row->>'id')::uuid, v_usage, v_active,
+      case when v_kind = 'sale' and (v_previous.usage is null or v_changed) then v_row->>'currency' end,
+      case when v_kind = 'sale' and (v_previous.usage is null or v_changed) then
+        case when v_offline_at is null then public.sale_line_costs(v_restaurant, v_row->'items')
+          -- Until there is trusted sale-time evidence, keep every offline value unknown.
+          else (select jsonb_agg(null::numeric) from jsonb_array_elements(v_row->'items')) end
+      end,
+      v_position)
+    on conflict (source_kind, source_id) do update set usage = excluded.usage, active = excluded.active,
+      cost_currency = coalesce(excluded.cost_currency, ingredient_consumption.cost_currency),
+      line_costs = coalesce(excluded.line_costs, ingredient_consumption.line_costs),
+      movement_position = coalesce(ingredient_consumption.movement_position, excluded.movement_position);
   return null;
 end;
 $$;
 revoke all on function public.track_ingredient_movement() from public, anon, authenticated;
+revoke all on function public.track_ingredient_movement_v2() from public, anon, authenticated;
 drop trigger if exists track_ingredient_movement on orders;
-create trigger track_ingredient_movement after insert or update or delete on orders for each row execute function public.track_ingredient_movement();
+create trigger track_ingredient_movement after insert or update or delete on orders for each row execute function public.track_ingredient_movement_v2();
 drop trigger if exists track_ingredient_movement on waste_entries;
-create trigger track_ingredient_movement after insert or update or delete on waste_entries for each row execute function public.track_ingredient_movement();
+create trigger track_ingredient_movement after insert or update or delete on waste_entries for each row execute function public.track_ingredient_movement_v2();
 drop trigger if exists track_ingredient_movement on ingredient_purchases;
-create trigger track_ingredient_movement after insert or update or delete on ingredient_purchases for each row execute function public.track_ingredient_movement();
+create trigger track_ingredient_movement after insert or update or delete on ingredient_purchases for each row execute function public.track_ingredient_movement_v2();
 
 -- Counts never lock an order or a menu item. Take the movement lock before
 -- the purchase's ingredient row lock too, so its FK cannot deadlock a count.
@@ -11217,10 +13094,12 @@ begin
   new.created_at := clock_timestamp();
   new.expected := null;
   if v_last.id is not null then
+    -- A correction counts where its record stood (count_position), not where
+    -- its own id fell: a spill deleted after a recount moves nothing since.
     select v_last.counted + coalesce(sum(quantity), 0) into new.expected from ingredient_movements
       where restaurant_id = new.restaurant_id and ingredient_id = new.ingredient_id
-        and id <= new.movement_cutoff and case when v_last.movement_cutoff is null then created_at > v_last.created_at
-          else id > v_last.movement_cutoff end;
+        and coalesce(count_position, id) <= new.movement_cutoff and case when v_last.movement_cutoff is null then created_at > v_last.created_at
+          else coalesce(count_position, id) > v_last.movement_cutoff end;
   end if;
   return new;
 end;
@@ -11308,6 +13187,76 @@ drop trigger if exists freeze_cash_currency on cash_movements;
 create trigger freeze_cash_currency before insert or update on cash_movements
   for each row execute function public.freeze_cash_currency();
 
+-- Cash withdrawals: approval, cap and retired references (2026-11-25).
+-- A cashier could record a "withdrawal" for cash that was simply missing and
+-- close with no difference. A withdrawal by anyone but the owner or a manager
+-- is now saved 'pending': shown to the manager, and out of expected cash until
+-- one approves it. 'rejected' keeps the attempt on record and never counts.
+-- Existing rows were all recorded under the old rule: 'approved'.
+alter table cash_movements add column if not exists status text not null default 'approved'
+  check (status in ('pending', 'approved', 'rejected'));
+alter table cash_movements add column if not exists reviewed_by text;
+alter table cash_movements add column if not exists reviewed_at timestamptz;
+create index if not exists cash_movements_pending_idx on cash_movements(shift_id) where status = 'pending';
+-- The reference of a withdrawal a manager removed. Deleting the row erased the
+-- reference, so a retry whose first reply was lost wrote the same cash again
+-- after the correction. Written in the removal's own transaction; a retry
+-- finds it and answers with the removal instead of inserting.
+create table if not exists cash_withdrawal_retired_refs (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  request_ref   uuid not null,
+  shift_id      uuid not null,
+  movement_id   uuid not null,
+  amount        numeric not null,
+  note          text,
+  purpose       text not null,
+  currency      text not null,
+  retired_at    timestamptz not null default now(),
+  primary key (restaurant_id, request_ref),
+  foreign key (restaurant_id, shift_id) references cash_shifts(restaurant_id, id) on delete cascade
+);
+alter table cash_withdrawal_retired_refs enable row level security;
+revoke all on cash_withdrawal_retired_refs from anon;
+revoke all on cash_withdrawal_retired_refs from authenticated;
+grant all on cash_withdrawal_retired_refs to service_role;
+
+-- The shift that collected a cash sale (bl39 finding 2). created_at is when
+-- the money was posted, and recorded_at when the server wrote it; neither says
+-- which drawer holds the cash. A sale captured while shift A was open and
+-- posted after A closed went into shift B's window: A showed an overage, B a
+-- matching shortage. Null on older rows and on sales rung with no shift open,
+-- which keep the timestamp window. Set once, by ring_pos_sale_v3.
+alter table payments add column if not exists cash_shift_id uuid references cash_shifts(id) on delete set null;
+create index if not exists payments_cash_shift_idx on payments(cash_shift_id) where cash_shift_id is not null;
+
+-- Saldo cash loads a shift's drawer took (Saldo, PR 3 of 6): money in the
+-- drawer, never a sale. PL/pgSQL so cash_shift_totals can be created here,
+-- before the saldo tables at the end of this file; it plans its query only
+-- when it first runs. Internal.
+create or replace function public.saldo_shift_cash_loads_v1(p_restaurant uuid, p_shift uuid, p_until timestamptz)
+returns numeric language plpgsql stable security definer set search_path = '' as $$
+declare v_cents bigint;
+begin
+  select coalesce(sum(f.amount_cents), 0) into v_cents from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.cash_shift_id = p_shift and f.rail = 'cash'
+     and f.status = 'credited' and f.credited_at <= p_until;
+  return v_cents / 100.0;
+end $$;
+revoke all on function public.saldo_shift_cash_loads_v1(uuid, uuid, timestamptz) from public, anon, authenticated, service_role;
+
+-- Saldo cash handed back out of a shift's drawer (PR 5b): a cash top-up
+-- refunded, or a failed refund paid by hand. It counts in the shift that paid
+-- it, whenever the top-up came in. PL/pgSQL for the same reason. Internal.
+create or replace function public.saldo_shift_cash_refunds_v1(p_restaurant uuid, p_shift uuid, p_until timestamptz)
+returns numeric language plpgsql stable security definer set search_path = '' as $$
+declare v_cents bigint;
+begin
+  select coalesce(sum(p.amount_cents), 0) into v_cents from public.saldo_refund_payouts p
+   where p.restaurant_id = p_restaurant and p.cash_shift_id = p_shift and p.method = 'cash' and p.paid_at <= p_until;
+  return v_cents / 100.0;
+end $$;
+revoke all on function public.saldo_shift_cash_refunds_v1(uuid, uuid, timestamptz) from public, anon, authenticated, service_role;
+
 -- One calculation for both the signed close and the later review. Aggregate
 -- inside Postgres: PostgREST's row cap must never cut a busy shift short.
 create or replace function public.cash_shift_totals(p_restaurant uuid, p_shift uuid, p_until timestamptz)
@@ -11321,7 +13270,13 @@ returns jsonb language sql stable security definer set search_path = public as $
     select coalesce(sum(p.amount), 0) amount, coalesce(sum(p.tip), 0) tip from payments p, s
       where p.restaurant_id = p_restaurant and p.currency = s.currency
         and p.method = 'cash' and nullif(p.actor_email, '') is not null
-        and p.created_at between s.opened_at and s.until_at
+        -- A sale bound to the shift that collected it counts there, even when
+        -- it was posted after that shift closed; never in the next one
+        -- (bl39 finding 2). Unbound rows keep the timestamp window.
+        -- Bound rows by when the server wrote them: an offline sale is dated
+        -- by its device clock, which may run minutes ahead of the close.
+        and (p.cash_shift_id = s.id and coalesce(p.recorded_at, p.created_at) <= p_until
+          or p.cash_shift_id is null and p.created_at between s.opened_at and s.until_at)
   ), returns as (
     -- The tip part of a cash return comes out of the shift's tips too: MX$110
     -- with MX$10 tip, refunded whole, read "sales MX$0, of which tips MX$10"
@@ -11348,7 +13303,8 @@ returns jsonb language sql stable security definer set search_path = public as $
     select coalesce(sum(m.amount), 0) amount,
       coalesce(sum(m.amount) filter (where m.purpose = 'tips'), 0) tips_out
       from cash_movements m, s
-      where m.restaurant_id = p_restaurant and m.shift_id = s.id
+      -- A cashier's withdrawal is cash out only once a manager approves it.
+      where m.restaurant_id = p_restaurant and m.shift_id = s.id and m.status = 'approved'
         and m.kind = 'withdrawal' and m.currency = s.currency
   ), unclassified as (
     -- Held receipts resolved without a sale whose cash stayed in this drawer:
@@ -11369,16 +13325,53 @@ returns jsonb language sql stable security definer set search_path = public as $
     'cashSales', round(r.amount - f.amount - h.amount, 2), 'tips', greatest(0, round(r.tip - f.tip, 2)), 'withdrawn', round(w.amount, 2),
     'tips_out', round(w.tips_out, 2),
     'unclassifiedCash', round(u.amount, 2), 'unclassifiedCashByCurrency', uc.amounts,
-    'expected', round(s.opening_amount + r.amount + u.amount - f.amount - h.amount - w.amount, 2))
+    -- Saldo cash loads: in the drawer, not in sales (Saldo, PR 3 of 6).
+    'saldoLoads', round(sl.amount, 2),
+    -- Saldo cash handed back: out of the drawer, not off sales (PR 5b).
+    'saldoRefunds', round(sr.amount, 2),
+    'expected', round(s.opening_amount + r.amount + u.amount + sl.amount - sr.amount - f.amount - h.amount - w.amount, 2))
     from s cross join receipts r cross join returns f cross join old_returns h cross join withdrawals w
-      cross join unclassified u cross join unclassified_currencies uc;
+      cross join unclassified u cross join unclassified_currencies uc
+      cross join lateral (select public.saldo_shift_cash_loads_v1(p_restaurant, s.id, s.until_at) amount) sl
+      cross join lateral (select public.saldo_shift_cash_refunds_v1(p_restaurant, s.id, s.until_at) amount) sr;
 $$;
 revoke all on function public.cash_shift_totals(uuid, uuid, timestamptz) from public, anon, authenticated;
 grant execute on function public.cash_shift_totals(uuid, uuid, timestamptz) to service_role;
 
+-- Who takes cash out without a second person: the owner and managers, as the
+-- route resolved the signed-in role. Anything else waits, an unknown role too.
+create or replace function public.cash_withdrawal_status(p_role text)
+returns text language sql immutable set search_path = public as $$
+  select case when p_role in ('owner', 'manager') then 'approved' else 'pending' end;
+$$;
+revoke all on function public.cash_withdrawal_status(text) from public, anon, authenticated;
+grant execute on function public.cash_withdrawal_status(text) to service_role;
+
+-- Cash cannot leave a drawer that does not hold it: a withdrawal that would
+-- take expected cash below zero is refused (MX$250 out of MX$100). Called by
+-- every writer under the money lock, after it locked the open shift. A new
+-- withdrawal also has to leave room for those still awaiting approval; an
+-- approval counts only what is already approved.
+create or replace function public.check_cash_withdrawal_room(p_restaurant uuid, p_shift uuid, p_amount numeric, p_count_pending boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_room numeric;
+begin
+  v_room := (public.cash_shift_totals(p_restaurant, p_shift, clock_timestamp())->>'expected')::numeric;
+  if p_count_pending then
+    v_room := v_room - coalesce((select sum(amount) from cash_movements where restaurant_id = p_restaurant
+      and shift_id = p_shift and kind = 'withdrawal' and status = 'pending'), 0);
+  end if;
+  if v_room is null or v_room - p_amount < 0 then
+    raise exception 'withdrawal exceeds the drawer' using errcode = 'PT422', detail = round(greatest(coalesce(v_room, 0), 0), 2)::text;
+  end if;
+end;
+$$;
+revoke all on function public.check_cash_withdrawal_room(uuid, uuid, numeric, boolean) from public, anon, authenticated;
+grant execute on function public.check_cash_withdrawal_room(uuid, uuid, numeric, boolean) to service_role;
+
 create or replace function public.close_cash_shift(p_restaurant uuid, p_shift uuid, p_counted numeric, p_actor text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare s cash_shifts; v_at timestamptz; v_sum jsonb; v_difference numeric; v_waiting int;
+declare s cash_shifts; v_at timestamptz; v_sum jsonb; v_difference numeric; v_waiting int; v_pending int;
 begin
   perform public.lock_restaurant_money(p_restaurant);
   select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_shift and closed_at is null for update;
@@ -11390,6 +13383,11 @@ begin
   select count(*) into v_waiting from offline_sale_queue
     where restaurant_id = p_restaurant and approved_at is null and resolved_at is null and body->>'method' = 'cash';
   if v_waiting > 0 then return jsonb_build_object('outcome', 'held_cash', 'waiting', v_waiting); end if;
+  -- A withdrawal awaiting approval is not in expected cash yet. Signed now,
+  -- the count would carry it as a shortage nobody could approve afterwards.
+  select count(*) into v_pending from cash_movements
+    where restaurant_id = p_restaurant and shift_id = s.id and kind = 'withdrawal' and status = 'pending';
+  if v_pending > 0 then return jsonb_build_object('outcome', 'pending_withdrawals', 'waiting', v_pending); end if;
   -- now() is the transaction's start, possibly before waiting for the lock.
   -- The count includes every earlier writer, so date it after that wait.
   v_at := clock_timestamp();
@@ -11407,9 +13405,13 @@ grant execute on function public.close_cash_shift(uuid, uuid, numeric, text) to 
 -- five-argument version stays for the route still running during a deploy
 -- (its rows take the column's 'other'), and a call naming p_purpose can only
 -- mean this one. A default would make PostgREST's five-argument call ambiguous.
-create or replace function public.create_cash_withdrawal(p_restaurant uuid, p_shift uuid, p_amount numeric, p_note text, p_actor text, p_purpose text)
+--
+-- p_role is the signed-in role as the route resolved it (2026-11-25): a
+-- cashier's withdrawal is saved 'pending' (cash_withdrawal_status), and no
+-- withdrawal may take expected cash below zero (check_cash_withdrawal_room).
+create or replace function public.create_cash_withdrawal(p_restaurant uuid, p_shift uuid, p_amount numeric, p_note text, p_actor text, p_role text, p_purpose text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare s cash_shifts; v_id uuid;
+declare s cash_shifts; v_id uuid; v_status text := public.cash_withdrawal_status(p_role);
 begin
   perform public.lock_restaurant_money(p_restaurant);
   select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_shift and closed_at is null for update;
@@ -11417,10 +13419,19 @@ begin
   if p_amount is null or p_amount <= 0 or p_amount > 1000000 or p_amount <> round(p_amount, 2)
     or p_purpose is null or p_purpose not in ('tips', 'other')
     or nullif(btrim(p_actor), '') is null then raise exception 'invalid cash withdrawal'; end if;
-  insert into cash_movements(restaurant_id, shift_id, currency, kind, amount, note, actor_email, purpose, created_at)
-    values(p_restaurant, s.id, s.currency, 'withdrawal', p_amount, p_note, p_actor, p_purpose, clock_timestamp()) returning id into v_id;
-  return jsonb_build_object('id', v_id, 'currency', s.currency);
+  perform public.check_cash_withdrawal_room(p_restaurant, s.id, p_amount, true);
+  insert into cash_movements(restaurant_id, shift_id, currency, kind, status, amount, note, actor_email, purpose, created_at)
+    values(p_restaurant, s.id, s.currency, 'withdrawal', v_status, p_amount, p_note, p_actor, p_purpose, clock_timestamp()) returning id into v_id;
+  return jsonb_build_object('id', v_id, 'currency', s.currency, 'status', v_status);
 end;
+$$;
+revoke all on function public.create_cash_withdrawal(uuid, uuid, numeric, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.create_cash_withdrawal(uuid, uuid, numeric, text, text, text, text) to service_role;
+-- The deployed route's signature, kept for the deploy window: it knows no
+-- role, so it records as it always has, approved, but under the same cap.
+create or replace function public.create_cash_withdrawal(p_restaurant uuid, p_shift uuid, p_amount numeric, p_note text, p_actor text, p_purpose text)
+returns jsonb language sql security definer set search_path = public as $$
+  select public.create_cash_withdrawal(p_restaurant, p_shift, p_amount, p_note, p_actor, 'manager'::text, p_purpose);
 $$;
 revoke all on function public.create_cash_withdrawal(uuid, uuid, numeric, text, text, text) from public, anon, authenticated;
 grant execute on function public.create_cash_withdrawal(uuid, uuid, numeric, text, text, text) to service_role;
@@ -11440,11 +13451,52 @@ begin
   delete from cash_movements where restaurant_id = p_restaurant and shift_id = s.id and id = p_movement and kind = 'withdrawal'
     returning * into m;
   if not found then return null; end if;
+  -- Its reference outlives it, in this same transaction: a retry of the request
+  -- that wrote it answers with this removal instead of writing it again.
+  if m.request_ref is not null then
+    insert into cash_withdrawal_retired_refs(restaurant_id, request_ref, shift_id, movement_id, amount, note, purpose, currency)
+      values(p_restaurant, m.request_ref, m.shift_id, m.id, m.amount, m.note, m.purpose, m.currency)
+      on conflict (restaurant_id, request_ref) do nothing;
+  end if;
   return jsonb_build_object('amount', m.amount, 'note', m.note, 'currency', m.currency);
 end;
 $$;
 revoke all on function public.delete_cash_withdrawal(uuid, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.delete_cash_withdrawal(uuid, uuid, uuid) to service_role;
+
+-- A manager approves or rejects a cashier's pending withdrawal, in the shift
+-- still open. Approved, it must still fit in the drawer as it is now. The same
+-- decision again answers the first; a different one is refused.
+create or replace function public.review_cash_withdrawal(p_restaurant uuid, p_shift uuid, p_movement uuid, p_actor text, p_role text, p_decision text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare s cash_shifts; m cash_movements;
+begin
+  if p_role is null or p_role not in ('owner', 'manager') then raise exception 'manager required'; end if;
+  if p_decision is null or p_decision not in ('approved', 'rejected') or nullif(btrim(p_actor), '') is null then
+    raise exception 'invalid withdrawal review';
+  end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_shift and closed_at is null for update;
+  if not found then return null; end if;
+  select * into m from cash_movements where restaurant_id = p_restaurant and shift_id = s.id and id = p_movement
+    and kind = 'withdrawal' for update;
+  if not found then return null; end if;
+  if m.status <> 'pending' then
+    if m.status = p_decision and m.reviewed_by is not null then
+      return jsonb_build_object('id', m.id, 'status', m.status, 'amount', m.amount, 'note', m.note,
+        'currency', m.currency, 'actor', m.actor_email, 'repeat', true);
+    end if;
+    return jsonb_build_object('outcome', 'decided', 'status', m.status);
+  end if;
+  if p_decision = 'approved' then perform public.check_cash_withdrawal_room(p_restaurant, s.id, m.amount, false); end if;
+  update cash_movements set status = p_decision, reviewed_by = p_actor, reviewed_at = clock_timestamp()
+    where restaurant_id = p_restaurant and id = m.id;
+  return jsonb_build_object('id', m.id, 'status', p_decision, 'amount', m.amount, 'note', m.note,
+    'currency', m.currency, 'actor', m.actor_email);
+end;
+$$;
+revoke all on function public.review_cash_withdrawal(uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.review_cash_withdrawal(uuid, uuid, uuid, text, text, text) to service_role;
 
 -- A shift can belong to today's handover even if it opened yesterday, or its
 -- count was corrected by a receipt that arrived today with an earlier date.
@@ -11455,7 +13507,8 @@ returns setof public.cash_shifts language sql stable security definer set search
     or exists(select 1 from payments p where p.restaurant_id = p_restaurant and p.currency = s.currency
       and p.method = 'cash' and nullif(p.actor_email, '') is not null
       and p.recorded_at >= p_day_start and p.recorded_at > s.closed_at
-      and p.created_at between s.opened_at and s.closed_at)
+      and (p.cash_shift_id = s.id
+        or p.cash_shift_id is null and p.created_at between s.opened_at and s.closed_at))
     -- Held cash retained or returned, received into a shift already closed and
     -- counted there as an approval would be: that shift's count changed today
     -- too (full review M1).
@@ -11479,10 +13532,18 @@ alter table public.terminal_deposits add column if not exists return_ids text[];
 alter table public.terminal_deposits add column if not exists fee_pct numeric;
 
 -- Allocation dates distinguish a same-day void (fee reversed) from a later refund.
+-- Saldo's terminal money is in the same deposits (PR 5c): a top-up charged on the
+-- terminal is a receipt, and one given back there is its return. An online top-up
+-- given back on the terminal has no receipt here: it carries no payment and an
+-- earlier date, so no day's sales absorb it and the bank's debit is counted whole.
+-- plpgsql, because the Saldo tables are created further down this file.
 create or replace function public.terminal_deposit_ledger_v1(p_restaurant uuid, p_currency text)
 returns table(id text, payment_id uuid, amount numeric, tip numeric, created_at timestamptz,
   recorded_at timestamptz, voided_at timestamptz, returned_at timestamptz, order_id uuid, terminal_ref text)
-language sql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  return query
   select p.id::text, p.id, p.amount,
     case when p.tip > 0 then p.tip when abs(o.total - p.amount) < 0.005 then coalesce(o.tip, 0) else 0 end,
     p.created_at, p.recorded_at,
@@ -11501,7 +13562,21 @@ language sql stable security definer set search_path = public as $$
   join payments p on p.id = pa.payment_id and p.restaurant_id = p_restaurant
   where r.restaurant_id = p_restaurant and r.currency = p_currency and r.source = 'terminal'
     and r.status = 'succeeded' and r.completed_at is not null
-    and p.currency = p_currency and p.method = 'card' and p.stripe_payment_intent is null;
+    and p.currency = p_currency and p.method = 'card' and p.stripe_payment_intent is null
+  union all
+  select f.id::text, f.id, f.amount_cents / 100.0, 0::numeric, f.credited_at, f.credited_at,
+    null::timestamptz, null::timestamptz, null::uuid, f.source_ref
+  from saldo_fundings f
+  where f.restaurant_id = p_restaurant and f.currency = p_currency and f.rail = 'terminal' and f.status = 'credited'
+  union all
+  select 'saldo:' || x.id, f.id, x.amount_cents / 100.0, 0::numeric,
+    coalesce(f.credited_at, x.paid_at - interval '2 days'), x.paid_at,
+    null::timestamptz, x.paid_at, null::uuid, x.terminal_ref
+  from saldo_refund_payouts x
+  left join saldo_refunds g on g.id = x.refund_id and g.restaurant_id = p_restaurant
+  left join saldo_fundings f on f.id = g.funding_id and f.restaurant_id = p_restaurant and f.rail = 'terminal'
+  where x.restaurant_id = p_restaurant and x.currency = p_currency and x.method = 'terminal';
+end;
 $$;
 revoke all on function public.terminal_deposit_ledger_v1(uuid, text) from public, anon, authenticated;
 grant execute on function public.terminal_deposit_ledger_v1(uuid, text) to service_role;
@@ -11528,11 +13603,15 @@ begin
   if exists(select 1 from terminal_deposits where restaurant_id = p_restaurant and sales_day = p_day and currency = p_currency) then
     return jsonb_build_object('error', 'marked');
   end if;
-  with ledger as materialized (
-    select *, (created_at at time zone v_zone)::date sale_day
-    from public.terminal_deposit_ledger_v1(p_restaurant, p_currency)
-  ), marks as materialized (
+  -- A payment a signed deposit holds stays on that deposit's day. After a
+  -- time-zone change moved a signed MX$100 from Nov 23 to Nov 24, Nov 24
+  -- offered it again and both deposits held it (2026-11-25).
+  with marks as materialized (
     select * from terminal_deposits where restaurant_id = p_restaurant and currency = p_currency
+  ), ledger as materialized (
+    select l.*, coalesce((select d.sales_day from marks d where l.payment_id = any(d.payment_ids)
+        order by d.sales_day limit 1), (l.created_at at time zone v_zone)::date) sale_day
+    from public.terminal_deposit_ledger_v1(p_restaurant, p_currency) l
   ), returns as (
     select id, payment_id, amount, sale_day, returned_at at_time, (returned_at at time zone v_zone)::date as day
       from ledger where returned_at is not null
@@ -11573,6 +13652,10 @@ begin
   into v_expected, v_payments, v_returns, v_has_sales, v_has_returns;
   -- A day with no sales may still owe the bank its returns (sweep 11, finding 6).
   if not v_has_sales and not v_has_returns then return jsonb_build_object('error', 'no_sales'); end if;
+  -- One payment, one deposit: never sign a receipt another deposit holds.
+  if exists(select 1 from terminal_deposits d where d.restaurant_id = p_restaurant and d.payment_ids && v_payments) then
+    return jsonb_build_object('error', 'already_signed');
+  end if;
   -- Calculate and insert before releasing the settlement lock. A later receipt
   -- is outside payment_ids even if its recorded_at was set before it waited.
   insert into terminal_deposits(restaurant_id, sales_day, currency, expected, received, note, recorded_by,
@@ -11684,13 +13767,15 @@ grant execute on function public.order_intent_result(uuid, uuid, text) to servic
 
 -- A deferred phone checkout has no payment reference, till reference, account
 -- or sitting. Unpaid alone also describes table bills and account charges.
+-- A pickup order is prepaid online and never takes a pay-later place
+-- (`fulfilment` is added with order ahead, further down this file).
 -- Count only the last service window so forgotten tickets cannot block tomorrow.
 create or replace function public.counter_pay_later_full(p_restaurant uuid)
 returns boolean language sql stable security definer set search_path = public as $$
   select count(*) >= 25 from orders
     where restaurant_id = p_restaurant
       and table_id is null and table_label is null and session_id is null
-      and account_id is null and pos_ref is null
+      and account_id is null and pos_ref is null and fulfilment = 'standard'
       and stripe_session_id is null and stripe_payment_intent is null and pay_method is null
       and not paid and not written_off and status not in ('cancelled', 'pending_payment')
       and created_at >= now() - interval '3 hours';
@@ -11702,7 +13787,7 @@ create or replace function public.create_order_intent(
   p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
   p_inventory boolean, p_threshold int, p_coupon jsonb
 ) returns jsonb language plpgsql security definer set search_path = public as $$
-declare v_result jsonb; v_stock jsonb; v_reservation uuid; v_id uuid; v_coupon coupons;
+declare v_result jsonb; v_stock jsonb; v_reservation uuid; v_id uuid; v_coupon uuid;
 begin
   perform public.lock_restaurant_money(p_restaurant);
   perform pg_advisory_xact_lock(hashtextextended(p_restaurant::text || p_ref::text, 20));
@@ -11722,13 +13807,12 @@ begin
       if not (v_stock->>'ok')::boolean then return v_stock; end if;
     end if;
     if p_coupon is not null then
-      select * into v_coupon from coupons where id = (p_coupon->>'id')::uuid and restaurant_id = p_restaurant for update;
-      -- Judged on the subtotal before the coupon, as the route judged it.
-      if not found or v_coupon.staff_only
-        or v_coupon.min_subtotal > coalesce((p_coupon->>'eligible_subtotal')::numeric, (p_order->>'subtotal')::numeric)
-        or (v_coupon.kind, v_coupon.value, v_coupon.code) is distinct from
-           (p_coupon->>'kind', (p_coupon->>'value')::numeric, p_coupon->>'code')
-        or public.redeem_coupon(v_coupon.id) is null then
+      v_coupon := (p_coupon->>'id')::uuid;
+      -- The route prices the subtotal before the coupon. Keep the fallback
+      -- for callers deployed before eligible_subtotal was sent separately.
+      if public.redeem_coupon(v_coupon, p_restaurant, p_coupon || jsonb_build_object(
+        'eligible_subtotal', coalesce((p_coupon->>'eligible_subtotal')::numeric, (p_order->>'subtotal')::numeric)
+      )) is null then
         raise exception using errcode = 'PT020', message = 'coupon unavailable';
       end if;
     end if;
@@ -11750,9 +13834,11 @@ begin
       insert into coupon_redemptions(restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
       -- promo_detail is null when the cart's discount is 0, and the amount is
       -- required: recorded as 0, as logCheckoutCoupon records it.
-      values(p_restaurant, v_coupon.id, v_id, v_coupon.code, coalesce((p_order->'promo_detail'->>'coupon')::numeric, 0), clock_timestamp());
+      values(p_restaurant, v_coupon, v_id, p_coupon->>'code', coalesce((p_order->'promo_detail'->>'coupon')::numeric, 0), clock_timestamp());
     end if;
   exception when sqlstate 'PT020' then return '{"couponReason":"limitReached"}'::jsonb;
+    -- Older checkout routes still read couponReason before the new app ships.
+    when sqlstate 'PT022' then return '{"couponReason":"limitReached","couponChanged":true}'::jsonb;
     when sqlstate 'PT021' then return public.order_intent_result(p_restaurant, p_ref, p_scope);
   end;
   return (public.order_intent_result(p_restaurant, p_ref, p_scope) - 'repeat') || jsonb_build_object('low', coalesce(v_stock->'low', '[]'::jsonb));
@@ -11761,11 +13847,39 @@ $$;
 revoke all on function public.create_order_intent(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb) from public, anon, authenticated;
 grant execute on function public.create_order_intent(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb) to service_role;
 
--- Required purpose, as create_cash_withdrawal above.
-create or replace function public.create_cash_withdrawal_once(
-  p_restaurant uuid, p_shift uuid, p_amount numeric, p_note text, p_actor text, p_ref uuid, p_purpose text
+-- A waiter's round with a retry reference, saved only into an open sitting.
+-- A replay answers first (its order is already on the bill, whatever the
+-- sitting did since); a new round holds the sitting FOR SHARE while
+-- create_order_intent inserts it, in this same transaction (bl33 #1).
+create or replace function public.create_table_order_intent_v2(
+  p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int
 ) returns jsonb language plpgsql security definer set search_path = public as $$
-declare s cash_shifts; m cash_movements;
+declare v_result jsonb; v_session uuid := (p_order->>'session_id')::uuid;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform pg_advisory_xact_lock(hashtextextended(p_restaurant::text || p_ref::text, 20));
+  v_result := public.order_intent_result(p_restaurant, p_ref, p_scope);
+  if v_result is not null then return v_result; end if;
+  if v_session is null or p_order->>'table_id' is null then raise exception 'table order needs a sitting'; end if;
+  perform 1 from table_sessions
+   where id = v_session and restaurant_id = p_restaurant
+     and table_id = (p_order->>'table_id')::uuid and closed_at is null
+   for share;
+  if not found then return '{"sittingClosed":true}'::jsonb; end if;
+  return public.create_order_intent(p_restaurant, p_ref, p_scope, p_order, p_demand, p_inventory, p_threshold, null);
+end;
+$$;
+revoke all on function public.create_table_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int) from public, anon, authenticated;
+grant execute on function public.create_table_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int) to service_role;
+
+-- Required purpose and role, as create_cash_withdrawal above: pending for a
+-- cashier, capped at the drawer. A reference a manager retired by removing its
+-- withdrawal answers with that removal (2026-11-25).
+create or replace function public.create_cash_withdrawal_once(
+  p_restaurant uuid, p_shift uuid, p_amount numeric, p_note text, p_actor text, p_ref uuid, p_role text, p_purpose text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare s cash_shifts; m cash_movements; r cash_withdrawal_retired_refs; v_status text := public.cash_withdrawal_status(p_role);
 begin
   if p_purpose is null or p_purpose not in ('tips', 'other') then
     raise exception 'invalid cash withdrawal purpose';
@@ -11777,18 +13891,36 @@ begin
     if (m.shift_id, m.amount, m.note, m.purpose) is distinct from (p_shift, p_amount, p_note, p_purpose) then
       raise exception 'reference belongs to another withdrawal' using errcode = 'PT409';
     end if;
-    return jsonb_build_object('id', m.id, 'currency', m.currency);
+    return jsonb_build_object('id', m.id, 'currency', m.currency, 'status', m.status);
+  end if;
+  -- Removed by a manager after this request first committed: the retry must
+  -- not write the cash again over that correction.
+  select * into r from cash_withdrawal_retired_refs where restaurant_id = p_restaurant and request_ref = p_ref;
+  if found then
+    if (r.shift_id, r.amount, r.note, r.purpose) is distinct from (p_shift, p_amount, p_note, p_purpose) then
+      raise exception 'reference belongs to another withdrawal' using errcode = 'PT409';
+    end if;
+    return jsonb_build_object('id', r.movement_id, 'currency', r.currency, 'outcome', 'removed');
   end if;
   select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_shift and closed_at is null for update;
   if not found then return null; end if;
   if p_ref is null or p_amount is null or p_amount <= 0 or p_amount > 1000000 or p_amount <> round(p_amount, 2)
     or nullif(btrim(p_actor), '') is null then raise exception 'invalid cash withdrawal'; end if;
-  insert into cash_movements(restaurant_id, shift_id, request_ref, currency, kind, amount, note, actor_email, purpose, created_at)
-    values(p_restaurant, s.id, p_ref, s.currency, 'withdrawal', p_amount, p_note, p_actor, p_purpose, clock_timestamp())
+  perform public.check_cash_withdrawal_room(p_restaurant, s.id, p_amount, true);
+  insert into cash_movements(restaurant_id, shift_id, request_ref, currency, kind, status, amount, note, actor_email, purpose, created_at)
+    values(p_restaurant, s.id, p_ref, s.currency, 'withdrawal', v_status, p_amount, p_note, p_actor, p_purpose, clock_timestamp())
     on conflict (shift_id, request_ref) where request_ref is not null do nothing returning * into m;
   if m.id is null then raise exception 'withdrawal reference changed' using errcode = 'PT409'; end if;
-  return jsonb_build_object('id', m.id, 'currency', m.currency);
+  return jsonb_build_object('id', m.id, 'currency', m.currency, 'status', m.status);
 end;
+$$;
+revoke all on function public.create_cash_withdrawal_once(uuid, uuid, numeric, text, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.create_cash_withdrawal_once(uuid, uuid, numeric, text, text, uuid, text, text) to service_role;
+-- The deployed route's signature, for the deploy window: approved, as before.
+create or replace function public.create_cash_withdrawal_once(
+  p_restaurant uuid, p_shift uuid, p_amount numeric, p_note text, p_actor text, p_ref uuid, p_purpose text
+) returns jsonb language sql security definer set search_path = public as $$
+  select public.create_cash_withdrawal_once(p_restaurant, p_shift, p_amount, p_note, p_actor, p_ref, 'manager'::text, p_purpose);
 $$;
 revoke all on function public.create_cash_withdrawal_once(uuid, uuid, numeric, text, text, uuid, text) from public, anon, authenticated;
 grant execute on function public.create_cash_withdrawal_once(uuid, uuid, numeric, text, text, uuid, text) to service_role;
@@ -11849,6 +13981,53 @@ end;
 $$;
 revoke all on function public.record_purchase_once_v2(uuid, uuid, numeric, numeric, text, uuid) from public, anon, authenticated;
 grant execute on function public.record_purchase_once_v2(uuid, uuid, numeric, numeric, text, uuid) to service_role;
+
+-- The pack size the form showed is part of what was entered. Read before the
+-- lock, another manager's change from 1 L to 2 L turned two packs for MX$100
+-- into 4 L at MX$25/L (2026-11-25). Compared under the ingredient row lock,
+-- which the pack-size edit also takes, a changed size is refused with PT412.
+-- New signatures, so the deployed callers keep theirs until the route moves.
+create or replace function public.record_purchase_v2(
+  p_restaurant uuid, p_ingredient uuid, p_packs numeric, p_total numeric, p_actor text, p_pack_size numeric
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_size numeric;
+begin
+  perform public.lock_ingredient_movements(p_restaurant);
+  select pack_size into v_size from ingredients
+   where id = p_ingredient and restaurant_id = p_restaurant and archived_at is null for update;
+  if not found then return null; end if;
+  if p_pack_size is null or v_size is distinct from p_pack_size then
+    raise exception 'pack size changed' using errcode = 'PT412';
+  end if;
+  return public.record_purchase(p_restaurant, p_ingredient, p_packs, p_total, p_actor);
+end;
+$$;
+revoke all on function public.record_purchase_v2(uuid, uuid, numeric, numeric, text, numeric) from public, anon, authenticated;
+grant execute on function public.record_purchase_v2(uuid, uuid, numeric, numeric, text, numeric) to service_role;
+
+-- A retry of a purchase already saved answers with it first: its quantity was
+-- fixed when it was saved, so a pack size changed since must not refuse it,
+-- or the client would read a saved delivery as lost and enter it again.
+create or replace function public.record_purchase_once_v3(
+  p_restaurant uuid, p_ingredient uuid, p_packs numeric, p_total numeric, p_actor text, p_ref uuid, p_pack_size numeric
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_size numeric;
+begin
+  perform public.lock_ingredient_movements(p_restaurant);
+  if exists(select 1 from ingredient_purchases where restaurant_id = p_restaurant and request_ref = p_ref) then
+    return public.record_purchase_once_v2(p_restaurant, p_ingredient, p_packs, p_total, p_actor, p_ref);
+  end if;
+  select pack_size into v_size from ingredients
+   where id = p_ingredient and restaurant_id = p_restaurant and archived_at is null for update;
+  if not found then return null; end if;
+  if p_pack_size is null or v_size is distinct from p_pack_size then
+    raise exception 'pack size changed' using errcode = 'PT412';
+  end if;
+  return public.record_purchase_once_v2(p_restaurant, p_ingredient, p_packs, p_total, p_actor, p_ref);
+end;
+$$;
+revoke all on function public.record_purchase_once_v3(uuid, uuid, numeric, numeric, text, uuid, numeric) from public, anon, authenticated;
+grant execute on function public.record_purchase_once_v3(uuid, uuid, numeric, numeric, text, uuid, numeric) to service_role;
 
 create or replace function public.record_waste_once_v2(
   p_restaurant uuid, p_ingredient uuid, p_item uuid, p_quantity numeric,
@@ -11957,7 +14136,7 @@ begin
   -- The old closer still computes and signs the count under this same lock.
   v_result := public.close_cash_shift(p_restaurant, p_shift, p_counted, p_actor);
   if v_result is null then return null; end if;
-  if v_result->>'outcome' = 'held_cash' then return v_result; end if;
+  if v_result->>'outcome' in ('held_cash', 'pending_withdrawals') then return v_result; end if;
   update cash_shifts set close_ref = p_ref, close_result = v_result where restaurant_id = p_restaurant and id = p_shift;
   return v_result;
 end;
@@ -12030,10 +14209,12 @@ begin
     and currency = p_currency and not paid and not written_off and account_id is null
     and status not in ('cancelled','pending_payment');
   -- A divided bill with a slot paid or held is collected by its slots: the
-  -- cancel below would free a paid slot (split contract, decision 5).
+  -- cancel below would free a paid slot (split contract, decision 5). Only a
+  -- split over these orders: a peso split no longer blocks collecting a
+  -- dollar order at the same sitting (sweep-bills 6).
   if exists(select 1 from bill_splits b join bill_split_slots s on s.split_id = b.id
     where b.restaurant_id = p_restaurant and b.model_version = 2 and b.status = 'locked'
-      and b.session_id in (select session_id from orders where id = any(v_ids))
+      and b.order_ids && v_ids
       and (s.payment_id is not null or s.reserved_checkout_id is not null)) then
     return jsonb_build_object('outcome','split');
   end if;
@@ -12071,7 +14252,8 @@ begin
         v_tip + round(v_take * least(v_row.owed,v_row.old_tip) / v_row.owed,2),p_method,p_actor,
         p_ref || '#' || v_row.session_id::text, clock_timestamp());
     update bill_splits set status = 'cancelled' where restaurant_id = p_restaurant
-      and session_id = v_row.session_id and status in ('proposed','locked');
+      and session_id = v_row.session_id and status in ('proposed','locked')
+      and (order_ids && v_ids or cardinality(order_ids) = 0);
     v_first := false;
     v_left := v_left - v_take;
   end loop;
@@ -12486,6 +14668,7 @@ begin
   select count(distinct restaurant_id), min(restaurant_id::text)::uuid into v_tenants, v_restaurant from (
     select restaurant_id from diner_checkouts where stripe_account_id = p_account and livemode = p_live and stripe_payment_intent = p_intent
     union select restaurant_id from payments where stripe_account_id = p_account and stripe_payment_intent = p_intent
+    union select restaurant_id from saldo_fundings where stripe_account_id = p_account and livemode = p_live and stripe_payment_intent = p_intent
   ) provenance;
   if v_tenants = 0 then select id into v_restaurant from restaurants where stripe_account_id = p_account;
   elsif v_tenants > 1 then v_restaurant := null; end if;
@@ -12519,7 +14702,7 @@ end $$;
 
 create or replace function public.finish_stripe_dispute_event(p_event uuid, p_claim uuid, p_case jsonb, p_movements jsonb)
 returns boolean language plpgsql security definer set search_path = public as $$
-declare e stripe_dispute_events; v_id uuid; v_restaurant uuid; v_state text; m jsonb; v_ids text[]; v_waiting boolean;
+declare e stripe_dispute_events; v_id uuid; v_restaurant uuid; v_state text; m jsonb; v_ids text[]; v_waiting boolean; v_saldo uuid;
 begin
   select * into e from stripe_dispute_events where id = p_event;
   if not found then return false; end if;
@@ -12534,6 +14717,14 @@ begin
   select * into e from stripe_dispute_events where id = p_event for update;
   if e.claim_token is distinct from p_claim or e.state <> 'processing' or e.lease_until <= now() then return false; end if;
   update stripe_dispute_events set restaurant_id = v_restaurant where id = e.id;
+  -- A saldo top-up's charge (PR 5c), read under the money lock: it may have
+  -- been credited after the caller looked for whose charge this is.
+  select f.restaurant_id into v_saldo from public.saldo_funding_of_charge_v1(e.stripe_account_id, e.livemode,
+    p_case->>'stripe_payment_intent') f;
+  if v_saldo is not null then
+    if v_saldo is distinct from v_restaurant then raise exception 'Conflicting dispute ownership'; end if;
+    p_case := p_case || jsonb_build_object('matched', true);
+  end if;
   select coalesce(array_agg(x->>'stripe_balance_transaction_id' order by x->>'stripe_balance_transaction_id'), '{}'),
     exists (select 1 from jsonb_array_elements(p_movements) t group by t->>'currency'
       having sum((t->>'amount_minor')::bigint) < 0) into v_ids, v_waiting from jsonb_array_elements(p_movements) x;
@@ -12587,6 +14778,9 @@ begin
       raise exception 'Conflicting immutable dispute transaction';
     end if;
   end loop;
+  -- What is left of a disputed top-up is frozen, released or debited in the
+  -- same transaction as the evidence for it.
+  if v_saldo is not null then perform public.saldo_apply_dispute_snapshot_v1(v_id); end if;
   -- A review case (no TableTap sale matched) is kept for the platform, but its
   -- event is finished: re-reading Stripe cannot create the missing sale, so
   -- recovery must not poll it forever. Only 'pending' waits for more money.
@@ -12618,7 +14812,6 @@ grant execute on function public.fail_stripe_dispute_event(uuid, uuid, text) to 
 -- every table before them (invariants/money.spec.ts).
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
-alter table diner_checkouts add column if not exists payer_member_id uuid;
 alter table diner_checkouts add column if not exists split_id uuid;
 alter table diner_checkouts add column if not exists split_revision int;
 
@@ -12715,9 +14908,10 @@ begin
   v_fee := least(p_flat_fee_cents, floor(v_debt.food_cents * 0.05)::int);
 
   insert into bill_splits (restaurant_id, session_id, shares, amount, status, proposed_by, locked_at,
-    expires_at, order_ids, food_principal, model_version, revision, currency, fee_budget_cents, request_ref)
+    expires_at, order_ids, food_principal, food_tip_principal, model_version, revision, currency, fee_budget_cents, request_ref)
   values (p_restaurant, p_session, p_shares, v_debt.debt_cents / 100.0, 'locked', coalesce(p_member::text, 'staff'),
-    v_freeze, 'infinity', v_debt.order_ids, v_debt.food_cents / 100.0, 2, 1, p_currency, v_fee, p_ref)
+    v_freeze, 'infinity', v_debt.order_ids, v_debt.food_cents / 100.0,
+    public.split_food_tip_principal(p_restaurant, v_debt.order_ids), 2, 1, p_currency, v_fee, p_ref)
   returning * into v_split;
   insert into bill_split_slots (restaurant_id, split_id, share_no, amount_cents, fee_slice_cents)
   select p_restaurant, v_split.id, s, public.split_cents(v_debt.debt_cents, p_shares, s), public.split_cents(v_fee, p_shares, s)
@@ -13221,6 +15415,9 @@ begin
     return jsonb_build_object('outcome', 'repeat', 'forgiven_cents',
       coalesce((select round(sum(forgiven) * 100) from order_adjustments where restaurant_id = p_restaurant and operation_ref = p_ref), 0));
   end if;
+  -- A pickup is prepaid and never owed, so never forgiven (order ahead).
+  if exists (select 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant
+    and fulfilment <> 'standard') then return jsonb_build_object('outcome', 'pickup'); end if;
 
   -- An approval decides its request first, under a lock: a request another
   -- manager rejected meanwhile forgives nothing (audit #1). Same orders, same
@@ -13459,6 +15656,15 @@ grant execute on function public.retained_order_component_capacity_v1(uuid, uuid
 -- principal is taken first in (payment.created_at, payment.id, allocation.id)
 -- order, then tips in the same order; operations group by source, charge,
 -- account, currency and collector.
+--
+-- A sale paid partly with saldo splits the principal between the balance and
+-- the other tenders first, in the proportion each paid (Saldo, PR 5a): after
+-- returning R of the original principal P, the balance that paid S of it has
+-- had round(S * R / P) back, half a centavo up. The share is always the new
+-- cumulative figure less what already went back, so any sequence of returns
+-- ends at the same centavo and a full return gives each tender exactly what it
+-- paid. Tips were never paid with saldo. Without a saldo receipt this step is
+-- skipped and the plan is the one above.
 create or replace function public.return_on_order_v1(
   p_restaurant uuid, p_order uuid, p_amount_cents int, p_actor text, p_reason text, p_note text, p_ref uuid,
   p_expected_total_cents int, p_expected_tip_cents int, p_expected_service_cents int
@@ -13471,6 +15677,7 @@ declare
   v_pr int; v_tr int; v_sr int; v_fr int; v_rem int;
   v_have_p int := 0; v_have_t int := 0; v_unknown boolean;
   v_left_p int; v_left_t int; v_take_p int; v_take_t int;
+  v_saldo_paid int; v_saldo_back int; v_back int; v_left_s int := 0;
   v_adjustment uuid; v_operation uuid;
   x record; g record;
   v_plan jsonb := '[]'::jsonb;
@@ -13561,12 +15768,31 @@ begin
 
   -- The plan: principal first across the receipts in stable order, then tips.
   v_left_p := v_pr; v_left_t := v_tr;
+  select coalesce(sum(round((a.amount - a.tip) * 100)), 0)::int into v_saldo_paid
+    from payment_allocations a join payments p on p.id = a.payment_id
+   where a.restaurant_id = p_restaurant and a.order_id = o.id and p.method = 'saldo';
+  if v_saldo_paid > 0 then
+    select coalesce(sum(round((r.amount - r.tip) * 100)), 0)::int,
+        coalesce(sum(round((r.amount - r.tip) * 100)) filter (where p.method = 'saldo'), 0)::int
+      into v_back, v_saldo_back
+      from refund_allocations r join payment_allocations a on a.id = r.allocation_id join payments p on p.id = a.payment_id
+     where a.restaurant_id = p_restaurant and a.order_id = o.id;
+    v_left_s := ((2::bigint * v_saldo_paid * (v_back + v_pr) + (v_back + v_p)) / (2::bigint * (v_back + v_p)))::int - v_saldo_back;
+    -- Neither side ever gives back more than it still holds.
+    v_left_s := least(greatest(v_left_s, v_pr - (v_have_p - (v_saldo_paid - v_saldo_back)), 0),
+      v_saldo_paid - v_saldo_back, v_pr);
+    v_left_p := v_pr - v_left_s;
+  end if;
   for x in select (c->>'id')::uuid id, round(((c->>'amount')::numeric - (c->>'tip')::numeric) * 100)::int principal,
-      round((c->>'tip')::numeric * 100)::int tip, p.created_at, p.id payment_id
+      round((c->>'tip')::numeric * 100)::int tip, p.created_at, p.id payment_id, p.method
     from jsonb_array_elements(public.order_refund_coverage(p_restaurant, o.id)) c
     join payments p on p.id = (c->>'payment_id')::uuid
     order by p.created_at, p.id, (c->>'id')::uuid loop
-    v_take_p := least(v_left_p, x.principal); v_left_p := v_left_p - v_take_p;
+    if x.method = 'saldo' then
+      v_take_p := least(v_left_s, x.principal); v_left_s := v_left_s - v_take_p;
+    else
+      v_take_p := least(v_left_p, x.principal); v_left_p := v_left_p - v_take_p;
+    end if;
     v_plan := v_plan || jsonb_build_object('id', x.id, 'p', v_take_p, 't', 0, 'tip_room', x.tip);
   end loop;
   -- Tips, in the same order.
@@ -13580,10 +15806,11 @@ begin
     end loop;
     v_plan := v_new;
   end;
-  if v_left_p <> 0 or v_left_t <> 0 then raise exception 'return plan does not cover its amount'; end if;
+  if v_left_p <> 0 or v_left_s <> 0 or v_left_t <> 0 then raise exception 'return plan does not cover its amount'; end if;
 
   for g in select
       case when c->>'stripe_payment_intent' is not null and c->>'stripe_account_id' is not null then 'stripe'
+        when c->>'method' = 'saldo' then 'saldo'
         when c->>'method' = 'cash' then 'cash' else 'terminal' end as source,
       c->>'currency' as currency, c->>'stripe_account_id' as account, c->>'stripe_payment_intent' as intent,
       case when c->>'stripe_payment_intent' is null then c->>'actor_email' end as collector,
@@ -13600,6 +15827,7 @@ begin
     insert into refund_allocations (restaurant_id, operation_id, allocation_id, amount, tip)
     select p_restaurant, v_operation, (y->>'id')::uuid, (y->>'amount')::numeric, (y->>'tip')::numeric
       from jsonb_array_elements(g.entries) y;
+    if g.source = 'saldo' then perform public.saldo_return_operation_v1(p_restaurant, v_operation, p_actor); end if;
     v_ops := v_ops || jsonb_build_object('id', v_operation, 'source', g.source, 'amount', g.amount, 'tip', g.tip);
   end loop;
 
@@ -13914,7 +16142,7 @@ begin
   -- cannot place is a failed read, never a quiet day (verification 7).
   if exists (select 1 from refund_operations o where o.restaurant_id = p_restaurant
       and (p_currency is null or o.currency = p_currency) and o.status = 'succeeded' and o.source <> 'review'
-      and ((o.source in ('cash', 'terminal') and o.completed_at is null)
+      and ((o.source in ('cash', 'terminal', 'saldo') and o.completed_at is null)
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and (o.stripe_refund_id is null or o.completed_at is null))
         or (o.source = 'stripe' and exists (select 1 from refund_attempts a where a.operation_id = o.id)
@@ -13939,7 +16167,7 @@ begin
     from refund_operations o join order_adjustments d on d.id = o.adjustment_id and d.restaurant_id = o.restaurant_id
     where o.restaurant_id = p_restaurant and (p_currency is null or o.currency = p_currency)
       and o.status = 'succeeded' and o.completed_at is not null
-      and (o.source in ('cash', 'terminal')
+      and (o.source in ('cash', 'terminal', 'saldo')
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and o.stripe_refund_id is not null
           and not exists (select 1 from refund_failures f where f.restaurant_id = o.restaurant_id and f.stripe_refund_id = o.stripe_refund_id)));
@@ -14980,7 +17208,7 @@ begin
   -- cannot place is a failed read, never a quiet day (verification 7).
   if exists (select 1 from refund_operations o where o.restaurant_id = p_restaurant and o.id = any(v_operations)
       and (p_currency is null or o.currency = p_currency) and o.status = 'succeeded' and o.source <> 'review'
-      and ((o.source in ('cash', 'terminal') and o.completed_at is null)
+      and ((o.source in ('cash', 'terminal', 'saldo') and o.completed_at is null)
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and (o.stripe_refund_id is null or o.completed_at is null))
         or (o.source = 'stripe' and exists (select 1 from refund_attempts a where a.operation_id = o.id)
@@ -15006,7 +17234,7 @@ begin
     from refund_operations o join order_adjustments d on d.id = o.adjustment_id and d.restaurant_id = o.restaurant_id
     where o.restaurant_id = p_restaurant and o.id = any(v_operations) and (p_currency is null or o.currency = p_currency)
       and o.status = 'succeeded' and o.completed_at >= p_from and o.completed_at < p_to
-      and (o.source in ('cash', 'terminal')
+      and (o.source in ('cash', 'terminal', 'saldo')
         or (o.source = 'stripe' and not exists (select 1 from refund_attempts a where a.operation_id = o.id)
           and o.stripe_refund_id is not null
           and not exists (select 1 from refund_failures f where f.restaurant_id = o.restaurant_id and f.stripe_refund_id = o.stripe_refund_id)));
@@ -15234,9 +17462,10 @@ begin
   v_fee := least(p_flat_fee_cents, floor(v_debt.food_cents * 0.05)::int);
 
   insert into bill_splits (restaurant_id, session_id, shares, amount, status, proposed_by, locked_at,
-    expires_at, order_ids, food_principal, model_version, revision, currency, fee_budget_cents, request_ref)
+    expires_at, order_ids, food_principal, food_tip_principal, model_version, revision, currency, fee_budget_cents, request_ref)
   values (p_restaurant, p_session, p_shares, v_debt.debt_cents / 100.0, 'locked', coalesce(p_member::text, 'staff'),
-    v_freeze, 'infinity', v_debt.order_ids, v_debt.food_cents / 100.0, 2, 1, p_currency, v_fee, p_ref)
+    v_freeze, 'infinity', v_debt.order_ids, v_debt.food_cents / 100.0,
+    public.split_food_tip_principal(p_restaurant, v_debt.order_ids), 2, 1, p_currency, v_fee, p_ref)
   returning * into v_split;
   insert into bill_split_slots (restaurant_id, split_id, share_no, amount_cents, fee_slice_cents)
   select p_restaurant, v_split.id, s, public.split_cents(v_debt.debt_cents, p_shares, s), public.split_cents(v_fee, p_shares, s)
@@ -15440,8 +17669,8 @@ alter table platform_admin_audit add constraint platform_admin_audit_target_type
 alter table platform_admin_audit drop constraint if exists platform_admin_audit_action_check;
 alter table platform_admin_audit add constraint platform_admin_audit_action_check
   check (action in ('login.create', 'login.update', 'login.delete', 'restaurant.delete', 'restaurant.plan', 'plan.price',
-    'restaurant.suspend', 'restaurant.unsuspend', 'restaurant.trial', 'restaurant.owner_reset',
-    'restaurant.owner_transfer', 'restaurant.view'));
+    'restaurant.suspend', 'restaurant.unsuspend', 'restaurant.trial', 'restaurant.owner_reset', 'restaurant.note',
+    'restaurant.owner_transfer', 'restaurant.view', 'restaurant.saldo_case'));
 
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 -- Audit of #648: recovery every five minutes, scheduled by the database.
@@ -15459,9 +17688,62 @@ alter table public.recovery_runs enable row level security;
 revoke all on recovery_nonces from anon, authenticated, public;
 revoke all on recovery_runs from anon, authenticated, public;
 grant select, insert, delete on public.recovery_nonces, public.recovery_runs to service_role;
+
+-- Claim verified GitHub recovery tokens once, including across concurrent requests.
+create table if not exists cron_token_claims (
+  jti text primary key,
+  claimed_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+alter table public.cron_token_claims enable row level security;
+revoke all on cron_token_claims from anon, authenticated, public;
+grant select, insert, delete on public.cron_token_claims to service_role;
+
+create or replace function public.claim_github_recovery_token_v1(p_jti text, p_expires_at timestamptz)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  v_heartbeat_at timestamptz;
+begin
+  insert into public.cron_token_claims (jti, expires_at)
+    values (p_jti, p_expires_at) on conflict (jti) do nothing;
+  if not found then
+    return jsonb_build_object('claimed', false);
+  end if;
+
+  -- A failed heartbeat read must leave the token claimed so failover can run once.
+  begin
+    select at into v_heartbeat_at from public.recovery_runs
+      where source = 'database' and ok order by at desc limit 1;
+  exception when others then
+    v_heartbeat_at := null;
+  end;
+  return jsonb_build_object('claimed', true, 'heartbeat_at', v_heartbeat_at);
+end;
+$$;
+revoke all on function public.claim_github_recovery_token_v1(text, timestamptz) from public, anon, authenticated;
+grant execute on function public.claim_github_recovery_token_v1(text, timestamptz) to service_role;
+
+-- Self-serve signup stores only a short-lived request until the mailbox owner
+-- uses its link to choose a password. This table has no public RLS policies.
+create table if not exists pending_signups (
+  id uuid primary key default gen_random_uuid(),
+  email_hash text not null,
+  payload jsonb not null check (jsonb_typeof(payload) = 'object' and not (payload ? 'password')),
+  token_hash text not null unique,
+  expires_at timestamptz not null default (now() + interval '24 hours')
+);
+create index if not exists pending_signups_email_expiry_idx on public.pending_signups (email_hash, expires_at desc);
+create index if not exists pending_signups_expiry_idx on public.pending_signups (expires_at);
+alter table public.pending_signups enable row level security;
+revoke all on pending_signups from anon, authenticated, public;
+grant select, insert, delete on public.pending_signups to service_role;
+
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 create extension if not exists pg_cron;
-create extension if not exists pg_net;
+-- pg_net's functions live in `net`; the extension itself is registered in
+-- `extensions`, not `public` (Supabase advisor 0014). An install that already
+-- has it in public keeps it there: moving it means drop + create, see PR #878.
+create extension if not exists pg_net with schema extensions;
 do $$ begin
   if exists (select 1 from cron.job where jobname = 'tabletap-recover') then
     perform cron.unschedule('tabletap-recover');
@@ -15486,6 +17768,10 @@ select cron.schedule('tabletap-recover', '*/5 * * * *', $job$
   from signed
 $job$);
 
+-- Keep claims through JWT clock tolerance, with the same one-day grace.
+select cron.schedule('tabletap-expire-cron-token-claims', '23 3 * * *',
+  $$delete from public.cron_token_claims where expires_at < now() - interval '24 hours'$$);
+
 -- Auth does not expose a restaurant-scoped sign-in read. Fetch only its team;
 -- listing all platform logins or calling Auth once per person does not scale.
 create or replace function public.admin_restaurant_last_sign_in_v1(p_restaurant uuid)
@@ -15496,3 +17782,9547 @@ returns timestamptz language sql stable security definer set search_path = publi
 $$;
 revoke all on function public.admin_restaurant_last_sign_in_v1(uuid) from public, anon, authenticated;
 grant execute on function public.admin_restaurant_last_sign_in_v1(uuid) to service_role;
+
+-- Return account existence only to the server, which selects the email copy.
+create or replace function public.request_pending_signup_v1(
+  p_email text, p_token_hash text, p_restaurant_name text, p_locale text,
+  p_terms_version text, p_terms_text_hash text
+) returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from auth.users where email = p_email) then return true; end if;
+  insert into public.pending_signups (email_hash, payload, token_hash)
+  values (encode(sha256(convert_to(p_email, 'UTF8')), 'hex'),
+    jsonb_build_object('email', p_email, 'restaurantName', p_restaurant_name,
+      'locale', p_locale, 'termsVersion', p_terms_version, 'termsTextHash', p_terms_text_hash),
+    p_token_hash);
+  return false;
+end;
+$$;
+revoke all on function public.request_pending_signup_v1(text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.request_pending_signup_v1(text, text, text, text, text, text) to service_role;
+
+-- A direct call to Auth's public signup leaves an unconfirmed login under
+-- somebody else's address, and v1 counted it as an account, so the real owner
+-- could never sign up. A login is stale when nothing vouches for it: never
+-- confirmed, never invited, no staff seat, no restaurant, not a platform admin,
+-- and older than a minute. The server's staff reservation covers the gap
+-- before a seat commits and expires after a day if the worker never finishes.
+-- Lock the address and the user before checking for a newly committed seat.
+create or replace function public.release_stale_signup_login_v2(p_email text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  perform pg_advisory_xact_lock(hashtextextended('signup-email:' || p_email, 0));
+  for v_id in select u.id from auth.users u where u.email = p_email for update loop
+    delete from auth.users u
+      where u.id = v_id
+        and u.email_confirmed_at is null
+        and u.invited_at is null
+        and u.created_at < clock_timestamp() - interval '1 minute'
+        and (u.raw_app_meta_data->>'staff_invite_reserved' is distinct from 'true'
+          or u.created_at < clock_timestamp() - interval '24 hours')
+        and not exists (select 1 from public.staff s where s.user_id = u.id)
+        and not exists (select 1 from public.restaurants r where r.owner_id = u.id)
+        and not exists (select 1 from public.platform_admins a where a.user_id = u.id);
+  end loop;
+  return not exists (select 1 from auth.users u where u.email = p_email);
+end;
+$$;
+revoke all on function public.release_stale_signup_login_v2(text) from public, anon, authenticated;
+grant execute on function public.release_stale_signup_login_v2(text) to service_role;
+
+-- The deployed signup route also honors staff reservations during rollout.
+create or replace function public.release_stale_signup_login_v1(p_email text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  return public.release_stale_signup_login_v2(p_email);
+end;
+$$;
+revoke all on function public.release_stale_signup_login_v1(text) from public, anon, authenticated;
+grant execute on function public.release_stale_signup_login_v1(text) to service_role;
+
+-- v1 with the stale login released first, inside the same transaction and lock.
+create or replace function public.request_pending_signup_v2(
+  p_email text, p_token_hash text, p_restaurant_name text, p_locale text,
+  p_terms_version text, p_terms_text_hash text
+) returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.release_stale_signup_login_v1(p_email) then return true; end if;
+  insert into public.pending_signups (email_hash, payload, token_hash)
+  values (encode(sha256(convert_to(p_email, 'UTF8')), 'hex'),
+    jsonb_build_object('email', p_email, 'restaurantName', p_restaurant_name,
+      'locale', p_locale, 'termsVersion', p_terms_version, 'termsTextHash', p_terms_text_hash),
+    p_token_hash);
+  return false;
+end;
+$$;
+revoke all on function public.request_pending_signup_v2(text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.request_pending_signup_v2(text, text, text, text, text, text) to service_role;
+
+-- Resolve the exact destination before spending the canonical inbox budget.
+-- Legacy confirmation belongs only to the Auth user of a pending owner signup.
+create or replace function public.auth_mail_destination_v1(p_email text, p_kind text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from auth.users u
+    where lower(u.email) = p_email
+      and u.instance_id = '00000000-0000-0000-0000-000000000000'
+      and u.aud = 'authenticated' and not u.is_sso_user
+      and (p_kind = 'password-reset' or (
+        p_kind = 'legacy-signup' and u.email_confirmed_at is null
+        and exists (select 1 from public.restaurants r where r.owner_id = u.id
+          and r.owner_signup_pending and lower(r.terms_accepted_email) = p_email)
+      ))
+  );
+$$;
+revoke all on function public.auth_mail_destination_v1(text, text) from public, anon, authenticated;
+grant execute on function public.auth_mail_destination_v1(text, text) to service_role;
+
+-- Enforce the limit on inserts and actual name changes. Existing names may
+-- exceed the limit and must remain usable when other fields are updated.
+alter table restaurants drop constraint if exists restaurants_name_length;
+create or replace function public.check_restaurant_name_length_v1()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' then
+    if new.name is not distinct from old.name then return new; end if;
+  end if;
+  if char_length(btrim(new.name)) not between 1 and 80 then
+    raise check_violation using message = 'Restaurant name must be between 1 and 80 characters',
+      constraint = 'restaurants_name_length';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.check_restaurant_name_length_v1() from public, anon, authenticated;
+create or replace trigger restaurants_name_length
+  before insert or update of name on public.restaurants
+  for each row execute function public.check_restaurant_name_length_v1();
+
+-- Only the Auth admin can set this app metadata. GoTrue confirms the email
+-- before committing user creation, so a failed provision rolls back Auth too.
+create or replace function public.provision_pending_signup_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_signup public.pending_signups;
+begin
+  -- A later email_confirmed_at change on an already-confirmed user (an admin
+  -- edit, a re-confirmation) must never provision a second restaurant.
+  if tg_op = 'UPDATE' and old.email_confirmed_at is not null then return new; end if;
+  delete from public.pending_signups
+    where id = (new.raw_app_meta_data->>'pending_signup_id')::uuid
+      and email_hash = encode(sha256(convert_to(new.email, 'UTF8')), 'hex')
+      and expires_at > clock_timestamp()
+    returning * into v_signup;
+  if not found then raise exception 'Signup link invalid or expired'; end if;
+
+  perform public.signup_restaurant_with_terms_v1(
+    v_signup.payload->>'restaurantName', new.id, new.email,
+    v_signup.payload->>'termsVersion', v_signup.payload->>'termsTextHash',
+    'servicio', clock_timestamp() + interval '30 days'
+  );
+  perform public.complete_owner_signup_v1(new.id);
+  delete from public.pending_signups where email_hash = v_signup.email_hash;
+  update auth.users set raw_app_meta_data = raw_app_meta_data - 'pending_signup_id' where id = new.id;
+  return new;
+end;
+$$;
+revoke all on function public.provision_pending_signup_v1() from public, anon, authenticated;
+
+-- Confirmation can carry a corrected legacy name alongside the pending ID.
+-- The exact token row, corrected name and Auth user commit together.
+create or replace function public.provision_pending_signup_v2()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_signup public.pending_signups; v_name text;
+begin
+  if tg_op = 'UPDATE' then
+    if old.email_confirmed_at is not null then return new; end if;
+  end if;
+  delete from public.pending_signups
+    where id = (new.raw_app_meta_data->>'pending_signup_id')::uuid
+      and email_hash = encode(sha256(convert_to(new.email, 'UTF8')), 'hex')
+      and expires_at > clock_timestamp()
+    returning * into v_signup;
+  if not found then raise exception 'Signup link invalid or expired'; end if;
+
+  v_name := v_signup.payload->>'restaurantName';
+  if v_name is null or char_length(btrim(v_name)) not between 1 and 80 then
+    v_name := new.raw_app_meta_data->>'pending_signup_restaurant_name';
+  end if;
+  perform public.signup_restaurant_with_terms_v1(
+    v_name, new.id, new.email,
+    v_signup.payload->>'termsVersion', v_signup.payload->>'termsTextHash',
+    'servicio', clock_timestamp() + interval '30 days'
+  );
+  perform public.complete_owner_signup_v1(new.id);
+  delete from public.pending_signups where email_hash = v_signup.email_hash;
+  update auth.users
+    set raw_app_meta_data = raw_app_meta_data - 'pending_signup_id' - 'pending_signup_restaurant_name'
+    where id = new.id;
+  return new;
+end;
+$$;
+revoke all on function public.provision_pending_signup_v2() from public, anon, authenticated;
+create or replace trigger provision_pending_signup
+  after insert or update of email_confirmed_at on auth.users
+  for each row when (new.email_confirmed_at is not null and new.raw_app_meta_data ? 'pending_signup_id')
+  execute function public.provision_pending_signup_v2();
+
+select cron.schedule('tabletap-expire-pending-signups', '0 * * * *',
+  'delete from public.pending_signups where expires_at <= now()');
+
+-- Extra recipients of the owner's daily digest (owner 2026-11-25): up to five
+-- outside addresses the owner adds (an accountant, a partner). Each receives
+-- nothing until its holder confirms from that inbox (a typo must not send the
+-- day's sales to a stranger); every digest carries its own stop link. Only the
+-- server reads or writes them.
+create table if not exists digest_recipients (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  email text not null check (char_length(email) between 3 and 254),
+  status text not null default 'pending' check (status in ('pending', 'confirmed')),
+  confirm_token_hash text unique,
+  confirm_sent_at timestamptz not null default now(),
+  stop_token text not null unique,
+  added_by text not null,
+  created_at timestamptz not null default now(),
+  confirmed_at timestamptz
+);
+create unique index if not exists digest_recipients_address on digest_recipients (restaurant_id, lower(email));
+alter table public.digest_recipients enable row level security;
+revoke all on digest_recipients from anon, authenticated, public;
+grant select, insert, update, delete on public.digest_recipients to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- The limit is counted under the restaurant's row lock, so two owners' tabs
+-- adding at once cannot reach six.
+create or replace function public.add_digest_recipient_v1(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text
+) returns text language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if exists (select 1 from digest_recipients where restaurant_id = p_restaurant and lower(email) = lower(p_email)) then
+    return 'exists';
+  end if;
+  if (select count(*) from digest_recipients where restaurant_id = p_restaurant) >= 5 then return 'full'; end if;
+  insert into digest_recipients (restaurant_id, email, confirm_token_hash, stop_token, added_by)
+    values (p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
+  return 'added';
+end; $$;
+revoke all on function public.add_digest_recipient_v1(uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.add_digest_recipient_v1(uuid, text, text, text, text) to service_role;
+
+-- Ownership transfer and recipient creation must agree on who owns the
+-- restaurant under the same row lock before an outside address can be added.
+create or replace function public.add_digest_recipient_v2(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text, p_actor_id uuid
+) returns text language plpgsql security definer set search_path = '' as $$
+declare v_owner uuid;
+begin
+  select owner_id into v_owner from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if v_owner is null or v_owner is distinct from p_actor_id then
+    perform 1 from public.staff
+      where restaurant_id = p_restaurant and user_id = p_actor_id and role = 'owner' for share;
+    if not found then return 'forbidden'; end if;
+  end if;
+  return public.add_digest_recipient_v1(p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
+end; $$;
+revoke all on function public.add_digest_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.add_digest_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
+
+-- admin_transfer_ownership plus the restaurant's extra digest addresses. Those
+-- were added and confirmed by the former owner, so after a transfer they kept
+-- receiving the new owner's daily sales; the new owner re-adds and re-confirms
+-- whoever should. Same row lock, same answers; v1 stays for deployed callers.
+create or replace function public.admin_transfer_ownership_v2(p_restaurant uuid, p_new_owner uuid)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_old uuid; v_email text; v_member uuid;
+begin
+  select owner_id into v_old from restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if v_old = p_new_owner then return 'already_owner'; end if;
+  if v_old is not null and exists (select 1 from restaurants where owner_id = v_old and id <> p_restaurant) then
+    return 'owns_another';
+  end if;
+  delete from staff where restaurant_id = p_restaurant and user_id = p_new_owner returning user_id into v_member;
+  if v_member is null then return 'not_on_team'; end if;
+  if v_old is not null then
+    select email into v_email from auth.users where id = v_old;
+    insert into staff (restaurant_id, user_id, email, role) values (p_restaurant, v_old, coalesce(v_email, ''), 'manager');
+  end if;
+  update restaurants set owner_id = p_new_owner where id = p_restaurant;
+  delete from digest_recipients where restaurant_id = p_restaurant;
+  return 'transferred';
+end; $$;
+revoke all on function public.admin_transfer_ownership_v2(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.admin_transfer_ownership_v2(uuid, uuid) to service_role;
+
+-- An address nobody confirmed within seven days is deleted (the privacy notice
+-- promises it).
+select cron.schedule('tabletap-expire-digest-recipients', '17 * * * *',
+  $$delete from public.digest_recipients where status = 'pending' and confirm_sent_at < now() - interval '7 days'$$);
+
+-- Discover digests only after both recipient sources have been created.
+create or replace view daily_digests_due with (security_invoker = true) as
+  select r.id as restaurant_id, r.owner_id, r.name, r.currency, r.timezone,
+    clock.local_now::date - 1 as digest_day,
+    (clock.local_now::date + time '07:00') at time zone r.timezone as created_at
+  from restaurants r
+  cross join lateral (select now() at time zone r.timezone as local_now) clock
+  where clock.local_now::time >= time '07:00'
+    and (r.digest_sent_for is null or r.digest_sent_for < clock.local_now::date - 1)
+    and (exists (select 1 from daily_digest_recipients d where d.restaurant_id = r.id)
+      or exists (select 1 from digest_recipients x where x.restaurant_id = r.id and x.status = 'confirmed'))
+    and exists (
+      select 1 from orders o where o.restaurant_id = r.id and o.currency = r.currency
+        and o.paid and o.status <> 'cancelled'
+        and o.created_at >= ((clock.local_now::date - 1)::timestamp at time zone r.timezone)
+        and o.created_at < (clock.local_now::date::timestamp at time zone r.timezone)
+    );
+revoke all on daily_digests_due from anon, authenticated, public, service_role;
+grant select on daily_digests_due to service_role;
+
+-- ── Account money bound to what was reviewed (backlog 35, findings 1 and 2) ──
+-- An in-person collection carries a reference that is never blank and the
+-- unpaid orders the cashier showed. A retry whose first try committed is the
+-- same payment; a late first try against replacement debt of the same total
+-- is refused. Deployed callers keep account_settle_currency_v1.
+create or replace function public.account_settle_reviewed_v1(
+  p_restaurant uuid,
+  p_account    uuid,
+  p_expected   numeric,
+  p_tip        numeric,
+  p_method     text,
+  p_actor      text,
+  p_ref        text,
+  p_currency   text,
+  p_reviewed_orders uuid[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_account customer_accounts;
+  v_ids     uuid[];
+  v_payment uuid;
+  v_owed    numeric;
+  v_recorded_tip numeric;
+  v_tip     numeric := greatest(coalesce(p_tip, 0), 0);
+begin
+  if p_currency is null or p_currency not in ('MXN', 'USD') then raise exception 'invalid account currency'; end if;
+  if p_ref is null or btrim(p_ref) = '' then raise exception 'an account collection needs a reference'; end if;
+  if p_reviewed_orders is null or cardinality(p_reviewed_orders) = 0 then
+    raise exception 'an account collection needs the reviewed orders';
+  end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
+  perform set_config('tabletap.allocation_scope', '', true);
+  select * into v_account from customer_accounts
+   where id = p_account and restaurant_id = p_restaurant for update;
+  if v_account.id is null then return jsonb_build_object('outcome', 'missing'); end if;
+  if exists (select 1 from payments where restaurant_id = p_restaurant and client_ref = p_ref) then
+    if exists(select 1 from payments where restaurant_id = p_restaurant and client_ref = p_ref
+      and (account_id is distinct from p_account or currency is distinct from p_currency or amount <> p_expected + p_tip)) then
+      raise exception 'account collection reference differs';
+    end if;
+    return (select jsonb_build_object('outcome','duplicate','amount',amount,'tip',tip,'currency',currency)
+      from payments where restaurant_id = p_restaurant and client_ref = p_ref);
+  end if;
+  if public.unresolved_account_page_v1(p_restaurant, p_account) then
+    return jsonb_build_object('outcome', 'paying');
+  end if;
+
+  perform 1 from orders where restaurant_id = p_restaurant and currency = p_currency and account_id = p_account
+    and paid = false and written_off = false and status <> 'cancelled' order by id for update;
+  select coalesce(sum(total), 0), array_agg(id order by created_at desc)
+    into v_owed, v_ids
+    from orders where restaurant_id = p_restaurant and currency = p_currency and account_id = p_account
+      and paid = false and written_off = false and status <> 'cancelled';
+  if v_owed <= 0 then return jsonb_build_object('outcome', 'nothing'); end if;
+  if abs(v_owed - p_expected) > 0.005 then
+    return jsonb_build_object('outcome', 'changed', 'owed', v_owed);
+  end if;
+  -- The same total is not the same debt: an order paid elsewhere and a new
+  -- one of the same price would be collected on a review of the old one.
+  if cardinality(v_ids) <> cardinality(p_reviewed_orders)
+    or not (v_ids <@ p_reviewed_orders and p_reviewed_orders <@ v_ids) then
+    return jsonb_build_object('outcome', 'orders_changed', 'owed', v_owed);
+  end if;
+  v_tip := least(v_tip, v_owed);
+
+  perform set_config('tabletap.allocation_scope',to_json(v_ids)::text,true);
+  insert into payments (restaurant_id, account_id, amount, tip, method, actor_email, client_ref, account_added_tip_cents, account_tip_order_id, created_at)
+  values (p_restaurant, p_account, v_owed + v_tip,
+    v_tip + (select coalesce(sum(tip), 0) from orders where id = any(v_ids) and written_off = false), p_method, p_actor, p_ref, round(v_tip * 100),
+    case when v_tip > 0 then v_ids[1] end, clock_timestamp()) returning id, tip into v_payment, v_recorded_tip;
+  update orders set paid = true, pay_method = p_method where id = any(v_ids);
+  if v_tip > 0 then
+    update orders set tip = tip + v_tip, total = total + v_tip where id = v_ids[1];
+  end if;
+  perform public.append_account_collection_v1(v_payment);
+  perform set_config('tabletap.allocation_scope','',true);
+  return jsonb_build_object('outcome', 'paid', 'amount', v_owed + v_tip, 'tip', v_recorded_tip, 'currency', p_currency);
+end;
+$$;
+revoke all on function public.account_settle_reviewed_v1(uuid, uuid, numeric, numeric, text, text, text, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.account_settle_reviewed_v1(uuid, uuid, numeric, numeric, text, text, text, text, uuid[]) to service_role;
+
+-- A ceiling is stored in the currency the manager saw when approving it. The
+-- account's debt decides that currency, or the restaurant's when it owes
+-- nothing; a screen that showed another one reviews again. Deployed callers
+-- keep account_change_v2.
+create or replace function public.account_set_limit_v1(
+  p_restaurant uuid, p_account uuid, p_limit numeric, p_currency text, p_actor text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_account customer_accounts;
+  v_owed numeric;
+  v_debt_currencies text[];
+  v_target text;
+begin
+  if p_currency is null or p_currency !~ '^[A-Z]{3}$' then raise exception 'a ceiling needs the currency it was approved in'; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
+  perform set_config('tabletap.allocation_scope', '', true);
+  select * into v_account from customer_accounts
+   where id = p_account and restaurant_id = p_restaurant for update;
+  if v_account.id is null then return jsonb_build_object('outcome', 'missing'); end if;
+  if p_limit is null or p_limit <= 0 or p_limit > 1000000 then
+    return jsonb_build_object('outcome', 'invalid');
+  end if;
+  select array_agg(distinct currency) into v_debt_currencies from orders
+   where restaurant_id = p_restaurant and account_id = p_account
+     and not paid and written_off = false and status <> 'cancelled';
+  if cardinality(v_debt_currencies) > 1 then
+    return jsonb_build_object('outcome', 'mixed_currency');
+  end if;
+  v_target := coalesce(v_debt_currencies[1], (select currency from restaurants where id = p_restaurant));
+  if p_currency is distinct from v_target then
+    return jsonb_build_object('outcome', 'currency', 'currency', v_target);
+  end if;
+  v_owed := public.account_owed(p_account);
+  if p_limit < v_owed then return jsonb_build_object('outcome', 'limit', 'owed', v_owed); end if;
+  update customer_accounts set credit_limit = p_limit, credit_currency = p_currency where id = p_account;
+  return jsonb_build_object('outcome', 'changed', 'previous_limit', v_account.credit_limit,
+    'previous_currency', v_account.credit_currency);
+end;
+$$;
+revoke all on function public.account_set_limit_v1(uuid, uuid, numeric, text, text) from public, anon, authenticated;
+grant execute on function public.account_set_limit_v1(uuid, uuid, numeric, text, text) to service_role;
+
+-- A ceiling from before credit_currency, on an account never charged, has no
+-- currency anyone approved: it used to take the menu's currency of the day.
+-- It is refused until a manager sets it again (account_set_limit_v1). An
+-- account charged before keeps its last charge's currency, as v2 decides.
+create or replace function public.account_limit_unapproved_v1(p_restaurant uuid, p_account uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from customer_accounts a
+     where a.id = p_account and a.restaurant_id = p_restaurant and a.credit_currency is null
+       and not exists (select 1 from orders o where o.account_id = a.id and o.written_off = false));
+$$;
+revoke all on function public.account_limit_unapproved_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.account_limit_unapproved_v1(uuid, uuid) to service_role;
+
+create or replace function public.account_charge_v3(
+  p_restaurant uuid,
+  p_account    uuid,
+  p_orders     uuid[],
+  p_expected   numeric,
+  p_actor      text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from customer_accounts where id = p_account and restaurant_id = p_restaurant for update;
+  if public.account_limit_unapproved_v1(p_restaurant, p_account) then
+    return jsonb_build_object('outcome', 'limit_unapproved');
+  end if;
+  return public.account_charge_v2(p_restaurant, p_account, p_orders, p_expected, p_actor);
+end;
+$$;
+revoke all on function public.account_charge_v3(uuid, uuid, uuid[], numeric, text) from public, anon, authenticated;
+grant execute on function public.account_charge_v3(uuid, uuid, uuid[], numeric, text) to service_role;
+
+-- A sale rung onto an account: the same refusal before anything is inserted.
+-- A sale already rung charged the account, which stamped its currency, so a
+-- retry never reaches the refusal.
+create or replace function public.ring_pos_account_v3(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_account uuid, p_actor text,
+  p_status text, p_demand jsonb, p_inventory boolean, p_threshold int
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from customer_accounts where id = p_account and restaurant_id = p_restaurant for update;
+  if public.account_limit_unapproved_v1(p_restaurant, p_account) then
+    return jsonb_build_object('outcome', 'limit_unapproved');
+  end if;
+  return public.ring_pos_account_v2(p_restaurant, p_ref, p_order, p_account, p_actor,
+    p_status, p_demand, p_inventory, p_threshold);
+end;
+$$;
+revoke all on function public.ring_pos_account_v3(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int) from public, anon, authenticated;
+grant execute on function public.ring_pos_account_v3(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int) to service_role;
+-- ── Table calls and admission (Codex review bl40, findings 2–6) ─────────────
+-- A waiting phone holds one of the five admission slots only while it keeps
+-- asking. A copied QR could fill all five and walk away; the party then waited
+-- for staff to clear them or for the sitting to end. `seen_at` moves on every
+-- poll; a pending row unseen for ten minutes no longer counts and is purged.
+alter table table_session_members add column if not exists seen_at timestamptz default now();
+
+-- The key printed in a table's QR (`?k=`). Existing tables keep none, so the
+-- stickers already on them keep working; new tables get one, and renaming or
+-- moving a table rotates it, so a QR printed for "Mesa 4" stops summoning
+-- staff to the same record once it becomes "Patio 2".
+alter table restaurant_tables add column if not exists qr_key text;
+alter table restaurant_tables alter column qr_key set default replace(gen_random_uuid()::text, '-', '');
+
+create or replace function public.rotate_table_qr_key()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if new.label is distinct from old.label or new.restaurant_id is distinct from old.restaurant_id then
+    new.qr_key := replace(gen_random_uuid()::text, '-', '');
+  end if;
+  return new;
+end; $$;
+revoke all on function public.rotate_table_qr_key() from public, anon, authenticated;
+grant execute on function public.rotate_table_qr_key() to service_role;
+drop trigger if exists restaurant_tables_rotate_qr_key on restaurant_tables;
+create trigger restaurant_tables_rotate_qr_key before update on restaurant_tables
+  for each row execute function public.rotate_table_qr_key();
+
+-- v3: v2 plus the ten-minute life of a waiting phone (see `seen_at` above).
+create or replace function public.request_table_member_v3(
+  p_restaurant uuid, p_table uuid, p_hash text, p_open boolean, p_first_approved boolean
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_session uuid;
+  v_created boolean := false;
+  v_known boolean;
+  v_member table_session_members%rowtype;
+begin
+  if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then raise exception 'Invalid member credential'; end if;
+  perform 1 from restaurant_tables where id = p_table and restaurant_id = p_restaurant for update;
+  if not found then raise exception 'Table not found'; end if;
+  if p_open then
+    update table_sessions set closed_at = now(), close_reason = 'expired'
+      where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+        and opened_at < now() - interval '8 hours';
+  end if;
+  select id into v_session from table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and opened_at >= now() - interval '8 hours';
+  if v_session is null and not p_open then
+    return jsonb_build_object('status', 'empty', 'sessionId', null, 'diner', null);
+  end if;
+  if v_session is null then
+    insert into table_sessions(restaurant_id, table_id) values (p_restaurant, p_table)
+      on conflict do nothing returning id into v_session;
+    v_created := v_session is not null;
+    if v_session is null then
+      select id into v_session from table_sessions
+        where table_id = p_table and restaurant_id = p_restaurant and closed_at is null;
+    end if;
+  end if;
+  if v_session is null then raise exception 'Could not open sitting'; end if;
+  -- This phone is still here: refresh its own wait before purging abandoned ones.
+  update table_session_members set seen_at = now()
+    where session_id = v_session and token_hash = p_hash and status = 'pending';
+  delete from table_session_members
+    where session_id = v_session and status = 'pending'
+      and coalesce(seen_at, created_at) < now() - interval '10 minutes';
+  select * into v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  v_known := found;
+  -- Existing phones keep their admission and polling even when five wait.
+  -- New phones share the table lock above, so they cannot overfill the list.
+  if not v_known and not v_created and
+    (select count(*) from table_session_members where session_id = v_session and status = 'pending') >= 5 then
+    return jsonb_build_object('status', 'full', 'sessionId', v_session, 'diner', null);
+  end if;
+  insert into table_session_members(session_id, token_hash, status, decided_at, seen_at)
+    values (v_session, p_hash, case when v_created and p_first_approved then 'approved' else 'pending' end,
+      case when v_created and p_first_approved then now() else null end, now())
+    on conflict (session_id, token_hash) do nothing;
+  select * into strict v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  return jsonb_build_object('status', v_member.status, 'sessionId', v_session, 'diner', v_member.id);
+end; $$;
+revoke all on function public.request_table_member_v3(uuid, uuid, text, boolean, boolean) from public, anon, authenticated;
+grant execute on function public.request_table_member_v3(uuid, uuid, text, boolean, boolean) to service_role;
+
+-- A call belongs to the sitting that raised it. Without this an open "bring
+-- the bill" from the last party answered "already asked" to the next one.
+alter table service_requests add column if not exists session_id uuid references table_sessions(id) on delete set null;
+
+-- The duplicate check and the insert, under the table's lock: two taps at once
+-- both read "no open call" and the floor saw two alerts. A named sitting must
+-- still be live (open, under eight hours) when the call is written.
+create or replace function public.raise_service_request_v1(
+  p_restaurant uuid, p_table uuid, p_kind text, p_session uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_label text;
+  v_id uuid;
+begin
+  if p_kind is null or p_kind not in ('waiter', 'bill', 'pay') then raise exception 'Invalid request kind'; end if;
+  select label into v_label from restaurant_tables
+    where id = p_table and restaurant_id = p_restaurant for update;
+  if not found then return jsonb_build_object('status', 'no_table'); end if;
+  if p_session is not null and not exists (
+    select 1 from table_sessions where id = p_session and restaurant_id = p_restaurant
+      and table_id = p_table and closed_at is null and opened_at >= now() - interval '8 hours'
+  ) then
+    return jsonb_build_object('status', 'closed');
+  end if;
+  select id into v_id from service_requests
+    where restaurant_id = p_restaurant and table_id = p_table and kind = p_kind and status = 'open'
+      and created_at >= now() - interval '8 hours' and session_id is not distinct from p_session
+    limit 1;
+  if v_id is not null then return jsonb_build_object('status', 'duplicate', 'id', v_id); end if;
+  insert into service_requests(restaurant_id, table_id, table_label, kind, session_id)
+    values (p_restaurant, p_table, v_label, p_kind, p_session) returning id into v_id;
+  return jsonb_build_object('status', 'created', 'id', v_id);
+end; $$;
+revoke all on function public.raise_service_request_v1(uuid, uuid, text, uuid) from public, anon, authenticated;
+grant execute on function public.raise_service_request_v1(uuid, uuid, text, uuid) to service_role;
+-- Digest consent belongs to a normalized mailbox at one restaurant. Keep the
+-- address fingerprint instead of a copy of the address after it unsubscribes.
+create or replace function public.digest_address_key(p_email text) returns text
+language sql immutable strict set search_path = '' as $$
+  select encode(sha256(convert_to(lower(btrim(p_email)), 'UTF8')), 'hex');
+$$;
+revoke all on function public.digest_address_key(text) from public, anon, authenticated;
+grant execute on function public.digest_address_key(text) to service_role;
+
+create table if not exists digest_staff_stops (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  address_key text not null,
+  primary key (restaurant_id, address_key)
+);
+alter table digest_staff_stops enable row level security;
+revoke all on digest_staff_stops from anon, authenticated, public, service_role;
+grant select, delete on digest_staff_stops to service_role;
+
+-- Also rotate the version when an older client opts in through Auth directly.
+-- App metadata gives the user no way to restore a previous signing version.
+create or replace function public.advance_digest_preference_version() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.raw_app_meta_data := coalesce(new.raw_app_meta_data, '{}'::jsonb)
+    || jsonb_build_object('digest_version', gen_random_uuid());
+  return new;
+end;
+$$;
+revoke all on function public.advance_digest_preference_version() from public, anon, authenticated, service_role;
+drop trigger if exists advance_digest_preference_version on auth.users;
+create trigger advance_digest_preference_version before update of raw_user_meta_data on auth.users
+  for each row when (new.raw_user_meta_data->'digest' = 'true'::jsonb
+    and old.raw_user_meta_data->'digest' is distinct from 'true'::jsonb)
+  execute function public.advance_digest_preference_version();
+
+create or replace function public.digest_staff_stopped_v1(p_restaurant uuid, p_user uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.digest_staff_stops s join auth.users u on u.id = p_user
+    where s.restaurant_id = p_restaurant and s.address_key = public.digest_address_key(u.email)
+  );
+$$;
+revoke all on function public.digest_staff_stopped_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.digest_staff_stopped_v1(uuid, uuid) to service_role;
+
+create or replace function public.set_digest_preference_v1(p_restaurant uuid, p_user uuid, p_enabled boolean)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare v_address text;
+begin
+  perform 1 from public.restaurants where id = p_restaurant and (owner_id = p_user or exists (
+    select 1 from public.staff where restaurant_id = p_restaurant and user_id = p_user and role in ('owner', 'manager')
+  )) for update;
+  if not found then return false; end if;
+
+  update auth.users set
+    raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || jsonb_build_object('digest', p_enabled),
+    raw_app_meta_data = case when p_enabled then coalesce(raw_app_meta_data, '{}'::jsonb)
+      || jsonb_build_object('digest_version', gen_random_uuid()) else raw_app_meta_data end
+  where id = p_user returning public.digest_address_key(email) into v_address;
+  if not found then return false; end if;
+
+  if p_enabled then
+    delete from public.digest_staff_stops where restaurant_id = p_restaurant and address_key = v_address;
+  end if;
+  return true;
+end;
+$$;
+revoke all on function public.set_digest_preference_v1(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.set_digest_preference_v1(uuid, uuid, boolean) to service_role;
+
+-- Both link types write the same staff stop and remove the outside entry.
+-- Only trusted link routes call these functions. Serialize them with opt-in
+-- and with additions to the outside recipient list at this restaurant.
+create or replace function public.stop_digest_staff_v2(p_restaurant uuid, p_user uuid, p_address text, p_version text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for update;
+  if not found then return false; end if;
+
+  perform 1 from auth.users where id = p_user
+    and coalesce(raw_app_meta_data->>'digest_version', '0') = p_version for update;
+  if not found then return false; end if;
+
+  insert into public.digest_staff_stops (restaurant_id, address_key) values (p_restaurant, p_address)
+    on conflict do nothing;
+  -- A replay must leave a subsequently reconfirmed outside address alone.
+  if found then
+    delete from public.digest_recipients
+      where restaurant_id = p_restaurant and public.digest_address_key(email) = p_address;
+  end if;
+  return true;
+end;
+$$;
+revoke all on function public.stop_digest_staff_v2(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.stop_digest_staff_v2(uuid, uuid, text, text) to service_role;
+
+create or replace function public.stop_digest_outside_v2(p_token text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_restaurant uuid; v_address text; v_name text;
+begin
+  select restaurant_id into v_restaurant from public.digest_recipients where stop_token = p_token;
+  if not found then return null; end if;
+  select name into v_name from public.restaurants where id = v_restaurant for update;
+  if not found then return null; end if;
+
+  delete from public.digest_recipients where restaurant_id = v_restaurant
+    and stop_token = p_token and status = 'confirmed' returning public.digest_address_key(email) into v_address;
+  if not found then return null; end if;
+  insert into public.digest_staff_stops (restaurant_id, address_key) values (v_restaurant, v_address)
+    on conflict do nothing;
+  return v_name;
+end;
+$$;
+revoke all on function public.stop_digest_outside_v2(text) from public, anon, authenticated;
+grant execute on function public.stop_digest_outside_v2(text) to service_role;
+
+-- Fresh eligibility from both sources in one snapshot. Prefer staff copy
+-- when both qualify, then pick a stable representative within each mailbox.
+create or replace view daily_digest_mailboxes as
+  with candidates as (
+    select d.restaurant_id, public.digest_address_key(d.email) as address_key, lower(btrim(d.email)) as email,
+      d.user_id, d.is_owner, d.locale, coalesce(u.raw_app_meta_data->>'digest_version', '0') as preference_version,
+      null::text as stop_token
+    from public.daily_digest_recipients d join auth.users u on u.id = d.user_id
+    where not exists (select 1 from public.digest_staff_stops s
+      where s.restaurant_id = d.restaurant_id and s.address_key = public.digest_address_key(d.email))
+    union all
+    select x.restaurant_id, public.digest_address_key(x.email), lower(btrim(x.email)),
+      null::uuid, false, u.raw_user_meta_data->>'locale', null::text, x.stop_token
+    from public.digest_recipients x join public.restaurants r on r.id = x.restaurant_id
+      left join auth.users u on u.id = r.owner_id
+    where x.status = 'confirmed'
+  )
+  select distinct on (restaurant_id, address_key) *
+  from candidates order by restaurant_id, address_key, is_owner desc, user_id nulls last, stop_token;
+revoke all on daily_digest_mailboxes from public, anon, authenticated, service_role;
+grant select on daily_digest_mailboxes to service_role;
+
+create table if not exists daily_digest_batches (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  digest_day date not null,
+  created_at timestamptz not null,
+  currency text not null,
+  timezone text not null,
+  batch_number bigint not null,
+  address_keys text[] not null,
+  status text not null default 'pending' check (status in ('pending', 'submitting', 'accepted', 'uncertain', 'skipped')),
+  unique (restaurant_id, digest_day, batch_number)
+);
+create index if not exists daily_digest_batches_pending on daily_digest_batches (created_at) where status = 'pending';
+alter table daily_digest_batches enable row level security;
+revoke all on daily_digest_batches from anon, authenticated, public, service_role;
+grant select, update (status, address_keys) on daily_digest_batches to service_role;
+
+-- Keep the old daily marker and views for a rolling application deployment.
+-- Claim the report and snapshot its mailbox keys in the same transaction.
+create or replace function public.claim_daily_digest_v2(
+  p_restaurant uuid, p_day date, p_owner uuid, p_currency text, p_timezone text, p_created_at timestamptz, p_batch_size int
+) returns void language plpgsql security definer set search_path = '' as $$
+begin
+  update public.restaurants set digest_sent_for = p_day where id = p_restaurant
+    and owner_id is not distinct from p_owner and currency = p_currency and timezone = p_timezone
+    and (digest_sent_for is null or digest_sent_for < p_day);
+  if not found then return; end if;
+
+  insert into public.daily_digest_batches (restaurant_id, digest_day, created_at, currency, timezone, batch_number, address_keys)
+  select p_restaurant, p_day, p_created_at, p_currency, p_timezone, numbered.batch_number,
+    array_agg(numbered.address_key order by numbered.address_key)
+  from (
+    select address_key, (row_number() over (order by address_key) - 1) / p_batch_size as batch_number
+    from public.daily_digest_mailboxes where restaurant_id = p_restaurant
+  ) numbered
+  group by numbered.batch_number;
+end;
+$$;
+revoke all on function public.claim_daily_digest_v2(uuid, date, uuid, text, text, timestamptz, int) from public, anon, authenticated;
+grant execute on function public.claim_daily_digest_v2(uuid, date, uuid, text, text, timestamptz, int) to service_role;
+
+create or replace view daily_digests_due_v2 with (security_invoker = true) as
+  select d.*, false as retry from public.daily_digests_due d
+    where exists (select 1 from public.daily_digest_mailboxes m where m.restaurant_id = d.restaurant_id)
+  union all
+  select distinct b.restaurant_id, r.owner_id, r.name, b.currency, b.timezone, b.digest_day, b.created_at, true
+  from public.daily_digest_batches b join public.restaurants r on r.id = b.restaurant_id
+  where b.status = 'pending';
+revoke all on daily_digests_due_v2 from public, anon, authenticated, service_role;
+grant select on daily_digests_due_v2 to service_role;
+-- Codex bl43 finding 1: a refund made by hand in Stripe while TableTap is
+-- between reading the charge and sending its own refund. A MX$100 due on a
+-- MX$200 charge, MX$40 returned in the dashboard in that gap: Stripe still
+-- accepted MX$100 and the diner got MX$140 back. Every attempt now freezes
+-- the refunds the charge had when its amount was decided; right before the
+-- POST the charge is listed again, and a refund that was not there stops it.
+alter table refund_due_attempts add column if not exists charge_refund_ids text[];
+
+-- start_refund_due_attempt_v2, plus the refunds the charge had when the
+-- attempt's amount was decided. Only an attempt opened by this call is
+-- stamped (created_at = now() is this transaction's start): a resumed one was
+-- decided earlier, against a charge nobody recorded, so it keeps null and the
+-- send guard treats every refund not yet counted for the due as new.
+create or replace function public.start_refund_due_attempt_v3(
+  p_restaurant uuid, p_due uuid, p_refundable_cents int, p_refund_ids text[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v jsonb;
+begin
+  if p_refund_ids is null then raise exception 'charge refunds required'; end if;
+  v := public.start_refund_due_attempt_v2(p_restaurant, p_due, p_refundable_cents);
+  if v is null or v ? 'outcome' then return v; end if;
+  update refund_due_attempts set charge_refund_ids = p_refund_ids
+    where id = (v->>'id')::uuid and restaurant_id = p_restaurant and charge_refund_ids is null and created_at = now();
+  select to_jsonb(a) into v from refund_due_attempts a where a.id = (v->>'id')::uuid;
+  return v;
+end;
+$$;
+revoke all on function public.start_refund_due_attempt_v3(uuid, uuid, int, text[]) from public, anon, authenticated;
+grant execute on function public.start_refund_due_attempt_v3(uuid, uuid, int, text[]) to service_role;
+
+-- A due whose refund was stopped because nothing is left to send while the
+-- diner is still owed: a person has to look (Stripe dashboard, cash).
+create table if not exists refund_due_reviews (
+  restaurant_id uuid not null,
+  due_id uuid primary key,
+  reason text not null,
+  outstanding_cents int not null check (outstanding_cents >= 0),
+  created_at timestamptz not null default now(),
+  foreign key (restaurant_id, due_id) references refunds_due(restaurant_id, id) on delete cascade
+);
+alter table refund_due_reviews enable row level security;
+revoke all on refund_due_reviews from anon, authenticated, public;
+grant select, insert, update, delete on refund_due_reviews to service_role;
+
+-- Refunds that appeared on the charge since the unsent attempt froze its
+-- amount. p_new carries only those (untagged, or this due's own from another
+-- attempt), each with its provider status.
+--   send      none of them is new to this due: send the attempt as frozen
+--   hold      one is still pending: it may yet be this due's money; wait
+--   completed the succeeded ones cover the due; nothing is sent
+--   retry     the attempt is retired unsent and a new one opens for what is
+--             still owed, capped at what Stripe has left
+--   review    the diner is still owed but Stripe has nothing left to send
+--   stale     the attempt is no longer the unsent latest one
+create or replace function public.reconcile_refund_due_send_v1(
+  p_restaurant uuid, p_due uuid, p_attempt uuid, p_actor text, p_new jsonb, p_refundable_cents int, p_refund_ids text[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare d refunds_due; a refund_due_attempts; e jsonb; v_unknown jsonb := '[]'::jsonb;
+  v_due int; v_covered int; v_send int;
+begin
+  if p_new is null or jsonb_typeof(p_new) <> 'array' then raise exception 'provider evidence required'; end if;
+  if p_refund_ids is null then raise exception 'charge refunds required'; end if;
+  if p_refundable_cents is null or p_refundable_cents < 0 then raise exception 'invalid refundable amount'; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant for update;
+  if d.id is null then return jsonb_build_object('outcome', 'missing'); end if;
+  select * into a from refund_due_attempts where due_id = d.id order by attempt_no desc limit 1;
+  if a.id is distinct from p_attempt or a.stripe_refund_id is not null or a.provider_status is not null
+      or d.refunded_at is not null then
+    return jsonb_build_object('outcome', 'stale');
+  end if;
+  for e in select * from jsonb_array_elements(p_new) loop
+    if coalesce(e->>'id', '') = '' or (e->>'amount_cents')::int is null or (e->>'amount_cents')::int <= 0 then
+      raise exception 'invalid refund evidence';
+    end if;
+    -- A return's refund, a failed one, or one this due already counts.
+    continue when public.refund_owned_by_return_v1(p_restaurant, e->>'id');
+    continue when exists (select 1 from refund_failures f where f.restaurant_id = p_restaurant and f.stripe_refund_id = e->>'id');
+    continue when exists (select 1 from refund_due_coverage c where c.due_id = d.id and c.stripe_refund_id = e->>'id');
+    v_unknown := v_unknown || jsonb_build_array(e);
+  end loop;
+  if jsonb_array_length(v_unknown) = 0 then
+    update refund_due_attempts set charge_refund_ids = p_refund_ids, updated_at = now() where id = a.id;
+    return jsonb_build_object('outcome', 'send');
+  end if;
+  if exists (select 1 from jsonb_array_elements(v_unknown) x where x->>'status' is distinct from 'succeeded') then
+    return jsonb_build_object('outcome', 'hold');
+  end if;
+  -- Never sent (the caller found no refund tagged with it): retire it, count
+  -- what the restaurant already gave back, and reopen for the rest.
+  update refund_due_attempts set provider_status = 'canceled', updated_at = now() where id = a.id;
+  for e in select * from jsonb_array_elements(v_unknown) loop
+    insert into refund_due_coverage (restaurant_id, due_id, attempt_id, stripe_refund_id, amount_cents, active)
+      values (p_restaurant, d.id, null, e->>'id', (e->>'amount_cents')::int, true)
+      on conflict (due_id, stripe_refund_id) do nothing;
+  end loop;
+  v_due := round(d.amount * 100);
+  select coalesce(sum(amount_cents), 0) into v_covered from refund_due_coverage where due_id = d.id and active;
+  if v_covered >= v_due then
+    update refunds_due set refunded_at = now(), refunded_by = p_actor,
+      stripe_refund_id = coalesce(d.stripe_refund_id, v_unknown->0->>'id'), fee_verification_pending = true
+      where id = d.id;
+    return jsonb_build_object('outcome', 'completed', 'marked', true, 'outstanding_cents', 0);
+  end if;
+  v_send := least(v_due - v_covered, p_refundable_cents);
+  if v_send <= 0 then
+    insert into refund_due_reviews (restaurant_id, due_id, reason, outstanding_cents)
+      values (p_restaurant, d.id, 'nothing_refundable', v_due - v_covered)
+      on conflict (due_id) do update set reason = excluded.reason, outstanding_cents = excluded.outstanding_cents, created_at = now();
+    return jsonb_build_object('outcome', 'review', 'outstanding_cents', v_due - v_covered);
+  end if;
+  insert into refund_due_attempts(restaurant_id, due_id, attempt_no, idempotency_key, amount, stripe_account_id,
+      stripe_payment_intent, charge_refund_ids)
+    values (p_restaurant, d.id, a.attempt_no + 1, 'refund-due-' || d.id || '-' || (a.attempt_no + 1), v_send / 100.0,
+      a.stripe_account_id, a.stripe_payment_intent, p_refund_ids)
+    returning * into a;
+  return jsonb_build_object('outcome', 'retry', 'attempt', to_jsonb(a));
+end;
+$$;
+revoke all on function public.reconcile_refund_due_send_v1(uuid, uuid, uuid, text, jsonb, int, text[]) from public, anon, authenticated;
+grant execute on function public.reconcile_refund_due_send_v1(uuid, uuid, uuid, text, jsonb, int, text[]) to service_role;
+
+-- Codex bl43 findings 4 and 5: Stripe's events arrive in any order. A refund
+-- or a dispute reported before the checkout that owns its PaymentIntent
+-- settled found no local sale: the refund's fee return was never queued, and
+-- the dispute was set aside as review with its event done. Unmatched refund
+-- notices are kept here; settlement, once it binds the intent, adopts them.
+create table if not exists unmatched_refund_notices (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  stripe_account_id text not null,
+  livemode boolean not null,
+  stripe_payment_intent text not null,
+  first_seen_at timestamptz not null default now(),
+  primary key (stripe_account_id, livemode, stripe_payment_intent)
+);
+alter table unmatched_refund_notices enable row level security;
+revoke all on unmatched_refund_notices from anon, authenticated, public;
+grant select, insert, update, delete on unmatched_refund_notices to service_role;
+
+create or replace function public.note_unmatched_refund_v1(
+  p_restaurant uuid, p_account text, p_live boolean, p_intent text
+) returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_account is null or p_live is null or p_intent is null then raise exception 'invalid refund notice'; end if;
+  if not exists (select 1 from restaurants where id = p_restaurant and stripe_account_id = p_account) then
+    raise exception 'refund notice account does not match the restaurant';
+  end if;
+  insert into unmatched_refund_notices (restaurant_id, stripe_account_id, livemode, stripe_payment_intent)
+    values (p_restaurant, p_account, p_live, p_intent)
+    on conflict (stripe_account_id, livemode, stripe_payment_intent) do nothing;
+end;
+$$;
+revoke all on function public.note_unmatched_refund_v1(uuid, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.note_unmatched_refund_v1(uuid, text, boolean, text) to service_role;
+
+-- Called once verified settlement has bound the intent to this restaurant's
+-- checkout. Queues the fee reconciliation an early refund could not, and
+-- sends the latest event of each early dispute set aside as review back to
+-- the dispute worker, which now finds the sale.
+create or replace function public.adopt_settled_intent_v1(
+  p_restaurant uuid, p_account text, p_live boolean, p_intent text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_fee boolean := false; v_disputes int := 0;
+begin
+  if p_account is null or p_live is null or p_intent is null then raise exception 'invalid settled intent'; end if;
+  if not exists (select 1 from diner_checkouts where restaurant_id = p_restaurant and stripe_account_id = p_account
+      and livemode = p_live and stripe_payment_intent = p_intent) then
+    raise exception 'intent is not settled by this restaurant';
+  end if;
+  delete from unmatched_refund_notices where restaurant_id = p_restaurant and stripe_account_id = p_account
+    and livemode = p_live and stripe_payment_intent = p_intent;
+  if found then
+    perform public.enqueue_fee_reconcile(p_restaurant, p_intent);
+    v_fee := true;
+  end if;
+  update stripe_dispute_events e set state = 'pending', attempts = 0, last_error = null, claim_token = null, lease_until = null
+    where e.id in (
+      select distinct on (x.stripe_dispute_id) x.id from stripe_dispute_events x
+        join stripe_disputes s on s.stripe_account_id = x.stripe_account_id and s.livemode = x.livemode
+          and s.stripe_dispute_id = x.stripe_dispute_id
+        where s.stripe_account_id = p_account and s.livemode = p_live and s.stripe_payment_intent = p_intent
+          and s.reconciliation_state = 'review'
+        order by x.stripe_dispute_id, x.provider_created_at desc, x.created_at desc)
+      and e.state = 'done';
+  get diagnostics v_disputes = row_count;
+  return jsonb_build_object('fee_queued', v_fee, 'disputes_requeued', v_disputes);
+end;
+$$;
+revoke all on function public.adopt_settled_intent_v1(uuid, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.adopt_settled_intent_v1(uuid, text, boolean, text) to service_role;
+
+-- A front-of-house code is scoped to a single open sitting and redeemable once.
+create table if not exists table_admission_codes (
+  session_id uuid primary key references table_sessions(id) on delete cascade,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  issued_by text not null
+);
+alter table table_admission_codes enable row level security;
+revoke all on table_admission_codes from public;
+revoke all on table_admission_codes from anon;
+revoke all on table_admission_codes from authenticated;
+grant all on table_admission_codes to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+-- Aggregate the debt and recent payments in one MVCC snapshot. The debt
+-- array has no row cap; only payment history is limited to the latest 20.
+create or replace function public.account_statement_v1(p_restaurant uuid, p_account uuid)
+returns jsonb language sql stable security invoker set search_path = '' as $$
+  select jsonb_build_object(
+    'orders', coalesce((
+      select jsonb_agg(to_jsonb(o) order by o.id)
+      from (
+        select id, items, total, currency, table_label, created_at, charged_at, charged_by, status, service_fee, tip
+        from public.orders
+        where restaurant_id = p_restaurant and account_id = p_account
+          and not paid and not written_off and status <> 'cancelled'
+      ) o
+    ), '[]'::jsonb),
+    'payments', coalesce((
+      select jsonb_agg(to_jsonb(p) - 'id' order by p.created_at desc, p.id desc)
+      from (
+        select id, amount, tip, currency, method, created_at
+        from public.payments
+        where restaurant_id = p_restaurant and account_id = p_account
+        order by created_at desc, id desc limit 20
+      ) p
+    ), '[]'::jsonb)
+  );
+$$;
+revoke all on function public.account_statement_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.account_statement_v1(uuid, uuid) to service_role;
+-- ============================================================================
+-- Cash shifts: the collecting shift, priced offline receipts, and retries
+-- (Codex bl39 review, findings 2, 3, 5 and 6)
+-- ============================================================================
+
+-- A receipt's shift is set once: rebinding it would move counted cash from one
+-- signed drawer to another. A cascade from a deleted shift may still clear it.
+create or replace function public.keep_cash_shift_binding_v1()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if pg_trigger_depth() > 1 then return new; end if;
+  if old.cash_shift_id is not null and new.cash_shift_id is distinct from old.cash_shift_id then
+    raise exception 'receipt shift is immutable';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.keep_cash_shift_binding_v1() from public, anon, authenticated, service_role;
+drop trigger if exists keep_cash_shift_binding on payments;
+create trigger keep_cash_shift_binding before update on payments
+  for each row execute function public.keep_cash_shift_binding_v1();
+
+-- Finding 2. A till cash sale carries the shift that was open when the route
+-- received it (p_cash_shift, null when none was). Under the money lock, after
+-- the sale is rung, its cash receipt is bound to that shift. If the shift
+-- closed while the sale was on its way, the receipt still belongs to it: the
+-- shift's record shows it as cash that arrived after the count, for the
+-- manager to review there, instead of a shortage in the next shift's count.
+-- ring_pos_sale_v2 stays for the deployed route.
+create or replace function public.ring_pos_sale_v3(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_status text, p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_cash_shift uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_ticket jsonb; s cash_shifts;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  v_ticket := public.ring_pos_sale_v2(p_restaurant, p_ref, p_order, p_method, p_actor,
+    p_status, p_at, p_terminal, p_demand, p_inventory, p_threshold);
+  if v_ticket->>'outcome' = 'settled' and not coalesce((v_ticket->>'repeat')::boolean, false)
+    and p_method = 'cash' and p_at is null and p_cash_shift is not null then
+    select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_cash_shift;
+    if found then
+      update payments set cash_shift_id = s.id
+        where restaurant_id = p_restaurant and order_id = p_ref and method = 'cash'
+          and cash_shift_id is null and currency = s.currency;
+      v_ticket := v_ticket || jsonb_build_object('lateForShift', s.closed_at is not null);
+    end if;
+  end if;
+  return v_ticket;
+end;
+$$;
+revoke all on function public.ring_pos_sale_v3(uuid, uuid, jsonb, text, text, text, timestamptz, text, jsonb, boolean, int, uuid) from public, anon, authenticated;
+grant execute on function public.ring_pos_sale_v3(uuid, uuid, jsonb, text, text, text, timestamptz, text, jsonb, boolean, int, uuid) to service_role;
+
+-- Finding 3. Everything an offline receipt's price comparison reads: the
+-- restaurant's charges, every dish's price, discount and modifiers, add-ons,
+-- and promotions with their items. Not availability or stock, which a sale
+-- that already happened ignores. Row text keeps a null apart from a value.
+create or replace function public.offline_pricing_revision_v1(p_restaurant uuid)
+returns text language sql stable security definer set search_path = public as $$
+  select md5(row(
+    (select row(r.currency, r.tax_pct, r.service_pct, r.service_enabled)::text from restaurants r where r.id = p_restaurant),
+    (select string_agg(row(m.id, m.price, m.discount_pct, m.modifiers, m.is_addon)::text, ',' order by m.id)
+      from menu_items m where m.restaurant_id = p_restaurant),
+    (select string_agg(row(a.product_id, a.addon_id)::text, ',' order by a.product_id, a.addon_id)
+      from item_addons a join menu_items m on m.id = a.product_id where m.restaurant_id = p_restaurant),
+    (select string_agg(row(p.id, p.kind, p.combo_price, p.buy_qty, p.pay_qty, p.tiers, p.active, p.sort_order)::text, ',' order by p.id)
+      from promotions p where p.restaurant_id = p_restaurant),
+    (select string_agg(row(i.promotion_id, i.item_id, i.qty)::text, ',' order by i.promotion_id, i.item_id)
+      from promotion_items i join promotions p on p.id = i.promotion_id where p.restaurant_id = p_restaurant)
+  )::text);
+$$;
+revoke all on function public.offline_pricing_revision_v1(uuid) from public, anon, authenticated;
+grant execute on function public.offline_pricing_revision_v1(uuid) to service_role;
+
+-- The route compares the receipt with today's menu, then settles it. A price
+-- changed between the two posted the old price automatically with zero drift.
+-- The route reads the revision before its comparison; under the money lock it
+-- must still be the same, or the receipt goes to a manager (outcome
+-- 'pricing_changed'). A manager's approval (p_manager) accepts the collected
+-- price as it is and skips the check. A receipt already rung answers as before.
+-- record_offline_sale stays for the deployed route.
+create or replace function public.record_offline_sale_v2(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_manager text, p_reason text, p_original_at text, p_authority text, p_pricing_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if p_manager is null and public.pos_ticket(p_restaurant, p_ref) is null
+    and p_pricing_revision is distinct from public.offline_pricing_revision_v1(p_restaurant) then
+    return jsonb_build_object('outcome', 'pricing_changed');
+  end if;
+  return public.record_offline_sale(p_restaurant, p_ref, p_order, p_method, p_actor, p_at, p_terminal,
+    p_demand, p_manager, p_reason, p_original_at, p_authority);
+end;
+$$;
+revoke all on function public.record_offline_sale_v2(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text) from public,anon,authenticated;
+grant execute on function public.record_offline_sale_v2(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text) to service_role;
+
+-- Finding 5. An opening carries the dialog's reference. A retry whose first
+-- send committed returns that shift, open or since closed, instead of
+-- starting a second one with the same float. The same reference with another
+-- amount or opener is a different request (PT409). open_cash_shift stays for
+-- the deployed route.
+alter table cash_shifts add column if not exists open_ref uuid;
+create unique index if not exists cash_shifts_open_once on cash_shifts(restaurant_id, open_ref) where open_ref is not null;
+create or replace function public.open_cash_shift_v2(p_restaurant uuid, p_actor text, p_amount numeric, p_ref uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare s cash_shifts; v_id uuid;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if p_ref is null then raise exception 'opening reference required'; end if;
+  select * into s from cash_shifts where restaurant_id = p_restaurant and open_ref = p_ref;
+  if found then
+    if s.opening_amount is distinct from p_amount or s.opened_by is distinct from p_actor then
+      raise exception 'reference belongs to another opening' using errcode = 'PT409';
+    end if;
+    return jsonb_build_object('id', s.id, 'replayed', true, 'closed', s.closed_at is not null);
+  end if;
+  if exists (select 1 from cash_shifts where restaurant_id = p_restaurant and closed_at is null) then
+    return null;
+  end if;
+  insert into cash_shifts (restaurant_id, opened_by, opening_amount, opened_at, open_ref)
+  values (p_restaurant, p_actor, p_amount, clock_timestamp(), p_ref)
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'replayed', false, 'closed', false);
+end;
+$$;
+revoke all on function public.open_cash_shift_v2(uuid, text, numeric, uuid) from public, anon, authenticated;
+grant execute on function public.open_cash_shift_v2(uuid, text, numeric, uuid) to service_role;
+
+-- ============================================================================
+-- Offline cash sales bound to the shift the till knew (bl39 finding 2, the
+-- offline half)
+-- ============================================================================
+
+-- A cash sale rung offline carries the shift the till had open when it was
+-- taken (p_cash_shift, null on receipts from older tills, which keep their
+-- device time). Under the money lock the shift must be this restaurant's, in
+-- the sale's currency, and either still open or open at the sale's time. A
+-- shift that closed before the receipt arrived is never left for the next
+-- shift's window: the device is told 'shift_closed' and queues the receipt for
+-- Held sales, where a manager confirms the shift (p_manager set), and that
+-- closed shift is accepted when the confirmed time falls inside it. Anything
+-- else answers 'shift_mismatch'. A receipt already rung answers as before and
+-- is never rebound. record_offline_sale_v2 stays for the deployed route.
+create or replace function public.record_offline_sale_v3(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_manager text, p_reason text, p_original_at text, p_authority text, p_pricing_revision text,
+  p_cash_shift uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_ticket jsonb; s cash_shifts; v_new boolean;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  v_new := public.pos_ticket(p_restaurant, p_ref) is null;
+  if v_new and p_cash_shift is not null and p_method = 'cash' then
+    select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_cash_shift;
+    if not found or s.currency is distinct from p_order->>'currency'
+      or (s.closed_at is not null and (p_at is null or p_at < s.opened_at or p_at > s.closed_at)) then
+      return jsonb_build_object('outcome', 'shift_mismatch');
+    end if;
+    if p_manager is null and s.closed_at is not null then
+      return jsonb_build_object('outcome', 'shift_closed');
+    end if;
+  end if;
+  v_ticket := public.record_offline_sale_v2(p_restaurant, p_ref, p_order, p_method, p_actor, p_at, p_terminal,
+    p_demand, p_manager, p_reason, p_original_at, p_authority, p_pricing_revision);
+  if v_new and s.id is not null and v_ticket->>'outcome' = 'settled' then
+    update payments set cash_shift_id = s.id
+      where restaurant_id = p_restaurant and order_id = p_ref and method = 'cash'
+        and cash_shift_id is null and currency = s.currency;
+  end if;
+  return v_ticket;
+end;
+$$;
+revoke all on function public.record_offline_sale_v3(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) from public,anon,authenticated;
+grant execute on function public.record_offline_sale_v3(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) to service_role;
+
+-- Offline stock and ingredient snapshots use the confirmed preparation stage.
+create or replace function public.record_offline_sale_v4(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_manager text, p_reason text, p_original_at text, p_authority text, p_pricing_revision text,
+  p_cash_shift uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_ticket jsonb; s cash_shifts; v_new boolean;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  v_new := public.pos_ticket(p_restaurant, p_ref) is null;
+  if v_new and p_cash_shift is not null and p_method = 'cash' then
+    select * into s from cash_shifts where restaurant_id = p_restaurant and id = p_cash_shift;
+    if not found or s.currency is distinct from p_order->>'currency'
+      or (s.closed_at is not null and (p_at is null or p_at < s.opened_at or p_at > s.closed_at)) then
+      return jsonb_build_object('outcome', 'shift_mismatch');
+    end if;
+    if p_manager is null and s.closed_at is not null then
+      return jsonb_build_object('outcome', 'shift_closed');
+    end if;
+  end if;
+  if v_new and p_manager is null
+    and p_pricing_revision is distinct from public.offline_pricing_revision_v1(p_restaurant) then
+    return jsonb_build_object('outcome', 'pricing_changed');
+  end if;
+  v_ticket := public.record_offline_receipt_v1(p_restaurant, p_ref, p_order, p_method, p_actor, p_at, p_terminal,
+    p_demand, p_manager, p_reason, p_original_at, p_authority);
+  if v_new and s.id is not null and v_ticket->>'outcome' = 'settled' then
+    update payments set cash_shift_id = s.id
+      where restaurant_id = p_restaurant and order_id = p_ref and method = 'cash'
+        and cash_shift_id is null and currency = s.currency;
+  end if;
+  return v_ticket;
+end;
+$$;
+revoke all on function public.record_offline_sale_v4(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) from public, anon, authenticated;
+grant execute on function public.record_offline_sale_v4(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) to service_role;
+
+-- ── Diner pay-later: who let the phone in, and an open sitting (2026-11-26) ──
+-- The phone that opens an empty table is let in without staff only when its
+-- order is paid by card. That order could be abandoned on Stripe's page, and
+-- the approval stayed: the same cookie then sent unlimited pay-later orders to
+-- the kitchen. `auto_approved` remembers that nobody vouched for the phone; it
+-- may order on the bill only once the sitting has a paid order. A phone it
+-- admits inherits the flag, so a second cookie of the same person gains
+-- nothing; a staff decision clears it.
+alter table table_session_members add column if not exists auto_approved boolean not null default false;
+
+-- v4: v3 plus `auto_approved` on the phone that opened the sitting unaided.
+create or replace function public.request_table_member_v4(
+  p_restaurant uuid, p_table uuid, p_hash text, p_open boolean, p_first_approved boolean
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_session uuid;
+  v_created boolean := false;
+  v_known boolean;
+  v_member table_session_members%rowtype;
+begin
+  if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then raise exception 'Invalid member credential'; end if;
+  perform 1 from restaurant_tables where id = p_table and restaurant_id = p_restaurant for update;
+  if not found then raise exception 'Table not found'; end if;
+  if p_open then
+    update table_sessions set closed_at = now(), close_reason = 'expired'
+      where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+        and opened_at < now() - interval '8 hours';
+  end if;
+  select id into v_session from table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and opened_at >= now() - interval '8 hours';
+  if v_session is null and not p_open then
+    return jsonb_build_object('status', 'empty', 'sessionId', null, 'diner', null);
+  end if;
+  if v_session is null then
+    insert into table_sessions(restaurant_id, table_id) values (p_restaurant, p_table)
+      on conflict do nothing returning id into v_session;
+    v_created := v_session is not null;
+    if v_session is null then
+      select id into v_session from table_sessions
+        where table_id = p_table and restaurant_id = p_restaurant and closed_at is null;
+    end if;
+  end if;
+  if v_session is null then raise exception 'Could not open sitting'; end if;
+  update table_session_members set seen_at = now()
+    where session_id = v_session and token_hash = p_hash and status = 'pending';
+  delete from table_session_members
+    where session_id = v_session and status = 'pending'
+      and coalesce(seen_at, created_at) < now() - interval '10 minutes';
+  select * into v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  v_known := found;
+  if not v_known and not v_created and
+    (select count(*) from table_session_members where session_id = v_session and status = 'pending') >= 5 then
+    return jsonb_build_object('status', 'full', 'sessionId', v_session, 'diner', null);
+  end if;
+  insert into table_session_members(session_id, token_hash, status, decided_at, seen_at, auto_approved)
+    values (v_session, p_hash, case when v_created and p_first_approved then 'approved' else 'pending' end,
+      case when v_created and p_first_approved then now() else null end, now(), v_created and p_first_approved)
+    on conflict (session_id, token_hash) do nothing;
+  select * into strict v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  return jsonb_build_object('status', v_member.status, 'sessionId', v_session, 'diner', v_member.id);
+end; $$;
+revoke all on function public.request_table_member_v4(uuid, uuid, text, boolean, boolean) from public, anon, authenticated;
+grant execute on function public.request_table_member_v4(uuid, uuid, text, boolean, boolean) to service_role;
+
+-- v2: as decide_table_member, and the admitted phone carries its approver's
+-- `auto_approved`; a staff decision vouches for it (false).
+create or replace function public.decide_table_member_v2(
+  p_member uuid, p_restaurant uuid, p_table uuid, p_approve boolean,
+  p_staff text, p_hash text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare v_session uuid; v_unvouched boolean := false;
+begin
+  select s.id into v_session from table_sessions s join table_session_members m on m.session_id = s.id
+    where m.id = p_member and s.restaurant_id = p_restaurant and s.table_id = p_table
+      and s.closed_at is null and s.opened_at >= now() - interval '8 hours' for update of s;
+  if v_session is null then return false; end if;
+  if p_staff is null then
+    select auto_approved into v_unvouched from table_session_members
+      where session_id = v_session and token_hash = p_hash and status = 'approved';
+    if not found then return false; end if;
+  end if;
+  update table_session_members set status = case when p_approve then 'approved' else 'rejected' end,
+    decided_at = now(), decided_by = coalesce(p_staff, 'member'), auto_approved = coalesce(v_unvouched, false)
+    where id = p_member and session_id = v_session and status = 'pending';
+  return found;
+end; $$;
+revoke all on function public.decide_table_member_v2(uuid, uuid, uuid, boolean, text, text) from public, anon, authenticated;
+grant execute on function public.decide_table_member_v2(uuid, uuid, uuid, boolean, text, text) to service_role;
+
+-- Why this member may not put another order on the bill, or null. Called under
+-- the restaurant's money lock and the sitting's share lock, so two phones at
+-- once cannot both pass the ceiling.
+create or replace function public.diner_pay_later_refusal_v1(
+  p_restaurant uuid, p_session uuid, p_member uuid
+) returns text language sql stable security definer set search_path = public as $$
+  select case
+    when not exists (select 1 from table_session_members
+      where id = p_member and session_id = p_session and status = 'approved') then 'notMember'
+    when exists (select 1 from table_session_members where id = p_member and auto_approved)
+      and not exists (select 1 from orders where restaurant_id = p_restaurant and session_id = p_session
+        and paid and status <> 'cancelled') then 'payLaterNeedsStaff'
+    when (select count(*) from orders where restaurant_id = p_restaurant and session_id = p_session
+        and diner is not null and not paid and not written_off
+        and status not in ('cancelled', 'pending_payment')) >= 15 then 'sittingPayLaterFull'
+  end;
+$$;
+revoke all on function public.diner_pay_later_refusal_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.diner_pay_later_refusal_v1(uuid, uuid, uuid) to service_role;
+
+-- A diner's pay-later order with a retry reference, saved only into an open
+-- sitting and only for a member who may order on the bill. A replay answers
+-- first, as create_table_order_intent_v2 does; then the sitting is held FOR
+-- SHARE while create_order_intent writes stock, coupon and ticket together.
+create or replace function public.create_diner_order_intent_v1(
+  p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_coupon jsonb, p_member uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_session uuid := (p_order->>'session_id')::uuid; v_refusal text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform pg_advisory_xact_lock(hashtextextended(p_restaurant::text || p_ref::text, 20));
+  v_result := public.order_intent_result(p_restaurant, p_ref, p_scope);
+  if v_result is not null then return v_result; end if;
+  if v_session is null or p_order->>'table_id' is null then raise exception 'diner table order needs a sitting'; end if;
+  perform 1 from table_sessions
+   where id = v_session and restaurant_id = p_restaurant
+     and table_id = (p_order->>'table_id')::uuid and closed_at is null
+   for share;
+  if not found then return '{"sittingClosed":true}'::jsonb; end if;
+  v_refusal := public.diner_pay_later_refusal_v1(p_restaurant, v_session, p_member);
+  if v_refusal is not null then return jsonb_build_object(v_refusal, true); end if;
+  return public.create_order_intent(p_restaurant, p_ref, p_scope, p_order, p_demand, p_inventory, p_threshold, p_coupon);
+end;
+$$;
+revoke all on function public.create_diner_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.create_diner_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid) to service_role;
+
+-- A diner's table order without a retry reference (older phones, and every
+-- card order), saved only into an open sitting. Stock and the coupon are
+-- claimed by the route before this; on a refusal it gives them back. A
+-- pay-later order is also judged by diner_pay_later_refusal_v1, under the
+-- money lock that keeps the per-sitting ceiling exact.
+create or replace function public.create_diner_order_v1(
+  p_restaurant uuid, p_order jsonb, p_member uuid, p_deferred boolean
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_session uuid := (p_order->>'session_id')::uuid; v_refusal text; v_id uuid;
+begin
+  if v_session is null or p_order->>'table_id' is null then raise exception 'diner table order needs a sitting'; end if;
+  if p_deferred then perform public.lock_restaurant_money(p_restaurant); end if;
+  perform 1 from table_sessions
+   where id = v_session and restaurant_id = p_restaurant
+     and table_id = (p_order->>'table_id')::uuid and closed_at is null
+   for share;
+  if not found then return '{"sittingClosed":true}'::jsonb; end if;
+  if p_deferred then
+    v_refusal := public.diner_pay_later_refusal_v1(p_restaurant, v_session, p_member);
+    if v_refusal is not null then return jsonb_build_object(v_refusal, true); end if;
+  end if;
+  insert into orders(restaurant_id, request_ref, request_scope, table_id, table_label, session_id, diner,
+    stock_managed, stock_reservation_id, status, paid, subtotal, service_fee, tip, tax_pct,
+    discount, platform_fee, coupon_code, promo_detail, total, currency, items, note, customer_name)
+  values(p_restaurant, (p_order->>'request_ref')::uuid, p_order->>'request_scope',
+    (p_order->>'table_id')::uuid, p_order->>'table_label', v_session, p_order->>'diner',
+    coalesce((p_order->>'stock_managed')::boolean, false), (p_order->>'stock_reservation_id')::uuid,
+    case when p_deferred then 'received' else 'pending_payment' end, false,
+    (p_order->>'subtotal')::numeric, (p_order->>'service_fee')::numeric, (p_order->>'tip')::numeric,
+    (p_order->>'tax_pct')::numeric, (p_order->>'discount')::numeric, 0, p_order->>'coupon_code',
+    p_order->'promo_detail', (p_order->>'total')::numeric, p_order->>'currency', p_order->'items',
+    p_order->>'note', p_order->>'customer_name')
+  returning id into v_id;
+  return jsonb_build_object('orderId', v_id);
+end;
+$$;
+revoke all on function public.create_diner_order_v1(uuid, jsonb, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.create_diner_order_v1(uuid, jsonb, uuid, boolean) to service_role;
+-- Staff coupons are judged on the dishes, as the diner's are (2026-11-26).
+-- The writers above priced a staff discount on total - tip, which still holds
+-- the service charge: MX$90 of food and MX$15 of service passed a MX$100
+-- minimum at the till that the diner's own bill screen refused, and a percent
+-- coupon took a share of the service charge too. These versions use
+-- greatest(total - tip - service_fee, 0) for the minimum, the amount and each
+-- order's share, so service and gratuities stay owed in full. The app's rule
+-- is `couponBase` (src/lib/coupon-base.ts); the old versions are kept.
+create or replace function public.approve_discount_request_v3(
+  p_request uuid, p_restaurant uuid, p_actor text, p_amount numeric
+) returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_request discount_requests%rowtype;
+  v_coupon coupons%rowtype;
+  v_count int;
+  v_total numeric;
+  v_amount numeric;
+  v_allocated numeric;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
+  perform set_config('tabletap.allocation_scope', '', true);
+  select * into v_request from discount_requests
+   where id = p_request and restaurant_id = p_restaurant for update;
+  if not found or v_request.status <> 'pending' then return 'gone'; end if;
+  if p_amount is null or p_amount <= 0 or v_request.amount <> p_amount then return 'changed'; end if;
+  perform 1 from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+   order by id for update;
+  select count(*), coalesce(sum(greatest(total - tip - service_fee, 0)), 0) into v_count, v_total from orders
+   where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+     and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
+     and coupon_code is null and account_id is null;
+  if v_count <> cardinality(v_request.order_ids) or v_total <= 0 then return 'changed'; end if;
+  -- A card page still open on these orders was quoted the current total; the
+  -- debt may not change under it (unresolved-checkout contract, verification 1).
+  if public.whole_bill_card_open_v1(p_restaurant, v_request.order_ids) then return 'paying'; end if;
+  -- Paid in part since it was asked for: a lower total would sit under money
+  -- already collected (paths audit #2). The guard would raise; this says why.
+  if exists (select 1 from unnest(v_request.order_ids) o(id)
+    where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;
+  -- Orders a live split has frozen are paid by its slots: lowering their total
+  -- under a held card attempt left the charge unallocatable (split audit #1).
+  if exists (select 1 from bill_splits b where b.restaurant_id = p_restaurant and b.status = 'locked'
+    and b.order_ids && v_request.order_ids) then return 'split'; end if;
+  select * into v_coupon from coupons
+   where restaurant_id = p_restaurant and upper(code) = upper(v_request.code) for update;
+  if not found or not v_coupon.active
+     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()
+     or v_total < v_coupon.min_subtotal
+     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;
+  if exists (select 1 from orders o where o.restaurant_id = p_restaurant
+    and o.id = any(v_request.order_ids) and (o.total < o.tip or o.tip < 0)) then return 'changed'; end if;
+
+  v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'
+    then v_total * v_coupon.value / 100 else v_coupon.value end, 2)));
+  if v_amount <> p_amount then return 'changed'; end if;
+  if redeem_coupon(v_coupon.id) is null then return 'changed'; end if;
+
+  -- Whole cents first; award spare cents by largest remainder, with stable ties.
+  with shares as (
+    select id, floor(p_amount * 100 * greatest(total - tip - service_fee, 0) / v_total) cents,
+      mod(p_amount * 100 * greatest(total - tip - service_fee, 0), v_total) remainder
+    from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+     and account_id is null
+  ), ranked as (
+    select *, row_number() over (order by remainder desc, id) position from shares
+  ), amounts as (
+    select id, (cents + case when position <= round(p_amount * 100) - sum(cents) over ()
+      then 1 else 0 end) / 100.0 amount from ranked
+  ), updated as (
+    update orders o set coupon_code = v_coupon.code,
+      discount = round(coalesce(o.discount, 0) + a.amount, 2), total = round(o.total - a.amount, 2)
+      from amounts a where o.id = a.id and o.restaurant_id = p_restaurant
+        and not (o.total - a.amount < o.tip + o.service_fee)
+      returning a.amount
+  )
+  select coalesce(sum(amount), 0) into v_allocated from updated;
+  if v_allocated <> p_amount then raise exception 'discount shares do not match approved amount'; end if;
+  insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
+  values (p_restaurant, v_coupon.id, v_request.order_ids[1], v_coupon.code, p_amount, now());
+  update discount_requests set status = 'approved', decided_by = p_actor, decided_at = now()
+   where id = p_request and restaurant_id = p_restaurant and status = 'pending';
+  return 'approved';
+end; $$;
+revoke all on function public.approve_discount_request_v3(uuid, uuid, text, numeric) from public, anon, authenticated;
+grant execute on function public.approve_discount_request_v3(uuid, uuid, text, numeric) to service_role;
+
+create or replace function public.apply_bill_discount_v2(
+  p_restaurant uuid, p_orders uuid[], p_coupon uuid, p_amount numeric
+) returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_coupon coupons%rowtype;
+  v_count int;
+  v_total numeric;
+  v_amount numeric;
+  v_allocated numeric;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  perform public.backfill_payment_allocations(p_restaurant);
+  perform set_config('tabletap.allocation_scope', '', true);
+  perform 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant order by id for update;
+  select count(*), coalesce(sum(greatest(total - tip - service_fee, 0)), 0) into v_count, v_total from orders
+   where id = any(p_orders) and restaurant_id = p_restaurant
+     and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
+     and coupon_code is null and account_id is null;
+  -- Orders a live split has frozen are paid by its slots: lowering their total
+  -- under a held card attempt left the charge unallocatable (split audit #1).
+  if exists (select 1 from bill_splits b where b.restaurant_id = p_restaurant and b.status = 'locked'
+    and b.order_ids && p_orders) then return 'split'; end if;
+  -- A card page still open on these orders was quoted the current total; the
+  -- debt may not change under it (unresolved-checkout contract, verification 1).
+  if public.whole_bill_card_open_v1(p_restaurant, p_orders) then return 'paying'; end if;
+  if v_count = 0 or v_count <> cardinality(p_orders) or v_total <= 0 then return 'changed'; end if;
+  if p_amount is null or p_amount <= 0 or p_amount > v_total then return 'changed'; end if;
+  if exists (select 1 from unnest(p_orders) o(id)
+    where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;
+  select * into v_coupon from coupons where id = p_coupon and restaurant_id = p_restaurant for update;
+  if not found or not v_coupon.active
+     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()
+     or v_total < v_coupon.min_subtotal
+     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;
+  if exists (select 1 from orders o where o.restaurant_id = p_restaurant
+    and o.id = any(p_orders) and (o.total < o.tip or o.tip < 0)) then return 'changed'; end if;
+
+  v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'
+    then v_total * v_coupon.value / 100 else v_coupon.value end, 2)));
+  if v_amount <> p_amount then return 'changed'; end if;
+  if redeem_coupon(v_coupon.id) is null then return 'changed'; end if;
+
+  -- Whole cents first; award spare cents by largest remainder, with stable ties.
+  with shares as (
+    select id, floor(p_amount * 100 * greatest(total - tip - service_fee, 0) / v_total) cents,
+      mod(p_amount * 100 * greatest(total - tip - service_fee, 0), v_total) remainder
+    from orders where id = any(p_orders) and restaurant_id = p_restaurant
+  ), ranked as (
+    select *, row_number() over (order by remainder desc, id) position from shares
+  ), amounts as (
+    select id, (cents + case when position <= round(p_amount * 100) - sum(cents) over ()
+      then 1 else 0 end) / 100.0 amount from ranked
+  ), updated as (
+    update orders o set coupon_code = v_coupon.code,
+      discount = round(coalesce(o.discount, 0) + a.amount, 2), total = round(o.total - a.amount, 2)
+      from amounts a where o.id = a.id and o.restaurant_id = p_restaurant
+        and not (o.total - a.amount < o.tip + o.service_fee)
+      returning a.amount
+  )
+  select coalesce(sum(amount), 0) into v_allocated from updated;
+  if v_allocated <> p_amount then raise exception 'discount shares do not match approved amount'; end if;
+  insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
+  values (p_restaurant, v_coupon.id, p_orders[1], v_coupon.code, p_amount, now());
+  return 'applied';
+end; $$;
+revoke all on function public.apply_bill_discount_v2(uuid, uuid[], uuid, numeric) from public, anon, authenticated;
+grant execute on function public.apply_bill_discount_v2(uuid, uuid[], uuid, numeric) to service_role;
+
+-- Staff writes share the ownership-transfer lock. Lock co-owner membership too:
+-- a platform admin can still update a role or delete a login through Auth.
+create or replace function public.lock_staff_owner_v1(p_restaurant uuid, p_actor uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare v_founder uuid;
+begin
+  select owner_id into v_founder from public.restaurants
+    where id = p_restaurant for no key update;
+  if not found or p_actor is null then return false; end if;
+  if p_actor = v_founder then return true; end if;
+
+  perform 1 from public.staff
+    where restaurant_id = p_restaurant and user_id = p_actor and role = 'owner' for share;
+  return found;
+end;
+$$;
+revoke all on function public.lock_staff_owner_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.lock_staff_owner_v1(uuid, uuid) to service_role;
+
+-- Count both the founding owner and reserved owner seats. This also covers
+-- the platform-admin paths and the previous app version during deployment.
+create or replace function public.enforce_staff_owner_cap_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_founder uuid;
+begin
+  if new.role <> 'owner' then return new; end if;
+  if tg_op = 'UPDATE' then
+    if old.role = 'owner' and old.restaurant_id = new.restaurant_id then return new; end if;
+  end if;
+
+  select owner_id into v_founder from public.restaurants
+    where id = new.restaurant_id for no key update;
+  if (select count(*) from public.staff where restaurant_id = new.restaurant_id and role = 'owner')
+      + (v_founder is not null)::int >= 3 then
+    raise exception 'tt_staff_owner_cap' using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.enforce_staff_owner_cap_v1() from public, anon, authenticated;
+drop trigger if exists staff_owner_cap on public.staff;
+create trigger staff_owner_cap before insert or update of role, restaurant_id on public.staff
+  for each row execute function public.enforce_staff_owner_cap_v1();
+
+-- Inventory review (bl60): check entitlement while holding the restaurant
+-- row through the write. A plan or currency update takes a conflicting lock.
+create or replace function public.costs_write_currency_v1(p_restaurant uuid)
+returns text language plpgsql security definer set search_path = public as $$
+declare r restaurants;
+begin
+  select * into r from restaurants where id = p_restaurant for share;
+  if not found then raise exception 'restaurant missing' using errcode = 'PT404'; end if;
+  if r.plan_status = 'locked' then raise exception 'dashboard frozen' using errcode = 'PT402'; end if;
+  if not exists(select 1 from plan_limits where plan = public.effective_restaurant_plan(p_restaurant) and allows_costs) then
+    raise exception 'costs unavailable on this plan' using errcode = 'PT403';
+  end if;
+  return r.currency;
+end;
+$$;
+revoke all on function public.costs_write_currency_v1(uuid) from public, anon, authenticated;
+
+-- A request's choice identity is independent of a dish's current prices,
+-- names and how the client ordered multi-select choices or extra ids.
+create or replace function public.waste_choice_keys_v1(p_choices jsonb)
+returns jsonb language sql immutable set search_path = public as $$
+  select jsonb_build_object(
+    'mods', coalesce((select jsonb_object_agg(key, case when jsonb_typeof(value) = 'array'
+      then (select coalesce(jsonb_agg(distinct selected order by selected), '[]') from jsonb_array_elements(value) selected)
+      else value end) from jsonb_each(coalesce(p_choices->'mods', '{}'))), '{}'),
+    'extras', coalesce((select jsonb_agg(distinct id order by id) from (
+      select lower(extra->>'id') id from jsonb_array_elements(coalesce(p_choices->'extras', '[]')) extra
+    ) ids where id is not null), '[]'));
+$$;
+revoke all on function public.waste_choice_keys_v1(jsonb) from public, anon, authenticated;
+
+alter table waste_entries add column if not exists request_choices jsonb;
+
+create or replace function public.record_waste_v3(
+  p_restaurant uuid, p_ingredient uuid, p_item uuid, p_quantity numeric, p_reason text,
+  p_note text, p_actor text, p_ref uuid, p_selection jsonb, p_choices jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  w waste_entries;
+  v_id uuid;
+  v_name text;
+  v_stock int;
+  v_currency text;
+  v_usage jsonb;
+  v_cost numeric;
+  v_keys jsonb := public.waste_choice_keys_v1(p_selection);
+begin
+  if (p_ingredient is null) = (p_item is null) then return null; end if;
+  -- The first product call is a replay lookup. A new request comes back with
+  -- its verified menu choices. Repeat the lookup under the write locks.
+  if p_item is null or p_choices is not null then
+    perform 1 from restaurants where id = p_restaurant for share;
+    if p_item is not null then
+      select name, stock into v_name, v_stock from menu_items
+        where id = p_item and restaurant_id = p_restaurant and not is_addon for update;
+    end if;
+    perform public.lock_ingredient_movements(p_restaurant);
+  end if;
+  if p_ref is not null then
+    select * into w from waste_entries where restaurant_id = p_restaurant and request_ref = p_ref;
+    if found then
+      if (w.ingredient_id, w.item_id, w.quantity, w.reason, w.note,
+          coalesce(w.request_choices, public.waste_choice_keys_v1(w.choices)))
+        is distinct from (p_ingredient, p_item, p_quantity, p_reason, p_note, v_keys) then
+        raise exception 'reference belongs to another waste entry' using errcode = 'PT409';
+      end if;
+      return w.id;
+    end if;
+  end if;
+  if p_item is not null and p_choices is null then return null; end if;
+  v_currency := public.costs_write_currency_v1(p_restaurant);
+  if p_ingredient is not null then
+    select name into v_name from ingredients
+      where id = p_ingredient and restaurant_id = p_restaurant and archived_at is null for update;
+  end if;
+  if v_name is null then return null; end if;
+
+  -- Cost and physical usage share one statement snapshot. Returned plates
+  -- still have a reported cost, but their ingredients left with the sale.
+  with snapshot as materialized (
+    select public.waste_ingredient_usage_v2(p_restaurant, p_ingredient, p_item, p_quantity, p_choices) usage
+  ), parts as (
+    select p_item::text id where p_item is not null
+    union all select extra->>'id' from jsonb_array_elements(coalesce(p_choices->'extras', '[]')) extra
+  )
+  select usage, case
+    when exists (select 1 from parts where not exists (
+      select 1 from recipe_lines where restaurant_id = p_restaurant and item_id::text = parts.id
+    )) or exists (
+      select 1 from parts p
+      join recipe_lines r on r.restaurant_id = p_restaurant and r.item_id::text = p.id
+      join menu_items m on m.id = r.item_id
+      where r.mod_label is not null and not exists (
+        select 1 from jsonb_array_elements(coalesce(m.modifiers, '[]')) choice
+        where choice->>'label' = r.mod_label and (choice->'options') ? r.mod_option
+      )
+    ) then null
+    else (select case when count(i.id) = count(*) then coalesce(round(sum(-e.value::numeric * i.unit_cost), 2), 0) end
+      from jsonb_each_text(usage) e left join ingredients i
+        on i.id = e.key::uuid and i.restaurant_id = p_restaurant and i.currency = v_currency)
+    end into v_usage, v_cost from snapshot;
+
+  perform set_config('tabletap.stock_movement', 'on', true);
+  insert into waste_entries(restaurant_id, ingredient_id, item_id, request_ref, name, quantity,
+    reason, note, cost, recorded_by, choices, request_choices, ingredient_usage)
+  values (p_restaurant, p_ingredient, p_item, p_ref, v_name, p_quantity,
+    p_reason, p_note, v_cost, p_actor, p_choices, v_keys,
+    case when p_reason = 'returned' then '{}'::jsonb else v_usage end)
+  returning id into v_id;
+  if v_stock is not null and p_reason <> 'returned' then
+    update menu_items set stock = v_stock - ceil(p_quantity)::int,
+      available = case when v_stock - ceil(p_quantity)::int = 0 then false else available end,
+      stock_auto_off = stock_auto_off or (v_stock - ceil(p_quantity)::int = 0 and available)
+    where id = p_item;
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public.record_waste_v3(uuid, uuid, uuid, numeric, text, text, text, uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.record_waste_v3(uuid, uuid, uuid, numeric, text, text, text, uuid, jsonb, jsonb) to service_role;
+
+-- An explicit purchase can re-enter the same amount in a different currency.
+-- Other updates retain the old stamp unless the price or currency is edited.
+create or replace function public.stamp_ingredient_currency_v1()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    select currency into new.currency from restaurants where id = new.restaurant_id;
+  elsif new.pack_price is distinct from old.pack_price
+    or (new.currency is distinct from old.currency and current_setting('tabletap.purchase_currency', true) = new.id::text) then
+    select currency into new.currency from restaurants where id = new.restaurant_id;
+  else
+    new.currency := old.currency;
+  end if;
+  return new;
+end $$;
+
+create or replace function public.reserve_staff_invite_v1(
+  p_restaurant uuid, p_actor uuid, p_user uuid, p_email text, p_role text
+) returns text language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.lock_staff_owner_v1(p_restaurant, p_actor) then return 'forbidden'; end if;
+  insert into public.staff (restaurant_id, user_id, email, role)
+    select p_restaurant, id, email, p_role from auth.users
+    where id = p_user and email = p_email and email_confirmed_at is null
+      and raw_app_meta_data->>'staff_invite_restaurant' = p_restaurant::text;
+  if not found then return 'not_found'; end if;
+  return 'reserved';
+end;
+$$;
+revoke all on function public.reserve_staff_invite_v1(uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.reserve_staff_invite_v1(uuid, uuid, uuid, text, text) to service_role;
+
+create or replace function public.change_staff_role_v1(p_restaurant uuid, p_actor uuid, p_member uuid, p_role text)
+returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare v_email text;
+begin
+  if not public.lock_staff_owner_v1(p_restaurant, p_actor) then return jsonb_build_object('outcome', 'forbidden'); end if;
+  update public.staff set role = p_role where id = p_member and restaurant_id = p_restaurant
+    returning email into v_email;
+  if not found then return jsonb_build_object('outcome', 'not_found'); end if;
+  return jsonb_build_object('outcome', 'updated', 'email', v_email);
+end;
+$$;
+revoke all on function public.change_staff_role_v1(uuid, uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.change_staff_role_v1(uuid, uuid, uuid, text) to service_role;
+
+-- Delete Auth, its sessions and its membership in the same transaction as
+-- the owner check. The Auth and staff foreign keys handle the cascades.
+create or replace function public.remove_staff_login_v1(p_restaurant uuid, p_actor uuid, p_member uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_member public.staff%rowtype;
+begin
+  if not public.lock_staff_owner_v1(p_restaurant, p_actor) then return jsonb_build_object('outcome', 'forbidden'); end if;
+  select * into v_member from public.staff where id = p_member and restaurant_id = p_restaurant;
+  if not found then return jsonb_build_object('outcome', 'not_found'); end if;
+  delete from auth.users where id = v_member.user_id;
+  if not found then return jsonb_build_object('outcome', 'not_found'); end if;
+  return jsonb_build_object('outcome', 'removed', 'role', v_member.role, 'email', v_member.email);
+end;
+$$;
+revoke all on function public.remove_staff_login_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.remove_staff_login_v1(uuid, uuid, uuid) to service_role;
+
+-- Compensation is limited to the exact, unconfirmed login created for this
+-- invitation. A failed send frees its seat via the Auth cascade as well.
+create or replace function public.discard_staff_invite_v1(p_restaurant uuid, p_user uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for no key update;
+  perform 1 from auth.users where id = p_user for update;
+  delete from auth.users u where u.id = p_user and u.email_confirmed_at is null and u.phone_confirmed_at is null
+    and u.raw_app_meta_data->>'staff_invite_restaurant' = p_restaurant::text
+    and not exists (select 1 from public.restaurants r where r.owner_id = u.id)
+    and not exists (select 1 from public.staff s where s.user_id = u.id and s.restaurant_id <> p_restaurant)
+    and not exists (select 1 from public.platform_admins a where a.user_id = u.id);
+  return found;
+end;
+$$;
+revoke all on function public.discard_staff_invite_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.discard_staff_invite_v1(uuid, uuid) to service_role;
+-- Analytics and digest discovery recognize tab sales on collection. The two
+-- candidate paths use the existing restaurant/date indexes. A qualifying
+-- receipt from outside the window still rules out the order's creation day.
+create or replace function public.analytics_sales_v1(
+  p_restaurant uuid, p_currency text, p_from timestamptz, p_to timestamptz
+) returns table (
+  id uuid, currency text, total numeric, service_fee numeric, tip numeric,
+  created_at timestamptz, sale_at timestamptz, items jsonb, table_id uuid, table_label text
+) language sql stable security invoker set search_path = '' as $$
+  with candidates as (
+    select o.id from public.orders o
+    where o.restaurant_id = p_restaurant and o.currency = p_currency
+      and o.paid and o.status <> 'cancelled'
+      and o.created_at >= p_from and o.created_at < p_to
+    union
+    select a.order_id from public.payments p join public.payment_allocations a
+      on a.restaurant_id = p.restaurant_id and a.payment_id = p.id
+    where p.restaurant_id = p_restaurant and p.currency = p_currency and p.account_id is not null
+      and p.created_at >= p_from and p.created_at < p_to
+  )
+  select o.id, o.currency, o.total, o.service_fee, o.tip, o.created_at,
+    coalesce(c.collected_at, o.created_at), o.items, o.table_id, o.table_label
+  from candidates s join public.orders o on o.id = s.id
+  left join lateral (
+    select min(p.created_at) as collected_at from public.payment_allocations a join public.payments p
+      on p.restaurant_id = a.restaurant_id and p.id = a.payment_id
+    where a.restaurant_id = o.restaurant_id and a.order_id = o.id
+      and p.account_id = o.account_id and p.currency = o.currency
+  ) c on true
+  -- A legacy paid order with no verifiable allocation keeps its old date.
+  where o.restaurant_id = p_restaurant and o.currency = p_currency
+    and o.paid and o.status <> 'cancelled'
+    and coalesce(c.collected_at, o.created_at) >= p_from
+    and coalesce(c.collected_at, o.created_at) < p_to;
+$$;
+revoke all on function public.analytics_sales_v1(uuid, text, timestamptz, timestamptz) from public, anon, authenticated;
+grant execute on function public.analytics_sales_v1(uuid, text, timestamptz, timestamptz) to service_role;
+
+create or replace view daily_digests_due_v3 with (security_invoker = true) as
+  select r.id as restaurant_id, r.owner_id, r.name, r.currency, r.timezone,
+    clock.local_now::date - 1 as digest_day,
+    (clock.local_now::date + time '07:00') at time zone r.timezone as created_at,
+    false as retry
+  from public.restaurants r
+  cross join lateral (select now() at time zone r.timezone as local_now) clock
+  where clock.local_now::time >= time '07:00'
+    and (r.digest_sent_for is null or r.digest_sent_for < clock.local_now::date - 1)
+    and exists (select 1 from public.daily_digest_mailboxes m where m.restaurant_id = r.id)
+    and exists (
+      select 1 from public.analytics_sales_v1(r.id, r.currency,
+        (clock.local_now::date - 1)::timestamp at time zone r.timezone,
+        clock.local_now::date::timestamp at time zone r.timezone)
+    )
+  union all
+  select distinct b.restaurant_id, r.owner_id, r.name, b.currency, b.timezone, b.digest_day, b.created_at, true
+  from public.daily_digest_batches b join public.restaurants r on r.id = b.restaurant_id
+  where b.status = 'pending';
+revoke all on daily_digests_due_v3 from public, anon, authenticated, service_role;
+grant select on daily_digests_due_v3 to service_role;
+
+-- Keep the whole local day fixed across the Analytics request, including
+-- shifts spanning midnight and late corrections to a previously closed shift.
+create or replace function public.cash_shifts_for_day_v2(
+  p_restaurant uuid, p_day_start timestamptz, p_day_end timestamptz
+) returns setof public.cash_shifts language sql stable security invoker set search_path = '' as $$
+  select s.* from public.cash_shifts s
+  where s.restaurant_id = p_restaurant and s.opened_at < p_day_end and (
+    coalesce(s.closed_at, 'infinity') >= p_day_start
+    or exists(select 1 from public.payments p where p.restaurant_id = p_restaurant and p.currency = s.currency
+      and p.method = 'cash' and nullif(p.actor_email, '') is not null
+      and p.recorded_at >= p_day_start and p.recorded_at < p_day_end and p.recorded_at > s.closed_at
+      and (p.cash_shift_id = s.id
+        or p.cash_shift_id is null and p.created_at between s.opened_at and s.closed_at))
+    or exists(select 1 from public.held_sale_resolutions r join public.held_cash_receipts c
+        on c.restaurant_id = r.restaurant_id and c.id = r.cash_receipt_id
+      where r.restaurant_id = p_restaurant and r.disposition in ('retained_cash', 'returned_cash') and c.shift_id = s.id
+        and r.resolved_at >= p_day_start and r.resolved_at < p_day_end and r.resolved_at > s.closed_at)
+  ) order by s.opened_at, s.id;
+$$;
+revoke all on function public.cash_shifts_for_day_v2(uuid, timestamptz, timestamptz) from public, anon, authenticated;
+grant execute on function public.cash_shifts_for_day_v2(uuid, timestamptz, timestamptz) to service_role;
+
+-- Staff confirmations are dated after the money lock and successful writes.
+-- Keep the previous writers available during the application rollout.
+
+create or replace function public.approve_discount_request_v4(
+  p_request uuid, p_restaurant uuid, p_actor text, p_amount numeric
+) returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_request discount_requests%rowtype;
+  v_coupon coupons%rowtype;
+  v_count int;
+  v_total numeric;
+  v_amount numeric;
+  v_allocated numeric;
+  v_confirmed_at timestamptz;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  if p_restaurant is not null then perform public.backfill_payment_allocations(p_restaurant); end if;
+  perform set_config('tabletap.allocation_scope', '', true);
+  select * into v_request from discount_requests
+   where id = p_request and restaurant_id = p_restaurant for update;
+  if not found or v_request.status <> 'pending' then return 'gone'; end if;
+  if p_amount is null or p_amount <= 0 or v_request.amount <> p_amount then return 'changed'; end if;
+  perform 1 from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+   order by id for update;
+  select count(*), coalesce(sum(greatest(total - tip - service_fee, 0)), 0) into v_count, v_total from orders
+   where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+     and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
+     and coupon_code is null and account_id is null;
+  if v_count <> cardinality(v_request.order_ids) or v_total <= 0 then return 'changed'; end if;
+  -- One bill, one currency: a fixed coupon took 10 pesos off one order and
+  -- 10 dollars off another (sweep-bills 5).
+  if (select count(distinct currency) from orders where id = any(v_request.order_ids)
+    and restaurant_id = p_restaurant) > 1 then return 'changed'; end if;
+  -- A card page still open on these orders was quoted the current total; the
+  -- debt may not change under it (unresolved-checkout contract, verification 1).
+  if public.whole_bill_card_open_v1(p_restaurant, v_request.order_ids) then return 'paying'; end if;
+  -- Paid in part since it was asked for: a lower total would sit under money
+  -- already collected (paths audit #2). The guard would raise; this says why.
+  if exists (select 1 from unnest(v_request.order_ids) o(id)
+    where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;
+  -- Orders a live split has frozen are paid by its slots: lowering their total
+  -- under a held card attempt left the charge unallocatable (split audit #1).
+  if exists (select 1 from bill_splits b where b.restaurant_id = p_restaurant and b.status = 'locked'
+    and b.order_ids && v_request.order_ids) then return 'split'; end if;
+  select * into v_coupon from coupons
+   where restaurant_id = p_restaurant and upper(code) = upper(v_request.code) for update;
+  if not found or not v_coupon.active
+     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()
+     or v_total < v_coupon.min_subtotal
+     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;
+  if exists (select 1 from orders o where o.restaurant_id = p_restaurant
+    and o.id = any(v_request.order_ids) and (o.total < o.tip or o.tip < 0)) then return 'changed'; end if;
+
+  v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'
+    then v_total * v_coupon.value / 100 else v_coupon.value end, 2)));
+  if v_amount <> p_amount then return 'changed'; end if;
+  if redeem_coupon(v_coupon.id) is null then return 'changed'; end if;
+
+  -- Whole cents first; award spare cents by largest remainder, with stable ties.
+  with shares as (
+    select id, floor(p_amount * 100 * greatest(total - tip - service_fee, 0) / v_total) cents,
+      mod(p_amount * 100 * greatest(total - tip - service_fee, 0), v_total) remainder
+    from orders where id = any(v_request.order_ids) and restaurant_id = p_restaurant
+     and account_id is null
+  ), ranked as (
+    select *, row_number() over (order by remainder desc, id) position from shares
+  ), amounts as (
+    select id, (cents + case when position <= round(p_amount * 100) - sum(cents) over ()
+      then 1 else 0 end) / 100.0 amount from ranked
+  ), updated as (
+    update orders o set coupon_code = v_coupon.code,
+      discount = round(coalesce(o.discount, 0) + a.amount, 2), total = round(o.total - a.amount, 2)
+      from amounts a where o.id = a.id and o.restaurant_id = p_restaurant
+        and not (o.total - a.amount < o.tip + o.service_fee)
+      returning a.amount
+  )
+  select coalesce(sum(amount), 0) into v_allocated from updated;
+  if v_allocated <> p_amount then raise exception 'discount shares do not match approved amount'; end if;
+  v_confirmed_at := clock_timestamp();
+  insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
+  values (p_restaurant, v_coupon.id, v_request.order_ids[1], v_coupon.code, p_amount, v_confirmed_at);
+  update discount_requests set status = 'approved', decided_by = p_actor, decided_at = v_confirmed_at
+   where id = p_request and restaurant_id = p_restaurant and status = 'pending';
+  return 'approved';
+end; $$;
+revoke all on function public.approve_discount_request_v4(uuid, uuid, text, numeric) from public, anon, authenticated;
+grant execute on function public.approve_discount_request_v4(uuid, uuid, text, numeric) to service_role;
+
+create or replace function public.apply_bill_discount_v3(
+  p_restaurant uuid, p_orders uuid[], p_coupon uuid, p_amount numeric
+) returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_coupon coupons%rowtype;
+  v_count int;
+  v_total numeric;
+  v_amount numeric;
+  v_allocated numeric;
+  v_confirmed_at timestamptz;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  perform public.backfill_payment_allocations(p_restaurant);
+  perform set_config('tabletap.allocation_scope', '', true);
+  perform 1 from orders where id = any(p_orders) and restaurant_id = p_restaurant order by id for update;
+  select count(*), coalesce(sum(greatest(total - tip - service_fee, 0)), 0) into v_count, v_total from orders
+   where id = any(p_orders) and restaurant_id = p_restaurant
+     and paid = false and written_off = false and status not in ('cancelled', 'pending_payment')
+     and coupon_code is null and account_id is null;
+  -- Orders a live split has frozen are paid by its slots: lowering their total
+  -- under a held card attempt left the charge unallocatable (split audit #1).
+  if exists (select 1 from bill_splits b where b.restaurant_id = p_restaurant and b.status = 'locked'
+    and b.order_ids && p_orders) then return 'split'; end if;
+  -- A card page still open on these orders was quoted the current total; the
+  -- debt may not change under it (unresolved-checkout contract, verification 1).
+  if public.whole_bill_card_open_v1(p_restaurant, p_orders) then return 'paying'; end if;
+  if v_count = 0 or v_count <> cardinality(p_orders) or v_total <= 0 then return 'changed'; end if;
+  if (select count(distinct currency) from orders where id = any(p_orders)
+    and restaurant_id = p_restaurant) > 1 then return 'changed'; end if;
+  if p_amount is null or p_amount <= 0 or p_amount > v_total then return 'changed'; end if;
+  if exists (select 1 from unnest(p_orders) o(id)
+    where public.retained_order_coverage(p_restaurant, o.id) > 0) then return 'part_paid'; end if;
+  select * into v_coupon from coupons where id = p_coupon and restaurant_id = p_restaurant for update;
+  if not found or not v_coupon.active
+     or v_coupon.starts_at > now() or v_coupon.ends_at <= now()
+     or v_total < v_coupon.min_subtotal
+     or v_coupon.uses_count >= v_coupon.max_uses then return 'changed'; end if;
+  if exists (select 1 from orders o where o.restaurant_id = p_restaurant
+    and o.id = any(p_orders) and (o.total < o.tip or o.tip < 0)) then return 'changed'; end if;
+
+  v_amount := greatest(0, least(v_total, round(case when v_coupon.kind = 'percent'
+    then v_total * v_coupon.value / 100 else v_coupon.value end, 2)));
+  if v_amount <> p_amount then return 'changed'; end if;
+  if redeem_coupon(v_coupon.id) is null then return 'changed'; end if;
+
+  -- Whole cents first; award spare cents by largest remainder, with stable ties.
+  with shares as (
+    select id, floor(p_amount * 100 * greatest(total - tip - service_fee, 0) / v_total) cents,
+      mod(p_amount * 100 * greatest(total - tip - service_fee, 0), v_total) remainder
+    from orders where id = any(p_orders) and restaurant_id = p_restaurant
+  ), ranked as (
+    select *, row_number() over (order by remainder desc, id) position from shares
+  ), amounts as (
+    select id, (cents + case when position <= round(p_amount * 100) - sum(cents) over ()
+      then 1 else 0 end) / 100.0 amount from ranked
+  ), updated as (
+    update orders o set coupon_code = v_coupon.code,
+      discount = round(coalesce(o.discount, 0) + a.amount, 2), total = round(o.total - a.amount, 2)
+      from amounts a where o.id = a.id and o.restaurant_id = p_restaurant
+        and not (o.total - a.amount < o.tip + o.service_fee)
+      returning a.amount
+  )
+  select coalesce(sum(amount), 0) into v_allocated from updated;
+  if v_allocated <> p_amount then raise exception 'discount shares do not match approved amount'; end if;
+  v_confirmed_at := clock_timestamp();
+  insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, confirmed_at)
+  values (p_restaurant, v_coupon.id, p_orders[1], v_coupon.code, p_amount, v_confirmed_at);
+  return 'applied';
+end; $$;
+revoke all on function public.apply_bill_discount_v3(uuid, uuid[], uuid, numeric) from public, anon, authenticated;
+grant execute on function public.apply_bill_discount_v3(uuid, uuid[], uuid, numeric) to service_role;
+-- A price schedule is recorded before phase configuration. Its create key
+-- survives a lost reply, and moves_at only marks a configured schedule.
+alter table public.plan_price_notices add column if not exists move_attempt jsonb;
+
+create or replace function public.supersede_plan_price_moves_v1(p_restaurant uuid, p_plan text)
+returns void language sql security invoker set search_path = '' as $$
+  update public.plan_price_notices n set move_skipped = 'tier_changed'
+    from public.plan_price_changes c
+    where n.change_id = c.id and c.plan = p_plan and n.restaurant_id = p_restaurant
+      and n.moves_at is null and n.move_skipped is null;
+$$;
+revoke all on function public.supersede_plan_price_moves_v1(uuid, text) from public, anon, authenticated;
+grant execute on function public.supersede_plan_price_moves_v1(uuid, text) to service_role;
+
+-- Concurrent suspension and a counter sale must take conflicting row locks.
+-- The order trigger covers the existing till, account and offline RPCs.
+create or replace function public.guard_pos_order_during_suspension_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_suspended_at timestamptz;
+begin
+  select suspended_at into v_suspended_at from public.restaurants
+    where id = new.restaurant_id for share;
+  if v_suspended_at is null then return new; end if;
+  -- The existing offline recovery writer checks the manager and the receipt
+  -- under lock before setting this value. A raw device timestamp is no proof.
+  if current_setting('tabletap.offline_queue_writer', true) = new.pos_ref::text
+    and exists (select 1 from public.offline_sale_queue q
+      where q.restaurant_id = new.restaurant_id and q.pos_ref = new.pos_ref
+        and q.approved_at is null and q.resolved_at is null) then
+    return new;
+  end if;
+  raise exception 'restaurant is suspended' using errcode = 'PT424';
+end;
+$$;
+revoke all on function public.guard_pos_order_during_suspension_v1() from public, anon, authenticated, service_role;
+drop trigger if exists a_guard_pos_order_during_suspension_v1 on public.orders;
+create trigger a_guard_pos_order_during_suspension_v1 before insert on public.orders
+  for each row when (new.pos_ref is not null) execute function public.guard_pos_order_during_suspension_v1();
+
+-- Keep the existing team policy and read access. These restrictive policies
+-- add a state check to every menu mutation, including both sides of upsert.
+create or replace function public.menu_media_writable_v1(p_object_name text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare v_restaurant uuid := public.storage_restaurant(p_object_name);
+begin
+  if not public.has_role(v_restaurant, array['manager']) then return false; end if;
+  perform 1 from public.restaurants where id = v_restaurant
+    and plan_status <> 'locked' and suspended_at is null and closing_at is null for share;
+  return found;
+end;
+$$;
+revoke all on function public.menu_media_writable_v1(text) from public, anon, authenticated;
+grant execute on function public.menu_media_writable_v1(text) to authenticated;
+
+drop policy if exists "menu media insert requires writable restaurant" on storage.objects;
+create policy "menu media insert requires writable restaurant" on storage.objects as restrictive
+  for insert to authenticated with check (bucket_id <> 'menu' or public.menu_media_writable_v1(name));
+drop policy if exists "menu media update requires writable restaurant" on storage.objects;
+create policy "menu media update requires writable restaurant" on storage.objects as restrictive
+  for update to authenticated
+  using (bucket_id <> 'menu' or public.menu_media_writable_v1(name))
+  with check (bucket_id <> 'menu' or public.menu_media_writable_v1(name));
+drop policy if exists "menu media delete requires writable restaurant" on storage.objects;
+create policy "menu media delete requires writable restaurant" on storage.objects as restrictive
+  for delete to authenticated using (bucket_id <> 'menu' or public.menu_media_writable_v1(name));
+
+-- A notice's recipient and request are fixed while delivery may have happened.
+-- The claim shares a row lock with owner transfers and serializes send workers.
+alter table public.plan_price_notices add column if not exists mail_owner_id uuid;
+alter table public.plan_price_notices add column if not exists mail_attempt_id uuid;
+alter table public.plan_price_notices add column if not exists mail_attempted_at timestamptz;
+alter table public.plan_price_notices add column if not exists mail_claim_token uuid;
+alter table public.plan_price_notices add column if not exists mail_claimed_at timestamptz;
+
+create or replace function public.claim_plan_price_notice_v1(
+  p_restaurant uuid, p_change uuid, p_owner uuid, p_body jsonb, p_token uuid
+) returns jsonb language plpgsql security invoker set search_path = '' as $$
+declare
+  v_notice public.plan_price_notices%rowtype;
+  v_now timestamptz := statement_timestamp();
+  v_first boolean;
+begin
+  perform 1 from public.restaurants where id = p_restaurant and owner_id = p_owner for share;
+  if not found then return '{"state":"stale"}'::jsonb; end if;
+  select * into v_notice from public.plan_price_notices
+    where restaurant_id = p_restaurant and change_id = p_change and sent_at is null
+      and move_skipped is distinct from 'tier_changed' for update;
+  if not found then return '{"state":"stale"}'::jsonb; end if;
+  if v_notice.mail_claimed_at > v_now - interval '30 seconds' then
+    return '{"state":"busy"}'::jsonb;
+  end if;
+  if v_notice.mail_body is not null and (v_notice.mail_owner_id is distinct from p_owner
+    or v_notice.mail_attempted_at is null or v_notice.mail_attempted_at <= v_now - interval '23 hours') then
+    update public.plan_price_notices set last_error = 'mail delivery needs reconciliation'
+      where restaurant_id = p_restaurant and change_id = p_change;
+    return '{"state":"uncertain"}'::jsonb;
+  end if;
+
+  v_first := v_notice.mail_attempt_id is null;
+  if v_notice.mail_body is null and p_body is null then return '{"state":"stale"}'::jsonb; end if;
+  update public.plan_price_notices
+    set mail_body = coalesce(mail_body, p_body), mail_owner_id = p_owner,
+      mail_attempt_id = coalesce(mail_attempt_id, p_token), mail_attempted_at = coalesce(mail_attempted_at, v_now),
+      mail_claim_token = p_token, mail_claimed_at = v_now, attempts = attempts + 1
+    where restaurant_id = p_restaurant and change_id = p_change
+    returning * into v_notice;
+  return jsonb_build_object('state', 'ready', 'key', v_notice.mail_attempt_id,
+    'body', v_notice.mail_body, 'first', v_first);
+end;
+$$;
+revoke all on function public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.claim_plan_price_notice_v1(uuid, uuid, uuid, jsonb, uuid) to service_role;
+revoke all on function public.stamp_ingredient_currency_v1() from public, anon, authenticated;
+drop trigger if exists stamp_cost_currency on ingredients;
+create trigger stamp_cost_currency before insert or update on ingredients
+  for each row execute function public.stamp_ingredient_currency_v1();
+
+create or replace function public.record_purchase_v3(
+  p_restaurant uuid, p_ingredient uuid, p_packs numeric, p_total numeric, p_actor text, p_pack_size numeric, p_ref uuid
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_currency text;
+begin
+  perform 1 from restaurants where id = p_restaurant for share;
+  perform public.lock_ingredient_movements(p_restaurant);
+  if p_ref is not null and exists (
+    select 1 from ingredient_purchases where restaurant_id = p_restaurant and request_ref = p_ref
+  ) then
+    return public.record_purchase_once_v3(p_restaurant, p_ingredient, p_packs, p_total, p_actor, p_ref, p_pack_size);
+  end if;
+  v_currency := public.costs_write_currency_v1(p_restaurant);
+  if p_ref is null then
+    v_id := public.record_purchase_v2(p_restaurant, p_ingredient, p_packs, p_total, p_actor, p_pack_size);
+  else
+    v_id := public.record_purchase_once_v3(p_restaurant, p_ingredient, p_packs, p_total, p_actor, p_ref, p_pack_size);
+  end if;
+  if v_id is not null then
+    perform set_config('tabletap.purchase_currency', p_ingredient::text, true);
+    update ingredients set currency = v_currency, updated_by = p_actor
+      where restaurant_id = p_restaurant and id = p_ingredient and currency is distinct from v_currency;
+    perform set_config('tabletap.purchase_currency', '', true);
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public.record_purchase_v3(uuid, uuid, numeric, numeric, text, numeric, uuid) from public, anon, authenticated;
+grant execute on function public.record_purchase_v3(uuid, uuid, numeric, numeric, text, numeric, uuid) to service_role;
+
+create or replace function public.record_ingredient_counts_v2(p_restaurant uuid, p_counts jsonb, p_actor text, p_ref uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from restaurants where id = p_restaurant for share;
+  perform public.lock_ingredient_movements(p_restaurant);
+  if p_ref is not null and exists (
+    select 1 from ingredient_counts where restaurant_id = p_restaurant and request_ref = p_ref
+  ) then
+    return public.record_ingredient_counts_once(p_restaurant, p_counts, p_actor, p_ref);
+  end if;
+  perform public.costs_write_currency_v1(p_restaurant);
+  if p_ref is null then return public.record_ingredient_counts(p_restaurant, p_counts, p_actor); end if;
+  return public.record_ingredient_counts_once(p_restaurant, p_counts, p_actor, p_ref);
+end;
+$$;
+revoke all on function public.record_ingredient_counts_v2(uuid, jsonb, text, uuid) from public, anon, authenticated;
+grant execute on function public.record_ingredient_counts_v2(uuid, jsonb, text, uuid) to service_role;
+
+-- Backlog 68: the split freezer and whole-bill opener serialize on the same
+-- money lock. Refuse before the opener can claim a coupon or mark any order.
+create or replace function public.diner_bill_checkout_open_v1(p_record jsonb, p_session uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_restaurant uuid := (p_record->>'restaurant_id')::uuid;
+begin
+  perform public.lock_restaurant_money(v_restaurant);
+  if exists (select 1 from bill_splits s
+    where s.restaurant_id = v_restaurant and s.status = 'locked'
+      and (s.session_id = p_session or s.order_ids && array(
+        select x::uuid from jsonb_array_elements_text(p_record->'order_ids') as x
+      ))) then
+    raise exception 'checkout_split_locked';
+  end if;
+  return public.diner_checkout_open(p_record);
+end;
+$$;
+revoke all on function public.diner_bill_checkout_open_v1(jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.diner_bill_checkout_open_v1(jsonb, uuid) to service_role;
+
+-- Retain the remaining links for the editor. A full, validated save clears
+-- the review flag; the manager then explicitly resumes the saved combo.
+alter table promotions add column if not exists combo_needs_review boolean not null default false;
+alter table promotions drop constraint if exists promotions_combo_review_required;
+alter table promotions add constraint promotions_combo_review_required check (not (active and combo_needs_review));
+
+create or replace function public.pause_changed_combos_v1()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  -- Deleting the restaurant deletes its dishes one by one, with the restaurant
+  -- already gone: pausing a combo twice then broke its own foreign key, and the
+  -- whole deletion failed. Those combos are on their way out; leave them.
+  if not exists (select 1 from restaurants r where r.id = old.restaurant_id) then return old; end if;
+  update promotions p set active = false, combo_needs_review = true
+    where p.restaurant_id = old.restaurant_id and p.kind = 'combo'
+      and exists (select 1 from promotion_items i where i.promotion_id = p.id and i.item_id = old.id);
+  return old;
+end;
+$$;
+revoke all on function public.pause_changed_combos_v1() from public, anon, authenticated, service_role;
+drop trigger if exists pause_changed_combos on menu_items;
+create trigger pause_changed_combos before delete on menu_items
+  for each row execute function public.pause_changed_combos_v1();
+
+create or replace function public.guard_combo_review_v1()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if old.combo_needs_review and not new.combo_needs_review and auth.uid() is not null then
+    raise exception 'promotions_combo_review_required' using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_combo_review_v1() from public, anon, authenticated, service_role;
+drop trigger if exists guard_combo_review on promotions;
+create trigger guard_combo_review before update of combo_needs_review on promotions
+  for each row execute function public.guard_combo_review_v1();
+
+create or replace function public.save_promotion_v2(
+  p_restaurant uuid, p_id uuid, p_fields jsonb, p_items jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if p_fields->>'kind' = 'combo' and jsonb_array_length(p_items) < 2 then
+    raise exception 'combo needs two products' using errcode = 'check_violation';
+  end if;
+  v_id := public.save_promotion_v1(p_restaurant, p_id, p_fields, p_items);
+  update promotions set combo_needs_review = false
+    where id = v_id and restaurant_id = p_restaurant and combo_needs_review;
+  return v_id;
+end;
+$$;
+revoke all on function public.save_promotion_v2(uuid, uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.save_promotion_v2(uuid, uuid, jsonb, jsonb) to service_role;
+
+create or replace function public.save_promotion_v3(
+  p_restaurant uuid, p_id uuid, p_fields jsonb, p_items jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_status text;
+begin
+  if jsonb_typeof(p_items) is distinct from 'array' then
+    raise exception 'tt_promotion_items_required' using errcode = 'check_violation';
+  end if;
+  if p_fields->>'kind' = 'combo' and jsonb_array_length(p_items) < 2 then
+    raise exception 'combo needs two products' using errcode = 'check_violation';
+  end if;
+  if jsonb_array_length(p_items) = 0 then
+    raise exception 'tt_promotion_items_required' using errcode = 'check_violation';
+  end if;
+
+  -- Serialize with plan changes before checking the freeze or replacing links.
+  select plan_status into v_status from restaurants where id = p_restaurant for no key update;
+  if not found then raise exception 'tt_restaurant_missing'; end if;
+  if v_status = 'locked' then raise exception 'tt_plan_frozen' using errcode = 'check_violation'; end if;
+
+  -- Dish deletion locks the dish before its trigger updates promotions.
+  -- Match that order, and lock multiple dishes in id order.
+  perform 1 from menu_items where restaurant_id = p_restaurant
+    and id in (select x.item_id from jsonb_to_recordset(p_items) as x(item_id uuid, qty int))
+    order by id for share;
+  if p_id is not null then
+    select id into v_id from promotions where id = p_id and restaurant_id = p_restaurant for update;
+    if not found then return null; end if;
+  end if;
+  -- Recheck ownership inside the write: a preflight read is not a boundary.
+  if exists (
+    select 1 from jsonb_to_recordset(p_items) as x(item_id uuid, qty int)
+    left join menu_items i on i.id = x.item_id and i.restaurant_id = p_restaurant
+    where i.id is null or x.qty is null or x.qty < 1
+  ) then raise exception 'tt_promotion_unknown_item' using errcode = 'check_violation'; end if;
+
+  if p_id is null then
+    insert into promotions (restaurant_id, kind, name, emoji, description, combo_price, buy_qty, pay_qty, tiers)
+    values (p_restaurant, p_fields->>'kind', p_fields->>'name', p_fields->>'emoji', p_fields->>'description',
+      (p_fields->>'combo_price')::numeric, (p_fields->>'buy_qty')::int, (p_fields->>'pay_qty')::int,
+      nullif(p_fields->'tiers', 'null'::jsonb)) returning id into v_id;
+  else
+    update promotions set kind = p_fields->>'kind', name = p_fields->>'name', emoji = p_fields->>'emoji',
+      description = p_fields->>'description', combo_price = (p_fields->>'combo_price')::numeric,
+      buy_qty = (p_fields->>'buy_qty')::int, pay_qty = (p_fields->>'pay_qty')::int,
+      tiers = nullif(p_fields->'tiers', 'null'::jsonb)
+    where id = v_id and restaurant_id = p_restaurant;
+  end if;
+  delete from promotion_items where promotion_id = v_id;
+  insert into promotion_items (promotion_id, item_id, qty)
+    select v_id, x.item_id, x.qty from jsonb_to_recordset(p_items) as x(item_id uuid, qty int);
+  update promotions set combo_needs_review = false
+    where id = v_id and restaurant_id = p_restaurant and combo_needs_review;
+  return v_id;
+end $$;
+revoke all on function public.save_promotion_v3(uuid, uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.save_promotion_v3(uuid, uuid, jsonb, jsonb) to service_role;
+
+-- The pricing engine only accepts positive whole-cent bundle and tier prices.
+-- Validate the actual JSON numbers, including missing fields and malformed tiers.
+create or replace function public.tiers_sound_v2(p_tiers jsonb)
+returns boolean language sql immutable set search_path = public as $$
+  select case
+    when jsonb_typeof(p_tiers) is distinct from 'array' then false
+    when jsonb_array_length(p_tiers) not between 1 and 20 then false
+    else not exists (
+      select 1 from jsonb_array_elements(p_tiers) t
+      where case
+        when jsonb_typeof(t->'qty') is distinct from 'number'
+          or jsonb_typeof(t->'price') is distinct from 'number' then true
+        else (t->>'qty')::numeric not between 1 and 1000
+          or (t->>'qty')::numeric <> trunc((t->>'qty')::numeric)
+          or (t->>'price')::numeric <= 0
+          or (t->>'price')::numeric <> trunc((t->>'price')::numeric, 2)
+      end
+    )
+  end;
+$$;
+revoke all on function public.tiers_sound_v2(jsonb) from public, anon;
+grant execute on function public.tiers_sound_v2(jsonb) to authenticated, service_role;
+
+alter table promotions drop constraint if exists promotions_combo_whole_cents;
+alter table promotions add constraint promotions_combo_whole_cents check (
+  kind <> 'combo' or (combo_price is not null and combo_price > 0
+    and combo_price < 'Infinity'::numeric and combo_price = trunc(combo_price, 2)));
+alter table promotions drop constraint if exists promotions_bogo_paid_quantity;
+alter table promotions add constraint promotions_bogo_paid_quantity check (
+  kind <> 'bogo' or (buy_qty is not null and pay_qty is not null and pay_qty >= 1 and pay_qty < buy_qty));
+alter table promotions drop constraint if exists promotions_tier_whole_cents;
+alter table promotions add constraint promotions_tier_whole_cents check (kind <> 'tiered' or public.tiers_sound_v2(tiers));
+
+-- A quote starts before the menu and deal reads. Bump its revision in every
+-- catalog edit transaction, including browser edits and foreign-key cascades.
+-- The default covers restaurants whose catalog has not been edited yet.
+create table if not exists order_catalog_revisions (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  revision uuid not null
+);
+alter table order_catalog_revisions enable row level security;
+revoke all on order_catalog_revisions from anon;
+revoke all on order_catalog_revisions from public, authenticated;
+grant select on table order_catalog_revisions to service_role;
+
+create or replace function public.bump_order_catalog_v1()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_old jsonb;
+  v_new jsonb;
+  v_restaurant uuid;
+begin
+  if tg_op <> 'INSERT' then v_old := to_jsonb(old); end if;
+  if tg_op <> 'DELETE' then v_new := to_jsonb(new); end if;
+  for v_restaurant in
+    select distinct r.id from restaurants r
+    where r.id = any(array[(v_old->>'restaurant_id')::uuid, (v_new->>'restaurant_id')::uuid])
+      or (tg_table_name = 'restaurants' and r.id = (v_new->>'id')::uuid)
+      or (tg_table_name = 'promotion_items' and r.id in (
+        select p.restaurant_id from promotions p where p.id = any(array[
+          (v_old->>'promotion_id')::uuid, (v_new->>'promotion_id')::uuid])))
+      or (tg_table_name = 'item_addons' and r.id in (
+        select m.restaurant_id from menu_items m where m.id = any(array[
+          (v_old->>'product_id')::uuid, (v_new->>'product_id')::uuid])))
+    order by r.id
+  loop
+    perform pg_advisory_xact_lock(hashtextextended(v_restaurant::text, 681));
+    insert into order_catalog_revisions (restaurant_id, revision) values (v_restaurant, gen_random_uuid())
+    on conflict (restaurant_id) do update set revision = excluded.revision;
+  end loop;
+  return null;
+end;
+$$;
+revoke all on function public.bump_order_catalog_v1() from public, anon, authenticated, service_role;
+
+-- Take the edit lock at commit, after the editor has finished locking its
+-- dishes and links. Acceptance takes the shared lock after the writer finishes.
+drop trigger if exists order_catalog_edit on menus;
+create constraint trigger order_catalog_edit after insert or update or delete on menus
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on promotions;
+create constraint trigger order_catalog_edit after insert or update or delete on promotions
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on promotion_items;
+create constraint trigger order_catalog_edit after insert or update or delete on promotion_items
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on item_addons;
+create constraint trigger order_catalog_edit after insert or update or delete on item_addons
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on menu_items;
+create constraint trigger order_catalog_edit after insert or delete on menu_items
+  deferrable initially deferred for each row execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_item_edit on menu_items;
+create constraint trigger order_catalog_item_edit after update on menu_items
+  deferrable initially deferred for each row when (
+    (new.restaurant_id, new.menu_id, new.price, new.discount_pct, new.modifiers, new.is_addon)
+    is distinct from (old.restaurant_id, old.menu_id, old.price, old.discount_pct, old.modifiers, old.is_addon)
+    or (new.available is distinct from old.available and current_setting('tabletap.stock_movement', true) is distinct from 'on')
+  ) execute function public.bump_order_catalog_v1();
+drop trigger if exists order_catalog_edit on restaurants;
+create constraint trigger order_catalog_edit after update on restaurants
+  deferrable initially deferred for each row when (
+    (old.plan, old.timezone) is distinct from (new.plan, new.timezone)
+  ) execute function public.bump_order_catalog_v1();
+
+-- Same day and overnight windows as menu-schedule.ts. A paused or empty
+-- schedule leaves the menu controlled by its active switch.
+create or replace function public.order_menu_hours_v1(p_schedule jsonb, p_local timestamp)
+returns boolean language sql immutable set search_path = public as $$
+  with rules as (
+    select rule from jsonb_array_elements(case when jsonb_typeof(p_schedule->'rules') = 'array'
+      then p_schedule->'rules' else '[]'::jsonb end) rule
+    where jsonb_typeof(rule->'days') = 'array' and rule->'days' <> '[]'::jsonb
+  ), local_clock as (
+    select extract(dow from p_local)::int as day, to_char(p_local, 'HH24:MI') as hhmm
+  )
+  select p_schedule->'enabled' is distinct from 'true'::jsonb or not exists (select 1 from rules)
+    or exists (
+      select 1 from rules cross join local_clock
+      where case
+        when rule->'allDay' = 'true'::jsonb then rule->'days' @> jsonb_build_array(day)
+        when rule->>'start' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' and rule->>'end' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+          case when rule->>'end' > rule->>'start' then
+            rule->'days' @> jsonb_build_array(day) and hhmm >= rule->>'start' and hhmm < rule->>'end'
+          else (rule->'days' @> jsonb_build_array(day) and hhmm >= rule->>'start')
+            or (rule->'days' @> jsonb_build_array((day + 6) % 7) and hhmm < rule->>'end')
+          end
+        else false
+      end
+    );
+$$;
+revoke all on function public.order_menu_hours_v1(jsonb, timestamp) from public, anon, authenticated;
+
+create or replace function public.check_online_order_catalog_v1(p_restaurant uuid, p_revision text, p_demand jsonb)
+returns void language plpgsql set search_path = public as $$
+declare v_revision text; v_local timestamp; v_schedules boolean;
+begin
+  perform pg_advisory_xact_lock_shared(hashtextextended(p_restaurant::text, 681));
+  select c.revision::text, clock_timestamp() at time zone coalesce(r.timezone, 'America/Mexico_City'),
+    coalesce(l.allows_menu_schedules, false)
+    into v_revision, v_local, v_schedules
+    from restaurants r left join order_catalog_revisions c on c.restaurant_id = r.id
+    left join plan_limits l on l.plan = r.plan where r.id = p_restaurant;
+  if not found or p_revision is distinct from coalesce(v_revision, 'initial') then
+    raise exception 'order catalog changed' using errcode = 'PT068';
+  end if;
+  if exists (
+    select 1 from jsonb_to_recordset(p_demand) d(item_id uuid)
+    left join menu_items i on i.id = d.item_id and i.restaurant_id = p_restaurant
+    left join menus m on m.id = i.menu_id and m.restaurant_id = p_restaurant
+    where m.active is not true or (v_schedules and not public.order_menu_hours_v1(m.schedule, v_local))
+  ) then
+    raise exception 'order menu closed' using errcode = 'PT068';
+  end if;
+end;
+$$;
+revoke all on function public.check_online_order_catalog_v1(uuid, text, jsonb) from public, anon, authenticated;
+
+-- Check manual availability under the same product locks the stock writer
+-- uses. This also covers plans and dishes with no inventory counter.
+create or replace function public.online_stock_shortfall_v1(p_restaurant uuid, p_demand jsonb)
+returns jsonb language plpgsql set search_path = public as $$
+declare v_short jsonb;
+begin
+  perform 1 from menu_items i
+    join jsonb_to_recordset(p_demand) d(item_id uuid) on d.item_id = i.id
+    where i.restaurant_id = p_restaurant order by i.id for update of i;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'item_id', d.item_id, 'name', coalesce(i.name, ''), 'available', 0) order by d.item_id), '[]'::jsonb)
+    into v_short
+    from jsonb_to_recordset(p_demand) d(item_id uuid)
+    left join menu_items i on i.id = d.item_id and i.restaurant_id = p_restaurant
+    where i.available is not true;
+  return v_short;
+end;
+$$;
+revoke all on function public.online_stock_shortfall_v1(uuid, jsonb) from public, anon, authenticated;
+
+-- Both pay-later clients and the waiter use the transactional intent writer.
+-- An older client has a server-generated reference for this invocation.
+create or replace function public.create_online_order_intent_v1(
+  p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_coupon jsonb, p_member uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  v_result := public.order_intent_result(p_restaurant, p_ref, p_scope);
+  if v_result is not null then return v_result; end if;
+
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+  if p_member is not null then
+    v_result := public.create_diner_order_intent_v1(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold, p_coupon, p_member);
+  elsif p_order->>'table_id' is not null then
+    v_result := public.create_table_order_intent_v2(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold);
+  else
+    v_result := public.create_order_intent(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold, p_coupon);
+  end if;
+  if v_result ? 'orderId' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.create_online_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text) from public, anon, authenticated;
+grant execute on function public.create_online_order_intent_v1(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text) to service_role;
+
+-- A pending card order and its stock commit together before Stripe is called.
+create or replace function public.create_diner_card_order_v1(
+  p_restaurant uuid, p_order jsonb, p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_ref uuid := (p_order->>'request_ref')::uuid;
+  v_session uuid := (p_order->>'session_id')::uuid;
+  v_table uuid := (p_order->>'table_id')::uuid;
+  v_reservation uuid;
+  v_stock jsonb;
+  v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if v_ref is not null and exists (select 1 from orders where restaurant_id = p_restaurant and request_ref = v_ref) then
+    raise exception 'orders_request_once' using errcode = 'unique_violation';
+  end if;
+  if v_table is not null then
+    perform 1 from table_sessions where id = v_session and restaurant_id = p_restaurant
+      and table_id = v_table and closed_at is null for share;
+    if not found then return '{"sittingClosed":true}'::jsonb; end if;
+  end if;
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+  if p_inventory then
+    v_reservation := gen_random_uuid();
+    v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+    if not (v_stock->>'ok')::boolean then return v_stock; end if;
+  end if;
+  insert into orders(restaurant_id, request_ref, request_scope, table_id, table_label, session_id, diner,
+    stock_managed, stock_reservation_id, status, paid, subtotal, service_fee, tip, tax_pct,
+    discount, platform_fee, coupon_code, promo_detail, total, currency, items, note, customer_name)
+  values(p_restaurant, v_ref, p_order->>'request_scope', v_table, p_order->>'table_label', v_session,
+    p_order->>'diner', true, v_reservation, 'pending_payment', false,
+    (p_order->>'subtotal')::numeric, (p_order->>'service_fee')::numeric, (p_order->>'tip')::numeric,
+    (p_order->>'tax_pct')::numeric, (p_order->>'discount')::numeric, 0, p_order->>'coupon_code',
+    p_order->'promo_detail', (p_order->>'total')::numeric, p_order->>'currency', p_order->'items',
+    p_order->>'note', p_order->>'customer_name') returning id into v_id;
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('orderId', v_id, 'low', coalesce(v_stock->'low', '[]'::jsonb));
+end;
+$$;
+revoke all on function public.create_diner_card_order_v1(uuid, jsonb, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.create_diner_card_order_v1(uuid, jsonb, jsonb, boolean, int, text) to service_role;
+
+create or replace function public.ring_pos_sale_v4(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_status text, p_terminal text, p_demand jsonb, p_inventory boolean,
+  p_threshold int, p_cash_shift uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.pos_ticket(p_restaurant, p_ref) is null then
+    v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+    if v_short <> '[]'::jsonb then return jsonb_build_object('outcome', 'stock', 'short', v_short); end if;
+  end if;
+  v_result := public.ring_pos_sale_v3(p_restaurant, p_ref, p_order, p_method, p_actor,
+    p_status, null, p_terminal, p_demand, p_inventory, p_threshold, p_cash_shift);
+  if v_result->>'outcome' = 'settled' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.ring_pos_sale_v4(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_sale_v4(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) to service_role;
+
+create or replace function public.ring_pos_account_v4(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_account uuid, p_actor text,
+  p_status text, p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.pos_ticket(p_restaurant, p_ref) is null then
+    v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+    if v_short <> '[]'::jsonb then return jsonb_build_object('outcome', 'stock', 'short', v_short); end if;
+  end if;
+  v_result := public.ring_pos_account_v3(p_restaurant, p_ref, p_order, p_account,
+    p_actor, p_status, p_demand, p_inventory, p_threshold);
+  if v_result->>'outcome' = 'settled' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.ring_pos_account_v4(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_account_v4(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) to service_role;
+
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Backlog 65: sitting expiry, admission and single-order card settlement.
+-- Lock the sitting before checking for an unresolved pay-now order. Its insert
+-- takes a share lock on the same row. Count in a separate statement after any wait.
+
+create or replace function public.expire_table_sitting_v1(p_restaurant uuid, p_table uuid, p_max_hours int)
+returns void language plpgsql set search_path = public as $$
+declare v_session uuid;
+begin
+  select id into v_session from table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and opened_at < clock_timestamp() - make_interval(hours => p_max_hours)
+    for update;
+  if found and not exists (select 1 from orders where session_id = v_session and status = 'pending_payment') then
+    update table_sessions set closed_at = clock_timestamp(), close_reason = 'expired' where id = v_session;
+  end if;
+end; $$;
+revoke all on function public.expire_table_sitting_v1(uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.expire_table_sitting_v1(uuid, uuid, int) to service_role;
+
+create or replace function public.open_table_session_v2(
+  p_restaurant uuid,
+  p_table uuid,
+  p_max_hours int,
+  -- Set only when this call CREATES the sitting. A waiter adding a round to a
+  -- table the diners opened themselves has not taken their bill off them.
+  p_opened_by text
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  -- Serialize openers without blocking the orders FK's key-share lock.
+  perform 1 from restaurant_tables where id = p_table and restaurant_id = p_restaurant for no key update;
+  if not found then return null; end if;
+  perform public.expire_table_sitting_v1(p_restaurant, p_table, p_max_hours);
+
+  -- Scoped to the restaurant: a table only seats people inside the venue it
+  -- belongs to, so another venue's table id cannot slip into anybody's.
+  select id into v_id
+    from table_sessions
+   where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+   limit 1;
+
+  if v_id is null then
+    insert into table_sessions (restaurant_id, table_id, opened_by)
+    values (p_restaurant, p_table, p_opened_by)
+    on conflict do nothing
+    returning id into v_id;
+
+    if v_id is null then
+      select id into v_id
+        from table_sessions
+       where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+       limit 1;
+    end if;
+  end if;
+
+  return v_id;
+end; $$;
+revoke all on function public.open_table_session_v2(uuid, uuid, int, text) from public, anon, authenticated;
+grant execute on function public.open_table_session_v2(uuid, uuid, int, text) to service_role;
+
+create or replace function public.issue_table_admission_code_v1(
+  p_restaurant uuid, p_table uuid, p_code_hash text, p_staff text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare v_session uuid;
+begin
+  if p_code_hash is null or p_code_hash !~ '^[0-9a-f]{64}$' or p_staff is null then return false; end if;
+  -- Serialize openers without blocking the orders FK's key-share lock.
+  perform 1 from restaurant_tables where id = p_table and restaurant_id = p_restaurant for no key update;
+  if not found then return false; end if;
+  select id into v_session from table_sessions
+    where restaurant_id = p_restaurant and table_id = p_table and closed_at is null
+      and opened_at >= clock_timestamp() - interval '8 hours' for share;
+  if not found then return false; end if;
+  insert into table_admission_codes(session_id, code_hash, expires_at, issued_by)
+    values (v_session, p_code_hash, clock_timestamp() + interval '5 minutes', p_staff)
+    on conflict (session_id) do update set code_hash = excluded.code_hash,
+      expires_at = excluded.expires_at, issued_by = excluded.issued_by;
+  return true;
+end; $$;
+revoke all on function public.issue_table_admission_code_v1(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.issue_table_admission_code_v1(uuid, uuid, text, text) to service_role;
+
+create or replace function public.request_table_member_v5(
+  p_restaurant uuid, p_table uuid, p_hash text, p_open boolean, p_first_approved boolean, p_code_hash text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_session uuid;
+  v_created boolean := false;
+  v_known boolean;
+  v_issuer text;
+  v_member table_session_members%rowtype;
+begin
+  if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then raise exception 'Invalid member credential'; end if;
+  -- Serialize openers without blocking the orders FK's key-share lock.
+  perform 1 from restaurant_tables where id = p_table and restaurant_id = p_restaurant for no key update;
+  if not found then raise exception 'Table not found'; end if;
+  if p_open then
+    perform public.expire_table_sitting_v1(p_restaurant, p_table, 8);
+  end if;
+  select id into v_session from table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and (p_open or opened_at >= clock_timestamp() - interval '8 hours'
+        or exists (select 1 from orders where session_id = table_sessions.id and status = 'pending_payment'))
+    for update;
+  if p_code_hash is not null then
+    delete from table_admission_codes
+      where session_id = v_session and code_hash = p_code_hash and expires_at > clock_timestamp()
+      returning issued_by into v_issuer;
+    if not found then
+      return jsonb_build_object('status', 'invalidCode', 'sessionId', null, 'diner', null);
+    end if;
+    insert into table_session_members(session_id, token_hash, status, decided_at, decided_by, seen_at, auto_approved)
+      values (v_session, p_hash, 'approved', now(), v_issuer, now(), false)
+      on conflict (session_id, token_hash) do update
+        set status = excluded.status, decided_at = excluded.decided_at, decided_by = excluded.decided_by,
+          seen_at = excluded.seen_at, auto_approved = false
+      returning * into v_member;
+    return jsonb_build_object('status', 'approved', 'sessionId', v_session, 'diner', v_member.id, 'provisional', false);
+  end if;
+  if v_session is null and not p_open then
+    return jsonb_build_object('status', 'empty', 'sessionId', null, 'diner', null);
+  end if;
+  if v_session is null then
+    insert into table_sessions(restaurant_id, table_id) values (p_restaurant, p_table)
+      on conflict do nothing returning id into v_session;
+    v_created := v_session is not null;
+    if v_session is null then
+      select id into v_session from table_sessions
+        where table_id = p_table and restaurant_id = p_restaurant and closed_at is null;
+    end if;
+  end if;
+  if v_session is null then raise exception 'Could not open sitting'; end if;
+  update table_session_members set seen_at = now()
+    where session_id = v_session and token_hash = p_hash and status = 'pending';
+  delete from table_session_members
+    where session_id = v_session and status = 'pending'
+      and coalesce(seen_at, created_at) < now() - interval '10 minutes';
+  select * into v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  v_known := found;
+  if not v_known and not v_created and
+    (select count(*) from table_session_members where session_id = v_session and status = 'pending') >= 5 then
+    return jsonb_build_object('status', 'full', 'sessionId', v_session, 'diner', null);
+  end if;
+  insert into table_session_members(session_id, token_hash, status, decided_at, seen_at, auto_approved)
+    values (v_session, p_hash, case when v_created and p_first_approved then 'approved' else 'pending' end,
+      case when v_created and p_first_approved then now() else null end, now(), v_created and p_first_approved)
+    on conflict (session_id, token_hash) do nothing;
+  select * into strict v_member from table_session_members where session_id = v_session and token_hash = p_hash;
+  return jsonb_build_object('status', v_member.status, 'sessionId', v_session, 'diner', v_member.id, 'provisional', v_member.auto_approved);
+end; $$;
+revoke all on function public.request_table_member_v5(uuid, uuid, text, boolean, boolean, text) from public, anon, authenticated;
+grant execute on function public.request_table_member_v5(uuid, uuid, text, boolean, boolean, text) to service_role;
+
+-- Idle phones only read. The join RPC still owns all admission writes and
+-- rechecks the sitting and its capacity under the existing locks.
+create or replace function public.read_table_admission_v1(p_restaurant uuid, p_table uuid, p_hash text)
+returns jsonb language plpgsql stable security invoker set search_path = '' as $$
+declare
+  v_session uuid;
+  v_member public.table_session_members%rowtype;
+begin
+  if not exists (select 1 from public.restaurant_tables where id = p_table and restaurant_id = p_restaurant) then
+    return null;
+  end if;
+  select id into v_session from public.table_sessions
+    where table_id = p_table and restaurant_id = p_restaurant and closed_at is null
+      and (opened_at >= now() - interval '8 hours'
+        or exists (select 1 from public.orders where session_id = table_sessions.id and status = 'pending_payment'));
+  if v_session is null then
+    return jsonb_build_object('status', 'empty', 'sessionId', null, 'diner', null);
+  end if;
+  select * into v_member from public.table_session_members where session_id = v_session and token_hash = p_hash;
+  if found then
+    return jsonb_build_object('status', v_member.status, 'sessionId', v_session,
+      'diner', v_member.id, 'provisional', v_member.auto_approved);
+  end if;
+  if (select count(*) from public.table_session_members
+        where session_id = v_session and status = 'pending'
+          and coalesce(seen_at, created_at) >= now() - interval '10 minutes') >= 5 then
+    return jsonb_build_object('status', 'full', 'sessionId', v_session, 'diner', null);
+  end if;
+  return jsonb_build_object('status', 'join');
+end;
+$$;
+revoke all on function public.read_table_admission_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.read_table_admission_v1(uuid, uuid, text) to service_role;
+
+create or replace function public.decide_table_member_v3(
+  p_member uuid, p_restaurant uuid, p_table uuid, p_approve boolean,
+  p_staff text, p_hash text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare v_session uuid;
+begin
+  select s.id into v_session from table_sessions s join table_session_members m on m.session_id = s.id
+    where m.id = p_member and s.restaurant_id = p_restaurant and s.table_id = p_table
+      and s.closed_at is null and s.opened_at >= now() - interval '8 hours' for update of s;
+  if v_session is null then return false; end if;
+  if p_staff is null then
+    perform 1 from table_session_members
+      where session_id = v_session and token_hash = p_hash and status = 'approved' and not auto_approved;
+    if not found then return false; end if;
+  end if;
+  update table_session_members set status = case when p_approve then 'approved' else 'rejected' end,
+    decided_at = now(), decided_by = coalesce(p_staff, 'member'), auto_approved = false
+    where id = p_member and session_id = v_session and (status = 'pending' or (p_staff is not null and p_approve and auto_approved));
+  return found;
+end; $$;
+revoke all on function public.decide_table_member_v3(uuid, uuid, uuid, boolean, text, text) from public, anon, authenticated;
+grant execute on function public.decide_table_member_v3(uuid, uuid, uuid, boolean, text, text) to service_role;
+
+create or replace function public.diner_pay_later_refusal_v2(
+  p_restaurant uuid, p_session uuid, p_member uuid
+) returns text language sql stable security definer set search_path = public as $$
+  select case
+    when not exists (select 1 from table_session_members
+      where id = p_member and session_id = p_session and status = 'approved') then 'notMember'
+    when exists (select 1 from table_session_members where id = p_member and auto_approved)
+      then 'payLaterNeedsStaff'
+    when (select count(*) from orders where restaurant_id = p_restaurant and session_id = p_session
+        and diner is not null and not paid and not written_off
+        and status not in ('cancelled', 'pending_payment')) >= 15 then 'sittingPayLaterFull'
+  end;
+$$;
+revoke all on function public.diner_pay_later_refusal_v2(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.diner_pay_later_refusal_v2(uuid, uuid, uuid) to service_role;
+
+create or replace function public.create_diner_order_intent_v2(
+  p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_coupon jsonb, p_member uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_session uuid := (p_order->>'session_id')::uuid; v_refusal text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform pg_advisory_xact_lock(hashtextextended(p_restaurant::text || p_ref::text, 20));
+  v_result := public.order_intent_result(p_restaurant, p_ref, p_scope);
+  if v_result is not null then return v_result; end if;
+  if v_session is null or p_order->>'table_id' is null then raise exception 'diner table order needs a sitting'; end if;
+  perform 1 from table_sessions
+   where id = v_session and restaurant_id = p_restaurant
+     and table_id = (p_order->>'table_id')::uuid and closed_at is null
+   for share;
+  if not found then return '{"sittingClosed":true}'::jsonb; end if;
+  v_refusal := public.diner_pay_later_refusal_v2(p_restaurant, v_session, p_member);
+  if v_refusal is not null then return jsonb_build_object(v_refusal, true); end if;
+  return public.create_order_intent(p_restaurant, p_ref, p_scope, p_order, p_demand, p_inventory, p_threshold, p_coupon);
+end;
+$$;
+revoke all on function public.create_diner_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid) from public, anon, authenticated;
+grant execute on function public.create_diner_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid) to service_role;
+
+-- create_online_order_intent_v1 with the diner branch on create_diner_order_intent_v2:
+-- a provisional phone is refused pay-later even when someone else has paid.
+create or replace function public.create_online_order_intent_v2(
+  p_restaurant uuid, p_ref uuid, p_scope text, p_order jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_coupon jsonb, p_member uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_result jsonb; v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  v_result := public.order_intent_result(p_restaurant, p_ref, p_scope);
+  if v_result is not null then return v_result; end if;
+
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+  if p_member is not null then
+    v_result := public.create_diner_order_intent_v2(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold, p_coupon, p_member);
+  elsif p_order->>'table_id' is not null then
+    v_result := public.create_table_order_intent_v2(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold);
+  else
+    v_result := public.create_order_intent(p_restaurant, p_ref, p_scope, p_order,
+      p_demand, p_inventory, p_threshold, p_coupon);
+  end if;
+  if v_result ? 'orderId' and not coalesce((v_result->>'repeat')::boolean, false) then
+    perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.create_online_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text) from public, anon, authenticated;
+grant execute on function public.create_online_order_intent_v2(uuid, uuid, text, jsonb, jsonb, boolean, int, jsonb, uuid, text) to service_role;
+
+-- Single-order settlement authenticates the frozen checkout and the order together.
+-- A no-cost order becomes kitchen work without a payment or membership upgrade.
+
+create or replace function public.settle_single_card_order_v1(
+  p_order uuid, p_session text, p_intent text, p_no_cost boolean
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_order orders%rowtype; v_checkout diner_checkouts%rowtype;
+begin
+  select * into v_checkout from diner_checkouts where stripe_session_id = p_session;
+  if not found or v_checkout.order_ids is distinct from array[p_order]
+    or v_checkout.metadata->>'order_id' is distinct from p_order::text then
+    raise exception 'checkout_provenance_changed';
+  end if;
+
+  perform public.lock_restaurant_money(v_checkout.restaurant_id);
+  select * into v_order from orders where id = p_order and restaurant_id = v_checkout.restaurant_id;
+  if not found then raise exception 'checkout_order_missing'; end if;
+  perform 1 from table_sessions where id = v_order.session_id for update;
+  select * into strict v_order from orders where id = p_order and restaurant_id = v_checkout.restaurant_id for update;
+  if v_order.currency <> v_checkout.currency then raise exception 'checkout_currency_changed'; end if;
+  if p_no_cost then
+    if v_checkout.amount_cents <> 0 or v_order.total <> 0 or p_intent is not null
+      or v_checkout.stripe_payment_intent is not null then raise exception 'checkout_total_changed'; end if;
+    update orders set paid = true, status = 'received'
+      where id = p_order and status = 'pending_payment' and not paid and not written_off;
+  else
+    if p_intent is null or v_checkout.stripe_payment_intent is distinct from p_intent
+      or v_checkout.amount_cents <= 0 then raise exception 'checkout_intent_changed'; end if;
+    perform public.settle_card_orders_v2(array[p_order], p_intent, 0, null, 'received', v_checkout.amount_cents / 100.0);
+    if exists (select 1 from payments where order_id = p_order and restaurant_id = v_order.restaurant_id
+      and session_id = v_order.session_id and stripe_payment_intent = p_intent and method = 'card' and amount > 0) then
+      update table_session_members set auto_approved = false
+        where session_id = v_order.session_id and id::text = v_order.diner and status = 'approved' and auto_approved;
+    end if;
+  end if;
+  return v_order.session_id;
+end; $$;
+revoke all on function public.settle_single_card_order_v1(uuid, text, text, boolean) from public, anon, authenticated;
+grant execute on function public.settle_single_card_order_v1(uuid, text, text, boolean) to service_role;
+
+update table_session_members m set auto_approved = false
+  from orders o join diner_checkouts c on c.restaurant_id = o.restaurant_id and c.order_ids = array[o.id]
+    join payments p on p.order_id = o.id and p.restaurant_id = o.restaurant_id
+      and p.session_id = o.session_id and p.stripe_payment_intent = c.stripe_payment_intent
+  where m.auto_approved and m.status = 'approved' and o.session_id = m.session_id and o.diner = m.id::text
+    and c.metadata->>'order_id' = o.id::text and c.amount_cents > 0 and p.method = 'card' and p.amount > 0;
+
+create or replace function public.close_session_if_clear_v3(
+  p_session uuid,
+  p_reason text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare v_owing int; v_restaurant uuid;
+begin
+  select restaurant_id into v_restaurant from table_sessions where id = p_session;
+  if v_restaurant is null then return false; end if;
+  -- Money first, then the sitting: the order every other writer takes them in.
+  perform public.lock_restaurant_money(v_restaurant);
+  perform 1 from table_sessions where id = p_session and closed_at is null for update;
+  if not found then return false; end if;
+
+  select count(*) into v_owing
+    from orders
+   where session_id = p_session
+     and paid = false
+     and written_off = false
+     and account_id is null
+     and status <> 'cancelled';
+
+  if v_owing > 0 then
+    return false;
+  end if;
+
+  update table_sessions
+     set closed_at = now(), close_reason = p_reason
+   where id = p_session and closed_at is null;
+  return true;
+end; $$;
+revoke all on function public.close_session_if_clear_v3(uuid, text) from public, anon, authenticated;
+grant execute on function public.close_session_if_clear_v3(uuid, text) to service_role;
+
+-- Freeze the card request and pending order in one transaction before Stripe
+-- can see the cart: the stock, the coupon redemption and the attempt commit
+-- with the order, so each has a recovery owner. The catalog and stock checks
+-- are create_diner_card_order_v1's.
+create or replace function public.create_pay_now_order_v1(
+  p_restaurant uuid, p_order jsonb, p_member uuid, p_attempt jsonb, p_coupon jsonb,
+  p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_order orders := jsonb_populate_record(null::orders, p_order);
+  v_attempt diner_checkouts := jsonb_populate_record(null::diner_checkouts, p_attempt);
+  v_coupon uuid := (p_coupon->>'id')::uuid;
+  v_reservation uuid;
+  v_stock jsonb;
+  v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if v_order.request_ref is not null and exists (select 1 from orders
+    where restaurant_id = p_restaurant and request_ref = v_order.request_ref) then
+    return '{"retry":true}'::jsonb;
+  end if;
+  if v_order.table_id is not null then
+    perform 1 from table_sessions where id = v_order.session_id
+      and restaurant_id = p_restaurant and table_id = v_order.table_id and closed_at is null for share;
+    if not found then return '{"sittingClosed":true}'::jsonb; end if;
+    perform 1 from table_session_members where id = p_member and session_id = v_order.session_id
+      and id::text = v_order.diner and status = 'approved';
+    if not found then return '{"notMember":true}'::jsonb; end if;
+  end if;
+
+  if v_attempt.restaurant_id is distinct from p_restaurant or v_attempt.currency is distinct from v_order.currency
+    or v_attempt.amount_cents is distinct from round(v_order.total * 100)
+    or v_attempt.metadata->>'order_id' is distinct from v_order.id::text
+    or v_attempt.order_ids is distinct from array[v_order.id] or v_attempt.id is distinct from v_order.id then
+    raise exception 'checkout_provenance_changed';
+  end if;
+
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+
+  begin
+    if p_inventory then
+      v_reservation := gen_random_uuid();
+      v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+      if not (v_stock->>'ok')::boolean then return v_stock; end if;
+    end if;
+    -- A coupon gone since the claim rolls the reservation back with it.
+    if v_coupon is not null and public.redeem_coupon(v_coupon, p_restaurant, p_coupon) is null then
+      raise exception using errcode = 'PT020', message = 'coupon unavailable';
+    end if;
+
+    insert into orders(id, restaurant_id, request_ref, request_scope, table_id, table_label, session_id, diner,
+      stock_managed, stock_reservation_id, status, paid, subtotal, service_fee, tip, tax_pct,
+      discount, platform_fee, coupon_code, promo_detail, total, currency, items, note, customer_name, card_checkout_at)
+    values(v_order.id, p_restaurant, v_order.request_ref, v_order.request_scope, v_order.table_id,
+      v_order.table_label, v_order.session_id, v_order.diner, true, v_reservation,
+      'pending_payment', false, v_order.subtotal, v_order.service_fee, v_order.tip, v_order.tax_pct,
+      v_order.discount, 0, v_order.coupon_code, v_order.promo_detail, v_order.total, v_order.currency,
+      v_order.items, v_order.note, v_order.customer_name, now());
+
+    insert into diner_checkouts (id, restaurant_id, stripe_account_id, livemode, currency, amount_cents,
+      metadata, order_ids, idempotency_key, stripe_params)
+    values (v_attempt.id, p_restaurant, v_attempt.stripe_account_id, v_attempt.livemode, v_attempt.currency,
+      v_attempt.amount_cents, v_attempt.metadata, v_attempt.order_ids, v_attempt.idempotency_key, v_attempt.stripe_params);
+    if v_coupon is not null then
+      insert into coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, checkout_attempt_id)
+      values (p_restaurant, v_coupon, v_order.id, v_order.coupon_code, (p_coupon->>'amount')::numeric, v_attempt.id);
+    end if;
+  exception when sqlstate 'PT020' then return '{"couponUnavailable":true}'::jsonb;
+  end;
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('orderId', v_order.id, 'low', coalesce(v_stock->'low', '[]'::jsonb));
+end; $$;
+revoke all on function public.create_pay_now_order_v1(uuid, jsonb, uuid, jsonb, jsonb, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.create_pay_now_order_v1(uuid, jsonb, uuid, jsonb, jsonb, jsonb, boolean, int, text) to service_role;
+
+-- Expiry/definite non-creation consumes the attempt and releases its resources
+-- together. A provider read made before a concurrent bind must fail its CAS.
+create or replace function public.abandon_pay_now_order_v1(
+  p_attempt uuid, p_order uuid, p_session text
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare v_attempt diner_checkouts%rowtype; v_order orders%rowtype; v_sitting uuid;
+begin
+  select * into v_attempt from diner_checkouts where id = p_attempt or (p_attempt is null and stripe_session_id = p_session);
+  if not found then raise exception 'checkout_missing'; end if;
+  perform public.lock_restaurant_money(v_attempt.restaurant_id);
+  select * into v_order from orders where id = p_order and restaurant_id = v_attempt.restaurant_id;
+  v_sitting := v_order.session_id;
+  perform 1 from table_sessions where id = v_sitting for update;
+  select * into v_order from orders where id = p_order and restaurant_id = v_attempt.restaurant_id for update;
+  select * into strict v_attempt from diner_checkouts where id = v_attempt.id for update;
+  if v_attempt.order_ids is distinct from array[p_order]
+    or v_attempt.metadata->>'order_id' is distinct from p_order::text then
+    raise exception 'checkout_provenance_changed';
+  end if;
+  if v_attempt.status = 'paid' or v_order.paid or v_order.status <> 'pending_payment' then return null; end if;
+  if v_attempt.stripe_session_id is distinct from p_session then raise exception 'checkout_page_changed'; end if;
+  perform public.finish_diner_checkout(v_attempt.id, false);
+  perform public.abandon_checkout(p_order, true, '[]'::jsonb);
+  if exists (select 1 from orders where session_id = v_sitting and paid)
+      or (not exists (select 1 from orders where session_id = v_sitting)
+        and exists (select 1 from table_session_members where session_id = v_sitting and auto_approved)) then
+    perform public.close_session_if_clear_v3(v_sitting, 'paid');
+    return v_sitting;
+  end if;
+  return null;
+end; $$;
+revoke all on function public.abandon_pay_now_order_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.abandon_pay_now_order_v1(uuid, uuid, text) to service_role;
+
+-- Lock the restaurant before the menu cascade takes any dish locks. The till
+-- takes the same restaurant row FOR SHARE before reserving stock.
+create or replace function public.delete_menu_v1(p_restaurant uuid, p_menu uuid)
+returns table (id uuid) language plpgsql security definer set search_path = public as $$
+begin
+  perform 1 from restaurants r
+    where r.id = p_restaurant and public.has_role(r.id, array['manager'])
+    for no key update;
+  if not found then return; end if;
+
+  -- Keep the menu policy after waiting for the lock. The dashboard write
+  -- trigger still checks the frozen plan under the original caller's auth uid.
+  return query delete from menus m
+    where m.id = p_menu and m.restaurant_id = p_restaurant
+      and public.has_role(m.restaurant_id, array['manager'])
+    returning m.id;
+end;
+$$;
+-- Internal step of delete_menu_v2 only. Called directly it would skip the
+-- money lock v2 takes first, so no API role may execute it; v2 runs as the
+-- owner and still can.
+revoke all on function public.delete_menu_v1(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- Online order writers take the money lock before touching stock. Take it
+-- before v1 locks the restaurant and cascades to dishes.
+create or replace function public.delete_menu_v2(p_restaurant uuid, p_menu uuid)
+returns table (id uuid) language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_role(p_restaurant, array['manager']) then return; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  return query select * from public.delete_menu_v1(p_restaurant, p_menu);
+end;
+$$;
+revoke all on function public.delete_menu_v2(uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.delete_menu_v2(uuid, uuid) to authenticated;
+
+-- Take the same locks before any dish delete trigger can lock a combo.
+create or replace function public.delete_menu_items_v1(p_restaurant uuid, p_items uuid[])
+returns table (id uuid) language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_role(p_restaurant, array['manager']) then return; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurants where id = p_restaurant for no key update;
+
+  return query delete from public.menu_items i
+    where i.restaurant_id = p_restaurant and i.id = any(p_items)
+      and public.has_role(i.restaurant_id, array['manager'])
+    returning i.id;
+end;
+$$;
+revoke all on function public.delete_menu_items_v1(uuid, uuid[]) from public, anon, authenticated, service_role;
+grant execute on function public.delete_menu_items_v1(uuid, uuid[]) to authenticated;
+
+-- A counter sale took the dish rows in reserve_stock and only then the
+-- restaurant row, in the suspension trigger on the order insert (#779), while
+-- save_promotion_v1 holds the restaurant row FOR NO KEY UPDATE and then wants
+-- the same dishes FOR SHARE: two sessions waiting on each other (40P01). Every
+-- till writer now takes the restaurant row first, right after the money lock
+-- and before any stock work, so the trigger's lock is a re-lock and a sale
+-- waits behind a promotion save instead of deadlocking with it.
+-- The _v4 writers stay for the deployed route until this ships.
+create or replace function public.ring_pos_sale_v5(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_status text, p_terminal text, p_demand jsonb, p_inventory boolean,
+  p_threshold int, p_cash_shift uuid, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from restaurants where id = p_restaurant for share;
+  return public.ring_pos_sale_v4(p_restaurant, p_ref, p_order, p_method, p_actor,
+    p_status, p_terminal, p_demand, p_inventory, p_threshold, p_cash_shift, p_revision);
+end;
+$$;
+revoke all on function public.ring_pos_sale_v5(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_sale_v5(uuid, uuid, jsonb, text, text, text, text, jsonb, boolean, int, uuid, text) to service_role;
+
+create or replace function public.ring_pos_account_v5(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_account uuid, p_actor text,
+  p_status text, p_demand jsonb, p_inventory boolean, p_threshold int, p_revision text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from restaurants where id = p_restaurant for share;
+  return public.ring_pos_account_v4(p_restaurant, p_ref, p_order, p_account, p_actor,
+    p_status, p_demand, p_inventory, p_threshold, p_revision);
+end;
+$$;
+revoke all on function public.ring_pos_account_v5(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_account_v5(uuid, uuid, jsonb, uuid, text, text, jsonb, boolean, int, text) to service_role;
+
+create or replace function public.record_offline_sale_v5(
+  p_restaurant uuid, p_ref uuid, p_order jsonb, p_method text, p_actor text,
+  p_at timestamptz, p_terminal text, p_demand jsonb,
+  p_manager text, p_reason text, p_original_at text, p_authority text, p_pricing_revision text,
+  p_cash_shift uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from restaurants where id = p_restaurant for share;
+  return public.record_offline_sale_v4(p_restaurant, p_ref, p_order, p_method, p_actor, p_at, p_terminal,
+    p_demand, p_manager, p_reason, p_original_at, p_authority, p_pricing_revision, p_cash_shift);
+end;
+$$;
+revoke all on function public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) from public, anon, authenticated;
+grant execute on function public.record_offline_sale_v5(uuid,uuid,jsonb,text,text,timestamptz,text,jsonb,text,text,text,text,text,uuid) to service_role;
+
+-- Serialize recovery with menu deletion and order writers before locking
+-- the reservation and its dishes. Each call recovers from one restaurant.
+create or replace function public.recover_stock_reservations_v2(p_restaurant uuid)
+returns int language plpgsql security definer set search_path = '' as $$
+begin
+  if p_restaurant is null then return 0; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  return public.recover_stock_reservations(p_restaurant);
+end;
+$$;
+revoke all on function public.recover_stock_reservations_v2(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.recover_stock_reservations_v2(uuid) to service_role;
+
+-- Read-only discovery for the cron route. Keep these predicates aligned with
+-- src/lib/recovery and claim_ticket_emails. The caller selects its Stripe mode.
+create or replace function public.recovery_work_due_v1()
+returns table (
+  stock boolean, fees boolean, disputes boolean, trial_reminders boolean, daily_digest boolean,
+  order_refunds boolean, duplicate_refunds boolean, refunds_needs_review bigint,
+  unpaid_subscriptions boolean, lapsed_subscriptions boolean, missing_periods boolean, unlinked_subscriptions boolean,
+  checkout_bound_live boolean, checkout_unbound_live boolean,
+  checkout_bound_test boolean, checkout_unbound_test boolean, checkouts_needs_review bigint,
+  price_recipients boolean, price_notices boolean, price_moves boolean, price_catalogue boolean,
+  accounting boolean, ticket_emails boolean, ticket_expiry boolean
+)
+language sql stable security invoker set search_path = '' as $$
+  with open_checkouts as not materialized (
+    select livemode, stripe_session_id, stripe_params
+    from public.diner_checkouts
+    where status = 'open' and created_at < now() - interval '2 minutes'
+      and recovery_failures is distinct from 3
+  )
+  select
+    exists (select 1 from public.stock_reservations s
+      where s.released_at is null and s.created_at < now() - interval '1 hour'
+        and not exists (select 1 from public.orders o where o.stock_reservation_id = s.id)),
+    exists (select 1 from public.fee_reconcile_queue),
+    exists (select 1 from public.stripe_dispute_events where state in ('pending', 'processing', 'error')),
+    exists (select 1 from public.trial_reminders_due),
+    exists (select 1 from public.daily_digests_due_v3),
+    exists (select 1 from public.refund_attempts a
+      join public.refund_operations o on (o.restaurant_id, o.id) = (a.restaurant_id, a.operation_id)
+      where a.origin = 'app' and o.source = 'stripe' and o.status in ('pending', 'processing')
+        and a.stripe_refund_id is not null and a.recovery_failures is distinct from 3
+        and (a.provider_status is null or a.provider_status in ('pending', 'requires_action'))),
+    exists (select 1 from public.refund_due_attempts a
+      join public.refunds_due d on (d.restaurant_id, d.id) = (a.restaurant_id, a.due_id)
+      where d.refunded_at is null and a.stripe_refund_id is not null and a.recovery_failures is distinct from 3
+        and (a.provider_status is null or a.provider_status in ('pending', 'requires_action'))),
+    (select count(*) from public.refund_attempts where recovery_failures = 3)
+      + (select count(*) from public.refund_due_attempts where recovery_failures = 3),
+    exists (select 1 from public.restaurants
+      where plan_status in ('locked', 'past_due') and stripe_subscription_id is not null),
+    exists (select 1 from public.restaurants
+      where plan_status in ('active', 'trialing') and plan <> 'carta' and stripe_subscription_id is not null
+        and (plan_ends_at < now() - interval '72 hours' or plan_period_ends_at < now() - interval '72 hours')),
+    exists (select 1 from public.restaurants
+      where plan_status in ('active', 'trialing') and plan <> 'carta' and stripe_subscription_id is not null
+        and plan_period_ends_at is null),
+    exists (select 1 from public.restaurants
+      where stripe_subscription_id is null and closing_at is null and stripe_customer_id is not null),
+    exists (select 1 from open_checkouts where livemode and stripe_session_id is not null),
+    exists (select 1 from open_checkouts where livemode and stripe_session_id is null and stripe_params->'session' is not null),
+    exists (select 1 from open_checkouts where not livemode and stripe_session_id is not null),
+    exists (select 1 from open_checkouts where not livemode and stripe_session_id is null and stripe_params->'session' is not null),
+    (select count(*) from public.diner_checkouts where recovery_failures = 3),
+    exists (select 1 from public.plan_price_changes where applied_at is null),
+    exists (select 1 from public.plan_price_notices n
+      join public.plan_price_changes c on c.id = n.change_id
+      join public.restaurants r on r.id = n.restaurant_id
+      where n.sent_at is null and n.move_skipped is distinct from 'tier_changed'),
+    exists (select 1 from public.plan_price_notices n
+      join public.plan_price_changes c on c.id = n.change_id
+      join public.restaurants r on r.id = n.restaurant_id
+      where n.sent_at is not null and n.moves_at is null and n.move_skipped is null
+        and r.stripe_subscription_id is not null),
+    exists (select 1 from public.plan_price_changes where effective_at <= now() and applied_at is null),
+    exists (select 1 from public.restaurant_accounting_records r
+      where r.retained_at < now() - interval '10 years'
+        and not exists (select 1 from public.restaurants x where x.id = r.restaurant_id)),
+    exists (select 1 from public.ticket_email_outbox
+      where finished_at is null and (claimed_at is null or claimed_at < now() - interval '5 minutes')
+        and (next_attempt_at is null or next_attempt_at <= now())),
+    exists (select 1 from public.ticket_email_outbox
+      where finished_at is null
+      group by coalesce(batch_key, group_key, id::text)
+      having min(created_at) < now() - interval '24 hours'
+        and bool_and(claimed_at is null or claimed_at < now() - interval '5 minutes'));
+$$;
+revoke all on function public.recovery_work_due_v1() from public, anon, authenticated, service_role;
+grant execute on function public.recovery_work_due_v1() to service_role;
+
+-- Support (owner design 2026-12-04): a per-restaurant role that resolves
+-- diners' complaints. It reads orders, payments, refunds owed and discount
+-- asks (policies above) and writes nothing through RLS; its decisions go
+-- through guarded routes up to the owner's limit below.
+-- Its own seats, apart from max_staff: one on every tier, more on the larger.
+alter table plan_limits add column if not exists max_support int not null default 1;
+update plan_limits set max_support = case plan when 'casa' then 2 when 'grupo' then 3 else 1 end
+  where max_support is distinct from (case plan when 'casa' then 2 when 'grupo' then 3 else 1 end);
+-- The most one Support decision may give back or take off, in pesos. Above it
+-- the request waits for a manager. The owner sets it; MX$1,000 until then.
+alter table restaurants add column if not exists support_limit numeric not null default 1000;
+alter table restaurants drop constraint if exists restaurants_support_limit_check;
+alter table restaurants add constraint restaurants_support_limit_check
+  check (support_limit >= 0 and support_limit <= 1000000);
+
+-- Low-inventory email (backlog 117, owner 2026-12-04): its own morning email
+-- of what is running out and when to buy it. Off until the owner or a manager
+-- turns it on; the settings say what goes in it and when it goes out, in the
+-- restaurant's own time. Every hour's full recovery run sends what is due, so
+-- the idle probe (recovery_work_due_v1) does not need to know about it.
+alter table restaurants add column if not exists stock_email jsonb not null default '{"enabled": false}'::jsonb;
+create or replace function public.stock_email_ok(p jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select jsonb_typeof(p) = 'object'
+    and jsonb_typeof(p -> 'enabled') = 'boolean'
+    and (not (p ? 'products') or jsonb_typeof(p -> 'products') = 'boolean')
+    and (not (p ? 'ingredients') or jsonb_typeof(p -> 'ingredients') = 'boolean')
+    and (not (p ? 'scope') or p ->> 'scope' in ('low', 'all'))
+    and (not (p ? 'hour') or (jsonb_typeof(p -> 'hour') = 'number' and (p ->> 'hour') ~ '^([0-9]|1[0-9]|2[0-3])$'))
+    and (not (p ? 'days') or (jsonb_typeof(p -> 'days') = 'array'
+      and jsonb_array_length(p -> 'days') between 1 and 7
+      and not exists (select 1 from jsonb_array_elements(p -> 'days') as d(day) where d.day::text !~ '^[0-6]$')))
+    and not exists (select 1 from jsonb_object_keys(p) as k(key)
+      where k.key not in ('enabled', 'products', 'ingredients', 'scope', 'hour', 'days'));
+$$;
+alter table restaurants drop constraint if exists restaurants_stock_email_check;
+alter table restaurants add constraint restaurants_stock_email_check check (public.stock_email_ok(stock_email));
+
+-- Who receives it: at most ten addresses. A login of this restaurant (the
+-- owner, its team) is confirmed when added; any other address receives
+-- nothing until its holder confirms from that inbox, as digest_recipients
+-- does, so a typo cannot send the stock list to a stranger. Every email
+-- carries the address's own stop link. Only the server reads or writes them.
+create table if not exists stock_email_recipients (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  email text not null check (char_length(email) between 3 and 254),
+  status text not null default 'pending' check (status in ('pending', 'confirmed')),
+  confirm_token_hash text unique,
+  confirm_sent_at timestamptz not null default now(),
+  stop_token text not null unique,
+  added_by text not null,
+  created_at timestamptz not null default now(),
+  confirmed_at timestamptz
+);
+create unique index if not exists stock_email_recipients_address on stock_email_recipients (restaurant_id, lower(email));
+alter table public.stock_email_recipients enable row level security;
+revoke all on stock_email_recipients from anon, authenticated, public;
+grant select, insert, update, delete on public.stock_email_recipients to service_role;
+
+-- One row per restaurant and local day: the claim that makes the send happen
+-- once. 'empty' is a day with nothing to report (no email). A failed send, or
+-- one stuck 'sending' for 15 minutes, may be claimed again, five times at most;
+-- the mail provider's idempotency key covers a send that did go out.
+create table if not exists stock_email_sends (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  send_day date not null,
+  status text not null check (status in ('sending', 'sent', 'failed', 'empty')),
+  attempts int not null default 1 check (attempts between 1 and 5),
+  claimed_at timestamptz not null default now(),
+  finished_at timestamptz,
+  primary key (restaurant_id, send_day)
+);
+alter table public.stock_email_sends enable row level security;
+revoke all on stock_email_sends from anon, authenticated, public;
+grant select, insert, update, delete on public.stock_email_sends to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.stock_email_claim_v1(p_restaurant uuid, p_day date) returns boolean
+language sql volatile security invoker set search_path = '' as $$
+  with claimed as (
+    insert into public.stock_email_sends as s (restaurant_id, send_day, status)
+    values (p_restaurant, p_day, 'sending')
+    on conflict (restaurant_id, send_day) do update
+      set status = 'sending', attempts = s.attempts + 1, claimed_at = now(), finished_at = null
+      where s.attempts < 5 and (s.status = 'failed'
+        or (s.status = 'sending' and s.claimed_at < now() - interval '15 minutes'))
+    returning 1
+  )
+  select exists (select 1 from claimed);
+$$;
+revoke all on function public.stock_email_claim_v1(uuid, date) from public, anon, authenticated;
+grant execute on function public.stock_email_claim_v1(uuid, date) to service_role;
+
+-- Review of #827. A login confirms an address only when Auth has verified that
+-- mailbox (a staff invite creates the login before anyone opens it), and the
+-- row remembers which login vouched for it so the sender can drop it the day
+-- that login leaves the team. A stop is kept as 'stopped' rather than deleted:
+-- nothing turns it back on except its holder confirming again from the inbox.
+alter table stock_email_recipients add column if not exists member_user_id uuid references auth.users(id) on delete cascade;
+alter table stock_email_recipients drop constraint if exists stock_email_recipients_status_check;
+alter table stock_email_recipients add constraint stock_email_recipients_status_check
+  check (status in ('pending', 'confirmed', 'stopped'));
+
+-- What went out: one row per mailbox per local day, written when the mail
+-- provider accepted it. A retry skips these, so a mailbox removed and added
+-- again, or a recipient ahead of a failure, gets the day's report once.
+create table if not exists stock_email_deliveries (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  send_day date not null,
+  email_key text not null check (email_key = lower(email_key)),
+  sent_at timestamptz not null default now(),
+  primary key (restaurant_id, send_day, email_key)
+);
+alter table public.stock_email_deliveries enable row level security;
+revoke all on stock_email_deliveries from anon, authenticated, public;
+grant select, insert, update, delete on public.stock_email_deliveries to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Adding an address counts the ten under the restaurant's row lock, so two
+-- tabs adding at once cannot reach eleven. Answers 'confirmed' (the owner's
+-- own verified login, which already receives the account's mail), 'added'
+-- (waits for its holder to confirm from the inbox: a new address, a stopped
+-- one, or an invitation past its seven days, each with fresh confirm and stop
+-- tokens), 'exists', 'full' or 'not_found'. Stopped rows do not count toward
+-- the ten. A staff login confirms from its inbox like anyone else: a platform
+-- admin can create one already marked verified, so Auth's flag is no proof
+-- that the mailbox is the right one (sweep-stock 1, 2026-12-05). A re-added
+-- address gets a new stop token, or an old forwarded report could stop the
+-- new subscription (sweep-stock 6).
+create or replace function public.add_stock_email_recipient_v1(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_owner uuid;
+  v_member uuid;
+  v_row public.stock_email_recipients%rowtype;
+begin
+  select owner_id into v_owner from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  select * into v_row from public.stock_email_recipients
+    where restaurant_id = p_restaurant and lower(email) = lower(p_email);
+  if found and not (v_row.status = 'stopped'
+    or (v_row.status = 'pending' and v_row.confirm_sent_at < now() - interval '7 days')) then
+    return 'exists';
+  end if;
+  if (select count(*) from public.stock_email_recipients
+      where restaurant_id = p_restaurant and status <> 'stopped'
+        and id is distinct from v_row.id) >= 10 then
+    return 'full';
+  end if;
+  if v_row.id is not null then
+    -- Someone who stopped it, or never answered, confirms again from the inbox.
+    update public.stock_email_recipients
+      set status = 'pending', confirm_token_hash = p_confirm_hash, confirm_sent_at = now(),
+          confirmed_at = null, member_user_id = null, added_by = p_actor, stop_token = p_stop_token
+      where id = v_row.id;
+    return 'added';
+  end if;
+  select u.id into v_member from auth.users u
+    where u.id = v_owner and lower(u.email) = lower(p_email) and u.email_confirmed_at is not null;
+  insert into public.stock_email_recipients
+    (restaurant_id, email, status, confirm_token_hash, stop_token, added_by, confirmed_at, member_user_id)
+  values (p_restaurant, p_email, case when v_member is not null then 'confirmed' else 'pending' end,
+    case when v_member is not null then null else p_confirm_hash end, p_stop_token, p_actor,
+    case when v_member is not null then now() end, v_member);
+  return case when v_member is not null then 'confirmed' else 'added' end;
+end; $$;
+revoke all on function public.add_stock_email_recipient_v1(uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.add_stock_email_recipient_v1(uuid, text, text, text, text) to service_role;
+
+-- The same, rechecking inside the lock that the caller is still the owner or a
+-- manager: a demotion between the route's check and this write refuses it.
+-- The caller's staff row is held FOR SHARE until the insert commits, so a
+-- demotion (which takes the staff row, not the restaurant's) waits for this
+-- add or makes it refuse (sweep-stock 5).
+create or replace function public.add_stock_email_recipient_v2(
+  p_restaurant uuid, p_email text, p_confirm_hash text, p_stop_token text, p_actor text, p_actor_user uuid
+) returns text language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if not exists (select 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_actor_user) then
+    perform 1 from public.staff st where st.restaurant_id = p_restaurant
+      and st.user_id = p_actor_user and st.role in ('owner', 'manager') for share;
+    if not found then return 'forbidden'; end if;
+  end if;
+  return public.add_stock_email_recipient_v1(p_restaurant, p_email, p_confirm_hash, p_stop_token, p_actor);
+end; $$;
+revoke all on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.add_stock_email_recipient_v2(uuid, text, text, text, text, uuid) to service_role;
+
+-- =====================================================================
+-- Stamps by hand (backlog 115, owner 2026-12-04). Support, a manager or the
+-- owner adds or takes back one to three stamps on a diner's card, with a short
+-- reason: a visit the till missed, a stamp given twice. A visit is one row per
+-- card per day, so an adjustment cannot be a visit; it is its own row, signed,
+-- and `loyalty_progress()` counts it. Every reader of a card's standing goes
+-- through that function, so the diner's card, the lookup and a redemption all
+-- see the same number.
+-- ============================================================================
+create table if not exists loyalty_adjustments (
+  id            uuid primary key default gen_random_uuid(),
+  card_id       uuid not null references loyalty_cards(id) on delete cascade,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  delta         int not null check (delta between -3 and 3 and delta <> 0),
+  reason        text not null check (char_length(btrim(reason)) between 3 and 120),
+  actor_email   text not null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists loyalty_adjustments_card_idx on loyalty_adjustments(card_id, created_at desc);
+create index if not exists loyalty_adjustments_restaurant_idx on loyalty_adjustments(restaurant_id, created_at desc);
+-- Server only, like the visits: every read and write goes through a route.
+alter table loyalty_adjustments enable row level security;
+revoke all on loyalty_adjustments from anon, authenticated;
+-- RLS does not guard TRUNCATE; the blanket revoke ran before this table existed.
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.loyalty_progress(p_card uuid)
+returns int
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select (select count(*)::int from loyalty_visits where card_id = p_card)
+       + coalesce((select sum(delta)::int from loyalty_adjustments where card_id = p_card), 0)
+       - coalesce((select sum(visits_used)::int from loyalty_redemptions where card_id = p_card), 0);
+$$;
+revoke all on function public.loyalty_progress(uuid) from public, anon, authenticated;
+grant execute on function public.loyalty_progress(uuid) to service_role;
+
+-- Add or take back stamps. The card is locked, so two hands on one card are
+-- served one after the other and the bounds hold: never below zero, never past
+-- the card's goal (a full card waits for its reward; more stamps would be a
+-- reward nobody earned). Returns nothing when the card is not this
+-- restaurant's or the program is closed.
+create or replace function public.loyalty_adjust_v1(p_restaurant uuid, p_code text, p_actor text, p_delta int, p_reason text)
+returns table (card_id uuid, progress int, goal int, refusal text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_card     loyalty_cards%rowtype;
+  v_progress int;
+begin
+  if p_delta is null or p_delta = 0 or p_delta not between -3 and 3
+     or char_length(btrim(coalesce(p_reason, ''))) not between 3 and 120 then
+    raise exception 'tt_loyalty_adjust_invalid' using errcode = '22023';
+  end if;
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select * into v_card from loyalty_cards c
+   where c.code = p_code and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  v_progress := public.loyalty_progress(v_card.id);
+  if v_progress + p_delta < 0 then
+    return query select v_card.id, v_progress, v_card.goal, 'belowZero'::text;
+    return;
+  end if;
+  if v_progress + p_delta > v_card.goal then
+    return query select v_card.id, v_progress, v_card.goal, 'aboveGoal'::text;
+    return;
+  end if;
+  insert into loyalty_adjustments (card_id, restaurant_id, delta, reason, actor_email, created_at)
+  values (v_card.id, p_restaurant, p_delta, btrim(p_reason), p_actor, clock_timestamp());
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, null::text;
+end;
+$$;
+revoke all on function public.loyalty_adjust_v1(uuid, text, text, int, text) from public, anon, authenticated;
+grant execute on function public.loyalty_adjust_v1(uuid, text, text, int, text) to service_role;
+
+-- loyalty_adjust_v1 by card id.
+create or replace function public.loyalty_adjust_by_card(p_restaurant uuid, p_card uuid, p_actor text, p_delta int, p_reason text)
+returns table (card_id uuid, progress int, goal int, refusal text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_card     public.loyalty_cards%rowtype;
+  v_progress int;
+begin
+  if p_delta is null or p_delta = 0 or p_delta not between -3 and 3
+     or char_length(btrim(coalesce(p_reason, ''))) not between 3 and 120 then
+    raise exception 'tt_loyalty_adjust_invalid' using errcode = '22023';
+  end if;
+  if not public.loyalty_open(p_restaurant) then return; end if;
+  select * into v_card from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant
+   for update;
+  if not found then return; end if;
+
+  v_progress := public.loyalty_progress(v_card.id);
+  if v_progress + p_delta < 0 then
+    return query select v_card.id, v_progress, v_card.goal, 'belowZero'::text;
+    return;
+  end if;
+  if v_progress + p_delta > v_card.goal then
+    return query select v_card.id, v_progress, v_card.goal, 'aboveGoal'::text;
+    return;
+  end if;
+  insert into public.loyalty_adjustments (card_id, restaurant_id, delta, reason, actor_email, created_at)
+  values (v_card.id, p_restaurant, p_delta, btrim(p_reason), p_actor, clock_timestamp());
+  return query select v_card.id, public.loyalty_progress(v_card.id), v_card.goal, null::text;
+end;
+$$;
+revoke all on function public.loyalty_adjust_by_card(uuid, uuid, text, int, text) from public, anon, authenticated, service_role;
+grant execute on function public.loyalty_adjust_by_card(uuid, uuid, text, int, text) to service_role;
+-- An unused ingredient can change how its pack and quantities are measured.
+create or replace function public.change_ingredient_unit_v1(
+  p_restaurant uuid, p_ingredient uuid, p_unit text, p_pack_size numeric, p_pack_price numeric
+) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_ingredient public.ingredients;
+  v_creation uuid;
+begin
+  if not public.has_role(p_restaurant, array['manager']) then
+    raise exception 'ingredient unit forbidden' using errcode = '42501';
+  end if;
+  perform public.costs_write_currency_v1(p_restaurant);
+  -- Movements have no ingredient FK. Take their lock before the ingredient,
+  -- in the same order as counts, purchases and waste.
+  perform public.lock_ingredient_movements(p_restaurant);
+  select * into v_ingredient from public.ingredients
+    where id = p_ingredient and restaurant_id = p_restaurant and archived_at is null
+    for update;
+  if not found then raise exception 'ingredient missing' using errcode = 'PT404'; end if;
+  if v_ingredient.unit = p_unit then return; end if;
+
+  -- FOR UPDATE conflicts with the key-share locks of referencing inserts.
+  if exists (select 1 from public.recipe_lines where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.ingredient_counts where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.ingredient_movements where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.ingredient_purchases where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+     or exists (select 1 from public.waste_entries where restaurant_id = p_restaurant and ingredient_id = p_ingredient)
+  then
+    raise exception 'ingredient_unit_locked' using errcode = 'PT409';
+  end if;
+
+  select id into v_creation from public.ingredient_prices
+    where restaurant_id = p_restaurant and ingredient_id = p_ingredient and previous_cost is null
+    limit 1;
+  if exists (select 1 from public.ingredient_prices
+    where restaurant_id = p_restaurant and ingredient_id = p_ingredient and id is distinct from v_creation)
+  then
+    raise exception 'ingredient_unit_locked' using errcode = 'PT409';
+  end if;
+
+  update public.ingredients set unit = p_unit, pack_size = p_pack_size, pack_price = p_pack_price,
+    updated_by = coalesce(auth.jwt()->>'email', auth.uid()::text)
+    where id = p_ingredient returning * into v_ingredient;
+
+  if v_creation is not null then
+    -- The price trigger may have recorded a comparison across unlike units.
+    -- Keep the original row and rebase it to the corrected pack instead.
+    delete from public.ingredient_prices
+      where restaurant_id = p_restaurant and ingredient_id = p_ingredient and id <> v_creation;
+  end if;
+  update public.ingredient_prices
+    set previous_cost = null, unit_cost = v_ingredient.unit_cost, currency = v_ingredient.currency
+    where restaurant_id = p_restaurant and ingredient_id = p_ingredient;
+end;
+$$;
+revoke all on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) from public, anon, authenticated, service_role;
+grant execute on function public.change_ingredient_unit_v1(uuid, uuid, text, numeric, numeric) to authenticated;
+
+-- ============================================================================
+-- Support's limit, decided by the database (sweep-support 1-4).
+--
+-- The routes compared one request's number with the limit, in no currency,
+-- read before the write: an older US$900 refund passed an MX$1,000 limit, one
+-- MX$1,600 return paid with two cards passed as two MX$800 operations, two
+-- table orders took MX$600 off each, and a limit the owner lowered meanwhile
+-- did not bind an approval already loading. Support's writes now go through
+-- these wrappers, under the money lock and the restaurant row held FOR SHARE
+-- (so the owner's change waits, or applies first), against the whole return
+-- or the whole bill, in the restaurant's currency only. Anything else waits
+-- for a manager. Managers and owners keep calling the unwrapped writers.
+-- ============================================================================
+create or replace function public.support_may_decide_v1(
+  p_restaurant uuid, p_actor_user uuid, p_amount numeric, p_currency text
+) returns boolean language plpgsql security definer set search_path = public as $$
+declare r restaurants%rowtype; v_role text;
+begin
+  select * into r from restaurants where id = p_restaurant for share;
+  if not found or p_actor_user is null then return false; end if;
+  if r.owner_id = p_actor_user then return true; end if;
+  select st.role into v_role from staff st
+   where st.restaurant_id = p_restaurant and st.user_id = p_actor_user for share;
+  if v_role in ('owner', 'manager') then return true; end if;
+  if v_role is distinct from 'support' then return false; end if;
+  return p_amount is not null and p_amount >= 0 and p_currency is not null
+    and p_currency = r.currency and p_amount <= r.support_limit;
+end;
+$$;
+revoke all on function public.support_may_decide_v1(uuid, uuid, numeric, text) from public, anon, authenticated;
+grant execute on function public.support_may_decide_v1(uuid, uuid, numeric, text) to service_role;
+
+-- A discount counts with every discount already on the same bill: the orders
+-- of the same sitting, or the order alone when it has none.
+create or replace function public.approve_discount_request_support_v1(
+  p_request uuid, p_restaurant uuid, p_actor text, p_amount numeric, p_actor_user uuid
+) returns text language plpgsql security definer set search_path = public as $$
+declare v_ids uuid[]; v_currency text; v_currencies int; v_before numeric;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select order_ids into v_ids from discount_requests
+   where id = p_request and restaurant_id = p_restaurant and status = 'pending' for update;
+  if not found then return 'gone'; end if;
+  -- One scope for both the currency and the sum (review845 finding 5): the
+  -- requested orders, and the rest of their sitting except orders moved to a
+  -- customer account, which are billed there and not on this table's bill.
+  with scope as (
+    select o.currency, coalesce(o.discount, 0) as discount, o.id = any(v_ids) as requested from orders o
+     where o.restaurant_id = p_restaurant and o.status not in ('cancelled', 'pending_payment')
+       and (o.id = any(v_ids) or (o.account_id is null and o.session_id in
+         (select x.session_id from orders x where x.restaurant_id = p_restaurant and x.id = any(v_ids) and x.session_id is not null))))
+  select count(distinct currency), min(currency), coalesce(sum(discount), 0)
+    into v_currencies, v_currency, v_before from scope;
+  -- A sitting in two currencies has no single sum: Support is refused, an
+  -- owner or manager is not (review845b finding 2).
+  if not public.support_may_decide_v1(p_restaurant, p_actor_user, coalesce(p_amount, 0) + v_before,
+    case when v_currencies = 1 then v_currency end) then
+    return 'over_limit';
+  end if;
+  return public.approve_discount_request_v4(p_request, p_restaurant, p_actor, p_amount);
+end;
+$$;
+revoke all on function public.approve_discount_request_support_v1(uuid, uuid, text, numeric, uuid) from public, anon, authenticated;
+grant execute on function public.approve_discount_request_support_v1(uuid, uuid, text, numeric, uuid) to service_role;
+
+-- A card return counts as the whole return it belongs to, every card of it.
+create or replace function public.start_refund_attempt_support_v1(
+  p_restaurant uuid, p_operation uuid, p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_adjustment uuid; v_total numeric; v_currency text; v_currencies int;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select adjustment_id into v_adjustment from refund_operations
+   where id = p_operation and restaurant_id = p_restaurant and source = 'stripe' and status <> 'review';
+  if not found then return null; end if;
+  select coalesce(sum(amount), 0), count(distinct currency), min(currency) into v_total, v_currencies, v_currency
+    from refund_operations where restaurant_id = p_restaurant and adjustment_id = v_adjustment;
+  if v_currencies <> 1 or not public.support_may_decide_v1(p_restaurant, p_actor_user, v_total, v_currency) then
+    return jsonb_build_object('outcome', 'over_limit');
+  end if;
+  return public.start_refund_attempt(p_restaurant, p_operation);
+end;
+$$;
+revoke all on function public.start_refund_attempt_support_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.start_refund_attempt_support_v1(uuid, uuid, uuid) to service_role;
+
+create or replace function public.start_refund_due_attempt_support_v1(
+  p_restaurant uuid, p_due uuid, p_refundable_cents int, p_refund_ids text[], p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare d refunds_due%rowtype;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant;
+  if not found then return null; end if;
+  if not public.support_may_decide_v1(p_restaurant, p_actor_user, d.amount, d.currency) then
+    return jsonb_build_object('outcome', 'over_limit');
+  end if;
+  return public.start_refund_due_attempt_v3(p_restaurant, p_due, p_refundable_cents, p_refund_ids);
+end;
+$$;
+revoke all on function public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid) from public, anon, authenticated;
+grant execute on function public.start_refund_due_attempt_support_v1(uuid, uuid, int, text[], uuid) to service_role;
+
+-- Retiring an attempt and opening a replacement after a refund made by hand
+-- is a new decision: the actor's current role and limit are checked again,
+-- against the whole due, under the money lock (review845 finding 2).
+create or replace function public.reconcile_refund_due_send_support_v1(
+  p_restaurant uuid, p_due uuid, p_attempt uuid, p_actor text, p_new jsonb, p_refundable_cents int, p_refund_ids text[], p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare d refunds_due%rowtype; v jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into d from refunds_due where id = p_due and restaurant_id = p_restaurant;
+  if not found then return jsonb_build_object('outcome', 'missing'); end if;
+  -- Recording a refund made by hand is not a decision; opening a replacement
+  -- is. The reconcile runs, and only a replacement the actor may no longer
+  -- decide is undone (review845b finding 6).
+  begin
+    v := public.reconcile_refund_due_send_v1(p_restaurant, p_due, p_attempt, p_actor, p_new, p_refundable_cents, p_refund_ids);
+    if v->>'outcome' = 'retry' and not public.support_may_decide_v1(p_restaurant, p_actor_user, d.amount, d.currency) then
+      raise exception 'over_limit' using errcode = 'P0845';
+    end if;
+    return v;
+  exception when sqlstate 'P0845' then
+    return jsonb_build_object('outcome', 'over_limit');
+  end;
+end;
+$$;
+revoke all on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) from public, anon, authenticated;
+grant execute on function public.reconcile_refund_due_send_support_v1(uuid, uuid, uuid, text, jsonb, int, text[], uuid) to service_role;
+
+-- Cancelling an order is a manager's decision, checked against the role as it
+-- is when the cancellation commits, not when the request arrived (review845c 1).
+create or replace function public.prepare_order_refund_manager_v1(
+  p_restaurant uuid, p_order uuid, p_actor text, p_legacy_demand jsonb,
+  p_expected_paid boolean, p_expected_account uuid, p_expected_hold timestamptz, p_expected_checkout uuid,
+  p_actor_user uuid
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_owner uuid; v_role text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select owner_id into v_owner from restaurants where id = p_restaurant for share;
+  if not found or p_actor_user is null then return jsonb_build_object('outcome', 'forbidden'); end if;
+  if v_owner is distinct from p_actor_user then
+    -- No row lock on staff: the restaurant row held above already waits out an
+    -- owner's role change, and locking staff after restaurants is the reverse
+    -- of the order a platform admin's promotion takes them in (review845d).
+    select role into v_role from staff where restaurant_id = p_restaurant and user_id = p_actor_user;
+    if v_role is null or v_role not in ('owner', 'manager') then return jsonb_build_object('outcome', 'forbidden'); end if;
+  end if;
+  return public.prepare_order_refund_v2(p_restaurant, p_order, p_actor, p_legacy_demand,
+    p_expected_paid, p_expected_account, p_expected_hold, p_expected_checkout);
+end;
+$$;
+revoke all on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.prepare_order_refund_manager_v1(uuid, uuid, text, jsonb, boolean, uuid, timestamptz, uuid, uuid) to service_role;
+-- Who took each order, for the ticket's "Mesero" or "Cajero" line (owner,
+-- 2026-12-08): the waiter who rang a table's round, the cashier who rang a
+-- counter sale. Its own insert-only table, so writing it never touches an
+-- order row or its guards. Server-only; the name printed is the login's
+-- profile name, never the address stored here.
+create table if not exists order_takers (
+  order_id uuid primary key references orders(id) on delete cascade,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  taker_email text not null check (char_length(taker_email) between 1 and 320),
+  created_at timestamptz not null default now()
+);
+alter table public.order_takers enable row level security;
+revoke all on order_takers from anon, authenticated, public;
+grant select, insert on public.order_takers to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- A table is collected only for the orders its screen showed (sweep-bills 1).
+-- The amount alone was not enough: a waiter holding a MX$100 bill that a
+-- colleague had already collected could clear the NEXT party's MX$100 at the
+-- same table. Every order now owed must be one the collector reviewed; a
+-- replayed reference answers as before, even after the bill closed.
+create or replace function public.collect_table_reviewed_v2(
+  p_restaurant uuid, p_table uuid, p_expected numeric, p_currency text,
+  p_amount numeric, p_tip numeric, p_method text, p_actor text, p_ref text, p_skip_ticket_email boolean,
+  p_order_ids uuid[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_ids uuid[];
+begin
+  if nullif(btrim(p_ref), '') is null then raise exception 'invalid reviewed collection'; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  if not exists(select 1 from payments where restaurant_id = p_restaurant
+      and (client_ref = p_ref or left(client_ref, length(p_ref) + 1) = p_ref || '#')) then
+    select coalesce(array_agg(id), '{}') into v_ids from orders
+     where restaurant_id = p_restaurant and table_id = p_table and currency = p_currency
+       and not paid and not written_off and account_id is null and status not in ('cancelled', 'pending_payment');
+    -- No list (a tab from before this was sent) may only find the receipt its
+    -- first send saved; a new one waits for a screen that lists its orders.
+    if p_order_ids is null or not (v_ids <@ p_order_ids) then
+      return jsonb_build_object('outcome', 'changed', 'currency', p_currency,
+        'owed', (select coalesce(sum(total - public.retained_order_coverage(p_restaurant, id)), 0) from orders where id = any(v_ids)));
+    end if;
+  end if;
+  return public.collect_table_reviewed_v1(p_restaurant, p_table, p_expected, p_currency, p_amount, p_tip,
+    p_method, p_actor, p_ref, p_skip_ticket_email);
+end;
+$$;
+revoke all on function public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]) from public, anon, authenticated;
+grant execute on function public.collect_table_reviewed_v2(uuid, uuid, numeric, text, numeric, numeric, text, text, text, boolean, uuid[]) to service_role;
+
+-- ============================================================================
+-- sweep-bills 4: a shift opens in the currency the cashier counted. The
+-- dialog sends the currency it showed; if the restaurant switched currency
+-- while the cash was being counted, the opening is refused under the money
+-- lock instead of stamping MX$500 as US$500. A replay of an opening that
+-- already committed still returns its shift. open_cash_shift_v2 stays for
+-- the deployed route.
+create or replace function public.open_cash_shift_v3(p_restaurant uuid, p_actor text, p_amount numeric, p_ref uuid, p_currency text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_currency text; v_saved text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  -- A replay answers its saved shift, but only for the currency it counted:
+  -- the same reference sent as dollars is another request (reviewbills 4).
+  select currency into v_saved from cash_shifts where restaurant_id = p_restaurant and open_ref = p_ref;
+  if found then
+    if p_currency is not null and p_currency is distinct from v_saved then
+      raise exception 'reference belongs to another opening' using errcode = 'PT409';
+    end if;
+    return public.open_cash_shift_v2(p_restaurant, p_actor, p_amount, p_ref);
+  end if;
+  -- A tab from before the currency was sent: reload, and count again.
+  if p_currency is null then return jsonb_build_object('outcome', 'reload'); end if;
+  -- Held until commit: settings cannot switch the currency between this read
+  -- and the insert trigger that stamps it (reviewbills 4).
+  select currency into v_currency from restaurants where id = p_restaurant for share;
+  if v_currency is distinct from p_currency then
+    return jsonb_build_object('outcome', 'currency_changed', 'currency', v_currency);
+  end if;
+  return public.open_cash_shift_v2(p_restaurant, p_actor, p_amount, p_ref);
+end;
+$$;
+revoke all on function public.open_cash_shift_v3(uuid, text, numeric, uuid, text) from public, anon, authenticated;
+grant execute on function public.open_cash_shift_v3(uuid, text, numeric, uuid, text) to service_role;
+
+-- ============================================================================
+-- sweep-bills 2: held cash handed back is recorded in one step. Returning it
+-- needed an approved withdrawal first, but the withdrawal's room check could
+-- not see the held receipt, which only resolve_held_sale recognizes: an empty
+-- drawer that took MX$100 offline refused the MX$100 payout, and the
+-- unresolved sale then blocked closing the shift. Now the payout and the
+-- receipt land in one transaction under the money lock, and the drawer is
+-- checked once, after both. A replay answers the resolution already made.
+create or replace function public.resolve_held_return_v1(
+  p_restaurant uuid, p_ref uuid, p_actor text, p_reason text, p_collector text,
+  p_amount numeric, p_currency text, p_collected_at timestamptz, p_seen_payouts uuid[]
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare s cash_shifts; v_done held_sale_resolutions; v_payout uuid; v_result jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_done from held_sale_resolutions where restaurant_id = p_restaurant and pos_ref = p_ref;
+  if found then
+    return public.resolve_held_sale(p_restaurant, p_ref, p_actor, p_reason, 'returned_cash', p_collector,
+      p_amount, p_currency, p_collected_at, null, null, v_done.payout_id);
+  end if;
+  select * into s from cash_shifts where restaurant_id = p_restaurant and closed_at is null for update;
+  if not found then raise exception 'open shift required'; end if;
+  -- Foreign cash handed back never entered this drawer's books: no payout.
+  if p_currency is distinct from s.currency then
+    return public.resolve_held_sale(p_restaurant, p_ref, p_actor, p_reason, 'returned_cash', p_collector,
+      p_amount, p_currency, p_collected_at, null, null, null);
+  end if;
+  if p_amount is null or p_amount <= 0 or p_amount > 1000000 or p_amount <> round(p_amount, 2)
+    or length(btrim(coalesce(p_reason, ''))) not between 8 and 500 then
+    raise exception 'invalid resolution';
+  end if;
+  -- A matching withdrawal the form never listed may be this very cash already
+  -- paid out: recording another would count it twice (reviewbills2). The
+  -- manager chooses again, with it listed.
+  if exists(select 1 from cash_movements m where m.restaurant_id = p_restaurant and m.shift_id = s.id
+      and m.kind = 'withdrawal' and m.purpose = 'other' and m.status = 'approved' and m.currency = p_currency
+      and m.amount = p_amount and m.id <> all(coalesce(p_seen_payouts, '{}'))
+      and not exists(select 1 from held_sale_resolutions h where h.restaurant_id = p_restaurant and h.payout_id = m.id)) then
+    raise exception 'payout choice needed';
+  end if;
+  insert into cash_movements(restaurant_id, shift_id, currency, kind, status, amount, note, actor_email, purpose, created_at)
+    values(p_restaurant, s.id, s.currency, 'withdrawal', 'approved', p_amount, left(btrim(p_reason), 140), p_actor, 'other', clock_timestamp())
+    returning id into v_payout;
+  -- Checks the manager, the receipt and the currency, and recognizes the receipt.
+  v_result := public.resolve_held_sale(p_restaurant, p_ref, p_actor, p_reason, 'returned_cash', p_collector,
+    p_amount, p_currency, p_collected_at, null, null, v_payout);
+  -- Both sides are in the books now: the drawer may not go below zero.
+  perform public.check_cash_withdrawal_room(p_restaurant, s.id, 0, true);
+  return v_result;
+end;
+$$;
+revoke all on function public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]) from public, anon, authenticated;
+grant execute on function public.resolve_held_return_v1(uuid, uuid, text, text, text, numeric, text, timestamptz, uuid[]) to service_role;
+
+-- ============================================================================
+-- Facturas, PR 1 of 3: data and authorization (owner 2026-12-08). TableTap
+-- only collects CFDI requests and hands the documents back: the restaurant
+-- issues, stamps and cancels the factura in its own SAT or PAC system, then
+-- uploads the PDF and XML, which are emailed to the customer. A request comes
+-- from a ticket link (prefilled with the purchase), from the restaurant's QR
+-- with the purchase typed by hand, or from staff at the counter ('assisted').
+-- new -> in_progress -> issued; rejected from either open state, with a
+-- reason the customer reads. A rejected request is final: the customer sends
+-- a new one. Every table is server-only; the routes check who is asking.
+-- Available on every plan, so nothing here reads the plan.
+-- ============================================================================
+create table if not exists cfdi_requests (
+  id              uuid primary key default gen_random_uuid(),
+  restaurant_id   uuid not null references restaurants(id) on delete cascade,
+  source          text not null check (source in ('ticket', 'manual', 'assisted')),
+  status          text not null default 'new' check (status in ('new', 'in_progress', 'issued', 'rejected')),
+  -- What the customer typed to identify a purchase with no ticket link. The
+  -- numbers prove nothing and reserve nothing: staff match the request to its
+  -- orders (cfdi_match_v1) before it can be issued.
+  folio           text check (folio is null or char_length(folio) between 1 and 64),
+  purchase_date   date,
+  amount          numeric check (amount is null or (amount > 0 and amount <= 10000000 and amount = round(amount, 2))),
+  currency        text check (currency is null or currency ~ '^[A-Z]{3}$'),
+  rejection_reason text check (rejection_reason is null or char_length(btrim(rejection_reason)) between 3 and 500),
+  -- The folio fiscal SAT gave the CFDI, upper-case.
+  cfdi_uuid       text check (cfdi_uuid is null
+    or cfdi_uuid ~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'),
+  issued_at       timestamptz,
+  resolved_at     timestamptz,
+  locale          text not null default 'es' check (locale in ('es', 'en')),
+  -- The ledger cannot date the sale on its own (no attributable payment, or
+  -- payments in more than one local month), or the sale changed after the
+  -- request: staff decide instead of the cutoff.
+  needs_review    boolean not null default false,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  unique (restaurant_id, id),
+  -- A hand-typed request carries the whole reference, or staff cannot find it.
+  constraint cfdi_requests_manual_reference check (source <> 'manual'
+    or (folio is not null and purchase_date is not null and amount is not null and currency is not null)),
+  -- The customer is told why: a rejection without a reason is a dead end.
+  constraint cfdi_requests_reason_iff_rejected check ((status = 'rejected') = (rejection_reason is not null)),
+  constraint cfdi_requests_issued_has_uuid check ((status = 'issued') = (cfdi_uuid is not null and issued_at is not null)),
+  constraint cfdi_requests_resolved_at check ((status in ('issued', 'rejected')) = (resolved_at is not null))
+);
+create index if not exists cfdi_requests_inbox on cfdi_requests (restaurant_id, status, created_at desc);
+-- One request per CFDI: the same folio fiscal typed on two requests is a typo
+-- that would mail one customer another's factura.
+create unique index if not exists cfdi_requests_cfdi_uuid on cfdi_requests (restaurant_id, cfdi_uuid)
+  where cfdi_uuid is not null;
+alter table public.cfdi_requests enable row level security;
+revoke all on cfdi_requests from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_requests to service_role;
+
+-- Which sales a request covers. An order belongs to at most one open or issued
+-- request, so a ticket reprinted, scanned twice, or sent from two phones cannot
+-- be invoiced twice. A rejection deletes the claims and frees the orders for a
+-- new request. Both keys are tenant-qualified: a claim cannot join one
+-- restaurant's request to another's order.
+create table if not exists cfdi_claims (
+  request_id    uuid not null,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  order_id      uuid not null unique,
+  created_at    timestamptz not null default now(),
+  primary key (request_id, order_id),
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade,
+  foreign key (restaurant_id, order_id) references orders(restaurant_id, id) on delete cascade
+);
+alter table public.cfdi_claims enable row level security;
+revoke all on cfdi_claims from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_claims to service_role;
+
+-- The customer's fiscal identity, in its own row so it can be deleted on its
+-- own: 90 days after the request is resolved (`purge_after`), the request and
+-- its history stay and this row goes. The restaurant keeps its accounting copy
+-- in its own SAT records. Null `purge_after` while the request is open.
+create table if not exists cfdi_request_private (
+  request_id      uuid primary key,
+  restaurant_id   uuid not null references restaurants(id) on delete cascade,
+  rfc             text not null check (rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'),
+  legal_name      text not null check (char_length(btrim(legal_name)) between 1 and 300),
+  fiscal_cp       text not null check (fiscal_cp ~ '^[0-9]{5}$'),
+  regimen         text not null check (regimen ~ '^[0-9]{3}$'),
+  uso_cfdi        text not null check (uso_cfdi ~ '^[A-Z]{1,2}[0-9]{2}$'),
+  -- Optional: without it the restaurant hands the factura over in person.
+  email           text check (email is null or (char_length(email) between 3 and 254 and email ~ '^[^@[:space:]]+@[^@[:space:]]+$')),
+  email_verified_at timestamptz,
+  purge_after     timestamptz,
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
+);
+create index if not exists cfdi_request_private_purge on cfdi_request_private (purge_after)
+  where purge_after is not null;
+alter table public.cfdi_request_private enable row level security;
+revoke all on cfdi_request_private from anon, authenticated, public;
+grant select, insert, update, delete on public.cfdi_request_private to service_role;
+
+-- The uploaded PDF and XML: one of each per request, in private storage. The
+-- key is derived, never chosen: '<restaurant>/<request>/<kind>/<upload>', so a
+-- row can only ever point at its own tenant's object, and each upload attempt
+-- has its own key (cleanup of an abandoned attempt cannot race the next one).
+-- Rows from before upload_id existed keep '<restaurant>/<request>/<kind>' and
+-- were never validated: issuing needs files with an upload_id. An XML written
+-- by the finalizer carries the folio fiscal its timbre names (stamp_uuid), so
+-- the issue can check it against the folio staff type. Size caps match what
+-- the upload route will accept. `purged_at` is set when the purge queues the
+-- object for deletion; the row stays as the record that a document existed.
+-- Every write goes through cfdi_record_file_v1.
+create table if not exists cfdi_files (
+  id            uuid primary key default gen_random_uuid(),
+  request_id    uuid not null,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  kind          text not null check (kind in ('pdf', 'xml')),
+  object_key    text not null unique,
+  bytes         int not null check (bytes > 0 and bytes <= case kind when 'pdf' then 5242880 else 1048576 end),
+  sha256        text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  created_at    timestamptz not null default now(),
+  purged_at     timestamptz,
+  unique (request_id, kind),
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
+);
+alter table public.cfdi_files add column if not exists upload_id uuid;
+alter table public.cfdi_files add column if not exists stamp_uuid uuid;
+alter table public.cfdi_files drop constraint if exists cfdi_files_object_key;
+alter table public.cfdi_files add constraint cfdi_files_object_key check (
+  object_key = restaurant_id::text || '/' || request_id::text || '/' || kind
+    || coalesce('/' || upload_id::text, '')
+);
+alter table public.cfdi_files drop constraint if exists cfdi_files_validated_stamp;
+alter table public.cfdi_files add constraint cfdi_files_validated_stamp check (
+  (upload_id is not null and kind = 'xml') = (stamp_uuid is not null)
+);
+alter table public.cfdi_files enable row level security;
+revoke all on cfdi_files from anon, authenticated, public;
+-- Reads only: every write goes through the finalizer below.
+revoke insert, update, delete on public.cfdi_files from service_role;
+grant select on public.cfdi_files to service_role;
+
+-- What happened to a request and who did it. No personal data: `actor` is a
+-- staff login's id or 'customer', never the customer's RFC, name or email,
+-- so this history outlives the 90-day purge without keeping what it removes.
+create table if not exists cfdi_events (
+  id            bigserial primary key,
+  request_id    uuid not null,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  actor         text not null check (char_length(actor) between 1 and 200),
+  action        text not null check (action ~ '^[a-z_]{1,40}$'),
+  at            timestamptz not null default now(),
+  foreign key (restaurant_id, request_id) references cfdi_requests(restaurant_id, id) on delete cascade
+);
+create index if not exists cfdi_events_request on cfdi_events (request_id, at);
+alter table public.cfdi_events enable row level security;
+-- Append-only through the definer functions: the server key reads it and
+-- nothing else, and the id sequence is nobody's to advance.
+revoke all on cfdi_events from anon, authenticated, public, service_role;
+grant select on public.cfdi_events to service_role;
+revoke all on sequence cfdi_events_id_seq from anon, authenticated, public;
+
+-- Storage objects whose request was purged, for the server to delete from the
+-- private bucket and mark done. No foreign keys: a pending deletion must
+-- outlive its request (and its restaurant), or the document stays in storage
+-- with nothing pointing at it. The key holds ids only, no fiscal data.
+create table if not exists cfdi_purge_queue (
+  object_key    text primary key,
+  restaurant_id uuid not null,
+  request_id    uuid not null,
+  queued_at     timestamptz not null default now(),
+  attempts      int not null default 0 check (attempts between 0 and 100),
+  deleted_at    timestamptz
+);
+create index if not exists cfdi_purge_queue_pending on cfdi_purge_queue (queued_at) where deleted_at is null;
+alter table public.cfdi_purge_queue enable row level security;
+revoke all on cfdi_purge_queue from anon, authenticated, public;
+grant select, update on public.cfdi_purge_queue to service_role;
+
+-- A storage key handed out for an upload that has not been finalized yet. The
+-- upload route reserves the key before it writes to storage; the finalizer
+-- (cfdi_record_file_v1) deletes the reservation when it records the file, and
+-- the purge queues any reservation that expired, so an upload abandoned
+-- halfway is still deleted. No foreign keys: a restaurant deletion can race an
+-- upload already underway, and the key must outlive both. Ids only.
+create table if not exists cfdi_upload_reservations (
+  object_key    text primary key,
+  restaurant_id uuid not null,
+  request_id    uuid not null,
+  expires_at    timestamptz not null
+);
+create index if not exists cfdi_upload_reservations_expiry
+  on public.cfdi_upload_reservations (expires_at);
+alter table public.cfdi_upload_reservations enable row level security;
+revoke all on cfdi_upload_reservations from anon, authenticated, public, service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Lock order, in every function below: the restaurant row (FOR SHARE), then
+-- the request, then the caller's staff row, then the orders in id order.
+-- admin_delete_restaurant takes the restaurant first too, so a deletion and a
+-- factura write queue on the same row instead of deadlocking.
+
+-- May this login manage the restaurant's factura requests? The owner, or a
+-- staff member whose role is in the list below. The staff row is held FOR
+-- SHARE (the owner's restaurant row likewise) until the caller commits, so a
+-- demotion or an ownership transfer in between waits for the write or makes it
+-- refuse, as add_stock_email_recipient_v2 does. A new role that may manage
+-- facturas (the planned contador) is one more name in the list.
+create or replace function public.cfdi_may_manage_v1(p_restaurant uuid, p_user uuid)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if p_user is null then return false; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
+  if found then return true; end if;
+  perform 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user
+    and st.role in ('owner', 'manager', 'contador') for share;
+  return found;
+end; $$;
+revoke all on function public.cfdi_may_manage_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.cfdi_may_manage_v1(uuid, uuid) to service_role;
+
+-- Records an uploaded PDF or XML, in two calls around the storage write.
+-- p_stored false reserves the key '<restaurant>/<request>/<kind>/<upload>' for
+-- 15 minutes and answers 'ok' (or 'stored' when this exact file is already
+-- recorded, so the route skips the upload). p_stored true, after the object is
+-- in storage, writes the cfdi_files row under the request's lock and releases
+-- the reservation. Only an in_progress request takes files, a recorded file is
+-- never replaced by a different one ('file_conflict'), and an XML must carry
+-- the folio fiscal of its timbre. A legacy file (no upload_id) is replaced
+-- once, and its old key queued for deletion. On any refusal after the upload
+-- the reservation is expired at once, so the purge deletes the object.
+-- Answers 'ok', 'stored', 'invalid', 'not_found', 'forbidden', 'illegal' or
+-- 'file_conflict'.
+create or replace function public.cfdi_record_file_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_kind text,
+  p_upload uuid, p_bytes int, p_sha256 text, p_stamp_uuid uuid, p_stored boolean
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_key text := p_restaurant::text || '/' || p_request::text || '/' || p_kind || '/' || p_upload::text;
+  v_status text;
+  v_old public.cfdi_files%rowtype;
+  v_outcome text;
+begin
+  if p_kind is null or p_kind not in ('pdf', 'xml') or p_upload is null or p_stored is null
+    or (p_kind = 'xml') <> (p_stamp_uuid is not null) or p_bytes is null
+    or p_bytes not between 1 and (case when p_kind = 'pdf' then 5242880 else 1048576 end)
+    or p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    return 'invalid';
+  end if;
+
+  perform 1 from public.restaurants where id = p_restaurant for share;
+  if found then
+    select status into v_status from public.cfdi_requests
+      where id = p_request and restaurant_id = p_restaurant for update;
+  end if;
+  if v_status is null then
+    v_outcome := 'not_found';
+  elsif not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then
+    v_outcome := 'forbidden';
+  elsif v_status <> 'in_progress' then
+    v_outcome := 'illegal';
+  else
+    select * into v_old from public.cfdi_files
+      where request_id = p_request and restaurant_id = p_restaurant and kind = p_kind;
+    if v_old.purged_at is not null then
+      v_outcome := 'illegal';
+    elsif v_old.upload_id is not null then
+      if v_old.sha256 = p_sha256 and v_old.bytes = p_bytes
+        and v_old.stamp_uuid is not distinct from p_stamp_uuid then
+        v_outcome := case when p_stored then 'ok' else 'stored' end;
+      else
+        v_outcome := 'file_conflict';
+      end if;
+    end if;
+  end if;
+
+  if v_outcome is not null then
+    if p_stored then
+      update public.cfdi_upload_reservations set expires_at = clock_timestamp() where object_key = v_key;
+    end if;
+    return v_outcome;
+  end if;
+
+  if not p_stored then
+    insert into public.cfdi_upload_reservations (object_key, restaurant_id, request_id, expires_at)
+      values (v_key, p_restaurant, p_request, clock_timestamp() + interval '15 minutes');
+    return 'ok';
+  end if;
+
+  -- The reservation serializes the finalizer with the SQL that queues expirations.
+  perform 1 from public.cfdi_upload_reservations
+    where object_key = v_key and expires_at > clock_timestamp() for update;
+  if not found then return 'illegal'; end if;
+  if not exists (select 1 from storage.objects where bucket_id = 'cfdi-files' and name = v_key) then
+    return 'file_conflict';
+  end if;
+
+  -- Legacy open files were unvalidated. Replace their metadata once and retire the legacy key.
+  if v_old.object_key is not null then
+    insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+      values (v_old.object_key, p_restaurant, p_request) on conflict (object_key) do nothing;
+  end if;
+  insert into public.cfdi_files (request_id, restaurant_id, kind, object_key, bytes, sha256, upload_id, stamp_uuid)
+    values (p_request, p_restaurant, p_kind, v_key, p_bytes, p_sha256, p_upload, p_stamp_uuid)
+  on conflict (request_id, kind) do update set
+    object_key = excluded.object_key, bytes = excluded.bytes, sha256 = excluded.sha256,
+    upload_id = excluded.upload_id, stamp_uuid = excluded.stamp_uuid;
+  delete from public.cfdi_upload_reservations where object_key = v_key;
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.cfdi_record_file_v1(uuid, uuid, uuid, text, uuid, int, text, uuid, boolean) to service_role;
+
+-- Locks a request's orders (FOR NO KEY UPDATE, id order) and says whether
+-- they can be invoiced: 'ok', 'not_found' (missing, or another restaurant's),
+-- 'not_settled' (unpaid, written off, cancelled, a till sale still pending, or
+-- returned to a zero total) or 'claimed' (by a request other than
+-- p_request). The lock keeps the answer true until the caller commits, and
+-- makes two callers for the same order take turns: the second sees the
+-- first's claims. The unique order_id on cfdi_claims is the backstop for a
+-- path that skips this. p_orders must be distinct.
+create or replace function public.cfdi_lock_orders_v1(p_restaurant uuid, p_orders uuid[], p_request uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform 1 from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders)
+    order by o.id for no key update;
+  if (select count(*) from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders))
+      <> cardinality(p_orders) then
+    return 'not_found';
+  end if;
+  if exists (select 1 from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders)
+      and not (o.paid and not o.written_off and o.total > 0 and o.status not in ('cancelled', 'pending_payment'))) then
+    return 'not_settled';
+  end if;
+  if exists (select 1 from public.cfdi_claims c where c.order_id = any(p_orders)
+      and c.request_id is distinct from p_request) then
+    return 'claimed';
+  end if;
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_lock_orders_v1(uuid, uuid[], uuid) from public, anon, authenticated;
+grant execute on function public.cfdi_lock_orders_v1(uuid, uuid[], uuid) to service_role;
+
+-- The local month the orders were paid in, as the ledger records it, or null
+-- when the ledger cannot say. Every payment attributable to an order counts:
+-- its allocations, and for older rows the payments recorded against it. An
+-- offline payment carries the time the money was taken, not the sync, and an
+-- account order is dated by its collection, so this is the month the corte
+-- and the global CFDI count it in. Null — staff review, never a guess — when
+-- any order has no attributable payment (pooled legacy account payments) or
+-- the payments fall in more than one local month (installments across a month
+-- end, or orders paid in different months).
+create or replace function public.cfdi_sale_month_v1(p_restaurant uuid, p_orders uuid[], p_zone text)
+returns date language sql stable security definer set search_path = '' as $$
+  with paid as (
+    select a.order_id, p.created_at
+      from public.payment_allocations a
+      join public.payments p on p.restaurant_id = a.restaurant_id and p.id = a.payment_id
+     where a.restaurant_id = p_restaurant and a.order_id = any(p_orders)
+    union
+    select p.order_id, p.created_at
+      from public.payments p
+     where p.restaurant_id = p_restaurant and p.order_id = any(p_orders)
+  ), months as (
+    select distinct date_trunc('month', created_at at time zone p_zone)::date as month from paid
+  )
+  select case when (select count(distinct order_id) from paid) = cardinality(p_orders)
+      and (select count(*) from months) = 1
+    then (select month from months) end;
+$$;
+revoke all on function public.cfdi_sale_month_v1(uuid, uuid[], text) from public, anon, authenticated;
+grant execute on function public.cfdi_sale_month_v1(uuid, uuid[], text) to service_role;
+
+-- Records a request. Answers {"status": "created", "id": ..., "needs_review":
+-- ...} or one of 'invalid', 'forbidden', 'not_found', 'not_settled',
+-- 'claimed', 'closed', and creates nothing unless created.
+--
+-- Who may send which source. 'ticket' is the customer with a ticket link: the
+-- route accepts only a signed link and passes exactly the orders it names
+-- (PR 2), so this function trusts the order set it is given. 'manual' is the
+-- customer typing a purchase by hand. 'assisted' is staff at the counter:
+-- p_staff_user is the signed-in login, and it must be allowed to manage
+-- facturas (cfdi_may_manage_v1, checked here inside the transaction), because
+-- assisted requests skip the cutoff. p_staff_user is null for the other two.
+--
+-- With orders: every order is this restaurant's and settled, and none is
+-- claimed (cfdi_lock_orders_v1). Without orders ('manual', or 'assisted'
+-- typed by staff): folio, date, amount and currency are all required, and
+-- reserve nothing until staff match the request (cfdi_match_v1). A request
+-- names its purchase one way, never both.
+--
+-- The cutoff. Online intake for a purchase closes at local midnight on the
+-- first day of the next month (restaurants.timezone): the restaurant's global
+-- CFDI for that month is due, and a sale in it cannot also be invoiced on its
+-- own without the accountant. The month is the ledger's (cfdi_sale_month_v1).
+-- When the ledger cannot date the sale, the request is recorded with
+-- needs_review and staff decide rather than a guess closing it. A typed
+-- request is filtered by its typed date here and checked against the real
+-- sale when matched. The check reads clock_timestamp(), not now(): a submit
+-- that waited on an order lock across midnight must see the new month.
+-- Staff ('assisted') may record a request after the cutoff: the restaurant
+-- decides with its accountant.
+create or replace function public.cfdi_submit_v1(
+  p_restaurant uuid, p_source text, p_order_ids uuid[], p_folio text, p_purchase_date date,
+  p_amount numeric, p_currency text, p_rfc text, p_legal_name text, p_fiscal_cp text,
+  p_regimen text, p_uso text, p_email text, p_locale text, p_actor text, p_staff_user uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_zone text;
+  v_orders uuid[];
+  v_with_orders boolean;
+  v_state text;
+  v_month date;
+  v_review boolean := false;
+  v_id uuid;
+  v_rfc text := upper(btrim(coalesce(p_rfc, '')));
+  v_name text := btrim(coalesce(p_legal_name, ''));
+  v_email text := nullif(lower(btrim(coalesce(p_email, ''))), '');
+  v_folio text := nullif(btrim(coalesce(p_folio, '')), '');
+  v_actor text := btrim(coalesce(p_actor, ''));
+begin
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r
+    where r.id = p_restaurant for share;
+  if not found then return jsonb_build_object('status', 'not_found'); end if;
+  if p_source = 'assisted' and not public.cfdi_may_manage_v1(p_restaurant, p_staff_user) then
+    return jsonb_build_object('status', 'forbidden');
+  end if;
+  if array_position(p_order_ids, null) is not null then return jsonb_build_object('status', 'invalid'); end if;
+  select coalesce(array_agg(distinct x), '{}') into v_orders from unnest(coalesce(p_order_ids, '{}')) as u(x);
+  v_with_orders := cardinality(v_orders) > 0;
+
+  -- Every term is ANDed and the whole is coalesced: a null anywhere is invalid.
+  if not coalesce(
+    p_source in ('ticket', 'manual', 'assisted')
+    and (p_source = 'assisted' or p_staff_user is null)
+    and (p_source <> 'ticket' or v_with_orders)
+    and (p_source <> 'manual' or not v_with_orders)
+    and cardinality(v_orders) <= 50
+    and case when v_with_orders
+      then v_folio is null and p_purchase_date is null and p_amount is null and p_currency is null
+      else char_length(v_folio) <= 64 and p_purchase_date <= (clock_timestamp() at time zone v_zone)::date
+        and p_amount > 0 and p_amount <= 10000000 and p_amount = round(p_amount, 2)
+        and p_currency ~ '^[A-Z]{3}$'
+      end
+    and v_rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'
+    and char_length(v_name) between 1 and 300
+    and p_fiscal_cp ~ '^[0-9]{5}$'
+    and p_regimen ~ '^[0-9]{3}$'
+    and p_uso ~ '^[A-Z]{1,2}[0-9]{2}$'
+    and (v_email is null or (char_length(v_email) between 3 and 254 and v_email ~ '^[^@[:space:]]+@[^@[:space:]]+$'))
+    and p_locale in ('es', 'en')
+    and char_length(v_actor) between 1 and 200, false) then
+    return jsonb_build_object('status', 'invalid');
+  end if;
+
+  if v_with_orders then
+    v_state := public.cfdi_lock_orders_v1(p_restaurant, v_orders, null);
+    if v_state <> 'ok' then return jsonb_build_object('status', v_state); end if;
+    v_month := public.cfdi_sale_month_v1(p_restaurant, v_orders, v_zone);
+    v_review := v_month is null;
+    if p_source <> 'assisted' and v_month is not null
+      and clock_timestamp() >= (v_month::timestamp + interval '1 month') at time zone v_zone then
+      return jsonb_build_object('status', 'closed');
+    end if;
+  elsif p_source = 'manual'
+    and clock_timestamp() >= (date_trunc('month', p_purchase_date::timestamp) + interval '1 month') at time zone v_zone then
+    return jsonb_build_object('status', 'closed');
+  end if;
+
+  insert into public.cfdi_requests (restaurant_id, source, folio, purchase_date, amount, currency, locale, needs_review)
+    values (p_restaurant, p_source, v_folio, p_purchase_date, p_amount, p_currency, p_locale, v_review)
+    returning id into v_id;
+  insert into public.cfdi_claims (request_id, restaurant_id, order_id)
+    select v_id, p_restaurant, x from unnest(v_orders) as u(x);
+  insert into public.cfdi_request_private (request_id, restaurant_id, rfc, legal_name, fiscal_cp, regimen, uso_cfdi, email)
+    values (v_id, p_restaurant, v_rfc, v_name, p_fiscal_cp, p_regimen, p_uso, v_email);
+  insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+    values (v_id, p_restaurant, case when p_source = 'assisted' then p_staff_user::text else v_actor end, 'submitted');
+  return jsonb_build_object('status', 'created', 'id', v_id, 'needs_review', v_review);
+end; $$;
+revoke all on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.cfdi_submit_v1(uuid, text, uuid[], text, date, numeric, text, text, text, text, text, text, text, text, text, uuid) to service_role;
+
+-- Staff attach the sale to a request that has none yet (typed by the customer
+-- or by staff): the orders go through the same lock and unique claim as a
+-- ticket, so a typed request cannot invoice a sale a ticket request already
+-- holds, or the reverse. A customer's typed request is held to the cutoff of
+-- the real sale, by when it was sent: sent after the sale's month closed is
+-- 'closed' (reject it; staff may record an assisted request instead). A sale
+-- the ledger cannot date is matched with needs_review. Answers 'ok',
+-- 'not_found', 'forbidden', 'illegal' (resolved, or already matched),
+-- 'invalid', 'not_settled', 'claimed' or 'closed'.
+create or replace function public.cfdi_match_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_order_ids uuid[]
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_zone text;
+  v_request public.cfdi_requests%rowtype;
+  v_orders uuid[];
+  v_state text;
+  v_month date;
+begin
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r
+    where r.id = p_restaurant for share;
+  if not found then return 'not_found'; end if;
+  select * into v_request from public.cfdi_requests
+    where id = p_request and restaurant_id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
+  if v_request.status not in ('new', 'in_progress')
+    or exists (select 1 from public.cfdi_claims c where c.request_id = p_request) then
+    return 'illegal';
+  end if;
+  if p_order_ids is null or array_position(p_order_ids, null) is not null then return 'invalid'; end if;
+  select coalesce(array_agg(distinct x), '{}') into v_orders from unnest(p_order_ids) as u(x);
+  if cardinality(v_orders) not between 1 and 50 then return 'invalid'; end if;
+
+  v_state := public.cfdi_lock_orders_v1(p_restaurant, v_orders, p_request);
+  if v_state <> 'ok' then return v_state; end if;
+  v_month := public.cfdi_sale_month_v1(p_restaurant, v_orders, v_zone);
+  if v_request.source = 'manual' and v_month is not null
+    and v_request.created_at >= (v_month::timestamp + interval '1 month') at time zone v_zone then
+    return 'closed';
+  end if;
+
+  insert into public.cfdi_claims (request_id, restaurant_id, order_id)
+    select p_request, p_restaurant, x from unnest(v_orders) as u(x);
+  update public.cfdi_requests set needs_review = needs_review or v_month is null, updated_at = now()
+    where id = p_request;
+  insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+    values (p_request, p_restaurant, p_actor_user::text, 'matched');
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.cfdi_match_v1(uuid, uuid, uuid, uuid[]) to service_role;
+
+-- Moves a request along: new -> in_progress, new | in_progress -> rejected
+-- (reason required), in_progress -> issued. The caller's authority is checked
+-- inside the request's lock (cfdi_may_manage_v1), so a demotion between the
+-- route's check and this write refuses it. A rejection deletes the claims:
+-- the orders may be requested again.
+--
+-- Issuing needs the folio fiscal, both the PDF and the XML recorded by the
+-- finalizer (so the customer is never told a factura is ready that cannot be
+-- sent; a legacy unvalidated upload must be uploaded again), the XML's timbre
+-- naming that same folio fiscal ('stamp_mismatch' otherwise), and a matched sale
+-- ('unmatched' otherwise). The claimed orders are locked and checked again: a
+-- sale cancelled, written off or returned to zero since the request refuses
+-- with 'sale_changed' and flags the request for review. A folio fiscal already
+-- on another request answers 'uuid_taken'; the unique index decides, so two
+-- issues racing with one folio cannot both pass.
+--
+-- Resolving starts the 90-day clock on the customer's fiscal data. Answers
+-- 'ok', 'not_found', 'forbidden', 'illegal' (not a move from this state),
+-- 'invalid' (missing or malformed reason or folio fiscal), 'files_missing',
+-- 'stamp_mismatch', 'unmatched', 'sale_changed' or 'uuid_taken'.
+create or replace function public.cfdi_transition_v1(
+  p_request uuid, p_restaurant uuid, p_actor_user uuid, p_to text, p_reason text, p_cfdi_uuid text
+) returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_status text;
+  v_orders uuid[];
+  v_constraint text;
+  v_reason text := btrim(coalesce(p_reason, ''));
+  v_uuid text := upper(btrim(coalesce(p_cfdi_uuid, '')));
+begin
+  perform 1 from public.restaurants r where r.id = p_restaurant for share;
+  if not found then return 'not_found'; end if;
+  select status into v_status from public.cfdi_requests
+    where id = p_request and restaurant_id = p_restaurant for update;
+  if not found then return 'not_found'; end if;
+  if not public.cfdi_may_manage_v1(p_restaurant, p_actor_user) then return 'forbidden'; end if;
+  if not coalesce((v_status = 'new' and p_to in ('in_progress', 'rejected'))
+      or (v_status = 'in_progress' and p_to in ('issued', 'rejected')), false) then
+    return 'illegal';
+  end if;
+
+  if p_to = 'rejected' then
+    if char_length(v_reason) not between 3 and 500 then return 'invalid'; end if;
+    delete from public.cfdi_claims where request_id = p_request and restaurant_id = p_restaurant;
+    update public.cfdi_requests set status = 'rejected', rejection_reason = v_reason,
+        resolved_at = now(), updated_at = now()
+      where id = p_request;
+  elsif p_to = 'issued' then
+    if v_uuid !~ '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$' then return 'invalid'; end if;
+    if (select count(distinct f.kind) from public.cfdi_files f
+        where f.request_id = p_request and f.restaurant_id = p_restaurant and f.purged_at is null
+          and f.upload_id is not null) < 2 then
+      return 'files_missing';
+    end if;
+    -- The folio fiscal staff typed must be the one the XML's timbre carries.
+    if not exists (
+      select 1 from public.cfdi_files f where f.request_id = p_request and f.restaurant_id = p_restaurant
+        and f.kind = 'xml' and f.purged_at is null and f.stamp_uuid = v_uuid::uuid
+    ) then return 'stamp_mismatch'; end if;
+    select array_agg(c.order_id order by c.order_id) into v_orders from public.cfdi_claims c
+      where c.request_id = p_request and c.restaurant_id = p_restaurant;
+    if v_orders is null then return 'unmatched'; end if;
+    if public.cfdi_lock_orders_v1(p_restaurant, v_orders, p_request) <> 'ok' then
+      update public.cfdi_requests set needs_review = true, updated_at = now() where id = p_request;
+      insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+        values (p_request, p_restaurant, p_actor_user::text, 'sale_changed');
+      return 'sale_changed';
+    end if;
+    begin
+      update public.cfdi_requests set status = 'issued', cfdi_uuid = v_uuid, issued_at = now(),
+          resolved_at = now(), updated_at = now()
+        where id = p_request;
+    exception when unique_violation then
+      get stacked diagnostics v_constraint = constraint_name;
+      if v_constraint = 'cfdi_requests_cfdi_uuid' then return 'uuid_taken'; end if;
+      raise;
+    end;
+  else
+    update public.cfdi_requests set status = 'in_progress', updated_at = now() where id = p_request;
+  end if;
+
+  if p_to in ('issued', 'rejected') then
+    update public.cfdi_request_private set purge_after = now() + interval '90 days'
+      where request_id = p_request and restaurant_id = p_restaurant;
+  end if;
+  insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+    values (p_request, p_restaurant, p_actor_user::text, p_to);
+  return 'ok';
+end; $$;
+revoke all on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.cfdi_transition_v1(uuid, uuid, uuid, text, text, text) to service_role;
+
+-- Deletes the customer fiscal data whose 90 days are up, and queues the
+-- request's PDF and XML for deletion from storage: the documents carry the
+-- same RFC and name. The request, its claims, its file rows (marked
+-- purged_at) and its history stay, with a 'purged' event. It also queues the
+-- keys of uploads reserved but never finalized, and re-arms a key already
+-- deleted when storage has an object there again (an upload that committed
+-- after the worker deleted its key). Answers how many requests were purged.
+create or replace function public.cfdi_purge_v1() returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_count int;
+begin
+  with expired as (
+    delete from public.cfdi_upload_reservations where expires_at <= clock_timestamp()
+    returning object_key, restaurant_id, request_id
+  )
+  insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+    select object_key, restaurant_id, request_id from expired on conflict (object_key) do nothing;
+  update public.cfdi_purge_queue q set deleted_at = null, queued_at = clock_timestamp()
+    from storage.objects o
+   where o.bucket_id = 'cfdi-files' and o.name = q.object_key and q.deleted_at is not null;
+
+  with gone as (
+    delete from public.cfdi_request_private where purge_after < clock_timestamp()
+    returning request_id, restaurant_id
+  ), files as (
+    update public.cfdi_files f set purged_at = clock_timestamp()
+      from gone where f.request_id = gone.request_id and f.restaurant_id = gone.restaurant_id
+        and f.purged_at is null
+    returning f.object_key, f.restaurant_id, f.request_id
+  ), queued as (
+    -- Both legacy derived keys and every registered file: a legacy upload
+    -- that reached storage but failed before its row was written is still there.
+    insert into public.cfdi_purge_queue (object_key, restaurant_id, request_id)
+      select gone.restaurant_id::text || '/' || gone.request_id::text || '/' || k.kind,
+             gone.restaurant_id, gone.request_id
+        from gone cross join (values ('pdf'), ('xml')) k(kind)
+      union select object_key, restaurant_id, request_id from files
+      on conflict (object_key) do nothing
+    returning 1
+  ), logged as (
+    insert into public.cfdi_events (request_id, restaurant_id, actor, action)
+      select request_id, restaurant_id, 'system', 'purged' from gone
+    returning 1
+  )
+  select count(*) into v_count from gone;
+  return v_count;
+end; $$;
+revoke all on function public.cfdi_purge_v1() from public, anon, authenticated;
+grant execute on function public.cfdi_purge_v1() to service_role;
+
+-- ============================================================================
+-- Order ahead (pickup), PR 1 of 6: data, plan entitlement and compatibility
+-- (owner 2026-12-09). A customer orders from the restaurant's link, pays
+-- online, and collects at the counter as soon as it is ready (ASAP only, 20
+-- minutes' preparation by default). Servicio, Casa and Grupo carry it; Caja
+-- and Carta do not. Nothing here is reachable by a customer: intake stays off
+-- until the settings and the checkout PRs ship, and every restaurant starts
+-- with pickup switched off.
+--
+-- A pickup order is an `orders` row with fulfilment = 'pickup'. It has no
+-- table, no table label, no sitting and no account, and it is prepaid: while
+-- it is live (not pending_payment, not cancelled) it is paid. So every reader
+-- of debt — counter and table collection, open bills, discounts, write-offs,
+-- account debt, the pay-later quota — leaves it alone, because each of them
+-- asks for unpaid, non-pending, non-cancelled orders. Its payment counts
+-- like any card payment: the ledger and `orders.paid` agree as for any order.
+-- ============================================================================
+
+-- The tier flag, named by tier and never by rank.
+alter table plan_limits add column if not exists allows_pickup boolean not null default false;
+update plan_limits set allows_pickup = (plan in ('servicio', 'casa', 'grupo'))
+  where allows_pickup is distinct from (plan in ('servicio', 'casa', 'grupo'));
+
+-- The shape of a pickup row, and that it is never owed. Added once; a later
+-- change to either rule names a new constraint.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'orders_pickup_shape') then
+    alter table orders add constraint orders_pickup_shape check (fulfilment <> 'pickup'
+      or (table_id is null and table_label is null and session_id is null and account_id is null));
+  end if;
+  -- Prepaid: no pay-later debt, no write-off, no collection in person.
+  if not exists (select 1 from pg_constraint where conname = 'orders_pickup_prepaid') then
+    alter table orders add constraint orders_pickup_prepaid check (fulfilment <> 'pickup'
+      or (not written_off and (paid or status in ('pending_payment', 'cancelled'))));
+  end if;
+end $$;
+
+-- What an order is never changes: a table order cannot become a pickup to dodge
+-- its bill, nor a pickup a table order to reach a collection path.
+create or replace function public.keep_order_fulfilment_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.fulfilment is distinct from old.fulfilment then
+    raise exception 'order fulfilment cannot change';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.keep_order_fulfilment_v1() from public, anon, authenticated;
+create or replace trigger keep_order_fulfilment before update of fulfilment on orders
+  for each row execute function public.keep_order_fulfilment_v1();
+
+-- The key the pickup rows hang from: an order of this restaurant that IS a
+-- pickup. Without the fulfilment in the key a pickup row could point at a
+-- table order.
+create unique index if not exists orders_restaurant_fulfilment on orders(restaurant_id, id, fulfilment);
+
+-- Per-restaurant settings. No row means off with the default preparation time,
+-- so every existing restaurant starts switched off. Server-only: the settings
+-- route checks the plan and the role before writing.
+create table if not exists restaurant_pickup_settings (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  enabled       boolean not null default false,
+  prep_minutes  int not null default 20 check (prep_minutes between 5 and 120),
+  updated_by    text check (updated_by is null or char_length(updated_by) between 1 and 200),
+  updated_at    timestamptz not null default now()
+);
+alter table public.restaurant_pickup_settings enable row level security;
+revoke all on restaurant_pickup_settings from anon, authenticated, public;
+grant select, insert, update, delete on public.restaurant_pickup_settings to service_role;
+
+-- A pickup's progress: what the tracker and the board may show. No personal
+-- data. confirmed when its payment lands, ready when the kitchen is done,
+-- picked_up when staff hand it over, no_show once a manager decides after the
+-- grace period, cancelled when it is called off or its payment expires.
+create table if not exists order_pickups (
+  order_id      uuid primary key,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  fulfilment    text not null default 'pickup' check (fulfilment = 'pickup'),
+  status        text not null default 'awaiting_payment'
+    check (status in ('awaiting_payment', 'confirmed', 'ready', 'picked_up', 'no_show', 'cancelled')),
+  -- Frozen when the order is taken: the minutes promised and the time it is
+  -- promised for. A later change to the settings never moves it.
+  prep_minutes  int not null check (prep_minutes between 5 and 120),
+  promised_at   timestamptz not null,
+  confirmed_at  timestamptz,
+  ready_at      timestamptz,
+  picked_up_at  timestamptz,
+  picked_up_by  text check (picked_up_by is null or char_length(picked_up_by) between 1 and 200),
+  no_show_at    timestamptz,
+  cancelled_at  timestamptz,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  unique (restaurant_id, order_id),
+  foreign key (restaurant_id, order_id, fulfilment)
+    references orders(restaurant_id, id, fulfilment) on delete cascade,
+  constraint order_pickups_confirmed check (status not in ('confirmed', 'ready', 'picked_up', 'no_show')
+    or confirmed_at is not null),
+  constraint order_pickups_ready check (status not in ('ready', 'picked_up') or ready_at is not null),
+  constraint order_pickups_picked_up check ((status = 'picked_up') = (picked_up_at is not null and picked_up_by is not null)),
+  constraint order_pickups_no_show check ((status = 'no_show') = (no_show_at is not null)),
+  constraint order_pickups_cancelled check ((status = 'cancelled') = (cancelled_at is not null))
+);
+create index if not exists order_pickups_board on order_pickups (restaurant_id, status, promised_at);
+alter table public.order_pickups enable row level security;
+revoke all on order_pickups from anon, authenticated, public;
+grant select, insert, update, delete on public.order_pickups to service_role;
+
+-- Who collects it: a name to call, and optionally an email for the ready
+-- notice and a phone for the restaurant to reach them. Its own row so it can
+-- be purged on its own, 30 days after the pickup is resolved. Read only
+-- through pickup_contact_v1 or by the server's own routes.
+create table if not exists order_pickup_private (
+  order_id      uuid primary key,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  customer_name text not null check (char_length(btrim(customer_name)) between 1 and 80),
+  email         text check (email is null or (char_length(email) between 3 and 254 and email ~ '^[^@[:space:]]+@[^@[:space:]]+$')),
+  phone         text check (phone is null or phone ~ '^\+?[0-9]{7,15}$'),
+  purge_after   timestamptz,
+  foreign key (restaurant_id, order_id) references order_pickups(restaurant_id, order_id) on delete cascade
+);
+create index if not exists order_pickup_private_purge on order_pickup_private (purge_after)
+  where purge_after is not null;
+alter table public.order_pickup_private enable row level security;
+revoke all on order_pickup_private from anon, authenticated, public;
+grant select, insert, update, delete on public.order_pickup_private to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Whether the restaurant takes pickup orders at all: its tier carries it (an
+-- expired trial counts as Carta) and the owner switched it on. The checkout
+-- PR adds the rest at write time: pause, hours, a serving menu, Connect.
+create or replace function public.pickup_available_v1(p_restaurant uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.plan_limits l
+      where l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_pickup)
+    and coalesce((select s.enabled from public.restaurant_pickup_settings s
+      where s.restaurant_id = p_restaurant), false);
+$$;
+revoke all on function public.pickup_available_v1(uuid) from public, anon, authenticated;
+grant execute on function public.pickup_available_v1(uuid) to service_role;
+
+-- A pickup's contact, for a login of its own restaurant that hands orders
+-- over: the owner, a manager or a cashier. Null for anybody else, for an
+-- order of another restaurant, and once the contact was purged. The staff row
+-- (or the owner's restaurant row) is held FOR SHARE until the caller commits,
+-- as cfdi_may_manage_v1 does.
+create or replace function public.pickup_contact_v1(p_restaurant uuid, p_user uuid, p_order uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_contact jsonb;
+begin
+  if p_user is null then return null; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
+  if not found then
+    perform 1 from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user
+      and st.role in ('owner', 'manager', 'cashier') for share;
+    if not found then return null; end if;
+  end if;
+  select jsonb_build_object('name', p.customer_name, 'email', p.email, 'phone', p.phone) into v_contact
+    from public.order_pickup_private p
+   where p.restaurant_id = p_restaurant and p.order_id = p_order;
+  return v_contact;
+end; $$;
+revoke all on function public.pickup_contact_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.pickup_contact_v1(uuid, uuid, uuid) to service_role;
+
+-- ============================================================================
+-- Wallet passes for the visit card (owner decision 2026-12-10): Apple Wallet
+-- and Google Wallet, off until the owner adds the accounts' credentials AND
+-- switches "Tarjeta en Wallet" on in Lealtad. See docs/wallet-setup.md.
+-- ============================================================================
+alter table loyalty_programs add column if not exists wallet_enabled boolean not null default false;
+
+-- One row per card that was ever added to a wallet. The serial is the card's
+-- id. `apple_token_hash` is the SHA-256 of the pass's authentication token
+-- (HMAC of WALLET_TOKEN_SECRET over the card id and its credential digest,
+-- never stored). `credential_digest` is the code generation the pass was made
+-- for, `generation` counts the card's codes and names the Google object, and
+-- `google_object` says the current generation's object exists to update.
+-- A new code (`loyalty_reissue_card`, the remedy for a stolen code) revokes
+-- every copy: see wallet_pass_revoke_v1. `changed_at` is what Apple's
+-- "updated since" reads; `pushed_at` is null while a change waits to be
+-- pushed. Deleted with the card, and so with the restaurant.
+create table if not exists wallet_passes (
+  card_id          uuid primary key references loyalty_cards(id) on delete cascade,
+  restaurant_id    uuid not null references restaurants(id) on delete cascade,
+  credential_digest text not null check (credential_digest ~ '^[a-f0-9]{64}$'),
+  generation       int not null default 0 check (generation >= 0),
+  apple_token_hash text check (apple_token_hash is null or apple_token_hash ~ '^[a-f0-9]{64}$'),
+  google_object    boolean not null default false,
+  -- Older generations whose Google objects still need retiring (INACTIVE, no barcode).
+  google_retired   int[] not null default '{}',
+  locale           text not null default 'es' check (locale in ('es', 'en')),
+  changed_at       timestamptz not null default date_trunc('milliseconds', now()),
+  pushed_at        timestamptz default now(),
+  created_at       timestamptz not null default now()
+);
+create index if not exists wallet_passes_pending on wallet_passes (restaurant_id) where pushed_at is null;
+alter table public.wallet_passes enable row level security;
+revoke all on wallet_passes from anon, authenticated, public;
+grant select, insert, update, delete on public.wallet_passes to service_role;
+
+-- The iPhones registered for a pass's updates: Apple's device library id and
+-- the APNs push token. At most ten devices a pass. Deleted with the pass.
+create table if not exists wallet_registrations (
+  card_id       uuid not null references wallet_passes(card_id) on delete cascade,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  device_id     text not null check (device_id ~ '^[A-Za-z0-9._-]{1,128}$'),
+  push_token    text not null check (push_token ~ '^[A-Fa-f0-9]{16,200}$'),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  primary key (card_id, device_id)
+);
+create index if not exists wallet_registrations_device on wallet_registrations (device_id);
+alter table public.wallet_registrations enable row level security;
+revoke all on wallet_registrations from anon, authenticated, public;
+grant select, insert, update, delete on public.wallet_registrations to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- A pass for one of this restaurant's cards, for the code generation the
+-- route read (`p_digest`): created, or given the Apple token hash / Google
+-- object it did not have yet. Answers the pass's generation (the Google
+-- object's suffix), or null for a card of another restaurant or a code that
+-- changed since the route read it — a pass is never made for a stale code.
+create or replace function public.wallet_pass_issue_v1(
+  p_restaurant uuid, p_card uuid, p_digest text, p_apple_token_hash text, p_google boolean, p_locale text)
+returns int language plpgsql volatile security definer set search_path = '' as $$
+declare v_generation int;
+begin
+  perform 1 from public.loyalty_cards c
+   where c.id = p_card and c.restaurant_id = p_restaurant and c.credential_digest = p_digest for share;
+  if not found then return null; end if;
+  insert into public.wallet_passes as w (card_id, restaurant_id, credential_digest, apple_token_hash, google_object, locale)
+  values (p_card, p_restaurant, p_digest, p_apple_token_hash, coalesce(p_google, false), coalesce(p_locale, 'es'))
+  on conflict (card_id) do update
+    set apple_token_hash = coalesce(excluded.apple_token_hash, w.apple_token_hash),
+        google_object = w.google_object or excluded.google_object,
+        locale = excluded.locale
+    where w.restaurant_id = p_restaurant and w.credential_digest = p_digest
+  returning w.generation into v_generation;
+  return v_generation;
+end; $$;
+revoke all on function public.wallet_pass_issue_v1(uuid, uuid, text, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.wallet_pass_issue_v1(uuid, uuid, text, text, boolean, text) to service_role;
+
+-- Apple's registration call, under the pass's lock. 'created', 'exists' (the
+-- push token refreshed), 'full' (ten devices already) or 'unauthorized' (no
+-- pass with that token).
+create or replace function public.wallet_register_device_v1(
+  p_card uuid, p_token_hash text, p_device text, p_push_token text)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_restaurant uuid;
+begin
+  select w.restaurant_id into v_restaurant from public.wallet_passes w
+   where w.card_id = p_card and w.apple_token_hash = p_token_hash for update;
+  if not found then return 'unauthorized'; end if;
+  update public.wallet_registrations r set push_token = p_push_token, updated_at = now()
+   where r.card_id = p_card and r.device_id = p_device;
+  if found then return 'exists'; end if;
+  if (select count(*) from public.wallet_registrations r where r.card_id = p_card) >= 10 then return 'full'; end if;
+  insert into public.wallet_registrations (card_id, restaurant_id, device_id, push_token)
+  values (p_card, v_restaurant, p_device, p_push_token);
+  return 'created';
+end; $$;
+revoke all on function public.wallet_register_device_v1(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.wallet_register_device_v1(uuid, text, text, text) to service_role;
+
+-- Apple's unregistration call. False only when the token is not the pass's.
+create or replace function public.wallet_unregister_device_v1(p_card uuid, p_token_hash text, p_device text)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform 1 from public.wallet_passes w where w.card_id = p_card and w.apple_token_hash = p_token_hash;
+  if not found then return false; end if;
+  delete from public.wallet_registrations r where r.card_id = p_card and r.device_id = p_device;
+  return true;
+end; $$;
+revoke all on function public.wallet_unregister_device_v1(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.wallet_unregister_device_v1(uuid, text, text) to service_role;
+
+-- The passes on a device that changed after `p_since` (all of them when null).
+create or replace function public.wallet_updated_serials_v1(p_device text, p_since timestamptz)
+returns table (card_id uuid, changed_at timestamptz) language sql stable security definer set search_path = '' as $$
+  select w.card_id, w.changed_at
+    from public.wallet_registrations r join public.wallet_passes w on w.card_id = r.card_id
+   where r.device_id = p_device and w.apple_token_hash is not null
+     and (p_since is null or w.changed_at > p_since);
+$$;
+revoke all on function public.wallet_updated_serials_v1(text, timestamptz) from public, anon, authenticated;
+grant execute on function public.wallet_updated_serials_v1(text, timestamptz) to service_role;
+
+-- Marks a card's pass changed in the transaction that changed the card: a
+-- visit, a visit taken back, a redemption, an adjustment, or a new code or
+-- round. Whatever path made the change — staff, a payment, the SQL editor's
+-- loyalty_reissue_card — the pass is then pending until the app pushes it.
+-- A card with no pass updates no row.
+create or replace function public.wallet_pass_touch_v1(p_card uuid)
+returns void language sql volatile security definer set search_path = '' as $$
+  update public.wallet_passes
+     set changed_at = greatest(date_trunc('milliseconds', clock_timestamp()), changed_at + interval '1 millisecond'),
+         pushed_at = null
+   where card_id = p_card;
+$$;
+revoke all on function public.wallet_pass_touch_v1(uuid) from public, anon, authenticated, service_role;
+
+create or replace function public.wallet_pass_touch_child_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then perform public.wallet_pass_touch_v1(old.card_id);
+  else perform public.wallet_pass_touch_v1(new.card_id); end if;
+  return null;
+end; $$;
+revoke all on function public.wallet_pass_touch_child_v1() from public, anon, authenticated, service_role;
+
+-- A new code cuts off every wallet copy of the old one, whatever path changed
+-- it: the iPhones' registrations go (they stop being pushed), the Apple token
+-- hash goes (an old pass gets 401 from then on, and its token was derived from
+-- the old digest anyway), and the Google object of this generation is queued
+-- to be retired; the next generation gets a new object id. The new code is
+-- written to no existing copy: the diner adds the card again.
+create or replace function public.wallet_pass_revoke_v1(p_card uuid, p_digest text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+begin
+  delete from public.wallet_registrations r where r.card_id = p_card;
+  update public.wallet_passes w
+     set apple_token_hash = null,
+         google_retired = case when w.google_object then w.google_retired || w.generation else w.google_retired end,
+         google_object = false,
+         generation = w.generation + 1,
+         credential_digest = p_digest,
+         changed_at = greatest(date_trunc('milliseconds', clock_timestamp()), w.changed_at + interval '1 millisecond'),
+         pushed_at = null
+   where w.card_id = p_card;
+end; $$;
+revoke all on function public.wallet_pass_revoke_v1(uuid, text) from public, anon, authenticated, service_role;
+
+create or replace function public.wallet_pass_touch_card_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.code is distinct from old.code then perform public.wallet_pass_revoke_v1(new.id, new.credential_digest);
+  else perform public.wallet_pass_touch_v1(new.id); end if;
+  return null;
+end; $$;
+revoke all on function public.wallet_pass_touch_card_v1() from public, anon, authenticated, service_role;
+
+drop trigger if exists wallet_pass_touch on loyalty_visits;
+create trigger wallet_pass_touch after insert or delete on loyalty_visits
+  for each row execute function public.wallet_pass_touch_child_v1();
+drop trigger if exists wallet_pass_touch on loyalty_redemptions;
+create trigger wallet_pass_touch after insert or delete on loyalty_redemptions
+  for each row execute function public.wallet_pass_touch_child_v1();
+drop trigger if exists wallet_pass_touch on loyalty_adjustments;
+create trigger wallet_pass_touch after insert or delete on loyalty_adjustments
+  for each row execute function public.wallet_pass_touch_child_v1();
+drop trigger if exists wallet_pass_touch on loyalty_cards;
+create trigger wallet_pass_touch after update of code, goal, steps, round_no on loyalty_cards
+  for each row execute function public.wallet_pass_touch_card_v1();
+
+-- ============================================================================
+-- Order ahead (pickup), PR 2 of 6: prepaid ASAP checkout and settlement
+-- (owner 2026-12-09). The checkout route writes a pickup through
+-- create_pickup_order_v2: the pending order, its pickup and private rows, its
+-- stock, its coupon and the frozen Stripe request commit together, after the
+-- intake is checked again under the restaurant's money lock. Payment confirms
+-- the pickup in the same transaction that marks the order paid
+-- (confirm_pickup_payment); expiry deletes the pending order, and its pickup
+-- and contact rows go with it. Public intake stays off: no screen offers it
+-- until the customer PR, and every restaurant starts switched off.
+-- ============================================================================
+
+-- Pickup hours, in the menu-schedule shape (menu-schedule.ts) and evaluated
+-- in the restaurant's time zone. Unlike a menu, no hours means closed: the
+-- switch cannot be on without a live schedule.
+alter table restaurant_pickup_settings add column if not exists hours jsonb
+  check (hours is null or jsonb_typeof(hours) = 'object');
+-- coalesce: with no hours every test is null, and a CHECK that comes out null
+-- passes, so "on with no hours at all" slipped through (sql contract, 2026-12-10).
+alter table restaurant_pickup_settings drop constraint if exists restaurant_pickup_settings_hours_live;
+alter table restaurant_pickup_settings add constraint restaurant_pickup_settings_hours_live check (not enabled
+  or coalesce(hours->'enabled' = 'true'::jsonb and jsonb_typeof(hours->'rules') = 'array'
+    and jsonb_array_length(hours->'rules') > 0, false)) not valid;
+
+-- Who asked for a pickup, as the pickup limiter knows them: a keyed hash of
+-- the address and the restaurant (`pickupClientKey`), naming neither. It caps
+-- each client's unpaid pickups; nothing reads it otherwise.
+alter table order_pickups add column if not exists client_key text
+  check (client_key is null or client_key ~ '^[0-9a-f]{20}$');
+create index if not exists order_pickups_client_awaiting on order_pickups (restaurant_id, client_key)
+  where status = 'awaiting_payment';
+
+-- Whether a pickup can be taken right now, and if not why: null when open,
+-- 'off' (tier, switch, hours or card payments missing), 'paused' (orders
+-- paused, suspended or closing) or 'closed' (outside the pickup hours). The
+-- route asks it before reserving anything, and create_pickup_order_v2 asks it
+-- again under the money lock, so both answer from one evaluator.
+create or replace function public.pickup_intake_v1(p_restaurant uuid)
+returns text language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_accepting boolean; v_suspended timestamptz; v_closing timestamptz;
+  v_account text; v_charges boolean; v_zone text; v_hours jsonb;
+begin
+  select r.accepting_orders, r.suspended_at, r.closing_at, r.stripe_account_id, r.stripe_charges_enabled,
+         coalesce(r.timezone, 'America/Mexico_City')
+    into v_accepting, v_suspended, v_closing, v_account, v_charges, v_zone
+    from public.restaurants r where r.id = p_restaurant;
+  if not found or not public.pickup_available_v1(p_restaurant) then return 'off'; end if;
+  if v_account is null or not coalesce(v_charges, false) then return 'off'; end if;
+  select s.hours into v_hours from public.restaurant_pickup_settings s where s.restaurant_id = p_restaurant;
+  if v_hours is null or v_hours->'enabled' is distinct from 'true'::jsonb
+    or not exists (select 1 from jsonb_array_elements(case when jsonb_typeof(v_hours->'rules') = 'array'
+      then v_hours->'rules' else '[]'::jsonb end) as e
+      where jsonb_typeof(e.value->'days') = 'array' and e.value->'days' <> '[]'::jsonb) then
+    return 'off';
+  end if;
+  if not coalesce(v_accepting, false) or v_suspended is not null or v_closing is not null then return 'paused'; end if;
+  if not public.order_menu_hours_v1(v_hours, (clock_timestamp() at time zone v_zone)) then return 'closed'; end if;
+  return null;
+end; $$;
+revoke all on function public.pickup_intake_v1(uuid) from public, anon, authenticated;
+grant execute on function public.pickup_intake_v1(uuid) to service_role;
+
+-- The pending pickup and everything it holds, in one transaction before
+-- Stripe can see the cart (create_pay_now_order_v1's contract, for a pickup):
+-- the intake again under the money lock, a positive total on the restaurant's
+-- own connected account, at most 2 pickups awaiting payment per client
+-- (`p_client`, the pickup limiter's keyed hash of address and restaurant) and
+-- 20 per restaurant, then the stock, the coupon redemption, the order (fulfilment 'pickup', no
+-- table, sitting or account), the frozen request, the pickup's progress with
+-- its preparation time and promise, and who collects it. Answers
+-- {"pickupRefused": 'off'|'paused'|'closed'|'full'|'client'} when it takes
+-- nothing. (create_pickup_order_v1, which had no client cap, never shipped and
+-- refuses to run: see below.)
+create or replace function public.create_pickup_order_v2(
+  p_restaurant uuid, p_order jsonb, p_attempt jsonb, p_coupon jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_revision text, p_pickup jsonb, p_client text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_order public.orders := jsonb_populate_record(null::public.orders, p_order);
+  v_attempt public.diner_checkouts := jsonb_populate_record(null::public.diner_checkouts, p_attempt);
+  v_coupon uuid := (p_coupon->>'id')::uuid;
+  v_refusal text;
+  v_prep int;
+  v_account text;
+  v_reservation uuid;
+  v_stock jsonb;
+  v_short jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if v_order.request_ref is not null and exists (select 1 from public.orders o
+    where o.restaurant_id = p_restaurant and o.request_ref = v_order.request_ref) then
+    return '{"retry":true}'::jsonb;
+  end if;
+
+  -- The switch and the preparation time are read under a share lock: a
+  -- settings save that switches pickup off waits for this order, or wins.
+  select s.prep_minutes into v_prep from public.restaurant_pickup_settings s
+   where s.restaurant_id = p_restaurant for share;
+  v_refusal := public.pickup_intake_v1(p_restaurant);
+  if v_refusal is not null then return jsonb_build_object('pickupRefused', v_refusal); end if;
+  -- One client cannot hold the restaurant's unpaid pickups: two each, and
+  -- twenty in all as the backstop. Counted under the money lock.
+  if p_client is null or p_client !~ '^[0-9a-f]{20}$' then raise exception 'pickup_client_missing'; end if;
+  if (select count(*) from public.order_pickups p where p.restaurant_id = p_restaurant
+       and p.status = 'awaiting_payment' and p.client_key = p_client) >= 2 then
+    return '{"pickupRefused":"client"}'::jsonb;
+  end if;
+  if (select count(*) from public.order_pickups p
+       where p.restaurant_id = p_restaurant and p.status = 'awaiting_payment') >= 20 then
+    return '{"pickupRefused":"full"}'::jsonb;
+  end if;
+
+  select r.stripe_account_id into v_account from public.restaurants r where r.id = p_restaurant;
+  if v_attempt.restaurant_id is distinct from p_restaurant or v_attempt.currency is distinct from v_order.currency
+    or v_attempt.amount_cents is distinct from round(v_order.total * 100)
+    or v_attempt.metadata->>'order_id' is distinct from v_order.id::text
+    or v_attempt.order_ids is distinct from array[v_order.id] or v_attempt.id is distinct from v_order.id
+    or v_attempt.stripe_account_id is distinct from v_account then
+    raise exception 'checkout_provenance_changed';
+  end if;
+  -- Prepaid online: a free pickup would reach the kitchen with no payment.
+  if v_order.total is null or v_order.total <= 0 or v_attempt.amount_cents <= 0 then
+    raise exception 'pickup_needs_payment';
+  end if;
+
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('short', v_short); end if;
+
+  begin
+    if p_inventory then
+      v_reservation := gen_random_uuid();
+      v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+      if not (v_stock->>'ok')::boolean then return v_stock; end if;
+    end if;
+    -- A coupon gone since the claim rolls the reservation back with it.
+    if v_coupon is not null and public.redeem_coupon(v_coupon, p_restaurant, p_coupon) is null then
+      raise exception using errcode = 'PT020', message = 'coupon unavailable';
+    end if;
+
+    insert into public.orders(id, restaurant_id, request_ref, request_scope, fulfilment, table_id, table_label,
+      session_id, account_id, diner, stock_managed, stock_reservation_id, status, paid, subtotal, service_fee, tip,
+      tax_pct, discount, platform_fee, coupon_code, promo_detail, total, currency, items, note, customer_name,
+      card_checkout_at)
+    values(v_order.id, p_restaurant, v_order.request_ref, v_order.request_scope, 'pickup', null, null,
+      null, null, v_order.diner, true, v_reservation, 'pending_payment', false, v_order.subtotal,
+      v_order.service_fee, v_order.tip, v_order.tax_pct, v_order.discount, 0, v_order.coupon_code,
+      v_order.promo_detail, v_order.total, v_order.currency, v_order.items, v_order.note,
+      p_pickup->>'name', now());
+
+    insert into public.diner_checkouts (id, restaurant_id, stripe_account_id, livemode, currency, amount_cents,
+      metadata, order_ids, idempotency_key, stripe_params)
+    values (v_attempt.id, p_restaurant, v_attempt.stripe_account_id, v_attempt.livemode, v_attempt.currency,
+      v_attempt.amount_cents, v_attempt.metadata, v_attempt.order_ids, v_attempt.idempotency_key, v_attempt.stripe_params);
+    if v_coupon is not null then
+      insert into public.coupon_redemptions (restaurant_id, coupon_id, order_id, code, amount, checkout_attempt_id)
+      values (p_restaurant, v_coupon, v_order.id, v_order.coupon_code, (p_coupon->>'amount')::numeric, v_attempt.id);
+    end if;
+
+    -- ASAP: promised a preparation time from now. Payment moves the promise
+    -- later if the diner took longer to pay (confirm_pickup_payment).
+    insert into public.order_pickups (order_id, restaurant_id, prep_minutes, promised_at, client_key)
+    values (v_order.id, p_restaurant, v_prep, now() + make_interval(mins => v_prep), p_client);
+    insert into public.order_pickup_private (order_id, restaurant_id, customer_name, email, phone, locale)
+    values (v_order.id, p_restaurant, p_pickup->>'name', nullif(p_pickup->>'email', ''), nullif(p_pickup->>'phone', ''),
+      case when p_pickup->>'locale' in ('es', 'en') then p_pickup->>'locale' end);
+  exception when sqlstate 'PT020' then return '{"couponUnavailable":true}'::jsonb;
+  end;
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('orderId', v_order.id, 'low', coalesce(v_stock->'low', '[]'::jsonb),
+    'prepMinutes', v_prep);
+end; $$;
+revoke all on function public.create_pickup_order_v2(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb, text) from public, anon, authenticated;
+grant execute on function public.create_pickup_order_v2(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb, text) to service_role;
+
+-- The first pickup writer, kept by signature (it reached the dev database
+-- before review) but retired: it had no per-client cap, so it takes nothing.
+create or replace function public.create_pickup_order_v1(
+  p_restaurant uuid, p_order jsonb, p_attempt jsonb, p_coupon jsonb, p_demand jsonb,
+  p_inventory boolean, p_threshold int, p_revision text, p_pickup jsonb
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  raise exception 'pickup_writer_retired';
+end; $$;
+revoke all on function public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb) from public, anon, authenticated, service_role;
+
+-- A pickup's payment and its confirmation are one fact: whatever marks the
+-- order paid (settle_single_card_order_v1, through settle_card_orders_v2)
+-- confirms the pickup in the same transaction and releases it to the kitchen.
+-- The promise never moves earlier; a diner who took longer to pay than to be
+-- quoted gets the preparation time from the moment the money arrived.
+create or replace function public.confirm_pickup_payment_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.order_pickups p
+     set status = 'confirmed', confirmed_at = now(), updated_at = now(),
+         promised_at = greatest(p.promised_at, now() + make_interval(mins => p.prep_minutes))
+   where p.restaurant_id = new.restaurant_id and p.order_id = new.id and p.status = 'awaiting_payment';
+  return null;
+end; $$;
+revoke all on function public.confirm_pickup_payment_v1() from public, anon, authenticated;
+create or replace trigger confirm_pickup_payment after update of paid on orders
+  for each row when (new.fulfilment = 'pickup' and new.paid and not old.paid)
+  execute function public.confirm_pickup_payment_v1();
+
+-- ============================================================================
+-- Order ahead (pickup), PR 4 of 6: kitchen, till handoff and no-show
+-- resolution (owner 2026-12-09). Only a paid pickup reaches the pass; the
+-- kitchen sees it as "Para recoger" with its handoff reference and promised
+-- time. A cashier, manager or owner hands a ready pickup over by that
+-- reference (never the order id, which is the customer's tracker credential);
+-- nobody else completes one, the board and the waiter's delivery included.
+-- After a 30-minute grace from the later of the promise and readiness, a
+-- manager or owner records a no-show and decides whether to refund it. The
+-- handoff, the no-show and every refund take the restaurant's money lock and
+-- then the order row, so no two of them decide one order at once.
+-- ============================================================================
+
+-- The handoff reference: five characters from an alphabet with no look-alikes,
+-- unique among the restaurant's unresolved pickups, so the cashier matches one
+-- order however many are waiting. It is not derived from the order id.
+alter table order_pickups add column if not exists handoff_ref text
+  check (handoff_ref is null or handoff_ref ~ '^[ACDEFHJKMNPRTUVWXY34679]{5}$');
+create unique index if not exists order_pickups_active_ref on order_pickups (restaurant_id, handoff_ref)
+  where status in ('awaiting_payment', 'confirmed', 'ready');
+
+-- The no-show decision, recorded apart from the status: who decided, whether
+-- the money goes back, why, and the return that carries the refund.
+alter table order_pickups add column if not exists no_show_by text
+  check (no_show_by is null or char_length(no_show_by) between 1 and 200);
+alter table order_pickups add column if not exists no_show_decision text
+  check (no_show_decision is null or no_show_decision in ('refund', 'keep'));
+alter table order_pickups add column if not exists no_show_reason text
+  check (no_show_reason is null or char_length(btrim(no_show_reason)) between 1 and 500);
+alter table order_pickups add column if not exists no_show_adjustment uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'order_pickups_no_show_decided') then
+    alter table order_pickups add constraint order_pickups_no_show_decided check ((status = 'no_show')
+      = (no_show_by is not null and no_show_decision is not null and no_show_reason is not null));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'order_pickups_no_show_refund') then
+    alter table order_pickups add constraint order_pickups_no_show_refund check (
+      (no_show_decision = 'refund') = (no_show_adjustment is not null));
+  end if;
+end $$;
+
+create or replace function public.pickup_new_ref_v1()
+returns text language sql volatile security definer set search_path = '' as $$
+  select string_agg(substr('ACDEFHJKMNPRTUVWXY34679', 1 + (get_byte(b, i) % 23), 1), '' order by i)
+    from (select decode(replace(gen_random_uuid()::text, '-', ''), 'hex') as b) x, generate_series(0, 4) i;
+$$;
+revoke all on function public.pickup_new_ref_v1() from public, anon, authenticated;
+
+create or replace function public.assign_pickup_ref_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_try int := 0;
+begin
+  if new.handoff_ref is not null then return new; end if;
+  loop
+    new.handoff_ref := public.pickup_new_ref_v1();
+    exit when not exists (select 1 from public.order_pickups p where p.restaurant_id = new.restaurant_id
+      and p.handoff_ref = new.handoff_ref and p.status in ('awaiting_payment', 'confirmed', 'ready'));
+    v_try := v_try + 1;
+    if v_try >= 20 then raise exception 'pickup_ref_exhausted'; end if;
+  end loop;
+  return new;
+end; $$;
+revoke all on function public.assign_pickup_ref_v1() from public, anon, authenticated;
+create or replace trigger assign_pickup_ref before insert on order_pickups
+  for each row execute function public.assign_pickup_ref_v1();
+-- Pickups written before the reference existed get one; the unique index
+-- above is checked row by row, so each one is drawn against the ones before.
+do $$ declare r record; v_ref text; begin
+  for r in select order_id, restaurant_id from order_pickups where handoff_ref is null loop
+    loop
+      v_ref := public.pickup_new_ref_v1();
+      exit when not exists (select 1 from order_pickups p where p.restaurant_id = r.restaurant_id
+        and p.handoff_ref = v_ref and p.status in ('awaiting_payment', 'confirmed', 'ready'));
+    end loop;
+    update order_pickups set handoff_ref = v_ref where order_id = r.order_id;
+  end loop;
+end $$;
+alter table order_pickups alter column handoff_ref set not null;
+
+-- Who may hand a pickup over and who may decide a no-show: the role as it is
+-- when the decision commits. The restaurant row is held FOR SHARE (an owner's
+-- change to a role waits), as prepare_order_refund_manager_v1 does, and in the
+-- same order: money lock, restaurant, order.
+create or replace function public.pickup_staff_role_v1(p_restaurant uuid, p_user uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_owner uuid; v_role text;
+begin
+  if p_user is null then return null; end if;
+  select r.owner_id into v_owner from public.restaurants r where r.id = p_restaurant for share;
+  if not found then return null; end if;
+  if v_owner = p_user then return 'owner'; end if;
+  select st.role into v_role from public.staff st where st.restaurant_id = p_restaurant and st.user_id = p_user;
+  return v_role;
+end; $$;
+revoke all on function public.pickup_staff_role_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.pickup_staff_role_v1(uuid, uuid) to service_role;
+
+-- A pickup is completed by its handoff or its no-show, and by nothing else:
+-- not the board's "Entregado", not a waiter's delivery, not the paid-and-ready
+-- trigger. The two writers name the order in a transaction-local setting.
+create or replace function public.guard_pickup_completion_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.fulfilment = 'pickup' and new.status = 'completed' and old.status is distinct from 'completed'
+    and current_setting('tabletap.pickup_writer', true) is distinct from new.id::text then
+    raise exception 'pickup_handoff_required';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.guard_pickup_completion_v1() from public, anon, authenticated;
+create or replace trigger guard_pickup_completion before update of status on orders
+  for each row when (new.fulfilment = 'pickup') execute function public.guard_pickup_completion_v1();
+
+-- A pickup's progress follows its order: ready when the kitchen (or the last
+-- station) calls it ready, back to confirmed when a plate is sent back, and
+-- cancelled with the order (its refund is the cancellation's). Completion is
+-- written by the handoff and the no-show themselves.
+create or replace function public.sync_pickup_status_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status = 'ready' then
+    update public.order_pickups p set status = 'ready', ready_at = now(), updated_at = now()
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id and p.status = 'confirmed';
+  elsif new.status in ('received', 'preparing') then
+    update public.order_pickups p set status = 'confirmed', ready_at = null, updated_at = now()
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id and p.status = 'ready';
+  elsif new.status = 'cancelled' then
+    update public.order_pickups p set status = 'cancelled', cancelled_at = now(), updated_at = now()
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id
+       and p.status in ('awaiting_payment', 'confirmed', 'ready');
+  end if;
+  return null;
+end; $$;
+revoke all on function public.sync_pickup_status_v1() from public, anon, authenticated;
+create or replace trigger sync_pickup_status after update of status on orders
+  for each row when (new.fulfilment = 'pickup' and new.status is distinct from old.status)
+  execute function public.sync_pickup_status_v1();
+
+-- The pass's copy says what a pickup is: its fulfilment, the reference the
+-- customer reads out and the time it was promised for. Never the contact.
+alter table kitchen_tickets add column if not exists fulfilment text not null default 'standard'
+  check (fulfilment in ('standard', 'pickup'));
+alter table kitchen_tickets add column if not exists pickup_ref text;
+alter table kitchen_tickets add column if not exists pickup_promised_at timestamptz;
+
+-- sync_kitchen_ticket_v2 plus the pickup's fields, and an unpaid pickup never
+-- reaches the pass (orders_pickup_prepaid already refuses one that is live;
+-- this says it where the pass is fed).
+create or replace function public.sync_kitchen_ticket_v3()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_ref text; v_promised timestamptz;
+begin
+  if new.status = 'pending_payment' then return new; end if;
+  if new.fulfilment = 'pickup' then
+    if not new.paid and not exists (select 1 from public.kitchen_tickets k where k.id = new.kitchen_ticket_id) then
+      return new;
+    end if;
+    select p.handoff_ref, p.promised_at into v_ref, v_promised from public.order_pickups p
+     where p.restaurant_id = new.restaurant_id and p.order_id = new.id;
+  end if;
+  insert into public.kitchen_tickets (id, restaurant_id, code, table_label, customer_name,
+    status, stations_ready, prep_revision, items, note, created_at, fulfilment, pickup_ref, pickup_promised_at)
+  values (new.kitchen_ticket_id, new.restaurant_id, left(replace(new.id::text, '-', ''), 6),
+    new.table_label, new.customer_name,
+    case when new.written_off then 'cancelled' else new.status end, new.stations_ready,
+    new.prep_revision, public.kitchen_items(new.items), new.note, new.created_at,
+    new.fulfilment, v_ref, v_promised)
+  on conflict (id) do update set restaurant_id = excluded.restaurant_id,
+    code = excluded.code, table_label = excluded.table_label, customer_name = excluded.customer_name,
+    status = excluded.status, stations_ready = excluded.stations_ready,
+    prep_revision = excluded.prep_revision,
+    items = excluded.items, note = excluded.note, created_at = excluded.created_at,
+    fulfilment = excluded.fulfilment, pickup_ref = excluded.pickup_ref,
+    pickup_promised_at = excluded.pickup_promised_at;
+  return new;
+end; $$;
+revoke all on function public.sync_kitchen_ticket_v3() from public, anon, authenticated;
+grant execute on function public.sync_kitchen_ticket_v3() to service_role;
+drop trigger if exists orders_sync_kitchen_ticket on orders;
+create trigger orders_sync_kitchen_ticket after insert or update on orders
+  for each row execute function public.sync_kitchen_ticket_v3();
+-- Tickets of pickups already on the pass get their fields.
+update kitchen_tickets k set fulfilment = 'pickup', pickup_ref = p.handoff_ref, pickup_promised_at = p.promised_at
+  from orders o join order_pickups p on p.restaurant_id = o.restaurant_id and p.order_id = o.id
+ where k.id = o.kitchen_ticket_id and o.fulfilment = 'pickup'
+   and (k.fulfilment, k.pickup_ref, k.pickup_promised_at) is distinct from ('pickup', p.handoff_ref, p.promised_at);
+
+-- The handoff: a cashier, manager or owner gives a ready, paid pickup to the
+-- customer who reads out its reference. Under the money lock and the order's
+-- row lock, the same as a cancellation or a return, so a handoff and a refund
+-- never both win. Answers {"outcome": ...}: 'handed' (with "replay": true
+-- when it was already handed over, so a double tap changes nothing),
+-- 'forbidden', 'missing' (no unresolved pickup with that reference),
+-- 'not_ready', 'resolved' (recorded as a no-show) or 'inactive' (cancelled).
+-- No plan check: an accepted, paid order is handed over after a downgrade or
+-- a subscription lock too.
+create or replace function public.hand_over_pickup_v1(
+  p_restaurant uuid, p_actor_user uuid, p_actor text, p_ref text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_role text; v_order uuid; o public.orders; p public.order_pickups;
+begin
+  if nullif(btrim(p_actor), '') is null or p_ref is null then return '{"outcome":"invalid"}'::jsonb; end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  v_role := public.pickup_staff_role_v1(p_restaurant, p_actor_user);
+  if v_role is null or v_role not in ('owner', 'manager', 'cashier') then
+    return '{"outcome":"forbidden"}'::jsonb;
+  end if;
+  -- An unresolved pickup first; otherwise the one most recently handed over
+  -- with that reference, so a repeated tap is answered as done.
+  select p2.order_id into v_order from public.order_pickups p2
+   where p2.restaurant_id = p_restaurant and p2.handoff_ref = upper(btrim(p_ref))
+   order by (p2.status in ('awaiting_payment', 'confirmed', 'ready')) desc, p2.updated_at desc limit 1;
+  if v_order is null then return '{"outcome":"missing"}'::jsonb; end if;
+  select * into o from public.orders x where x.restaurant_id = p_restaurant and x.id = v_order for update;
+  select * into p from public.order_pickups x where x.restaurant_id = p_restaurant and x.order_id = v_order for update;
+  if p.status = 'picked_up' then
+    return jsonb_build_object('outcome', 'handed', 'replay', true, 'orderId', o.id, 'ref', p.handoff_ref);
+  end if;
+  if p.status = 'no_show' then return jsonb_build_object('outcome', 'resolved', 'orderId', o.id); end if;
+  if p.status = 'cancelled' or o.status = 'cancelled' or o.written_off then
+    return jsonb_build_object('outcome', 'inactive', 'orderId', o.id);
+  end if;
+  if p.status <> 'ready' or o.status <> 'ready' or not o.paid then
+    return jsonb_build_object('outcome', 'not_ready', 'orderId', o.id);
+  end if;
+  perform set_config('tabletap.pickup_writer', o.id::text, true);
+  update public.orders set status = 'completed' where restaurant_id = p_restaurant and id = o.id;
+  perform set_config('tabletap.pickup_writer', '', true);
+  update public.order_pickups set status = 'picked_up', picked_up_at = now(), picked_up_by = left(p_actor, 200),
+    updated_at = now() where restaurant_id = p_restaurant and order_id = o.id;
+  insert into public.user_logs(restaurant_id, actor_email, entity, action, detail)
+    values (p_restaurant, p_actor, 'order', 'picked_up', 'order=' || left(o.id::text, 8) || ' ref=' || p.handoff_ref);
+  return jsonb_build_object('outcome', 'handed', 'replay', false, 'orderId', o.id, 'ref', p.handoff_ref);
+end; $$;
+revoke all on function public.hand_over_pickup_v1(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.hand_over_pickup_v1(uuid, uuid, text, text) to service_role;
+
+-- A no-show: the customer did not come within 30 minutes of the later of the
+-- promise and readiness. A manager or owner records it with a reason and
+-- decides: 'keep' (the order is completed and the money stays) or 'refund'
+-- (completed, then returned in full through return_on_order_v1, the same
+-- Connect refund obligations any return creates; the route sends them). A
+-- return never restocks, so the prepared food stays consumed. Answers
+-- 'resolved' ("replay": true for the same decision again), 'decided' (a
+-- different decision was already recorded), 'early' (with "dueAt"),
+-- 'forbidden', 'missing', 'handed', 'inactive', 'not_ready', 'invalid', or
+-- 'refund_<outcome>' when the return refuses (nothing is recorded then).
+create or replace function public.resolve_pickup_no_show_v1(
+  p_restaurant uuid, p_actor_user uuid, p_actor text, p_order uuid,
+  p_decision text, p_reason text, p_ref uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_role text; o public.orders; p public.order_pickups; v_due timestamptz; v_return jsonb; v_adjustment uuid;
+begin
+  if nullif(btrim(p_actor), '') is null or p_decision is null or p_decision not in ('refund', 'keep')
+    or nullif(btrim(p_reason), '') is null or char_length(btrim(p_reason)) > 500
+    or (p_decision = 'refund' and p_ref is null) then
+    return '{"outcome":"invalid"}'::jsonb;
+  end if;
+  perform public.lock_restaurant_money(p_restaurant);
+  v_role := public.pickup_staff_role_v1(p_restaurant, p_actor_user);
+  if v_role is null or v_role not in ('owner', 'manager') then return '{"outcome":"forbidden"}'::jsonb; end if;
+  select * into o from public.orders x where x.restaurant_id = p_restaurant and x.id = p_order for update;
+  if o.id is null or o.fulfilment <> 'pickup' then return '{"outcome":"missing"}'::jsonb; end if;
+  select * into p from public.order_pickups x where x.restaurant_id = p_restaurant and x.order_id = o.id for update;
+  if p.order_id is null then return '{"outcome":"missing"}'::jsonb; end if;
+  if p.status = 'no_show' then
+    if p.no_show_decision = p_decision then
+      return jsonb_build_object('outcome', 'resolved', 'replay', true, 'decision', p.no_show_decision,
+        'adjustment', p.no_show_adjustment);
+    end if;
+    return jsonb_build_object('outcome', 'decided', 'decision', p.no_show_decision);
+  end if;
+  if p.status = 'picked_up' then return '{"outcome":"handed"}'::jsonb; end if;
+  if p.status = 'cancelled' or o.status = 'cancelled' or o.written_off then return '{"outcome":"inactive"}'::jsonb; end if;
+  if p.status <> 'ready' or o.status <> 'ready' or not o.paid then return '{"outcome":"not_ready"}'::jsonb; end if;
+  v_due := greatest(p.promised_at, p.ready_at) + interval '30 minutes';
+  if clock_timestamp() < v_due then return jsonb_build_object('outcome', 'early', 'dueAt', v_due); end if;
+
+  begin
+    perform set_config('tabletap.pickup_writer', o.id::text, true);
+    update public.orders set status = 'completed' where restaurant_id = p_restaurant and id = o.id;
+    perform set_config('tabletap.pickup_writer', '', true);
+    if p_decision = 'refund' then
+      v_return := public.return_on_order_v1(p_restaurant, o.id, round(o.total * 100)::int, p_actor,
+        'no_show: ' || btrim(p_reason), '', p_ref, round(o.total * 100)::int, round(o.tip * 100)::int,
+        round(coalesce(o.service_fee, 0) * 100)::int);
+      if v_return->>'outcome' is distinct from 'prepared' then
+        raise exception using errcode = 'PT041', message = coalesce(v_return->>'outcome', 'failed');
+      end if;
+      v_adjustment := (v_return->>'adjustment')::uuid;
+    end if;
+    update public.order_pickups set status = 'no_show', no_show_at = now(), no_show_by = left(p_actor, 200),
+      no_show_decision = p_decision, no_show_reason = btrim(p_reason), no_show_adjustment = v_adjustment,
+      updated_at = now()
+     where restaurant_id = p_restaurant and order_id = o.id;
+  exception when sqlstate 'PT041' then
+    return jsonb_build_object('outcome', 'refund_' || sqlerrm);
+  end;
+  insert into public.user_logs(restaurant_id, actor_email, entity, action, detail)
+    values (p_restaurant, p_actor, 'order', 'no_show',
+      'order=' || left(o.id::text, 8) || ' decision=' || p_decision);
+  return jsonb_build_object('outcome', 'resolved', 'replay', false, 'decision', p_decision,
+    'adjustment', v_adjustment);
+end; $$;
+revoke all on function public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.resolve_pickup_no_show_v1(uuid, uuid, text, uuid, text, text, uuid) to service_role;
+
+-- ============================================================================
+-- Order ahead (pickup), PR 5 of 6: the optional "your order is ready" email
+-- (owner 2026-12-09). Intake stays off: nothing here lets anybody order.
+--
+-- A customer who left an email gets one notice when the pickup is ready. The
+-- notice is a durable job (`pickup_ready_jobs`), enqueued in the same
+-- transaction that makes the pickup ready, whatever made it ready (the board,
+-- or the last station): the trigger is on `order_pickups` itself. One job per
+-- order and channel, so a plate sent back and readied again sends nothing
+-- twice. The recovery cron claims jobs with a lease, sends through Resend with
+-- one idempotency key per job, and finishes each one. A send whose outcome is
+-- unknown (a 5xx, a dropped reply, a lease that ran out) is retried with the
+-- same key while Resend still deduplicates it; after that window it becomes
+-- `uncertain`, is never resent, and the pickup desk says so. The tracker never
+-- depends on any of this.
+--
+-- The contact (`order_pickup_private`) is purged 30 days after the pickup is
+-- resolved (handed over, no-show decided, cancelled), with the name the order
+-- kept for the counter, unless a refund is still unfinished or a dispute is
+-- open on the order: then it waits until they close.
+-- ============================================================================
+
+-- The customer's language when they ordered, for the notice; null means the
+-- restaurant's (Spanish).
+alter table order_pickup_private add column if not exists locale text
+  check (locale is null or locale in ('es', 'en'));
+
+-- The ready notice. No contact here: the worker reads the address from the
+-- private row when it claims the job, so the purge has nothing to chase.
+-- `outcome_unknown` is set once any attempt may have reached Resend;
+-- `first_attempt_at` opens Resend's 24-hour idempotency window.
+create table if not exists pickup_ready_jobs (
+  id               uuid primary key default gen_random_uuid(),
+  restaurant_id    uuid not null references restaurants(id) on delete cascade,
+  order_id         uuid not null,
+  channel          text not null check (channel in ('email')),
+  status           text not null default 'pending'
+    check (status in ('pending', 'sending', 'sent', 'failed', 'uncertain', 'skipped')),
+  idempotency_key  text not null unique check (idempotency_key = 'pickup-ready-' || order_id::text),
+  attempts         int not null default 0 check (attempts between 0 and 6),
+  next_attempt_at  timestamptz not null default now(),
+  lease_token      uuid,
+  lease_until      timestamptz,
+  first_attempt_at timestamptz,
+  outcome_unknown  boolean not null default false,
+  last_error       text check (last_error is null or char_length(last_error) <= 200),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  finished_at      timestamptz,
+  unique (restaurant_id, order_id, channel),
+  foreign key (restaurant_id, order_id) references order_pickups(restaurant_id, order_id) on delete cascade,
+  constraint pickup_ready_jobs_lease check ((status = 'sending') = (lease_token is not null and lease_until is not null)),
+  constraint pickup_ready_jobs_finished check ((status in ('sent', 'failed', 'uncertain', 'skipped')) = (finished_at is not null))
+);
+create index if not exists pickup_ready_jobs_due on pickup_ready_jobs (next_attempt_at)
+  where status in ('pending', 'sending');
+alter table public.pickup_ready_jobs enable row level security;
+revoke all on pickup_ready_jobs from anon, authenticated, public;
+grant select, insert, update, delete on public.pickup_ready_jobs to service_role;
+
+-- Enqueue when a pickup becomes ready and its customer gave an email. Same
+-- transaction as the status change; a second "ready" finds the job there.
+create or replace function public.enqueue_pickup_ready_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.pickup_ready_jobs (restaurant_id, order_id, channel, idempotency_key)
+  select new.restaurant_id, new.order_id, 'email', 'pickup-ready-' || new.order_id::text
+   where exists (select 1 from public.order_pickup_private v
+     where v.restaurant_id = new.restaurant_id and v.order_id = new.order_id and v.email is not null)
+  on conflict (restaurant_id, order_id, channel) do nothing;
+  return null;
+end; $$;
+revoke all on function public.enqueue_pickup_ready_v1() from public, anon, authenticated;
+create or replace trigger enqueue_pickup_ready after insert or update of status on order_pickups
+  for each row when (new.status = 'ready') execute function public.enqueue_pickup_ready_v1();
+
+-- The purge clock starts when the pickup is resolved, once.
+create or replace function public.arm_pickup_contact_purge_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.order_pickup_private v set purge_after = now() + interval '30 days'
+   where v.restaurant_id = new.restaurant_id and v.order_id = new.order_id and v.purge_after is null;
+  return null;
+end; $$;
+revoke all on function public.arm_pickup_contact_purge_v1() from public, anon, authenticated;
+create or replace trigger arm_pickup_contact_purge after update of status on order_pickups
+  for each row when (new.status in ('picked_up', 'no_show', 'cancelled') and old.status is distinct from new.status)
+  execute function public.arm_pickup_contact_purge_v1();
+-- Pickups resolved before the clock existed start it from their resolution.
+update order_pickup_private v
+   set purge_after = coalesce(p.picked_up_at, p.no_show_at, p.cancelled_at, p.updated_at) + interval '30 days'
+  from order_pickups p
+ where p.restaurant_id = v.restaurant_id and p.order_id = v.order_id
+   and p.status in ('picked_up', 'no_show', 'cancelled') and v.purge_after is null;
+
+-- Claims up to `p_limit` due notices for `p_lease_seconds`, and answers what
+-- the sender needs: the address and language from the private row, the
+-- restaurant's name and the handoff reference. Before claiming it finishes
+-- what must not be sent: a pickup already resolved, a contact gone
+-- ('skipped'), a possibly delivered notice past Resend's window
+-- ('uncertain', with a 1-hour margin), and a sixth attempt ('failed', or
+-- 'uncertain' when one of them may have arrived). A pickup sent back to the
+-- kitchen keeps its job waiting until it is ready again. A lease that ran out
+-- may have sent, so it counts as an unknown outcome.
+create or replace function public.claim_pickup_ready_jobs_v1(p_limit int, p_lease_seconds int)
+returns table (job_id uuid, restaurant_id uuid, order_id uuid, lease_token uuid, attempt int,
+  idempotency_key text, email text, locale text, restaurant_name text, handoff_ref text)
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  j public.pickup_ready_jobs; v_pickup text; v_ref text; v_email text; v_locale text; v_name text;
+  v_unknown boolean; v_end text; v_token uuid;
+begin
+  if p_limit is null or p_limit not between 1 and 100 or p_lease_seconds is null
+    or p_lease_seconds not between 30 and 900 then
+    raise exception 'pickup_ready_claim_invalid';
+  end if;
+  for j in
+    select x.* from public.pickup_ready_jobs x
+      join public.order_pickups p on p.restaurant_id = x.restaurant_id and p.order_id = x.order_id
+     where ((x.status = 'pending' and x.next_attempt_at <= clock_timestamp())
+        or (x.status = 'sending' and x.lease_until <= clock_timestamp()))
+       and p.status in ('ready', 'picked_up', 'no_show', 'cancelled')
+     order by x.next_attempt_at, x.id
+     limit p_limit
+     for update of x skip locked
+  loop
+    v_unknown := j.outcome_unknown or j.status = 'sending';
+    select p.status, p.handoff_ref into v_pickup, v_ref from public.order_pickups p
+     where p.restaurant_id = j.restaurant_id and p.order_id = j.order_id;
+    select v.email, v.locale into v_email, v_locale from public.order_pickup_private v
+     where v.restaurant_id = j.restaurant_id and v.order_id = j.order_id;
+    v_end := case
+      when v_pickup is distinct from 'ready' or v_email is null then
+        case when v_unknown then 'uncertain' else 'skipped' end
+      when v_unknown and j.first_attempt_at <= clock_timestamp() - interval '23 hours' then 'uncertain'
+      when j.attempts >= 6 then case when v_unknown then 'uncertain' else 'failed' end
+    end;
+    if v_end is not null then
+      update public.pickup_ready_jobs x set status = v_end, outcome_unknown = v_unknown,
+        lease_token = null, lease_until = null, finished_at = clock_timestamp(), updated_at = clock_timestamp(),
+        last_error = coalesce(case when v_pickup is distinct from 'ready' then 'pickup_' || coalesce(v_pickup, 'gone')
+          when v_email is null then 'contact_gone' end, x.last_error)
+       where x.id = j.id;
+      continue;
+    end if;
+    v_token := gen_random_uuid();
+    update public.pickup_ready_jobs x set status = 'sending', outcome_unknown = v_unknown,
+      attempts = x.attempts + 1, lease_token = v_token,
+      lease_until = clock_timestamp() + make_interval(secs => p_lease_seconds),
+      first_attempt_at = coalesce(x.first_attempt_at, clock_timestamp()), updated_at = clock_timestamp()
+     where x.id = j.id;
+    select r.name into v_name from public.restaurants r where r.id = j.restaurant_id;
+    job_id := j.id; restaurant_id := j.restaurant_id; order_id := j.order_id; lease_token := v_token;
+    attempt := j.attempts + 1; idempotency_key := j.idempotency_key; email := v_email;
+    locale := v_locale; restaurant_name := v_name; handoff_ref := v_ref;
+    return next;
+  end loop;
+end; $$;
+revoke all on function public.claim_pickup_ready_jobs_v1(int, int) from public, anon, authenticated;
+grant execute on function public.claim_pickup_ready_jobs_v1(int, int) to service_role;
+
+-- Finishes a claimed notice, only by the lease that claimed it: 'sent';
+-- 'retry' (Resend refused it and said so, e.g. a 429: nothing went out);
+-- 'unknown' (it may have gone out: retried with the same key while the window
+-- lasts); 'failed' (a refusal no retry can fix). Answers 'ok', 'lease_lost'
+-- (another run reclaimed it) or 'invalid'.
+create or replace function public.finish_pickup_ready_job_v1(
+  p_job uuid, p_lease uuid, p_outcome text, p_retry_seconds int, p_error text
+) returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_found uuid;
+begin
+  if p_job is null or p_lease is null or p_outcome is null
+    or p_outcome not in ('sent', 'retry', 'unknown', 'failed')
+    or (p_outcome in ('retry', 'unknown') and (p_retry_seconds is null or p_retry_seconds not between 0 and 86400)) then
+    return 'invalid';
+  end if;
+  update public.pickup_ready_jobs x set
+    status = case when p_outcome in ('retry', 'unknown') then 'pending' else p_outcome end,
+    outcome_unknown = x.outcome_unknown or p_outcome = 'unknown',
+    next_attempt_at = case when p_outcome in ('retry', 'unknown')
+      then clock_timestamp() + make_interval(secs => p_retry_seconds) else x.next_attempt_at end,
+    lease_token = null, lease_until = null,
+    finished_at = case when p_outcome in ('sent', 'failed') then clock_timestamp() end,
+    last_error = case when p_outcome = 'sent' then null else left(p_error, 200) end,
+    updated_at = clock_timestamp()
+   where x.id = p_job and x.status = 'sending' and x.lease_token = p_lease
+  returning x.id into v_found;
+  return case when v_found is null then 'lease_lost' else 'ok' end;
+end; $$;
+revoke all on function public.finish_pickup_ready_job_v1(uuid, uuid, text, int, text) from public, anon, authenticated;
+grant execute on function public.finish_pickup_ready_job_v1(uuid, uuid, text, int, text) to service_role;
+
+-- Whether a notice is waiting, for the cron's idle probe: the claim's own
+-- predicate, read only.
+create or replace function public.pickup_ready_due_v1()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.pickup_ready_jobs x
+      join public.order_pickups p on p.restaurant_id = x.restaurant_id and p.order_id = x.order_id
+     where ((x.status = 'pending' and x.next_attempt_at <= clock_timestamp())
+        or (x.status = 'sending' and x.lease_until <= clock_timestamp()))
+       and p.status in ('ready', 'picked_up', 'no_show', 'cancelled'));
+$$;
+revoke all on function public.pickup_ready_due_v1() from public, anon, authenticated;
+grant execute on function public.pickup_ready_due_v1() to service_role;
+
+-- Deletes the contacts whose 30 days are up, at most 500 a run, and clears
+-- the name the order kept for the counter (and with it the pass's copy).
+-- Held while the order has a refund that has not finished, a duplicate charge
+-- not yet returned, an open dispute, or its notice is being sent. Answers how
+-- many were purged.
+create or replace function public.purge_pickup_contacts_v1()
+returns int language plpgsql volatile security definer set search_path = '' as $$
+declare v_count int;
+begin
+  with due as (
+    select v.restaurant_id, v.order_id from public.order_pickup_private v
+      join public.order_pickups p on p.restaurant_id = v.restaurant_id and p.order_id = v.order_id
+     where v.purge_after < clock_timestamp() and p.status in ('picked_up', 'no_show', 'cancelled')
+       and not exists (select 1 from public.refund_operations o
+         join public.order_adjustments a on a.restaurant_id = o.restaurant_id and a.id = o.adjustment_id
+         where a.restaurant_id = v.restaurant_id and a.order_id = v.order_id and o.status <> 'succeeded')
+       and not exists (select 1 from public.refunds_due d
+         where d.restaurant_id = v.restaurant_id and v.order_id = any(d.order_ids) and d.refunded_at is null)
+       and not exists (select 1 from public.stripe_disputes s
+         where s.restaurant_id = v.restaurant_id and s.order_id = v.order_id
+           and s.status not in ('won', 'lost', 'warning_closed'))
+       and not exists (select 1 from public.pickup_ready_jobs x
+         where x.restaurant_id = v.restaurant_id and x.order_id = v.order_id and x.status = 'sending')
+     order by v.purge_after
+     limit 500
+     for update of v skip locked
+  ), gone as (
+    delete from public.order_pickup_private v using due
+     where v.restaurant_id = due.restaurant_id and v.order_id = due.order_id
+    returning v.restaurant_id, v.order_id
+  ), named as (
+    update public.orders o set customer_name = null from gone
+     where o.restaurant_id = gone.restaurant_id and o.id = gone.order_id and o.customer_name is not null
+    returning 1
+  )
+  select count(*) into v_count from gone;
+  return v_count;
+end; $$;
+revoke all on function public.purge_pickup_contacts_v1() from public, anon, authenticated;
+grant execute on function public.purge_pickup_contacts_v1() to service_role;
+
+-- ============================================================================
+-- Saldo, PR 2 of 6: the ledger, caps and lost-card controls (2026-12-10).
+--
+-- A prepaid balance in MXN that the issuing restaurant accepts for its own
+-- sales. Off by default twice over: the tier must carry it
+-- (`plan_limits.allows_saldo`: Servicio, Casa and Grupo) and the owner must
+-- switch it on (`saldo_settings.enabled`). This PR adds no top-up, no spend
+-- path and no screen: only the tables and the primitives PR 3 (loads) and
+-- PR 4 (spend) call. See docs/SPEC.md, "Saldo".
+--
+-- Money is integer centavos, MXN only. The balance is never a stored number:
+-- it is the sum of `saldo_entries`, an append-only journal. Every credit opens
+-- a funding lot (`saldo_lots`, paid or bonus); every debit draws from lots,
+-- bonus first, oldest first (`saldo_lot_draws`). Available = posted − active
+-- holds. Pending loads (`saldo_load_reservations`) reserve cap headroom until
+-- they post, are cancelled, or expire.
+--
+-- The loyalty card's QR is the bearer credential (owner decision 2026-12-08).
+-- An account is linked to one card; deleting the card unlinks it and keeps
+-- every money row, and is refused while a balance or an unsettled operation
+-- remains. A lost card is frozen by a manager or owner; reissuing its QR onto
+-- the same account needs a second, different manager or owner and a funding
+-- evidence reference, and revokes the old code in the same transaction.
+--
+-- Every write is a SECURITY DEFINER function, server-only, that takes
+-- lock_restaurant_money first, is scoped by restaurant, and is idempotent on a
+-- client key: a replay with the same details answers the first result, a
+-- replay with other details is refused. Refusals raise
+-- 'saldo_refused:<code>' (src/lib/saldo/refusal.ts reads them).
+--
+-- Primitives for later PRs (all service_role only):
+--   saldo_available_v1(restaurant)                       may new value be issued here now?
+--   saldo_open_account_v1(restaurant, card)              one account per card
+--   saldo_accept_terms_v1(restaurant, account, version, text_hash, key)
+--   saldo_reserve_load_v1(restaurant, account, amount, channel, cashier, expires_at, key)
+--   saldo_post_load_v1(restaurant, reservation, source_type, source_ref, actor, key)
+--   saldo_cancel_load_v1(restaurant, reservation, reason)
+--   saldo_post_bonus_v1(restaurant, account, amount, source_type, source_ref, actor, key)
+--   saldo_place_hold_v1(restaurant, account, digest, amount, expires_at, source_type, source_ref, key)
+--   saldo_release_hold_v1(restaurant, hold)
+--   saldo_debit_v1(restaurant, account, digest, amount, hold, source_type, source_ref, actor, key)
+--   saldo_balance_v1(restaurant, account)
+--   saldo_freeze_v1(restaurant, account, actor_user, reason, key)
+--   saldo_unfreeze_v1(restaurant, account, actor_user, approver_user, reason, key)
+--   saldo_reissue_card_v1(restaurant, account, actor_user, approver_user, evidence_ref, reason, key)
+--   saldo_configure_v1(restaurant, actor_user, enabled, caps, key)
+-- ============================================================================
+
+-- The tier flag, named by tier and never by rank.
+alter table plan_limits add column if not exists allows_saldo boolean not null default false;
+update plan_limits set allows_saldo = (plan in ('servicio', 'casa', 'grupo'))
+  where allows_saldo is distinct from (plan in ('servicio', 'casa', 'grupo'));
+
+-- The key an account's card hangs from: a card of the account's restaurant.
+create unique index if not exists loyalty_cards_restaurant_card on loyalty_cards(restaurant_id, id);
+
+-- The venue switch and its caps. No row means off. The per-card caps may be
+-- lowered but never raised past the pilot's (MX$1,000 a load, MX$2,000 held,
+-- MX$2,000 loaded per card in any 24 hours). The venue and cashier caps are
+-- the restaurant's own, inside wide bounds.
+create table if not exists saldo_settings (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  enabled boolean not null default false,
+  max_load_cents bigint not null default 100000 check (max_load_cents between 100 and 100000),
+  max_balance_cents bigint not null default 200000 check (max_balance_cents between 100 and 200000),
+  max_card_loads_24h_cents bigint not null default 200000 check (max_card_loads_24h_cents between 100 and 200000),
+  venue_max_exposure_cents bigint not null default 5000000 check (venue_max_exposure_cents between 100 and 100000000),
+  venue_max_loads_24h_cents bigint not null default 2000000 check (venue_max_loads_24h_cents between 100 and 50000000),
+  cashier_max_loads_24h_cents bigint not null default 500000 check (cashier_max_loads_24h_cents between 100 and 5000000),
+  cashier_max_loads_24h_count int not null default 20 check (cashier_max_loads_24h_count between 1 and 500),
+  updated_by uuid,
+  updated_at timestamptz not null default now(),
+  constraint saldo_settings_load_fits check (max_load_cents <= max_balance_cents)
+);
+
+create table if not exists saldo_accounts (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  card_id uuid,
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  status text not null default 'active' check (status in ('active', 'frozen')),
+  frozen_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, id),
+  -- Deleting the card unlinks it; the account and its journal stay.
+  foreign key (restaurant_id, card_id) references loyalty_cards(restaurant_id, id) on delete set null (card_id),
+  constraint saldo_accounts_frozen check ((status = 'frozen') = (frozen_at is not null))
+);
+create unique index if not exists saldo_accounts_one_per_card on saldo_accounts(card_id) where card_id is not null;
+
+create table if not exists saldo_terms_acceptances (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  version text not null check (char_length(btrim(version)) between 1 and 100),
+  text_hash text not null check (text_hash ~ '^[a-f0-9]{64}$'),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  accepted_at timestamptz not null default now(),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id)
+);
+
+-- A load that is coming: it reserves cap headroom until it posts, is
+-- cancelled, or expires. A cash or terminal load names its cashier.
+create table if not exists saldo_load_reservations (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  channel text not null check (channel in ('online', 'cash', 'terminal')),
+  cashier_id uuid,
+  status text not null default 'pending' check (status in ('pending', 'posted', 'cancelled')),
+  expires_at timestamptz not null,
+  posted_at timestamptz,
+  cancelled_at timestamptz,
+  cancel_reason text check (cancel_reason is null or char_length(cancel_reason) <= 500),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  constraint saldo_load_reservations_cashier check ((channel = 'online') = (cashier_id is null)),
+  constraint saldo_load_reservations_state check (
+    (status = 'pending' and posted_at is null and cancelled_at is null)
+    or (status = 'posted' and posted_at is not null and cancelled_at is null)
+    or (status = 'cancelled' and cancelled_at is not null and posted_at is null))
+);
+create index if not exists saldo_load_reservations_window on saldo_load_reservations(restaurant_id, status, created_at);
+
+-- Funds set aside for one sale: available drops, posted does not.
+create table if not exists saldo_holds (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  status text not null default 'active' check (status in ('active', 'released', 'captured')),
+  expires_at timestamptz not null,
+  source_type text not null check (char_length(source_type) between 1 and 40),
+  source_ref text not null check (char_length(source_ref) between 1 and 200),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default now(),
+  settled_at timestamptz,
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  constraint saldo_holds_settled check ((status = 'active') = (settled_at is null))
+);
+create index if not exists saldo_holds_active on saldo_holds(account_id) where status = 'active';
+
+-- The journal. delta_cents moves the posted balance; paid_delta_cents and
+-- bonus_delta_cents split it between the two kinds of value.
+create table if not exists saldo_entries (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  kind text not null check (kind in ('load', 'bonus', 'spend', 'return', 'refund', 'clawback', 'clawback_reversal')),
+  amount_cents bigint not null check (amount_cents > 0),
+  delta_cents bigint not null,
+  paid_delta_cents bigint not null,
+  bonus_delta_cents bigint not null,
+  source_type text not null check (char_length(source_type) between 1 and 40),
+  source_ref text not null check (char_length(source_ref) between 1 and 200),
+  reservation_id uuid,
+  hold_id uuid,
+  -- A return names the spend it gives back (PR 5a adds its foreign key).
+  spend_entry_id uuid,
+  actor text check (actor is null or char_length(actor) <= 320),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, account_id, reservation_id) references saldo_load_reservations(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, hold_id) references saldo_holds(restaurant_id, account_id, id),
+  constraint saldo_entries_shape check (
+    (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+      and reservation_id is not null and hold_id is null)
+    or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+      and reservation_id is null and hold_id is null)
+    or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+      and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+    or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+      and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+      and source_type = 'refund_allocation')
+    or (kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+      and reservation_id is null and hold_id is null and source_type = 'saldo_refund')
+    or (kind = 'clawback' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+      and reservation_id is null and hold_id is null and source_type = 'saldo_clawback')
+    or (kind = 'clawback_reversal' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+      and reservation_id is null and hold_id is null and source_type = 'saldo_clawback')),
+  constraint saldo_entries_return_link check ((kind = 'return') = (spend_entry_id is not null))
+);
+create unique index if not exists saldo_entries_load_once on saldo_entries(reservation_id) where kind = 'load';
+create unique index if not exists saldo_entries_hold_once on saldo_entries(hold_id) where hold_id is not null;
+-- One entry per source and kind: a funding receipt credits once, a payment debits once.
+create unique index if not exists saldo_entries_source_once on saldo_entries(restaurant_id, kind, source_type, source_ref);
+create index if not exists saldo_entries_account on saldo_entries(account_id, created_at, id);
+
+-- What each credit funded, and what each debit drew from it.
+create table if not exists saldo_lots (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  entry_id uuid not null unique,
+  kind text not null check (kind in ('paid', 'bonus')),
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id)
+);
+create index if not exists saldo_lots_account on saldo_lots(account_id, kind, created_at, id);
+
+create table if not exists saldo_lot_draws (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  entry_id uuid not null,
+  lot_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  unique (entry_id, lot_id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id)
+);
+create index if not exists saldo_lot_draws_lot on saldo_lot_draws(lot_id);
+
+-- Every staff decision: the switch, a freeze, an unfreeze, a reissue.
+create table if not exists saldo_audit (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid,
+  action text not null check (action in ('configure', 'freeze', 'unfreeze', 'reissue')),
+  actor_id uuid not null,
+  actor_role text not null check (actor_role in ('owner', 'manager')),
+  approver_id uuid,
+  approver_role text check (approver_role is null or approver_role in ('owner', 'manager')),
+  evidence_ref text check (evidence_ref is null or char_length(btrim(evidence_ref)) between 3 and 200),
+  reason text check (reason is null or char_length(reason) <= 500),
+  detail jsonb not null default '{}'::jsonb,
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  constraint saldo_audit_account check ((action = 'configure') = (account_id is null)),
+  -- Unfreezing and reissuing each need a second, different manager or owner.
+  constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
+    or (approver_id is not null and approver_id <> actor_id and approver_role is not null)),
+  constraint saldo_audit_reissue check (action <> 'reissue' or evidence_ref is not null)
+);
+create index if not exists saldo_audit_account on saldo_audit(account_id, created_at);
+
+-- Saldo, PR 3 of 6: how money comes in. A funding is one load's evidence and
+-- receipt: the rail it came by, the unique reference of that rail (a Stripe
+-- Checkout session, a cash funding's own id, a terminal voucher), and once it
+-- is credited, its journal entry and its receipt folio. Loads stay outside
+-- orders and payments: a top-up is a liability, never a sale.
+create table if not exists saldo_fundings (
+  id uuid primary key,
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  reservation_id uuid not null unique,
+  rail text not null check (rail in ('stripe_checkout', 'cash', 'terminal')),
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  status text not null default 'pending' check (status in ('pending', 'credited', 'cancelled', 'refund_due')),
+  source_ref text check (source_ref is null or char_length(source_ref) between 4 and 200),
+  stripe_account_id text,
+  livemode boolean,
+  stripe_params jsonb,
+  stripe_payment_intent text,
+  cash_shift_id uuid,
+  cashier_id uuid,
+  entry_id uuid unique,
+  folio bigint check (folio is null or folio > 0),
+  failure_reason text check (failure_reason is null or char_length(failure_reason) <= 100),
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  credited_at timestamptz,
+  settled_at timestamptz,
+  unique (restaurant_id, id),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, rail, source_ref),
+  unique (restaurant_id, folio),
+  foreign key (restaurant_id, account_id, reservation_id) references saldo_load_reservations(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  foreign key (restaurant_id, cash_shift_id) references cash_shifts(restaurant_id, id),
+  constraint saldo_fundings_rail check (
+    (rail = 'stripe_checkout' and stripe_account_id is not null and livemode is not null and stripe_params is not null
+      and cashier_id is null and cash_shift_id is null)
+    or (rail = 'cash' and cashier_id is not null and cash_shift_id is not null and source_ref is not null
+      and stripe_account_id is null and stripe_payment_intent is null)
+    or (rail = 'terminal' and cashier_id is not null and cash_shift_id is null and source_ref is not null
+      and stripe_account_id is null and stripe_payment_intent is null)),
+  constraint saldo_fundings_state check (
+    (status = 'pending' and entry_id is null and folio is null and credited_at is null and settled_at is null)
+    or (status = 'credited' and entry_id is not null and folio is not null and credited_at is not null
+      and settled_at is null and (rail <> 'stripe_checkout' or (stripe_payment_intent is not null and source_ref is not null)))
+    or (status = 'cancelled' and entry_id is null and folio is null and settled_at is not null)
+    or (status = 'refund_due' and entry_id is null and folio is null and settled_at is not null
+      and stripe_payment_intent is not null and source_ref is not null))
+);
+create index if not exists saldo_fundings_open on saldo_fundings(rail, status, created_at) where status = 'pending';
+create index if not exists saldo_fundings_shift on saldo_fundings(cash_shift_id) where cash_shift_id is not null;
+
+-- Money captured that cannot be credited (over the balance cap when it
+-- posts, or its reservation already cancelled): one same-source refund per
+-- funding, sent on the connected account it was taken on.
+create table if not exists saldo_refund_obligations (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  funding_id uuid not null unique,
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  reason text not null check (char_length(reason) between 1 and 100),
+  stripe_account_id text not null,
+  livemode boolean not null,
+  stripe_payment_intent text not null,
+  status text not null default 'due' check (status in ('due', 'retrying', 'refunded', 'failed')),
+  stripe_refund_id text unique,
+  idempotency_key text not null unique,
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  created_at timestamptz not null default clock_timestamp(),
+  completed_at timestamptz,
+  unique (restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  constraint saldo_refund_obligations_state check ((status in ('due', 'retrying')) = (completed_at is null)
+    and (status not in ('retrying', 'refunded') or stripe_refund_id is not null))
+);
+create index if not exists saldo_refund_obligations_due on saldo_refund_obligations(created_at) where status = 'due';
+
+-- Saldo, PR 5b: a top-up given back. The refund takes its value off the balance
+-- in the transaction that creates it, from that top-up's own lot only; from
+-- then on it is money owed to the customer. A failed one is still owed.
+create table if not exists saldo_refunds (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  funding_id uuid not null,
+  lot_id uuid not null,
+  entry_id uuid not null unique,
+  rail text not null check (rail in ('stripe_checkout', 'cash', 'terminal')),
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  status text not null default 'pending' check (status in ('pending', 'succeeded', 'failed')),
+  actor_id uuid not null,
+  actor_role text not null check (actor_role in ('owner', 'manager')),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  completed_at timestamptz,
+  unique (restaurant_id, id),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  constraint saldo_refunds_state check ((status = 'pending') = (completed_at is null))
+);
+create index if not exists saldo_refunds_funding on saldo_refunds(funding_id);
+create index if not exists saldo_refunds_account on saldo_refunds(account_id);
+
+-- Each time Stripe is asked to send a refund: of a top-up, or of a captured
+-- load owed back when its first try failed (that try stays on the obligation).
+-- At most one is open or succeeded per refund.
+create table if not exists saldo_refund_attempts (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  refund_id uuid,
+  obligation_id uuid,
+  attempt_no int not null check (attempt_no > 0),
+  funding_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  stripe_account_id text not null,
+  livemode boolean not null,
+  stripe_payment_intent text not null,
+  idempotency_key text not null unique,
+  status text not null default 'pending' check (status in ('pending', 'succeeded', 'failed')),
+  stripe_refund_id text unique,
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  actor_id uuid not null,
+  actor_role text not null check (actor_role in ('owner', 'manager')),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  completed_at timestamptz,
+  unique (restaurant_id, client_key),
+  unique (refund_id, attempt_no),
+  unique (obligation_id, attempt_no),
+  foreign key (restaurant_id, refund_id) references saldo_refunds(restaurant_id, id),
+  foreign key (restaurant_id, obligation_id) references saldo_refund_obligations(restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  constraint saldo_refund_attempts_case check ((refund_id is null) <> (obligation_id is null)),
+  constraint saldo_refund_attempts_state check ((status = 'pending') = (completed_at is null)
+    and (status = 'pending' or stripe_refund_id is not null))
+);
+create unique index if not exists saldo_refund_attempts_refund_live on saldo_refund_attempts(refund_id)
+  where refund_id is not null and status in ('pending', 'succeeded');
+create unique index if not exists saldo_refund_attempts_obligation_live on saldo_refund_attempts(obligation_id)
+  where obligation_id is not null and status in ('pending', 'succeeded');
+create index if not exists saldo_refund_attempts_due on saldo_refund_attempts(created_at) where status = 'pending';
+
+-- Money handed back by a person: cash out of an open shift's drawer, or a
+-- return on the restaurant's terminal. Once per refund, written once.
+create table if not exists saldo_refund_payouts (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  refund_id uuid unique,
+  obligation_id uuid unique,
+  method text not null check (method in ('cash', 'terminal')),
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  cash_shift_id uuid,
+  terminal_ref text check (terminal_ref is null or char_length(terminal_ref) between 4 and 100),
+  actor_id uuid not null,
+  actor_role text not null check (actor_role in ('owner', 'manager')),
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  paid_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  unique (restaurant_id, terminal_ref),
+  foreign key (restaurant_id, refund_id) references saldo_refunds(restaurant_id, id),
+  foreign key (restaurant_id, obligation_id) references saldo_refund_obligations(restaurant_id, id),
+  foreign key (restaurant_id, cash_shift_id) references cash_shifts(restaurant_id, id),
+  constraint saldo_refund_payouts_case check ((refund_id is null) <> (obligation_id is null)),
+  constraint saldo_refund_payouts_evidence check (
+    (method = 'cash' and cash_shift_id is not null and terminal_ref is null)
+    or (method = 'terminal' and cash_shift_id is null and terminal_ref is not null))
+);
+create index if not exists saldo_refund_payouts_shift on saldo_refund_payouts(cash_shift_id) where cash_shift_id is not null;
+
+-- Saldo, PR 5c: money pulled back through Stripe on a top-up's charge, other
+-- than by a refund of ours: a dispute (one row per case) or a refund made by
+-- hand in Stripe's dashboard (one per Stripe refund). Its amount is split
+-- between what it found left on that top-up's own lot (frozen while a dispute
+-- is open, debited once it is final) and what was no longer there (the
+-- shortfall, which the restaurant bears). A top-up never credited has no lot,
+-- so nothing of it is frozen, debited or short.
+create index if not exists saldo_fundings_charge on saldo_fundings(stripe_payment_intent) where stripe_payment_intent is not null;
+create table if not exists saldo_clawbacks (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  funding_id uuid not null,
+  lot_id uuid,
+  livemode boolean not null,
+  source text not null check (source in ('dispute', 'refund')),
+  dispute_id uuid unique references stripe_disputes(id),
+  stripe_refund_id text unique,
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  -- open: waits for Stripe. review: what Stripe reports contradicts the
+  -- top-up, so it stays frozen for a person. applied: the money is gone.
+  -- released: the money came back, or never left.
+  status text not null check (status in ('open', 'review', 'applied', 'released')),
+  provider_status text not null,
+  frozen_cents bigint not null default 0 check (frozen_cents >= 0),
+  debited_cents bigint not null default 0 check (debited_cents >= 0),
+  shortfall_cents bigint not null default 0 check (shortfall_cents >= 0),
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp(),
+  settled_at timestamptz,
+  unique (restaurant_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id),
+  constraint saldo_clawbacks_source check ((source = 'dispute') = (dispute_id is not null)
+    and (source = 'refund') = (stripe_refund_id is not null)),
+  constraint saldo_clawbacks_refund check (source = 'dispute' or status in ('applied', 'released')),
+  constraint saldo_clawbacks_settled check ((status in ('open', 'review')) = (settled_at is null)),
+  constraint saldo_clawbacks_sum check (
+    (lot_id is null and frozen_cents = 0 and debited_cents = 0 and shortfall_cents = 0)
+    or (lot_id is not null and (
+      (status in ('open', 'review') and debited_cents = 0 and frozen_cents + shortfall_cents = amount_cents)
+      or (status = 'applied' and frozen_cents = 0 and debited_cents + shortfall_cents = amount_cents)
+      or (status = 'released' and frozen_cents = 0 and debited_cents = 0 and shortfall_cents = 0))))
+);
+-- A case in review that the platform admin settled (saldo_resolve_clawback_v1):
+-- who, why, and the facts they knew, so the same facts never reopen it.
+alter table saldo_clawbacks add column if not exists resolved_by uuid;
+alter table saldo_clawbacks add column if not exists resolved_at timestamptz;
+alter table saldo_clawbacks add column if not exists resolution_note text check (char_length(resolution_note) between 3 and 500);
+alter table saldo_clawbacks add column if not exists resolved_evidence text;
+create index if not exists saldo_clawbacks_lot on saldo_clawbacks(lot_id) where lot_id is not null;
+create index if not exists saldo_clawbacks_account on saldo_clawbacks(account_id);
+create index if not exists saldo_clawbacks_funding on saldo_clawbacks(funding_id);
+
+-- A top-up's charge whose refunds must be read from Stripe again: an event
+-- only says to look. Written before Stripe hears 200; removed once every
+-- refund read is recorded and no newer event came (generation).
+create table if not exists saldo_charge_reads (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  funding_id uuid not null unique,
+  stripe_account_id text not null,
+  livemode boolean not null,
+  stripe_payment_intent text not null,
+  generation int not null default 1 check (generation > 0),
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  created_at timestamptz not null default clock_timestamp(),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id)
+);
+create index if not exists saldo_charge_reads_due on saldo_charge_reads(created_at, id);
+
+-- Server only, and read only for the server: every write is a function below.
+alter table saldo_settings enable row level security;
+alter table saldo_accounts enable row level security;
+alter table saldo_terms_acceptances enable row level security;
+alter table saldo_load_reservations enable row level security;
+alter table saldo_holds enable row level security;
+alter table saldo_entries enable row level security;
+alter table saldo_lots enable row level security;
+alter table saldo_lot_draws enable row level security;
+alter table saldo_audit enable row level security;
+alter table saldo_fundings enable row level security;
+alter table saldo_refund_obligations enable row level security;
+alter table saldo_refunds enable row level security;
+alter table saldo_refund_attempts enable row level security;
+alter table saldo_refund_payouts enable row level security;
+alter table saldo_clawbacks enable row level security;
+alter table saldo_charge_reads enable row level security;
+revoke all on saldo_settings from anon;
+revoke all on saldo_accounts from anon;
+revoke all on saldo_terms_acceptances from anon;
+revoke all on saldo_load_reservations from anon;
+revoke all on saldo_holds from anon;
+revoke all on saldo_entries from anon;
+revoke all on saldo_lots from anon;
+revoke all on saldo_lot_draws from anon;
+revoke all on saldo_audit from anon;
+revoke all on saldo_fundings from anon;
+revoke all on saldo_refund_obligations from anon;
+revoke all on saldo_refunds from anon;
+revoke all on saldo_refund_attempts from anon;
+revoke all on saldo_refund_payouts from anon;
+revoke all on saldo_clawbacks from anon;
+revoke all on saldo_charge_reads from anon;
+do $$ declare t text; begin
+  foreach t in array array['saldo_settings', 'saldo_accounts', 'saldo_terms_acceptances', 'saldo_load_reservations',
+    'saldo_holds', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_fundings',
+    'saldo_refund_obligations', 'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts',
+    'saldo_clawbacks', 'saldo_charge_reads'] loop
+    execute format('revoke all on public.%I from public, anon, authenticated, service_role', t);
+    execute format('grant select on public.%I to service_role', t);
+  end loop;
+end $$;
+-- The recovery job counts a stuck row's failed attempts with a plain update:
+-- that one column, and the guard trigger (saldo_guard_funding_v1) keeps every
+-- other column of a funding or refund obligation frozen (PR 3).
+grant update (recovery_failures) on public.saldo_fundings to service_role;
+grant update (recovery_failures) on public.saldo_refund_obligations to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- The journal, its lots, their draws, the audit and the terms are written once.
+-- A restaurant's own deletion cascades through them (and is refused while a
+-- balance remains, below); nothing else may change or remove a row.
+create or replace function public.saldo_guard_immutable_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' and pg_catalog.pg_trigger_depth() > 1
+    and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+  raise exception 'saldo ledger rows are immutable';
+end $$;
+revoke all on function public.saldo_guard_immutable_v1() from public, anon, authenticated, service_role;
+do $$ declare t text; begin
+  foreach t in array array['saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_terms_acceptances'] loop
+    execute format('drop trigger if exists saldo_guard_immutable on public.%I', t);
+    execute format('create trigger saldo_guard_immutable before update or delete on public.%I
+      for each row execute function public.saldo_guard_immutable_v1()', t);
+  end loop;
+end $$;
+
+-- Accounts, reservations and holds change state only forward, and nothing
+-- else about them ever changes. An account loses its card only when the card
+-- is deleted (the foreign key sets it null).
+create or replace function public.saldo_guard_state_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if tg_table_name = 'saldo_accounts' then
+    if (new.id, new.restaurant_id, new.currency, new.created_at) is distinct from
+       (old.id, old.restaurant_id, old.currency, old.created_at)
+      or (new.card_id is distinct from old.card_id and new.card_id is not null) then
+      raise exception 'saldo account identity is immutable';
+    end if;
+  elsif tg_table_name = 'saldo_load_reservations' then
+    if old.status <> 'pending' or (to_jsonb(new) - array['status', 'posted_at', 'cancelled_at', 'cancel_reason'])
+      is distinct from (to_jsonb(old) - array['status', 'posted_at', 'cancelled_at', 'cancel_reason']) then
+      raise exception 'a settled saldo load reservation is immutable';
+    end if;
+  elsif tg_table_name = 'saldo_holds' then
+    if old.status <> 'active' or (to_jsonb(new) - array['status', 'settled_at'])
+      is distinct from (to_jsonb(old) - array['status', 'settled_at']) then
+      raise exception 'a settled saldo hold is immutable';
+    end if;
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_state_v1() from public, anon, authenticated, service_role;
+do $$ declare t text; begin
+  foreach t in array array['saldo_accounts', 'saldo_load_reservations', 'saldo_holds'] loop
+    execute format('drop trigger if exists saldo_guard_state on public.%I', t);
+    execute format('create trigger saldo_guard_state before update or delete on public.%I
+      for each row execute function public.saldo_guard_state_v1()', t);
+  end loop;
+end $$;
+
+-- An account's figures, in centavos. Posted is the journal; held is whatever
+-- of it cannot be used now: active, unexpired holds and the value an open
+-- dispute froze (PR 5c), so posted minus held is available everywhere; pending
+-- is pending, unexpired loads. Internal: callers hold the money lock.
+create or replace function public.saldo_figures_v1(p_account uuid)
+returns table (posted_cents bigint, paid_cents bigint, bonus_cents bigint, held_cents bigint, pending_cents bigint)
+language sql stable security definer set search_path = '' as $$
+  select coalesce(sum(e.delta_cents), 0)::bigint, coalesce(sum(e.paid_delta_cents), 0)::bigint,
+         coalesce(sum(e.bonus_delta_cents), 0)::bigint,
+         coalesce((select sum(h.amount_cents) from public.saldo_holds h
+           where h.account_id = p_account and h.status = 'active' and h.expires_at > pg_catalog.now()), 0)::bigint
+           + coalesce((select sum(c.frozen_cents) from public.saldo_clawbacks c where c.account_id = p_account), 0)::bigint,
+         coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+           where r.account_id = p_account and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)::bigint
+    from public.saldo_entries e where e.account_id = p_account;
+$$;
+revoke all on function public.saldo_figures_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Whether Stripe already returned everything a top-up's charge brought in,
+-- through a lost dispute or refunds made there, with refunds of ours that
+-- arrived (PR 5c). A refund of ours that failed, or that Stripe will not take
+-- because nothing is left on the charge, is then no longer owed: the customer
+-- has the money, and paying it again is refused. Internal.
+create or replace function public.saldo_charge_returned_v1(p_funding uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.saldo_clawbacks c where c.funding_id = p_funding and c.status = 'applied')
+    and coalesce((select sum(c.amount_cents) from public.saldo_clawbacks c
+        where c.funding_id = p_funding and c.status = 'applied'), 0)
+      + coalesce((select sum(r.amount_cents) from public.saldo_refunds r
+        where r.funding_id = p_funding and r.status = 'succeeded'), 0)
+      >= (select f.amount_cents from public.saldo_fundings f where f.id = p_funding);
+$$;
+revoke all on function public.saldo_charge_returned_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Whether a balance or an unsettled operation remains: any posted value, any
+-- pending load (expired or not: a late capture can still arrive), any active,
+-- unexpired hold. For one card, or (p_card null) the whole restaurant.
+create or replace function public.saldo_outstanding_v1(p_restaurant uuid, p_card uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.saldo_accounts a
+     where a.restaurant_id = p_restaurant and (p_card is null or a.card_id = p_card)
+       and ((select coalesce(sum(e.delta_cents), 0) from public.saldo_entries e where e.account_id = a.id) <> 0
+         or exists (select 1 from public.saldo_load_reservations r where r.account_id = a.id and r.status = 'pending')
+         or exists (select 1 from public.saldo_holds h where h.account_id = a.id and h.status = 'active'
+           and h.expires_at > pg_catalog.now())
+         -- A captured load still owed back to the customer (PR 3).
+         or exists (select 1 from public.saldo_refund_obligations o join public.saldo_fundings f on f.id = o.funding_id
+           where f.account_id = a.id and o.status <> 'refunded'
+             and not (o.status in ('due', 'failed') and public.saldo_charge_returned_v1(o.funding_id)))
+         -- A top-up refund that has not reached the customer (PR 5b).
+         or exists (select 1 from public.saldo_refunds x where x.account_id = a.id and x.status <> 'succeeded'
+           and not (x.status = 'failed' and public.saldo_charge_returned_v1(x.funding_id)))
+         -- A dispute of a top-up still open, or refunds Stripe made still to be
+         -- read (PR 5c). They keep the restaurant, not the card: what a dispute
+         -- froze is on the balance, and the rest is the restaurant's own loss.
+         or (p_card is null and (
+           exists (select 1 from public.saldo_clawbacks c where c.account_id = a.id and c.status in ('open', 'review'))
+           or exists (select 1 from public.saldo_charge_reads q join public.saldo_fundings f on f.id = q.funding_id
+             where f.account_id = a.id)))));
+$$;
+revoke all on function public.saldo_outstanding_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_outstanding_v1(uuid, uuid) to service_role;
+
+-- A card or a restaurant that still owes saldo cannot be deleted, by any path.
+create or replace function public.saldo_block_delete_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_table_name = 'restaurants' then
+    if public.saldo_outstanding_v1(old.id, null) then raise exception 'saldo_refused:restaurant_has_balance'; end if;
+  elsif public.saldo_outstanding_v1(old.restaurant_id, old.id) then
+    raise exception 'saldo_refused:card_has_balance';
+  end if;
+  return old;
+end $$;
+revoke all on function public.saldo_block_delete_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_block_delete on restaurants;
+create trigger saldo_block_delete before delete on restaurants
+  for each row execute function public.saldo_block_delete_v1();
+drop trigger if exists saldo_block_delete on loyalty_cards;
+create trigger saldo_block_delete before delete on loyalty_cards
+  for each row execute function public.saldo_block_delete_v1();
+
+-- Whether new value may be issued here now: the tier carries saldo (an
+-- expired trial counts as Carta), the owner switched it on, the subscription
+-- is not locked, the restaurant is not closing, and it sells in MXN.
+-- Spending, holds and posting an already-reserved load do not ask: a
+-- downgrade or a pause stops new loads, never what a customer already holds.
+create or replace function public.saldo_available_v1(p_restaurant uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.plan_limits l
+      where l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_saldo)
+    and coalesce((select s.enabled from public.saldo_settings s where s.restaurant_id = p_restaurant), false)
+    and exists (select 1 from public.restaurants r where r.id = p_restaurant
+      and r.plan_status is distinct from 'locked' and r.closing_at is null and r.currency = 'MXN');
+$$;
+revoke all on function public.saldo_available_v1(uuid) from public, anon, authenticated;
+grant execute on function public.saldo_available_v1(uuid) to service_role;
+
+-- The role a login holds here, if it is one of p_roles: the restaurant's
+-- owner, or a staff row. The row is held FOR SHARE until the caller commits,
+-- so a removal cannot slip between the check and the write. Internal.
+create or replace function public.saldo_staff_role_v1(p_restaurant uuid, p_user uuid, p_roles text[])
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare v_role text;
+begin
+  if p_user is null then return null; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user for share;
+  if found and 'owner' = any(p_roles) then return 'owner'; end if;
+  select st.role into v_role from public.staff st
+   where st.restaurant_id = p_restaurant and st.user_id = p_user and st.role = any(p_roles) for share;
+  return v_role;
+end $$;
+revoke all on function public.saldo_staff_role_v1(uuid, uuid, text[]) from public, anon, authenticated, service_role;
+
+-- A client key is the caller's idempotency key: 8 to 200 characters.
+create or replace function public.saldo_check_key_v1(p_client_key text)
+returns void language plpgsql immutable security definer set search_path = '' as $$
+begin
+  if p_client_key is null or char_length(p_client_key) not between 8 and 200 then
+    raise exception 'saldo_refused:client_key';
+  end if;
+end $$;
+revoke all on function public.saldo_check_key_v1(text) from public, anon, authenticated, service_role;
+
+-- An account as its callers see it, in centavos. Null when the account is not
+-- this restaurant's. Read-only and lock-free: a screen's view, never a
+-- writer's check (writers re-read under the lock).
+create or replace function public.saldo_balance_v1(p_restaurant uuid, p_account uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('account_id', a.id, 'card_id', a.card_id, 'status', a.status, 'currency', a.currency,
+      'posted_cents', f.posted_cents, 'paid_cents', f.paid_cents, 'bonus_cents', f.bonus_cents,
+      'held_cents', f.held_cents - c.frozen_cents, 'disputed_cents', c.frozen_cents, 'pending_cents', f.pending_cents,
+      'available_cents', f.posted_cents - f.held_cents)
+    from public.saldo_accounts a cross join lateral public.saldo_figures_v1(a.id) f
+      cross join lateral (select coalesce(sum(x.frozen_cents), 0)::bigint as frozen_cents
+        from public.saldo_clawbacks x where x.account_id = a.id) c
+   where a.restaurant_id = p_restaurant and a.id = p_account;
+$$;
+revoke all on function public.saldo_balance_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_balance_v1(uuid, uuid) to service_role;
+
+-- One account per card, opened only where saldo can be issued. Asking again
+-- answers the same account.
+create or replace function public.saldo_open_account_v1(p_restaurant uuid, p_card uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.loyalty_cards c where c.restaurant_id = p_restaurant and c.id = p_card for share;
+  if not found then raise exception 'saldo_refused:card'; end if;
+  select a.id into v_id from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.card_id = p_card;
+  if v_id is not null then return jsonb_build_object('account_id', v_id, 'created', false); end if;
+  if not public.saldo_available_v1(p_restaurant) then raise exception 'saldo_refused:unavailable'; end if;
+  insert into public.saldo_accounts (restaurant_id, card_id) values (p_restaurant, p_card) returning id into v_id;
+  return jsonb_build_object('account_id', v_id, 'created', true);
+end $$;
+revoke all on function public.saldo_open_account_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_open_account_v1(uuid, uuid) to service_role;
+
+-- The terms a customer accepted before funding: their version and the hash of
+-- the exact text shown. A load needs one on the account.
+create or replace function public.saldo_accept_terms_v1(p_restaurant uuid, p_account uuid, p_version text,
+  p_text_hash text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_row public.saldo_terms_acceptances;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'version', p_version, 'text', p_text_hash)::text);
+  select * into v_row from public.saldo_terms_acceptances t where t.restaurant_id = p_restaurant and t.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('acceptance_id', v_row.id, 'replayed', true);
+  end if;
+  perform 1 from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  insert into public.saldo_terms_acceptances (restaurant_id, account_id, version, text_hash, client_key, request_hash)
+    values (p_restaurant, p_account, p_version, p_text_hash, p_client_key, v_hash) returning * into v_row;
+  return jsonb_build_object('acceptance_id', v_row.id, 'replayed', false);
+end $$;
+revoke all on function public.saldo_accept_terms_v1(uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_accept_terms_v1(uuid, uuid, text, text, text) to service_role;
+
+-- Reserve room for a load before the money is taken. Every cap is checked
+-- here, under the lock, counting other pending loads:
+--   per load        amount <= max_load_cents
+--   balance         posted + pending + amount <= max_balance_cents
+--   card, 24 hours  loads posted in the last 24 hours + pending + amount <= max_card_loads_24h_cents
+--   venue exposure  every account's posted + pending + amount <= venue_max_exposure_cents
+--   venue, 24 hours the same 24-hour sum over the restaurant <= venue_max_loads_24h_cents
+--   cashier         a cash or terminal load: the cashier's 24-hour sum and count
+-- A pending load stops reserving when it expires; posting it after that
+-- re-checks the rolling caps and exposure (PR 3 turns a refusal there into a same-source refund).
+create or replace function public.saldo_reserve_load_v1(p_restaurant uuid, p_account uuid, p_amount_cents bigint,
+  p_channel text, p_cashier uuid, p_expires_at timestamptz, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_row public.saldo_load_reservations; v_account public.saldo_accounts;
+  v_caps public.saldo_settings; v_fig record; v_since timestamptz := pg_catalog.now() - interval '24 hours';
+  v_sum bigint; v_count int;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'amount', p_amount_cents, 'channel', p_channel,
+    'cashier', p_cashier, 'expires', p_expires_at)::text);
+  select * into v_row from public.saldo_load_reservations r where r.restaurant_id = p_restaurant and r.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('reservation_id', v_row.id, 'status', v_row.status, 'amount_cents', v_row.amount_cents,
+      'expires_at', v_row.expires_at, 'replayed', true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  if not public.saldo_available_v1(p_restaurant) then raise exception 'saldo_refused:unavailable'; end if;
+  if not exists (select 1 from public.saldo_terms_acceptances t where t.account_id = v_account.id) then
+    raise exception 'saldo_refused:terms';
+  end if;
+  if p_channel is null or p_channel not in ('online', 'cash', 'terminal') then raise exception 'saldo_refused:channel'; end if;
+  if (p_channel = 'online') <> (p_cashier is null) then raise exception 'saldo_refused:cashier'; end if;
+  if p_cashier is not null and public.saldo_staff_role_v1(p_restaurant, p_cashier, array['owner', 'manager', 'cashier']) is null then
+    raise exception 'saldo_refused:cashier';
+  end if;
+  if p_expires_at is null or p_expires_at <= pg_catalog.now() or p_expires_at > pg_catalog.now() + interval '24 hours' then
+    raise exception 'saldo_refused:expiry';
+  end if;
+  select * into v_caps from public.saldo_settings s where s.restaurant_id = p_restaurant;
+  if p_amount_cents is null or p_amount_cents <= 0 or p_amount_cents > v_caps.max_load_cents then
+    raise exception 'saldo_refused:cap_load';
+  end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if v_fig.posted_cents + v_fig.pending_cents + p_amount_cents > v_caps.max_balance_cents then
+    raise exception 'saldo_refused:cap_balance';
+  end if;
+  -- Gross loads in a rolling 24 hours: posted ones by when they posted, and
+  -- every pending one still reserving.
+  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+   where r.account_id = v_account.id and ((r.status = 'posted' and r.posted_at > v_since)
+     or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+  if v_sum + p_amount_cents > v_caps.max_card_loads_24h_cents then raise exception 'saldo_refused:cap_card_24h'; end if;
+  select coalesce(sum(e.delta_cents), 0) + coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+      where r.restaurant_id = p_restaurant and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)
+    into v_sum from public.saldo_entries e where e.restaurant_id = p_restaurant;
+  if v_sum + p_amount_cents > v_caps.venue_max_exposure_cents then raise exception 'saldo_refused:cap_venue_exposure'; end if;
+  select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+   where r.restaurant_id = p_restaurant and ((r.status = 'posted' and r.posted_at > v_since)
+     or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+  if v_sum + p_amount_cents > v_caps.venue_max_loads_24h_cents then raise exception 'saldo_refused:cap_venue_24h'; end if;
+  if p_cashier is not null then
+    select coalesce(sum(r.amount_cents), 0), count(*) into v_sum, v_count from public.saldo_load_reservations r
+     where r.restaurant_id = p_restaurant and r.cashier_id = p_cashier and r.created_at > v_since and r.status <> 'cancelled';
+    if v_sum + p_amount_cents > v_caps.cashier_max_loads_24h_cents or v_count + 1 > v_caps.cashier_max_loads_24h_count then
+      raise exception 'saldo_refused:cap_cashier';
+    end if;
+  end if;
+  insert into public.saldo_load_reservations (restaurant_id, account_id, amount_cents, channel, cashier_id, expires_at,
+      client_key, request_hash)
+    values (p_restaurant, v_account.id, p_amount_cents, p_channel, p_cashier, p_expires_at, p_client_key, v_hash)
+    returning * into v_row;
+  return jsonb_build_object('reservation_id', v_row.id, 'status', v_row.status, 'amount_cents', v_row.amount_cents,
+    'expires_at', v_row.expires_at, 'replayed', false);
+end $$;
+revoke all on function public.saldo_reserve_load_v1(uuid, uuid, bigint, text, uuid, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.saldo_reserve_load_v1(uuid, uuid, bigint, text, uuid, timestamptz, text) to service_role;
+
+-- An entry as every writer answers it.
+create or replace function public.saldo_entry_result_v1(p_entry public.saldo_entries, p_replayed boolean)
+returns jsonb language sql immutable security definer set search_path = '' as $$
+  select jsonb_build_object('entry_id', p_entry.id, 'account_id', p_entry.account_id, 'kind', p_entry.kind,
+    'amount_cents', p_entry.amount_cents, 'paid_cents', p_entry.paid_delta_cents, 'bonus_cents', p_entry.bonus_delta_cents,
+    'replayed', p_replayed);
+$$;
+revoke all on function public.saldo_entry_result_v1(public.saldo_entries, boolean) from public, anon, authenticated, service_role;
+
+-- Post a reserved load once its money is proven (PR 3: a verified Stripe
+-- capture, a terminal reference, or cash against an open shift). Opens one
+-- paid lot. The funding source credits once: (source_type, source_ref) is
+-- unique, and a reservation posts once. Posting does not ask whether saldo is
+-- still offered, nor whether the account was frozen since: the money was
+-- already received and belongs on the account (a frozen account cannot spend
+-- it). It re-checks the balance cap, and once the reservation has expired
+-- (it no longer held its room) the rolling card, venue and cashier caps and
+-- the venue exposure; a refusal there on captured money becomes one refund
+-- obligation (PR 3).
+create or replace function public.saldo_post_load_v1(p_restaurant uuid, p_reservation uuid, p_source_type text,
+  p_source_ref text, p_actor text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_entry public.saldo_entries; v_res public.saldo_load_reservations;
+  v_caps public.saldo_settings; v_fig record; v_since timestamptz := pg_catalog.now() - interval '24 hours';
+  v_sum bigint; v_count int;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'load', 'reservation', p_reservation, 'source_type', p_source_type,
+    'source_ref', p_source_ref, 'actor', p_actor)::text);
+  select * into v_entry from public.saldo_entries e where e.restaurant_id = p_restaurant and e.client_key = p_client_key;
+  if found then
+    if v_entry.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_entry_result_v1(v_entry, true);
+  end if;
+  select * into v_res from public.saldo_load_reservations r where r.restaurant_id = p_restaurant and r.id = p_reservation;
+  if not found then raise exception 'saldo_refused:reservation'; end if;
+  perform 1 from public.saldo_accounts a where a.id = v_res.account_id for update;
+  select * into v_res from public.saldo_load_reservations r where r.id = p_reservation for update;
+  if v_res.status = 'cancelled' then raise exception 'saldo_refused:reservation_cancelled'; end if;
+  if v_res.status = 'posted' then raise exception 'saldo_refused:already_posted'; end if;
+  select * into v_caps from public.saldo_settings s where s.restaurant_id = p_restaurant;
+  if v_caps.restaurant_id is null then raise exception 'saldo_refused:unavailable'; end if;
+  select * into v_fig from public.saldo_figures_v1(v_res.account_id);
+  if v_fig.posted_cents + v_res.amount_cents > v_caps.max_balance_cents then raise exception 'saldo_refused:cap_balance'; end if;
+  -- An expired reservation stopped holding its room, and loads since may have
+  -- used it (Codex review of #887): the rolling caps and the venue exposure
+  -- again, as of now. A reservation still live held its room all along, so it
+  -- posts even when these caps were lowered since; for that reason the live
+  -- ones count here, or an expired load would take the room they were
+  -- promised. This one is pending and expired, so it never counts itself.
+  if v_res.expires_at <= pg_catalog.now() then
+    if v_fig.posted_cents + v_fig.pending_cents + v_res.amount_cents > v_caps.max_balance_cents then
+      raise exception 'saldo_refused:cap_balance';
+    end if;
+    select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+     where r.account_id = v_res.account_id and ((r.status = 'posted' and r.posted_at > v_since)
+       or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+    if v_sum + v_res.amount_cents > v_caps.max_card_loads_24h_cents then raise exception 'saldo_refused:cap_card_24h'; end if;
+    select coalesce(sum(e.delta_cents), 0) + coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+        where r.restaurant_id = p_restaurant and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)
+      into v_sum from public.saldo_entries e where e.restaurant_id = p_restaurant;
+    if v_sum + v_res.amount_cents > v_caps.venue_max_exposure_cents then raise exception 'saldo_refused:cap_venue_exposure'; end if;
+    select coalesce(sum(r.amount_cents), 0) into v_sum from public.saldo_load_reservations r
+     where r.restaurant_id = p_restaurant and ((r.status = 'posted' and r.posted_at > v_since)
+       or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+    if v_sum + v_res.amount_cents > v_caps.venue_max_loads_24h_cents then raise exception 'saldo_refused:cap_venue_24h'; end if;
+    if v_res.cashier_id is not null then
+      select coalesce(sum(r.amount_cents), 0), count(*) into v_sum, v_count from public.saldo_load_reservations r
+       where r.restaurant_id = p_restaurant and r.cashier_id = v_res.cashier_id
+         and ((r.status = 'posted' and r.posted_at > v_since)
+           or (r.status = 'pending' and r.expires_at > pg_catalog.now()));
+      if v_sum + v_res.amount_cents > v_caps.cashier_max_loads_24h_cents or v_count + 1 > v_caps.cashier_max_loads_24h_count then
+        raise exception 'saldo_refused:cap_cashier';
+      end if;
+    end if;
+  end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, reservation_id, actor, client_key, request_hash)
+    values (p_restaurant, v_res.account_id, 'load', v_res.amount_cents, v_res.amount_cents, v_res.amount_cents, 0,
+      p_source_type, p_source_ref, v_res.id, p_actor, p_client_key, v_hash)
+    returning * into v_entry;
+  insert into public.saldo_lots (restaurant_id, account_id, entry_id, kind, amount_cents)
+    values (p_restaurant, v_res.account_id, v_entry.id, 'paid', v_res.amount_cents);
+  update public.saldo_load_reservations set status = 'posted', posted_at = pg_catalog.now() where id = v_res.id;
+  return public.saldo_entry_result_v1(v_entry, false);
+end $$;
+revoke all on function public.saldo_post_load_v1(uuid, uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_post_load_v1(uuid, uuid, text, text, text, text) to service_role;
+
+-- A load that will not happen: its headroom returns at once. Cancelling one
+-- already cancelled answers the same; one already posted is refused.
+create or replace function public.saldo_cancel_load_v1(p_restaurant uuid, p_reservation uuid, p_reason text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_res public.saldo_load_reservations;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_res from public.saldo_load_reservations r
+   where r.restaurant_id = p_restaurant and r.id = p_reservation for update;
+  if not found then raise exception 'saldo_refused:reservation'; end if;
+  if v_res.status = 'posted' then raise exception 'saldo_refused:already_posted'; end if;
+  if v_res.status = 'pending' then
+    update public.saldo_load_reservations set status = 'cancelled', cancelled_at = pg_catalog.now(),
+      cancel_reason = left(p_reason, 500) where id = v_res.id;
+  end if;
+  return jsonb_build_object('reservation_id', v_res.id, 'status', 'cancelled');
+end $$;
+revoke all on function public.saldo_cancel_load_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.saldo_cancel_load_v1(uuid, uuid, text) to service_role;
+
+-- Promotion credit: no cash value, spent first. Only where saldo is offered,
+-- on an active account, inside the balance and venue exposure caps. It is not
+-- money in, so the 24-hour load caps do not count it.
+create or replace function public.saldo_post_bonus_v1(p_restaurant uuid, p_account uuid, p_amount_cents bigint,
+  p_source_type text, p_source_ref text, p_actor text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_entry public.saldo_entries; v_account public.saldo_accounts;
+  v_caps public.saldo_settings; v_fig record; v_sum bigint;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'bonus', 'account', p_account, 'amount', p_amount_cents,
+    'source_type', p_source_type, 'source_ref', p_source_ref, 'actor', p_actor)::text);
+  select * into v_entry from public.saldo_entries e where e.restaurant_id = p_restaurant and e.client_key = p_client_key;
+  if found then
+    if v_entry.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_entry_result_v1(v_entry, true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  if not public.saldo_available_v1(p_restaurant) then raise exception 'saldo_refused:unavailable'; end if;
+  select * into v_caps from public.saldo_settings s where s.restaurant_id = p_restaurant;
+  if p_amount_cents is null or p_amount_cents <= 0 or p_amount_cents > v_caps.max_load_cents then
+    raise exception 'saldo_refused:cap_load';
+  end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if v_fig.posted_cents + v_fig.pending_cents + p_amount_cents > v_caps.max_balance_cents then
+    raise exception 'saldo_refused:cap_balance';
+  end if;
+  select coalesce(sum(e.delta_cents), 0) + coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
+      where r.restaurant_id = p_restaurant and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)
+    into v_sum from public.saldo_entries e where e.restaurant_id = p_restaurant;
+  if v_sum + p_amount_cents > v_caps.venue_max_exposure_cents then raise exception 'saldo_refused:cap_venue_exposure'; end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, actor, client_key, request_hash)
+    values (p_restaurant, v_account.id, 'bonus', p_amount_cents, p_amount_cents, 0, p_amount_cents,
+      p_source_type, p_source_ref, p_actor, p_client_key, v_hash)
+    returning * into v_entry;
+  insert into public.saldo_lots (restaurant_id, account_id, entry_id, kind, amount_cents)
+    values (p_restaurant, v_account.id, v_entry.id, 'bonus', p_amount_cents);
+  return public.saldo_entry_result_v1(v_entry, false);
+end $$;
+revoke all on function public.saldo_post_bonus_v1(uuid, uuid, bigint, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_post_bonus_v1(uuid, uuid, bigint, text, text, text, text) to service_role;
+
+-- The card's current code is the credential. Checked under the lock with the
+-- card row held FOR SHARE, so a reissue committing first revokes the old code
+-- for this write too.
+create or replace function public.saldo_check_credential_v1(p_account public.saldo_accounts, p_digest text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_digest text;
+begin
+  select c.credential_digest into v_digest from public.loyalty_cards c
+   where c.restaurant_id = p_account.restaurant_id and c.id = p_account.card_id for share;
+  if v_digest is null or p_digest is null or v_digest <> p_digest then raise exception 'saldo_refused:credential'; end if;
+end $$;
+revoke all on function public.saldo_check_credential_v1(public.saldo_accounts, text) from public, anon, authenticated, service_role;
+
+-- Set funds aside for one sale for up to two hours (PR 4: mixed tender while
+-- the card remainder is collected). Needs the card's credential and an active
+-- account; lowers available, never posted.
+create or replace function public.saldo_place_hold_v1(p_restaurant uuid, p_account uuid, p_digest text,
+  p_amount_cents bigint, p_expires_at timestamptz, p_source_type text, p_source_ref text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_hold public.saldo_holds; v_account public.saldo_accounts; v_fig record;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'amount', p_amount_cents, 'expires', p_expires_at,
+    'source_type', p_source_type, 'source_ref', p_source_ref)::text);
+  select * into v_hold from public.saldo_holds h where h.restaurant_id = p_restaurant and h.client_key = p_client_key;
+  if found then
+    if v_hold.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('hold_id', v_hold.id, 'status', v_hold.status, 'amount_cents', v_hold.amount_cents,
+      'expires_at', v_hold.expires_at, 'replayed', true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'saldo_refused:amount'; end if;
+  if p_expires_at is null or p_expires_at <= pg_catalog.now() or p_expires_at > pg_catalog.now() + interval '2 hours' then
+    raise exception 'saldo_refused:expiry';
+  end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if v_fig.posted_cents - v_fig.held_cents < p_amount_cents then raise exception 'saldo_refused:insufficient'; end if;
+  insert into public.saldo_holds (restaurant_id, account_id, amount_cents, expires_at, source_type, source_ref,
+      client_key, request_hash)
+    values (p_restaurant, v_account.id, p_amount_cents, p_expires_at, p_source_type, p_source_ref, p_client_key, v_hash)
+    returning * into v_hold;
+  return jsonb_build_object('hold_id', v_hold.id, 'status', v_hold.status, 'amount_cents', v_hold.amount_cents,
+    'expires_at', v_hold.expires_at, 'replayed', false);
+end $$;
+revoke all on function public.saldo_place_hold_v1(uuid, uuid, text, bigint, timestamptz, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_place_hold_v1(uuid, uuid, text, bigint, timestamptz, text, text, text) to service_role;
+
+-- Give held funds back. Releasing one already released answers the same; a
+-- captured hold reports so and changes nothing. Works on a frozen account.
+create or replace function public.saldo_release_hold_v1(p_restaurant uuid, p_hold uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hold public.saldo_holds;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_hold from public.saldo_holds h where h.restaurant_id = p_restaurant and h.id = p_hold for update;
+  if not found then raise exception 'saldo_refused:hold'; end if;
+  if v_hold.status = 'active' then
+    update public.saldo_holds set status = 'released', settled_at = pg_catalog.now() where id = v_hold.id
+      returning * into v_hold;
+  end if;
+  return jsonb_build_object('hold_id', v_hold.id, 'status', v_hold.status);
+end $$;
+revoke all on function public.saldo_release_hold_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_release_hold_v1(uuid, uuid) to service_role;
+
+-- Spend: one debit for one sale (PR 4 links it to its payment through
+-- source_type/source_ref, unique per kind). Needs the card's credential and
+-- an active account. With p_hold, captures that active, unexpired hold of
+-- exactly this amount; without, needs the amount available. Draws bonus lots
+-- first, then paid, each oldest first, and never what a dispute froze (PR 5c).
+create or replace function public.saldo_debit_v1(p_restaurant uuid, p_account uuid, p_digest text, p_amount_cents bigint,
+  p_hold uuid, p_source_type text, p_source_ref text, p_actor text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_entry public.saldo_entries; v_account public.saldo_accounts; v_hold public.saldo_holds;
+  v_fig record; v_lot record; v_left bigint; v_take bigint; v_paid bigint := 0; v_bonus bigint := 0;
+  v_lots uuid[] := '{}'; v_takes bigint[] := '{}';
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'spend', 'account', p_account, 'amount', p_amount_cents, 'hold', p_hold,
+    'source_type', p_source_type, 'source_ref', p_source_ref, 'actor', p_actor)::text);
+  select * into v_entry from public.saldo_entries e where e.restaurant_id = p_restaurant and e.client_key = p_client_key;
+  if found then
+    if v_entry.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_entry_result_v1(v_entry, true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'saldo_refused:amount'; end if;
+  select * into v_fig from public.saldo_figures_v1(v_account.id);
+  if p_hold is not null then
+    select * into v_hold from public.saldo_holds h where h.restaurant_id = p_restaurant and h.account_id = v_account.id
+      and h.id = p_hold for update;
+    if not found or v_hold.status <> 'active' then raise exception 'saldo_refused:hold'; end if;
+    if v_hold.expires_at <= pg_catalog.now() then raise exception 'saldo_refused:hold_expired'; end if;
+    if v_hold.amount_cents <> p_amount_cents then raise exception 'saldo_refused:hold_amount'; end if;
+    -- The hold is counted in held; capturing it frees exactly its own amount.
+    if v_fig.posted_cents - (v_fig.held_cents - v_hold.amount_cents) < p_amount_cents then
+      raise exception 'saldo_refused:insufficient';
+    end if;
+  elsif v_fig.posted_cents - v_fig.held_cents < p_amount_cents then
+    raise exception 'saldo_refused:insufficient';
+  end if;
+  v_left := p_amount_cents;
+  for v_lot in
+    select l.id, l.kind, l.amount_cents - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d
+        where d.lot_id = l.id), 0) + coalesce((select sum(b.amount_cents) from public.saldo_lot_returns b
+        where b.lot_id = l.id), 0) - coalesce((select sum(c.frozen_cents) from public.saldo_clawbacks c
+        where c.lot_id = l.id), 0) as left_cents
+      from public.saldo_lots l where l.account_id = v_account.id
+     order by (l.kind = 'paid'), l.created_at, l.id
+  loop
+    exit when v_left = 0;
+    continue when v_lot.left_cents <= 0;
+    v_take := least(v_left, v_lot.left_cents);
+    v_lots := v_lots || v_lot.id;
+    v_takes := v_takes || v_take;
+    if v_lot.kind = 'bonus' then v_bonus := v_bonus + v_take; else v_paid := v_paid + v_take; end if;
+    v_left := v_left - v_take;
+  end loop;
+  if v_left <> 0 then raise exception 'saldo lots disagree with the journal'; end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, hold_id, actor, client_key, request_hash)
+    values (p_restaurant, v_account.id, 'spend', p_amount_cents, -p_amount_cents, -v_paid, -v_bonus,
+      p_source_type, p_source_ref, p_hold, p_actor, p_client_key, v_hash)
+    returning * into v_entry;
+  insert into public.saldo_lot_draws (restaurant_id, account_id, entry_id, lot_id, amount_cents)
+    select p_restaurant, v_account.id, v_entry.id, d.lot, d.take from unnest(v_lots, v_takes) d(lot, take);
+  if p_hold is not null then
+    update public.saldo_holds set status = 'captured', settled_at = pg_catalog.now() where id = p_hold;
+  end if;
+  return public.saldo_entry_result_v1(v_entry, false);
+end $$;
+revoke all on function public.saldo_debit_v1(uuid, uuid, text, bigint, uuid, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_debit_v1(uuid, uuid, text, bigint, uuid, text, text, text, text) to service_role;
+
+-- A lost card: a manager or owner freezes its account on the customer's
+-- report. A frozen account cannot load, receive bonus, hold or spend; holds
+-- can still be released and already-reserved loads can still post.
+-- Unfreezing is for a card that turned up again, and needs a second,
+-- different manager or owner (p_approver; null when freezing): one person
+-- alone could otherwise thaw a card its customer reported lost. A card that
+-- did not turn up is reissued (below). Each answers its first result on replay.
+-- The first draft (never shipped) had no approver; drop its signatures.
+drop function if exists public.saldo_unfreeze_v1(uuid, uuid, uuid, text, text);
+drop function if exists public.saldo_set_frozen_v1(uuid, uuid, uuid, text, text, boolean);
+create or replace function public.saldo_set_frozen_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
+  p_approver uuid, p_reason text, p_client_key text, p_frozen boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_action text := case when p_frozen then 'freeze' else 'unfreeze' end;
+  v_hash text; v_audit public.saldo_audit; v_account public.saldo_accounts; v_role text; v_approver_role text;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', v_action, 'account', p_account, 'actor', p_actor,
+    'approver', p_approver, 'reason', p_reason)::text);
+  select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
+  if found then
+    if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('account_id', v_audit.account_id, 'status',
+      case when v_action = 'freeze' then 'frozen' else 'active' end, 'replayed', true);
+  end if;
+  if not p_frozen and (p_actor is null or p_approver is null or p_actor = p_approver) then
+    raise exception 'saldo_refused:same_approver';
+  end if;
+  v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
+  if v_role is null then raise exception 'saldo_refused:role'; end if;
+  if not p_frozen then
+    v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
+    if v_approver_role is null then raise exception 'saldo_refused:role'; end if;
+  end if;
+  if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if (v_account.status = 'frozen') = p_frozen then raise exception 'saldo_refused:already_%', v_account.status; end if;
+  update public.saldo_accounts set status = case when p_frozen then 'frozen' else 'active' end,
+    frozen_at = case when p_frozen then pg_catalog.now() end where id = v_account.id;
+  insert into public.saldo_audit (restaurant_id, account_id, action, actor_id, actor_role, approver_id, approver_role,
+      reason, client_key, request_hash)
+    values (p_restaurant, v_account.id, v_action, p_actor, v_role, case when p_frozen then null else p_approver end,
+      v_approver_role, btrim(p_reason), p_client_key, v_hash);
+  return jsonb_build_object('account_id', v_account.id, 'status', case when p_frozen then 'frozen' else 'active' end,
+    'replayed', false);
+end $$;
+revoke all on function public.saldo_set_frozen_v1(uuid, uuid, uuid, uuid, text, text, boolean) from public, anon, authenticated, service_role;
+
+create or replace function public.saldo_freeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_reason text, p_client_key text)
+returns jsonb language sql security definer set search_path = '' as $$
+  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, null, p_reason, p_client_key, true);
+$$;
+revoke all on function public.saldo_freeze_v1(uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_freeze_v1(uuid, uuid, uuid, text, text) to service_role;
+
+create or replace function public.saldo_unfreeze_v1(p_restaurant uuid, p_account uuid, p_actor uuid, p_approver uuid,
+  p_reason text, p_client_key text)
+returns jsonb language sql security definer set search_path = '' as $$
+  select public.saldo_set_frozen_v1(p_restaurant, p_account, p_actor, p_approver, p_reason, p_client_key, false);
+$$;
+revoke all on function public.saldo_unfreeze_v1(uuid, uuid, uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_unfreeze_v1(uuid, uuid, uuid, uuid, text, text) to service_role;
+
+-- A lost card that did not turn up: give the same account a new QR. The
+-- account must be frozen first. Two different people approve it, each a
+-- manager or the owner, and the funding evidence that proved the claimant
+-- paid in (a receipt folio, a terminal reference) is recorded. The card keeps
+-- its id, so the account, its journal, its lots and its 24-hour load history
+-- are untouched; only the code changes, which revokes the old one (and its
+-- Wallet pass) in this transaction. The account is active again afterwards.
+-- The new code is answered once, to the server; a replay answers the card's
+-- current code, never a stored copy.
+create or replace function public.saldo_reissue_card_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
+  p_approver uuid, p_evidence_ref text, p_reason text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_audit public.saldo_audit; v_account public.saldo_accounts;
+  v_actor_role text; v_approver_role text; v_code text;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'reissue', 'account', p_account, 'actor', p_actor,
+    'approver', p_approver, 'evidence', p_evidence_ref, 'reason', p_reason)::text);
+  select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
+  if found then
+    if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    select c.code into v_code from public.loyalty_cards c
+     where c.restaurant_id = p_restaurant and c.id = (v_audit.detail->>'card_id')::uuid;
+    return jsonb_build_object('account_id', v_audit.account_id, 'card_id', v_audit.detail->>'card_id',
+      'code', v_code, 'replayed', true);
+  end if;
+  if p_actor is null or p_approver is null or p_actor = p_approver then raise exception 'saldo_refused:same_approver'; end if;
+  v_actor_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
+  v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
+  if v_actor_role is null or v_approver_role is null then raise exception 'saldo_refused:role'; end if;
+  if p_evidence_ref is null or char_length(btrim(p_evidence_ref)) not between 3 and 200 then
+    raise exception 'saldo_refused:evidence';
+  end if;
+  if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'frozen' then raise exception 'saldo_refused:not_frozen'; end if;
+  if v_account.card_id is null then raise exception 'saldo_refused:card'; end if;
+  update public.loyalty_cards set code = pg_catalog.upper(pg_catalog.encode(extensions.gen_random_bytes(16), 'hex'))
+   where restaurant_id = p_restaurant and id = v_account.card_id returning code into v_code;
+  update public.saldo_accounts set status = 'active', frozen_at = null where id = v_account.id;
+  insert into public.saldo_audit (restaurant_id, account_id, action, actor_id, actor_role, approver_id, approver_role,
+      evidence_ref, reason, detail, client_key, request_hash)
+    values (p_restaurant, v_account.id, 'reissue', p_actor, v_actor_role, p_approver, v_approver_role,
+      btrim(p_evidence_ref), btrim(p_reason), jsonb_build_object('card_id', v_account.card_id), p_client_key, v_hash);
+  return jsonb_build_object('account_id', v_account.id, 'card_id', v_account.card_id, 'code', v_code, 'replayed', false);
+end $$;
+revoke all on function public.saldo_reissue_card_v1(uuid, uuid, uuid, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_reissue_card_v1(uuid, uuid, uuid, uuid, text, text, text) to service_role;
+
+-- The owner's switch and caps. p_caps names only the caps to change (any of
+-- the saldo_settings *_cents / *_count columns); the table's checks bound
+-- them. Switching on needs the tier and MXN; switching off always works and
+-- stops new value only.
+create or replace function public.saldo_configure_v1(p_restaurant uuid, p_actor uuid, p_enabled boolean,
+  p_caps jsonb, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_audit public.saldo_audit; v_role text; v_row public.saldo_settings; v_key text;
+  v_known text[] := array['max_load_cents', 'max_balance_cents', 'max_card_loads_24h_cents', 'venue_max_exposure_cents',
+    'venue_max_loads_24h_cents', 'cashier_max_loads_24h_cents', 'cashier_max_loads_24h_count'];
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'configure', 'actor', p_actor, 'enabled', p_enabled,
+    'caps', p_caps)::text);
+  select * into v_audit from public.saldo_audit a where a.restaurant_id = p_restaurant and a.client_key = p_client_key;
+  if found then
+    if v_audit.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('settings', v_audit.detail, 'replayed', true);
+  end if;
+  v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner']);
+  if v_role is null then raise exception 'saldo_refused:role'; end if;
+  if p_enabled is null then raise exception 'saldo_refused:enabled'; end if;
+  if p_caps is not null then
+    if jsonb_typeof(p_caps) <> 'object' then raise exception 'saldo_refused:caps'; end if;
+    for v_key in select jsonb_object_keys(p_caps) loop
+      if not (v_key = any(v_known)) or jsonb_typeof(p_caps->v_key) <> 'number'
+        or (p_caps->>v_key) !~ '^[0-9]{1,12}$' then raise exception 'saldo_refused:caps'; end if;
+    end loop;
+  end if;
+  if p_enabled and not exists (select 1 from public.plan_limits l join public.restaurants r on r.id = p_restaurant
+      where l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_saldo and r.currency = 'MXN') then
+    raise exception 'saldo_refused:plan';
+  end if;
+  insert into public.saldo_settings (restaurant_id) values (p_restaurant) on conflict (restaurant_id) do nothing;
+  update public.saldo_settings s set enabled = p_enabled,
+      max_load_cents = coalesce((p_caps->>'max_load_cents')::bigint, s.max_load_cents),
+      max_balance_cents = coalesce((p_caps->>'max_balance_cents')::bigint, s.max_balance_cents),
+      max_card_loads_24h_cents = coalesce((p_caps->>'max_card_loads_24h_cents')::bigint, s.max_card_loads_24h_cents),
+      venue_max_exposure_cents = coalesce((p_caps->>'venue_max_exposure_cents')::bigint, s.venue_max_exposure_cents),
+      venue_max_loads_24h_cents = coalesce((p_caps->>'venue_max_loads_24h_cents')::bigint, s.venue_max_loads_24h_cents),
+      cashier_max_loads_24h_cents = coalesce((p_caps->>'cashier_max_loads_24h_cents')::bigint, s.cashier_max_loads_24h_cents),
+      cashier_max_loads_24h_count = coalesce((p_caps->>'cashier_max_loads_24h_count')::int, s.cashier_max_loads_24h_count),
+      updated_by = p_actor, updated_at = pg_catalog.now()
+   where s.restaurant_id = p_restaurant returning * into v_row;
+  insert into public.saldo_audit (restaurant_id, action, actor_id, actor_role, detail, client_key, request_hash)
+    values (p_restaurant, 'configure', p_actor, v_role,
+      to_jsonb(v_row) - array['restaurant_id', 'updated_by', 'updated_at'], p_client_key, v_hash);
+  return jsonb_build_object('settings', to_jsonb(v_row) - array['restaurant_id', 'updated_by', 'updated_at'],
+    'replayed', false);
+end $$;
+revoke all on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, text) from public, anon, authenticated;
+grant execute on function public.saldo_configure_v1(uuid, uuid, boolean, jsonb, text) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 3 of 6: loading saldo online and at the till (2026-12-18).
+--
+-- Every load is a funding (saldo_fundings, above): the reservation that held
+-- its cap headroom, the rail its money came by, and that rail's unique
+-- reference. A load is credited once, by saldo_post_load_v1, with the funding
+-- as its journal source ('saldo_funding', the funding's id), and gets its own
+-- receipt folio. Online, the money is a Stripe Checkout direct charge on the
+-- restaurant's connected account and is believed only when the signed Connect
+-- webhook or the recovery job reads it paid, and its account, mode, currency,
+-- amount, session and intent match the saved attempt. At the till, the
+-- evidence and the credit are one transaction: cash against the open MXN
+-- shift, or a terminal voucher reference used once. Captured money that cannot
+-- be credited becomes one refund obligation, sent back on the same charge.
+-- ============================================================================
+
+-- Fundings and refund obligations move forward only: a pending funding is
+-- bound, credited, cancelled or owed back; a cancelled one can only become
+-- owed back (its money arrived late); a due refund settles or fails, a settled
+-- one can still fail (Stripe reversed it), and a failed one is tried again or
+-- paid by hand (PR 5b); nothing else about either
+-- ever changes but the recovery job's failure count.
+create or replace function public.saldo_guard_funding_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_free text[]; v_paid boolean; v_sent boolean;
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if tg_table_name = 'saldo_fundings' then
+    if (old.source_ref is not null and new.source_ref is distinct from old.source_ref)
+      or (old.stripe_payment_intent is not null and new.stripe_payment_intent is distinct from old.stripe_payment_intent) then
+      raise exception 'a saldo funding reference is immutable';
+    end if;
+    v_free := case
+      when old.status = 'pending' then array['status', 'source_ref', 'stripe_payment_intent', 'entry_id', 'folio',
+        'failure_reason', 'credited_at', 'settled_at', 'recovery_failures']
+      when old.status = 'cancelled' and new.status = 'refund_due' then array['status', 'source_ref',
+        'stripe_payment_intent', 'failure_reason', 'settled_at', 'recovery_failures']
+      else array['recovery_failures'] end;
+  else
+    if old.stripe_refund_id is not null and new.stripe_refund_id is distinct from old.stripe_refund_id then
+      raise exception 'a saldo refund reference is immutable';
+    end if;
+    -- A failed obligation is settled once, on its evidence (PR 5b): tried again
+    -- with a new attempt, or paid by hand, which is final.
+    select exists (select 1 from public.saldo_refund_payouts p where p.obligation_id = old.id) into v_paid;
+    select exists (select 1 from public.saldo_refund_attempts a
+      where a.obligation_id = old.id and a.status = 'succeeded') into v_sent;
+    v_free := case
+      when old.status = 'due' and new.status <> 'retrying' then array['status', 'stripe_refund_id', 'completed_at', 'recovery_failures']
+      -- A refund Stripe reported succeeded and then failed: still owed.
+      when old.status in ('refunded', 'retrying') and new.status = 'failed' and not v_paid and not v_sent
+        then array['status', 'completed_at', 'recovery_failures']
+      when old.status = 'failed' and new.status = 'retrying' and not v_paid and not v_sent
+        then array['status', 'completed_at', 'recovery_failures']
+      when old.status = 'failed' and new.status = 'refunded' and v_paid then array['status', 'completed_at', 'recovery_failures']
+      when old.status = 'retrying' and new.status = 'refunded' and v_sent then array['status', 'completed_at', 'recovery_failures']
+      else array['recovery_failures'] end;
+  end if;
+  if (pg_catalog.to_jsonb(new) - v_free) is distinct from (pg_catalog.to_jsonb(old) - v_free) then
+    raise exception 'a settled saldo funding is immutable';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_funding_v1() from public, anon, authenticated, service_role;
+do $$ declare t text; begin
+  foreach t in array array['saldo_fundings', 'saldo_refund_obligations'] loop
+    execute format('drop trigger if exists saldo_guard_funding on public.%I', t);
+    execute format('create trigger saldo_guard_funding before update or delete on public.%I
+      for each row execute function public.saldo_guard_funding_v1()', t);
+  end loop;
+end $$;
+
+-- A funding as every writer answers it. Internal.
+create or replace function public.saldo_funding_result_v1(p_funding public.saldo_fundings, p_replayed boolean)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('funding_id', p_funding.id, 'account_id', p_funding.account_id,
+    'reservation_id', p_funding.reservation_id, 'rail', p_funding.rail, 'status', p_funding.status,
+    'amount_cents', p_funding.amount_cents, 'currency', p_funding.currency, 'source_ref', p_funding.source_ref,
+    'stripe_account_id', p_funding.stripe_account_id, 'livemode', p_funding.livemode,
+    'stripe_params', p_funding.stripe_params, 'entry_id', p_funding.entry_id, 'folio', p_funding.folio,
+    'credited_at', p_funding.credited_at, 'failure_reason', p_funding.failure_reason,
+    'obligation_id', (select o.id from public.saldo_refund_obligations o where o.funding_id = p_funding.id),
+    'replayed', p_replayed);
+$$;
+revoke all on function public.saldo_funding_result_v1(public.saldo_fundings, boolean) from public, anon, authenticated, service_role;
+
+-- The next receipt folio of a restaurant's top-ups. Internal: callers hold
+-- the money lock, so two loads never read the same number.
+create or replace function public.saldo_next_folio_v1(p_restaurant uuid)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select coalesce(max(f.folio), 0) + 1 from public.saldo_fundings f where f.restaurant_id = p_restaurant;
+$$;
+revoke all on function public.saldo_next_folio_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Open an online load: check the card's code, reserve its cap headroom and
+-- save the attempt with the exact Checkout parameters it will be opened with
+-- (so recovery can replay the same request). p_funding is the caller's id
+-- for it, already in those parameters' metadata. The same key answers the
+-- first attempt, with its own parameters.
+create or replace function public.saldo_open_online_load_v1(p_restaurant uuid, p_funding uuid, p_account uuid,
+  p_digest text, p_amount_cents bigint, p_livemode boolean, p_stripe_params jsonb, p_expires_at timestamptz,
+  p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_row public.saldo_fundings; v_account public.saldo_accounts; v_stripe text; v_res jsonb;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'online', 'account', p_account, 'amount', p_amount_cents,
+    'livemode', p_livemode)::text);
+  select * into v_row from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_funding_result_v1(v_row, true);
+  end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  select r.stripe_account_id into v_stripe from public.restaurants r where r.id = p_restaurant;
+  if v_stripe is null then raise exception 'saldo_refused:stripe_account'; end if;
+  if p_funding is null or p_livemode is null or p_stripe_params is null or jsonb_typeof(p_stripe_params) <> 'object'
+    or p_stripe_params->'metadata'->>'saldo_funding' is distinct from p_funding::text
+    or p_stripe_params->'metadata'->>'restaurant_id' is distinct from p_restaurant::text then
+    raise exception 'saldo_refused:funding';
+  end if;
+  v_res := public.saldo_reserve_load_v1(p_restaurant, v_account.id, p_amount_cents, 'online', null, p_expires_at,
+    'funding-' || pg_catalog.md5(p_client_key));
+  insert into public.saldo_fundings (id, restaurant_id, account_id, reservation_id, rail, amount_cents,
+      stripe_account_id, livemode, stripe_params, client_key, request_hash)
+    values (p_funding, p_restaurant, v_account.id, (v_res->>'reservation_id')::uuid, 'stripe_checkout', p_amount_cents,
+      v_stripe, p_livemode, p_stripe_params, p_client_key, v_hash)
+    returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_open_online_load_v1(uuid, uuid, uuid, text, bigint, boolean, jsonb, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.saldo_open_online_load_v1(uuid, uuid, uuid, text, bigint, boolean, jsonb, timestamptz, text) to service_role;
+
+-- Bind the Checkout session Stripe returned, before its URL is shown. Once:
+-- the same session answers the same; another one is refused.
+create or replace function public.saldo_bind_online_load_v1(p_restaurant uuid, p_funding uuid, p_session text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_fundings;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.id = p_funding and f.rail = 'stripe_checkout' for update;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if p_session is null or p_session !~ '^cs_[A-Za-z0-9_]{4,190}$' then raise exception 'saldo_refused:funding_mismatch'; end if;
+  if v_row.source_ref = p_session then return public.saldo_funding_result_v1(v_row, true); end if;
+  if v_row.source_ref is not null then raise exception 'saldo_refused:funding_mismatch'; end if;
+  if v_row.status <> 'pending' then raise exception 'saldo_refused:funding_settled'; end if;
+  update public.saldo_fundings set source_ref = p_session where id = v_row.id returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_bind_online_load_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.saldo_bind_online_load_v1(uuid, uuid, text) to service_role;
+
+-- Credit a paid online load, once. The caller passes what Stripe says (the
+-- webhook's signed event or the recovery's own read on the connected
+-- account); every fact must match the saved attempt, or nothing is written.
+-- Delivered again, it answers the first outcome. Money that cannot be credited
+-- (over the balance cap when it posts, or a reservation already cancelled)
+-- becomes one refund obligation on the same charge, and the reservation's
+-- headroom returns.
+create or replace function public.saldo_credit_online_load_v1(p_restaurant uuid, p_funding uuid, p_session text,
+  p_stripe_account text, p_livemode boolean, p_currency text, p_amount_cents bigint, p_payment_intent text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_fundings; v_entry jsonb; v_reason text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.id = p_funding and f.rail = 'stripe_checkout' for update;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or pg_catalog.upper(coalesce(p_currency, '')) <> v_row.currency or p_amount_cents is distinct from v_row.amount_cents
+    or p_session is null or coalesce(v_row.source_ref, p_session) <> p_session
+    or p_payment_intent is null or p_payment_intent !~ '^pi_[A-Za-z0-9_]{4,190}$'
+    or coalesce(v_row.stripe_payment_intent, p_payment_intent) <> p_payment_intent then
+    raise exception 'saldo_refused:funding_mismatch';
+  end if;
+  if v_row.status in ('credited', 'refund_due') then return public.saldo_funding_result_v1(v_row, true); end if;
+  if v_row.status = 'cancelled' then
+    v_reason := 'reservation_cancelled';
+  else
+    begin
+      v_entry := public.saldo_post_load_v1(p_restaurant, v_row.reservation_id, 'saldo_funding', v_row.id::text,
+        'stripe', 'funding-post-' || v_row.id::text);
+    exception when raise_exception then
+      if sqlerrm not like 'saldo_refused:%' then raise; end if;
+      v_reason := pg_catalog.left(pg_catalog.substr(sqlerrm, 15), 100);
+    end;
+    if v_reason is null then
+      update public.saldo_fundings set status = 'credited', source_ref = p_session, stripe_payment_intent = p_payment_intent,
+          entry_id = (v_entry->>'entry_id')::uuid, folio = public.saldo_next_folio_v1(p_restaurant),
+          credited_at = pg_catalog.now()
+        where id = v_row.id returning * into v_row;
+      perform public.saldo_adopt_charge_v1(v_row.id);
+      return public.saldo_funding_result_v1(v_row, false);
+    end if;
+    perform public.saldo_cancel_load_v1(p_restaurant, v_row.reservation_id, 'uncreditable: ' || v_reason);
+  end if;
+  insert into public.saldo_refund_obligations (restaurant_id, funding_id, amount_cents, reason, stripe_account_id,
+      livemode, stripe_payment_intent, idempotency_key)
+    values (p_restaurant, v_row.id, v_row.amount_cents, v_reason, v_row.stripe_account_id, v_row.livemode,
+      p_payment_intent, 'saldo-refund-' || v_row.id::text);
+  update public.saldo_fundings set status = 'refund_due', source_ref = p_session, stripe_payment_intent = p_payment_intent,
+      failure_reason = v_reason, settled_at = pg_catalog.now()
+    where id = v_row.id returning * into v_row;
+  perform public.saldo_adopt_charge_v1(v_row.id);
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_credit_online_load_v1(uuid, uuid, text, text, boolean, text, bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_credit_online_load_v1(uuid, uuid, text, text, boolean, text, bigint, text) to service_role;
+
+-- An online load whose money will not come: its Checkout session expired, or
+-- (p_session null) its page was never opened. The reservation is cancelled and
+-- its headroom returns. A funding already settled answers as it is.
+create or replace function public.saldo_expire_online_load_v1(p_restaurant uuid, p_funding uuid, p_session text,
+  p_stripe_account text, p_livemode boolean, p_reason text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_fundings;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_fundings f
+   where f.restaurant_id = p_restaurant and f.id = p_funding and f.rail = 'stripe_checkout' for update;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or (p_session is null and v_row.source_ref is not null)
+    or (p_session is not null and v_row.source_ref is not null and v_row.source_ref <> p_session) then
+    raise exception 'saldo_refused:funding_mismatch';
+  end if;
+  if v_row.status <> 'pending' then return public.saldo_funding_result_v1(v_row, true); end if;
+  perform public.saldo_cancel_load_v1(p_restaurant, v_row.reservation_id, pg_catalog.left(coalesce(p_reason, 'expired'), 500));
+  update public.saldo_fundings set status = 'cancelled', settled_at = pg_catalog.now(),
+      failure_reason = pg_catalog.left(coalesce(p_reason, 'expired'), 100)
+    where id = v_row.id returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_expire_online_load_v1(uuid, uuid, text, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.saldo_expire_online_load_v1(uuid, uuid, text, text, boolean, text) to service_role;
+
+-- A load at the till, its evidence and its credit in one transaction. Cash
+-- goes into the open MXN shift's drawer (cash_shift_totals counts it as money
+-- in, never as a sale); a terminal load names its voucher reference, used once
+-- per restaurant and by no return. The cashier is an owner, manager or cashier here, re-read
+-- under the lock, and every cap applies, the cashier's own included.
+create or replace function public.saldo_till_load_v1(p_restaurant uuid, p_account uuid, p_digest text,
+  p_amount_cents bigint, p_rail text, p_cashier uuid, p_terminal_ref text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_row public.saldo_fundings; v_account public.saldo_accounts; v_id uuid := gen_random_uuid();
+  v_shift uuid; v_currency text; v_ref text; v_res jsonb; v_entry jsonb;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'till', 'account', p_account, 'amount', p_amount_cents,
+    'rail', p_rail, 'cashier', p_cashier, 'terminal_ref', p_terminal_ref)::text);
+  select * into v_row from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_funding_result_v1(v_row, true);
+  end if;
+  if p_rail is null or p_rail not in ('cash', 'terminal') then raise exception 'saldo_refused:rail'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  if p_rail = 'cash' then
+    if p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
+    select s.id, s.currency into v_shift, v_currency from public.cash_shifts s
+     where s.restaurant_id = p_restaurant and s.closed_at is null for share;
+    if v_shift is null then raise exception 'saldo_refused:shift'; end if;
+    if v_currency <> 'MXN' then raise exception 'saldo_refused:shift_currency'; end if;
+    v_ref := v_id::text;
+  else
+    v_ref := pg_catalog.btrim(p_terminal_ref);
+    if v_ref is null or char_length(v_ref) not between 4 and 100 then raise exception 'saldo_refused:terminal_ref'; end if;
+    if exists (select 1 from public.saldo_fundings f
+        where f.restaurant_id = p_restaurant and f.rail = 'terminal' and f.source_ref = v_ref)
+      or exists (select 1 from public.saldo_refund_payouts p where p.restaurant_id = p_restaurant and p.terminal_ref = v_ref) then
+      raise exception 'saldo_refused:terminal_ref_used';
+    end if;
+  end if;
+  v_res := public.saldo_reserve_load_v1(p_restaurant, v_account.id, p_amount_cents, p_rail, p_cashier,
+    pg_catalog.now() + interval '15 minutes', 'funding-' || pg_catalog.md5(p_client_key));
+  v_entry := public.saldo_post_load_v1(p_restaurant, (v_res->>'reservation_id')::uuid, 'saldo_funding', v_id::text,
+    p_cashier::text, 'funding-post-' || v_id::text);
+  insert into public.saldo_fundings (id, restaurant_id, account_id, reservation_id, rail, amount_cents, status, source_ref,
+      cash_shift_id, cashier_id, entry_id, folio, client_key, request_hash, credited_at)
+    values (v_id, p_restaurant, v_account.id, (v_res->>'reservation_id')::uuid, p_rail, p_amount_cents, 'credited', v_ref,
+      v_shift, p_cashier, (v_entry->>'entry_id')::uuid, public.saldo_next_folio_v1(p_restaurant), p_client_key, v_hash,
+      pg_catalog.clock_timestamp())
+    returning * into v_row;
+  return public.saldo_funding_result_v1(v_row, false);
+end $$;
+revoke all on function public.saldo_till_load_v1(uuid, uuid, text, bigint, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_till_load_v1(uuid, uuid, text, bigint, text, uuid, text, text) to service_role;
+
+-- What Stripe answered for a refund obligation: its refund, once, for the
+-- obligation's exact amount. Succeeded settles it, failed or canceled leaves
+-- it failed (still owed; saldo_settle_refund_v1 resolves it), anything else
+-- keeps it due with the refund to read again.
+create or replace function public.saldo_finish_refund_obligation_v1(p_restaurant uuid, p_obligation uuid,
+  p_refund_id text, p_refund_status text, p_amount_cents bigint)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_refund_obligations; v_status text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_refund_obligations o
+   where o.restaurant_id = p_restaurant and o.id = p_obligation for update;
+  if not found then raise exception 'saldo_refused:obligation'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$' or p_amount_cents is distinct from v_row.amount_cents
+    or (v_row.stripe_refund_id is not null and v_row.stripe_refund_id <> p_refund_id) then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  if v_row.status = 'due' then
+    v_status := case when p_refund_status = 'succeeded' then 'refunded'
+      when p_refund_status in ('failed', 'canceled') then 'failed' else 'due' end;
+    update public.saldo_refund_obligations set stripe_refund_id = p_refund_id, status = v_status,
+        completed_at = case when v_status = 'due' then null else pg_catalog.now() end
+      where id = v_row.id returning * into v_row;
+  end if;
+  return jsonb_build_object('obligation_id', v_row.id, 'status', v_row.status, 'stripe_refund_id', v_row.stripe_refund_id);
+end $$;
+revoke all on function public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint) from public, anon, authenticated;
+grant execute on function public.saldo_finish_refund_obligation_v1(uuid, uuid, text, text, bigint) to service_role;
+
+-- A refund Stripe reports failed or canceled after the fact (refund.failed,
+-- or refund.updated to failed): the obligation is failed again, even one
+-- already settled, so the money shows as still owed and the owner and the
+-- platform admin see it to review (saldo_settle_refund_v1 resolves it). The
+-- event's connected account, mode, refund and amount must match the
+-- obligation. Idempotent: a failed obligation answers as it is.
+create or replace function public.saldo_fail_refund_obligation_v1(p_restaurant uuid, p_obligation uuid,
+  p_refund_id text, p_stripe_account text, p_livemode boolean, p_amount_cents bigint)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_refund_obligations;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_refund_obligations o
+   where o.restaurant_id = p_restaurant and o.id = p_obligation for update;
+  if not found then raise exception 'saldo_refused:obligation'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$'
+    or v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or p_amount_cents is distinct from v_row.amount_cents
+    or (v_row.stripe_refund_id is not null and v_row.stripe_refund_id <> p_refund_id) then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  -- Once settled another way (PR 5b), the first try's failure is old news:
+  -- reopening it here would pay the customer twice.
+  if v_row.status in ('due', 'refunded')
+    and not exists (select 1 from public.saldo_refund_attempts a where a.obligation_id = v_row.id)
+    and not exists (select 1 from public.saldo_refund_payouts p where p.obligation_id = v_row.id) then
+    update public.saldo_refund_obligations set status = 'failed', stripe_refund_id = coalesce(v_row.stripe_refund_id, p_refund_id),
+        completed_at = pg_catalog.clock_timestamp()
+      where id = v_row.id returning * into v_row;
+  end if;
+  return jsonb_build_object('obligation_id', v_row.id, 'status', v_row.status, 'stripe_refund_id', v_row.stripe_refund_id);
+end $$;
+revoke all on function public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint) from public, anon, authenticated;
+grant execute on function public.saldo_fail_refund_obligation_v1(uuid, uuid, text, text, boolean, bigint) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 4 of 6: paying with the balance.
+--
+-- A balance payment is a row of `payments` with method 'saldo', allocated to
+-- its orders like any receipt, and it debits the card's journal once: the
+-- debit names the payment (source_type 'payment', source_ref its id). The
+-- payment, its allocations, the debit, the other tender and the paid orders
+-- are one transaction under the restaurant money lock.
+--
+-- Staff spend in two steps. A quote freezes what is owed and holds the
+-- balance while the rest is taken in cash or on the restaurant's terminal;
+-- settling it re-reads the bill and refuses any difference. A diner's phone
+-- pays in one step, whole orders only. Nothing here asks
+-- saldo_available_v1(): a switch turned off or a downgrade stops loads, never
+-- what a customer already holds.
+-- ============================================================================
+do $$ begin
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.payments'::regclass
+      and c.conname = 'payments_method_check' and pg_get_constraintdef(c.oid) like '%saldo%') then
+    alter table public.payments drop constraint if exists payments_method_check;
+    alter table public.payments add constraint payments_method_check check (method in ('card', 'cash', 'saldo'));
+  end if;
+  -- A balance payment has no processor, voucher, drawer or customer account
+  -- behind it, is always in pesos, and never carries a tip.
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.payments'::regclass
+      and c.conname = 'payments_saldo_shape') then
+    alter table public.payments add constraint payments_saldo_shape check (method <> 'saldo'
+      or (stripe_payment_intent is null and account_id is null and tip = 0 and terminal_ref is null
+        and cash_shift_id is null and currency is not distinct from 'MXN'));
+  end if;
+end $$;
+
+create table if not exists saldo_quotes (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  hold_id uuid unique,
+  target text not null check (target in ('till', 'bill', 'diner')),
+  pos_ref uuid,
+  table_id uuid,
+  order_ids uuid[] not null default '{}',
+  -- Each order as it was quoted: what its food and its tip still owed.
+  orders jsonb not null default '[]'::jsonb,
+  total_cents bigint not null check (total_cents > 0),
+  saldo_cents bigint not null check (saldo_cents > 0),
+  rest_cents bigint not null check (rest_cents >= 0),
+  -- Inside rest_cents: tips the orders already carried, and the one added now.
+  tip_due_cents bigint not null check (tip_due_cents >= 0),
+  new_tip_cents bigint not null check (new_tip_cents >= 0),
+  credential_digest text not null,
+  actor_id uuid,
+  actor text check (actor is null or char_length(actor) <= 320),
+  status text not null default 'open' check (status in ('open', 'settled', 'cancelled')),
+  rest_method text check (rest_method is null or rest_method in ('cash', 'card')),
+  expires_at timestamptz not null,
+  settled_at timestamptz,
+  result jsonb,
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, id),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, account_id, hold_id) references saldo_holds(restaurant_id, account_id, id),
+  constraint saldo_quotes_sum check (saldo_cents + rest_cents = total_cents and rest_cents >= tip_due_cents + new_tip_cents),
+  constraint saldo_quotes_target check (
+    (target = 'till' and pos_ref is not null and table_id is null and cardinality(order_ids) = 0 and hold_id is not null and actor_id is not null)
+    or (target = 'bill' and pos_ref is null and cardinality(order_ids) > 0 and hold_id is not null and actor_id is not null)
+    or (target = 'diner' and pos_ref is null and cardinality(order_ids) > 0 and hold_id is null and actor_id is null and rest_cents = 0)),
+  constraint saldo_quotes_state check ((status = 'open') = (settled_at is null) and (status = 'settled') = (result is not null))
+);
+create index if not exists saldo_quotes_open on saldo_quotes(account_id) where status = 'open';
+alter table saldo_quotes enable row level security;
+revoke all on saldo_quotes from anon;
+revoke all on saldo_quotes from public, anon, authenticated, service_role;
+grant select on saldo_quotes to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- A quote is what both sides agreed to: it only ever moves from open to
+-- settled or cancelled, and its figures never change.
+create or replace function public.saldo_guard_quote_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if old.status <> 'open' or (to_jsonb(new) - array['status', 'settled_at', 'rest_method', 'result'])
+    is distinct from (to_jsonb(old) - array['status', 'settled_at', 'rest_method', 'result']) then
+    raise exception 'a settled saldo quote is immutable';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_quote_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_guard_quote on saldo_quotes;
+create trigger saldo_guard_quote before update or delete on saldo_quotes
+  for each row execute function public.saldo_guard_quote_v1();
+
+-- One debit per balance payment, and one balance payment per debit that names
+-- one, of the same restaurant and amount. Checked at commit, both ways: the
+-- unique source of the journal already refuses a second debit.
+create or replace function public.saldo_check_payment_link_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_payment text;
+begin
+  if tg_table_name = 'payments' then v_payment := new.id::text; else v_payment := new.source_ref; end if;
+  if not exists (select 1 from public.payments p join public.saldo_entries e
+      on e.restaurant_id = p.restaurant_id and e.kind = 'spend' and e.source_type = 'payment' and e.source_ref = p.id::text
+    where p.id::text = v_payment and p.restaurant_id = new.restaurant_id and p.method = 'saldo'
+      and e.amount_cents = round(p.amount * 100)) then
+    raise exception 'a saldo payment and its debit do not match';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_payment_link_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_payment_link on payments;
+create constraint trigger saldo_check_payment_link after insert on payments
+  deferrable initially deferred for each row when (new.method = 'saldo')
+  execute function public.saldo_check_payment_link_v1();
+drop trigger if exists saldo_check_payment_link on saldo_entries;
+create constraint trigger saldo_check_payment_link after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind = 'spend' and new.source_type = 'payment')
+  execute function public.saldo_check_payment_link_v1();
+
+-- The account a spend draws on, locked, active, and with the code the customer
+-- showed still its card's. Internal: callers hold the money lock.
+create or replace function public.saldo_spend_account_v1(p_restaurant uuid, p_account uuid, p_digest text)
+returns public.saldo_accounts language plpgsql volatile security definer set search_path = '' as $$
+declare v_account public.saldo_accounts;
+begin
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'active' then raise exception 'saldo_refused:frozen'; end if;
+  perform public.saldo_check_credential_v1(v_account, p_digest);
+  return v_account;
+end $$;
+revoke all on function public.saldo_spend_account_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
+
+-- The orders a balance is about to pay, locked in one order, and what each
+-- still owes in centavos: food and tip apart, net of every receipt. Refuses by
+-- name whatever saldo does not pay. Internal: callers hold the money lock.
+create or replace function public.saldo_lock_orders_v1(p_restaurant uuid, p_table uuid, p_orders uuid[], p_diner boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_wanted int := coalesce(cardinality(p_orders), 0); v_due jsonb;
+begin
+  if v_wanted not between 1 and 200
+    or (select count(distinct x.order_id) from unnest(p_orders) x(order_id)) <> v_wanted then
+    raise exception 'saldo_refused:order';
+  end if;
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  perform public.backfill_payment_allocations(p_restaurant);
+  perform 1 from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders) order by o.id for update;
+  if (select count(*) from public.orders o where o.restaurant_id = p_restaurant and o.id = any(p_orders)
+      and o.table_id is not distinct from p_table) <> v_wanted then
+    raise exception 'saldo_refused:order';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders) and o.account_id is not null) then
+    raise exception 'saldo_refused:on_account';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders) and o.fulfilment <> 'standard') then
+    raise exception 'saldo_refused:pickup';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders)
+      and (o.paid or o.written_off or o.status in ('cancelled', 'pending_payment'))) then
+    raise exception 'saldo_refused:order';
+  end if;
+  if exists (select 1 from public.orders o where o.id = any(p_orders) and o.currency is distinct from 'MXN') then
+    raise exception 'saldo_refused:currency';
+  end if;
+  -- A card page open on these orders may still charge them, at any age.
+  if public.whole_bill_card_open_v1(p_restaurant, p_orders) then raise exception 'saldo_refused:paying'; end if;
+  -- A divided bill is collected by its parts, and a part is one tender. The
+  -- floor may still collect one nobody has paid into, as it does today.
+  if exists (select 1 from public.bill_splits b where b.restaurant_id = p_restaurant
+      and b.status in ('proposed', 'locked') and (b.order_ids && p_orders or (cardinality(b.order_ids) = 0
+        and exists (select 1 from public.orders o where o.id = any(p_orders) and o.session_id = b.session_id)))
+      and (p_diner or exists (select 1 from public.bill_split_slots s where s.split_id = b.id
+        and (s.payment_id is not null or s.reserved_checkout_id is not null)))) then
+    raise exception 'saldo_refused:split';
+  end if;
+  -- Old pooled money nobody has attributed may already pay for this food.
+  if exists (select 1 from public.payments p join public.orders o on o.id = any(p_orders)
+    where p.restaurant_id = p_restaurant and p.allocation_quality = 'unresolved'
+      and (p.order_id = o.id or (p.order_id is null and p.account_id is null and p.session_id = o.session_id))) then
+    raise exception 'saldo_refused:review';
+  end if;
+  select jsonb_agg(jsonb_build_object('id', z.id, 'session', z.session_id,
+      'principal', z.principal_cents, 'tip', z.tip_cents) order by z.created_at, z.id)
+    into v_due from (
+      select o.id, o.session_id, o.created_at,
+        round((o.total - o.tip - coalesce(a.principal, 0)) * 100)::bigint as principal_cents,
+        round((o.tip - coalesce(a.tip, 0)) * 100)::bigint as tip_cents
+      from public.orders o left join lateral (select sum(x.amount - x.tip) as principal, sum(x.tip) as tip
+        from public.payment_allocations x where x.order_id = o.id) a on true
+      where o.id = any(p_orders)) z;
+  -- The allocator's view and the bill's must agree to the centavo, or a person
+  -- looks at it: an old receipt without its tip, or a refund still in flight.
+  if exists (select 1 from jsonb_array_elements(v_due) x(line) join public.orders o on o.id = (x.line->>'id')::uuid
+    where (x.line->>'principal')::bigint < 0 or (x.line->>'tip')::bigint < 0
+      or (x.line->>'principal')::bigint + (x.line->>'tip')::bigint
+        <> round((o.total - public.retained_order_coverage(p_restaurant, o.id)) * 100)) then
+    raise exception 'saldo_refused:review';
+  end if;
+  return v_due;
+end $$;
+revoke all on function public.saldo_lock_orders_v1(uuid, uuid, uuid[], boolean) from public, anon, authenticated, service_role;
+
+create or replace function public.saldo_quote_result_v1(p_quote public.saldo_quotes, p_replayed boolean)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('quote_id', p_quote.id, 'target', p_quote.target, 'status', p_quote.status,
+    'total_cents', p_quote.total_cents, 'saldo_cents', p_quote.saldo_cents, 'rest_cents', p_quote.rest_cents,
+    'tip_cents', p_quote.tip_due_cents + p_quote.new_tip_cents, 'expires_at', p_quote.expires_at,
+    'replayed', p_replayed);
+$$;
+revoke all on function public.saldo_quote_result_v1(public.saldo_quotes, boolean) from public, anon, authenticated, service_role;
+
+-- While staff collect a quoted bill, no card page may open on its orders: the
+-- page could charge the whole bill after the terminal took the rest of it.
+-- Every way a page opens inserts here under the money lock, so this one
+-- trigger answers for all of them, with the refusal the app already words as
+-- "this bill is being paid". The block ends with the quote or its 15 minutes.
+create or replace function public.saldo_block_checkout_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_orders uuid[] := coalesce(new.order_ids, '{}') || coalesce(new.payable_order_ids, '{}'); v_session uuid;
+begin
+  -- A part of a divided bill names its split, and often none of its orders.
+  if coalesce(new.metadata->>'split_id', '') <> '' then
+    select v_orders || coalesce(b.order_ids, '{}'), case when cardinality(b.order_ids) = 0 then b.session_id end
+      into v_orders, v_session from public.bill_splits b
+     where b.restaurant_id = new.restaurant_id and b.id::text = new.metadata->>'split_id';
+  end if;
+  if exists (select 1 from public.saldo_quotes q where q.restaurant_id = new.restaurant_id
+      and q.status = 'open' and q.target = 'bill' and q.expires_at > pg_catalog.now()
+      and (q.order_ids && v_orders or (v_session is not null and exists (select 1 from public.orders o
+        where o.id = any(q.order_ids) and o.session_id = v_session)))) then
+    raise exception 'checkout_scope_busy';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_block_checkout_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_block_checkout on diner_checkouts;
+create trigger saldo_block_checkout before insert on diner_checkouts
+for each row execute function public.saldo_block_checkout_v1();
+
+-- Freeze a sale's figures and hold the balance's part for fifteen minutes.
+-- The balance pays food and service only, as much as it has up to the ceiling
+-- the customer asked for; tips stay with the other tender. A newer quote of
+-- the same card for the same sale replaces the older one. Internal: callers
+-- hold the money lock and have checked the role and the sale.
+create or replace function public.saldo_open_quote_v1(p_restaurant uuid, p_account uuid, p_digest text, p_user uuid,
+  p_actor text, p_target text, p_ref uuid, p_table uuid, p_due jsonb, p_principal_cents bigint, p_tip_due_cents bigint,
+  p_new_tip_cents bigint, p_ceiling_cents bigint, p_client_key text, p_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_quote public.saldo_quotes; v_old record; v_fig record; v_saldo bigint; v_hold jsonb; v_ids uuid[];
+  v_expires timestamptz := pg_catalog.now() + interval '15 minutes';
+begin
+  perform public.saldo_spend_account_v1(p_restaurant, p_account, p_digest);
+  if p_principal_cents <= 0 or p_new_tip_cents is null or p_new_tip_cents < 0 or p_new_tip_cents > p_principal_cents
+    or (p_ceiling_cents is not null and p_ceiling_cents <= 0) then
+    raise exception 'saldo_refused:amount';
+  end if;
+  select coalesce(array_agg((x.line->>'id')::uuid order by x.place), '{}') into v_ids
+    from jsonb_array_elements(p_due) with ordinality x(line, place);
+  for v_old in select q.id, q.hold_id from public.saldo_quotes q
+    where q.restaurant_id = p_restaurant and q.account_id = p_account and q.status = 'open'
+      and (q.pos_ref = p_ref or q.order_ids && v_ids) order by q.id for update loop
+    perform public.saldo_release_hold_v1(p_restaurant, v_old.hold_id);
+    update public.saldo_quotes set status = 'cancelled', settled_at = pg_catalog.now() where id = v_old.id;
+  end loop;
+  select * into v_fig from public.saldo_figures_v1(p_account);
+  v_saldo := least(p_principal_cents, coalesce(p_ceiling_cents, p_principal_cents), v_fig.posted_cents - v_fig.held_cents);
+  if v_saldo <= 0 then raise exception 'saldo_refused:insufficient'; end if;
+  v_hold := public.saldo_place_hold_v1(p_restaurant, p_account, p_digest, v_saldo, v_expires, 'saldo_quote',
+    p_client_key, 'hold:' || pg_catalog.md5(p_client_key));
+  insert into public.saldo_quotes (restaurant_id, account_id, hold_id, target, pos_ref, table_id, order_ids, orders,
+      total_cents, saldo_cents, rest_cents, tip_due_cents, new_tip_cents, credential_digest, actor_id, actor,
+      expires_at, client_key, request_hash)
+    values (p_restaurant, p_account, (v_hold->>'hold_id')::uuid, p_target, p_ref, p_table, v_ids, p_due,
+      p_principal_cents + p_tip_due_cents + p_new_tip_cents, v_saldo,
+      p_principal_cents + p_tip_due_cents + p_new_tip_cents - v_saldo, p_tip_due_cents, p_new_tip_cents,
+      p_digest, p_user, p_actor, v_expires, p_client_key, p_hash)
+    returning * into v_quote;
+  return public.saldo_quote_result_v1(v_quote, false);
+end $$;
+revoke all on function public.saldo_open_quote_v1(uuid, uuid, text, uuid, text, text, uuid, uuid, jsonb, bigint, bigint, bigint, bigint, text, text) from public, anon, authenticated, service_role;
+
+-- A quote already made under this key: answered again, or refused when the
+-- details differ. Null when the key is new. Internal.
+create or replace function public.saldo_quote_replay_v1(p_restaurant uuid, p_client_key text, p_hash text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes;
+begin
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.client_key = p_client_key;
+  if not found then return null; end if;
+  if v_quote.request_hash <> p_hash then raise exception 'saldo_refused:key_reused'; end if;
+  return public.saldo_quote_result_v1(v_quote, true);
+end $$;
+revoke all on function public.saldo_quote_replay_v1(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- Quote a counter sale that does not exist yet: the route priced the cart from
+-- the database, and ring_pos_saldo_sale_v1 refuses the sale if it then comes to
+-- anything else.
+create or replace function public.saldo_quote_till_v1(p_restaurant uuid, p_account uuid, p_digest text, p_user uuid,
+  p_actor text, p_ref uuid, p_total_cents bigint, p_tip_cents bigint, p_ceiling_cents bigint, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_replay jsonb;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'till', 'account', p_account, 'digest', p_digest, 'ref', p_ref,
+    'total', p_total_cents, 'tip', p_tip_cents, 'ceiling', p_ceiling_cents)::text);
+  v_replay := public.saldo_quote_replay_v1(p_restaurant, p_client_key, v_hash);
+  if v_replay is not null then return v_replay; end if;
+  if not exists (select 1 from public.restaurants r where r.id = p_restaurant and r.currency = 'MXN') then
+    raise exception 'saldo_refused:currency';
+  end if;
+  if p_ref is null or exists (select 1 from public.orders o where o.pos_ref = p_ref or o.id = p_ref) then
+    raise exception 'saldo_refused:pos_ref';
+  end if;
+  if p_total_cents is null or p_tip_cents is null then raise exception 'saldo_refused:amount'; end if;
+  return public.saldo_open_quote_v1(p_restaurant, p_account, p_digest, p_user, p_actor, 'till', p_ref, null,
+    '[]'::jsonb, p_total_cents - p_tip_cents, 0, p_tip_cents, p_ceiling_cents, p_client_key, v_hash);
+end $$;
+revoke all on function public.saldo_quote_till_v1(uuid, uuid, text, uuid, text, uuid, bigint, bigint, bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_quote_till_v1(uuid, uuid, text, uuid, text, uuid, bigint, bigint, bigint, text) to service_role;
+
+-- Quote orders already served: a table's bill, whole or the orders one person
+-- is paying for, or a counter order without a table (p_table null). What they
+-- owe is read here under the lock, never sent.
+create or replace function public.saldo_quote_bill_v1(p_restaurant uuid, p_account uuid, p_digest text, p_user uuid,
+  p_actor text, p_table uuid, p_orders uuid[], p_tip_cents bigint, p_ceiling_cents bigint, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_replay jsonb; v_due jsonb; v_principal bigint; v_tip bigint;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier', 'waiter']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'bill', 'account', p_account, 'digest', p_digest, 'table', p_table,
+    'orders', (select jsonb_agg(x.order_id order by x.order_id) from unnest(p_orders) x(order_id)),
+    'tip', p_tip_cents, 'ceiling', p_ceiling_cents)::text);
+  v_replay := public.saldo_quote_replay_v1(p_restaurant, p_client_key, v_hash);
+  if v_replay is not null then return v_replay; end if;
+  v_due := public.saldo_lock_orders_v1(p_restaurant, p_table, p_orders, false);
+  select sum((x.line->>'principal')::bigint), sum((x.line->>'tip')::bigint) into v_principal, v_tip
+    from jsonb_array_elements(v_due) x(line);
+  return public.saldo_open_quote_v1(p_restaurant, p_account, p_digest, p_user, p_actor, 'bill', null, p_table,
+    v_due, v_principal, v_tip, p_tip_cents, p_ceiling_cents, p_client_key, v_hash);
+end $$;
+revoke all on function public.saldo_quote_bill_v1(uuid, uuid, text, uuid, text, uuid, uuid[], bigint, bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_quote_bill_v1(uuid, uuid, text, uuid, text, uuid, uuid[], bigint, bigint, text) to service_role;
+
+-- Write one quote: for each sitting (or each order without one), the balance's
+-- payment and its debit, then the other tender's; then the orders are paid.
+-- Food is covered oldest sitting first; tips stay with the other tender.
+-- Payments are allocated here rather than at commit, so each is exact before
+-- the next is written. Internal: callers hold the money lock, have locked the
+-- orders and have compared them with the quote.
+create or replace function public.saldo_apply_quote_v1(p_quote public.saldo_quotes, p_due jsonb, p_method text,
+  p_terminal text, p_shift uuid, p_actor text, p_status text, p_skip_email boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_ids uuid[]; v_group record; v_left bigint := p_quote.saldo_cents; v_rest_left bigint := p_quote.rest_cents;
+  v_new_tip bigint := p_quote.new_tip_cents; v_take bigint; v_rest bigint; v_tip bigint; v_payment uuid; v_at int := 0;
+  v_payments jsonb := '[]'::jsonb; v_fig record; v_late boolean := false; v_shift uuid; v_shift_late boolean := false;
+  v_result jsonb; v_count int; v_scope text := coalesce(current_setting('tabletap.allocation_scope', true), '');
+begin
+  if p_quote.rest_cents = 0 then
+    if p_method is not null then raise exception 'saldo_refused:rest_tender'; end if;
+  elsif p_method is null or p_method not in ('cash', 'card') then
+    if p_quote.rest_cents = p_quote.tip_due_cents + p_quote.new_tip_cents then raise exception 'saldo_refused:tip_tender'; end if;
+    raise exception 'saldo_refused:rest_tender';
+  end if;
+  -- The hold gives its room to the debits below, in this transaction: a bill
+  -- of several sittings is several payments, and a hold captures only one.
+  -- Past its expiry it guarantees nothing, so the balance must still be there.
+  if p_quote.hold_id is not null then
+    select h.expires_at <= pg_catalog.now() into v_late from public.saldo_holds h where h.id = p_quote.hold_id;
+    perform public.saldo_release_hold_v1(p_quote.restaurant_id, p_quote.hold_id);
+  end if;
+  perform public.saldo_spend_account_v1(p_quote.restaurant_id, p_quote.account_id, p_quote.credential_digest);
+  select * into v_fig from public.saldo_figures_v1(p_quote.account_id);
+  if v_fig.posted_cents - v_fig.held_cents < p_quote.saldo_cents then
+    if v_late then raise exception 'saldo_refused:hold_expired'; end if;
+    raise exception 'saldo_refused:insufficient';
+  end if;
+
+  perform set_config('tabletap.allocation_writer', 'v1', true);
+  select array_agg((x.line->>'id')::uuid order by x.place) into v_ids
+    from jsonb_array_elements(p_due) with ordinality x(line, place);
+  -- A new tip lands on the oldest order, as a table collection's does. A till
+  -- sale was written with its tip already inside.
+  if v_new_tip > 0 and p_quote.target = 'bill' then
+    update public.orders set total = total + round(v_new_tip / 100.0, 2), tip = tip + round(v_new_tip / 100.0, 2)
+     where restaurant_id = p_quote.restaurant_id and id = v_ids[1];
+  end if;
+  if p_method = 'cash' and p_shift is not null then
+    select s.id, s.closed_at is not null into v_shift, v_shift_late from public.cash_shifts s
+     where s.restaurant_id = p_quote.restaurant_id and s.id = p_shift and s.currency = 'MXN';
+  end if;
+
+  for v_group in
+    select (min(x.line->>'session'))::uuid as session_id, array_agg((x.line->>'id')::uuid order by x.place) as order_ids,
+      sum((x.line->>'principal')::bigint)::bigint as principal_cents, sum((x.line->>'tip')::bigint)::bigint as tip_cents,
+      min(x.place) as first_place
+    from jsonb_array_elements(p_due) with ordinality x(line, place)
+    group by coalesce(x.line->>'session', x.line->>'id') order by first_place
+  loop
+    v_take := least(v_left, v_group.principal_cents);
+    v_tip := v_group.tip_cents + v_new_tip;
+    v_new_tip := 0;
+    v_rest := v_group.principal_cents - v_take + v_tip;
+    perform set_config('tabletap.allocation_scope', to_json(v_group.order_ids)::text, true);
+    if v_take > 0 then
+      v_at := v_at + 1;
+      insert into public.payments (restaurant_id, order_id, session_id, amount, tip, method, actor_email, client_ref, created_at)
+        values (p_quote.restaurant_id, case when v_group.session_id is null then v_group.order_ids[1] end, v_group.session_id,
+          round(v_take / 100.0, 2), 0, 'saldo', p_actor, 'saldo:' || p_quote.id::text || ':' || v_at::text, pg_catalog.clock_timestamp())
+        returning id into v_payment;
+      perform public.allocate_receipt(v_payment);
+      perform public.saldo_debit_v1(p_quote.restaurant_id, p_quote.account_id, p_quote.credential_digest, v_take, null,
+        'payment', v_payment::text, p_actor, 'quote:' || p_quote.id::text || ':' || v_at::text);
+      v_payments := v_payments || jsonb_build_object('id', v_payment, 'method', 'saldo', 'amount_cents', v_take);
+      v_left := v_left - v_take;
+    end if;
+    if v_rest > 0 then
+      v_at := v_at + 1;
+      insert into public.payments (restaurant_id, order_id, session_id, amount, tip, method, actor_email, client_ref,
+          terminal_ref, cash_shift_id, created_at)
+        values (p_quote.restaurant_id, case when v_group.session_id is null then v_group.order_ids[1] end, v_group.session_id,
+          round(v_rest / 100.0, 2), round(v_tip / 100.0, 2), p_method, p_actor, 'saldo:' || p_quote.id::text || ':' || v_at::text,
+          case when p_method = 'card' then p_terminal end, v_shift, pg_catalog.clock_timestamp())
+        returning id into v_payment;
+      perform public.allocate_receipt(v_payment);
+      v_payments := v_payments || jsonb_build_object('id', v_payment, 'method', p_method, 'amount_cents', v_rest);
+      v_rest_left := v_rest_left - v_rest;
+    end if;
+  end loop;
+  if v_left <> 0 or v_rest_left <> 0 then raise exception 'the saldo quote does not cover its orders'; end if;
+  perform set_config('tabletap.allocation_scope', v_scope, true);
+
+  -- A division nobody paid into ends with the bill it divided.
+  update public.bill_splits b set status = 'cancelled' where b.restaurant_id = p_quote.restaurant_id
+    and b.status in ('proposed', 'locked') and (b.order_ids && v_ids or (cardinality(b.order_ids) = 0
+      and exists (select 1 from public.orders o where o.id = any(v_ids) and o.session_id = b.session_id)));
+  -- The visit goes to the card the order or its sitting already had, else to
+  -- the one that paid; the payment triggers stamp it once a day as ever.
+  update public.orders o set paid = true, status = coalesce(p_status, o.status),
+      pay_method = case when p_quote.rest_cents = 0 then 'saldo' end,
+      ticket_email_skip = o.ticket_email_skip or coalesce(p_skip_email, false),
+      loyalty_card_id = coalesce(o.loyalty_card_id, (select t.loyalty_card_id from public.table_sessions t
+        where t.id = o.session_id and t.restaurant_id = o.restaurant_id),
+        (select a.card_id from public.saldo_accounts a where a.id = p_quote.account_id))
+   where o.restaurant_id = p_quote.restaurant_id and o.id = any(v_ids) and not o.paid;
+  get diagnostics v_count = row_count;
+  if v_count <> cardinality(v_ids) then raise exception 'the saldo quote lost an order'; end if;
+
+  select * into v_fig from public.saldo_figures_v1(p_quote.account_id);
+  v_result := jsonb_build_object('outcome', 'settled', 'quote_id', p_quote.id, 'order_ids', to_jsonb(v_ids),
+    'total_cents', p_quote.total_cents, 'saldo_cents', p_quote.saldo_cents, 'rest_cents', p_quote.rest_cents,
+    'tip_cents', p_quote.tip_due_cents + p_quote.new_tip_cents, 'rest_method', p_method,
+    'remaining_cents', v_fig.posted_cents - v_fig.held_cents, 'payments', v_payments)
+    || case when v_shift is null then '{}'::jsonb else jsonb_build_object('lateForShift', v_shift_late) end;
+  update public.saldo_quotes set status = 'settled', settled_at = pg_catalog.now(), rest_method = p_method, result = v_result
+   where id = p_quote.id;
+  return v_result || jsonb_build_object('replayed', false);
+end $$;
+revoke all on function public.saldo_apply_quote_v1(public.saldo_quotes, jsonb, text, text, uuid, text, text, boolean) from public, anon, authenticated, service_role;
+
+-- A quote, locked and still usable: not cancelled, and not older than the two
+-- hours a sale may take. Internal.
+create or replace function public.saldo_lock_quote_v1(p_restaurant uuid, p_quote uuid, p_target text)
+returns public.saldo_quotes language plpgsql volatile security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes;
+begin
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.id = p_quote
+    and q.target = p_target for update;
+  if not found then raise exception 'saldo_refused:quote'; end if;
+  if v_quote.status = 'cancelled' then raise exception 'saldo_refused:quote_cancelled'; end if;
+  if v_quote.status = 'open' and v_quote.created_at <= pg_catalog.now() - interval '2 hours' then
+    raise exception 'saldo_refused:quote_expired';
+  end if;
+  return v_quote;
+end $$;
+revoke all on function public.saldo_lock_quote_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
+
+-- Settle a quoted bill once the rest is in hand (p_method null when the
+-- balance covers everything). Any change to the orders since the quote refuses
+-- it whole and writes nothing: the bill stays owed, so money already taken on
+-- a terminal is recorded through the ordinary collection, never twice.
+create or replace function public.saldo_settle_quote_v1(p_restaurant uuid, p_quote uuid, p_user uuid, p_actor text,
+  p_method text, p_terminal text, p_shift uuid, p_skip_email boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes; v_due jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier', 'waiter']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_quote := public.saldo_lock_quote_v1(p_restaurant, p_quote, 'bill');
+  if v_quote.status = 'settled' then
+    -- Another voucher on a retry is another charge on the terminal: refused,
+    -- so a person looks, rather than answered as if it had been recorded.
+    if v_quote.rest_method is distinct from p_method or exists (select 1 from jsonb_array_elements(v_quote.result->'payments') x(line)
+        join public.payments p on p.id = (x.line->>'id')::uuid
+        where p.method = 'card' and p_terminal is not null and p.terminal_ref is distinct from p_terminal) then
+      raise exception 'saldo_refused:key_reused';
+    end if;
+    return v_quote.result || jsonb_build_object('replayed', true);
+  end if;
+  v_due := public.saldo_lock_orders_v1(p_restaurant, v_quote.table_id, v_quote.order_ids, false);
+  if v_due is distinct from v_quote.orders then raise exception 'saldo_refused:quote_stale'; end if;
+  return public.saldo_apply_quote_v1(v_quote, v_due, p_method, p_terminal, p_shift, p_actor, null, p_skip_email);
+end $$;
+revoke all on function public.saldo_settle_quote_v1(uuid, uuid, uuid, text, text, text, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.saldo_settle_quote_v1(uuid, uuid, uuid, text, text, text, uuid, boolean) to service_role;
+
+-- Give a quote's held balance back. Cancelling twice answers the same; a
+-- settled quote is a sale and stays one.
+create or replace function public.saldo_cancel_quote_v1(p_restaurant uuid, p_quote uuid, p_user uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_quote public.saldo_quotes;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier', 'waiter']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.id = p_quote for update;
+  if not found then raise exception 'saldo_refused:quote'; end if;
+  if v_quote.status = 'settled' then raise exception 'saldo_refused:quote_settled'; end if;
+  if v_quote.status = 'open' then
+    perform public.saldo_release_hold_v1(p_restaurant, v_quote.hold_id);
+    update public.saldo_quotes set status = 'cancelled', settled_at = pg_catalog.now() where id = v_quote.id;
+  end if;
+  return jsonb_build_object('quote_id', v_quote.id, 'status', 'cancelled');
+end $$;
+revoke all on function public.saldo_cancel_quote_v1(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_cancel_quote_v1(uuid, uuid, uuid) to service_role;
+
+-- Ring a quoted counter sale: ring_pos_sale_v5 with the balance in it. Same
+-- order of locks, same replay by reference, same stock and catalogue checks;
+-- the order must come to exactly what was quoted. A short stock leaves the
+-- quote open. Never an offline sale: there is no way to send one here.
+create or replace function public.ring_pos_saldo_sale_v1(p_restaurant uuid, p_ref uuid, p_order jsonb, p_quote uuid,
+  p_user uuid, p_actor text, p_status text, p_method text, p_terminal text, p_demand jsonb, p_inventory boolean,
+  p_threshold int, p_cash_shift uuid, p_revision text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_quote public.saldo_quotes; v_ticket jsonb; v_short jsonb; v_reservation uuid; v_due jsonb; v_result jsonb;
+  v_stock jsonb := '{"ok":true,"low":[]}'::jsonb;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  perform 1 from public.restaurants r where r.id = p_restaurant for share;
+  if p_status is null or p_status not in ('received', 'completed') then raise exception 'Invalid till sale'; end if;
+  if public.saldo_staff_role_v1(p_restaurant, p_user, array['owner', 'manager', 'cashier']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  v_quote := public.saldo_lock_quote_v1(p_restaurant, p_quote, 'till');
+  if v_quote.pos_ref is distinct from p_ref then raise exception 'saldo_refused:quote'; end if;
+  v_ticket := public.pos_ticket(p_restaurant, p_ref);
+  if v_ticket is not null then
+    -- The same reference rung another way is not this sale.
+    if v_ticket->>'outcome' = 'settled' and (v_quote.status <> 'settled' or v_quote.rest_method is distinct from p_method) then
+      return jsonb_build_object('outcome', 'conflict');
+    end if;
+    return v_ticket || jsonb_build_object('saldo', v_quote.result);
+  end if;
+  if v_quote.status <> 'open' then raise exception 'saldo_refused:quote'; end if;
+  if p_order->>'currency' is distinct from 'MXN' then raise exception 'saldo_refused:currency'; end if;
+  if round((p_order->>'total')::numeric * 100) is distinct from v_quote.total_cents::numeric
+    or round((p_order->>'tip')::numeric * 100) is distinct from v_quote.new_tip_cents::numeric then
+    raise exception 'saldo_refused:quote_stale';
+  end if;
+  v_short := public.online_stock_shortfall_v1(p_restaurant, p_demand);
+  if v_short <> '[]'::jsonb then return jsonb_build_object('outcome', 'stock', 'short', v_short); end if;
+  if p_inventory then
+    v_reservation := p_ref;
+    v_stock := public.reserve_stock(p_restaurant, p_demand, p_threshold, v_reservation);
+    if not (v_stock->>'ok')::boolean then return v_stock || jsonb_build_object('outcome', 'stock'); end if;
+  end if;
+  perform public.pos_insert_order(p_restaurant, p_ref, p_order, 'pending_payment', null, v_reservation);
+  -- The order's own tip is this quote's new tip: the line below owes the food.
+  v_due := jsonb_build_array(jsonb_build_object('id', p_ref, 'session', null,
+    'principal', v_quote.total_cents - v_quote.new_tip_cents, 'tip', 0));
+  v_result := public.saldo_apply_quote_v1(v_quote, v_due, p_method, p_terminal, p_cash_shift, p_actor, p_status, null);
+  perform public.check_online_order_catalog_v1(p_restaurant, p_revision, p_demand);
+  return jsonb_build_object('outcome', 'settled', 'settled', true, 'orderId', p_ref,
+    'total', (p_order->>'total')::numeric, 'low', v_stock->'low', 'handedOver', p_status = 'completed', 'saldo', v_result);
+end $$;
+revoke all on function public.ring_pos_saldo_sale_v1(uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text) from public, anon, authenticated;
+grant execute on function public.ring_pos_saldo_sale_v1(uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text) to service_role;
+
+-- The diner's own phone: the orders they chose, whole, from their own balance,
+-- in one step. p_ceiling_cents is what their screen showed; a bill that now
+-- comes to more is looked at again. No part of it goes to an online card
+-- (refused as online_mixed), and a bill with a tip needs another tender.
+create or replace function public.saldo_pay_bill_v1(p_restaurant uuid, p_account uuid, p_digest text, p_table uuid,
+  p_orders uuid[], p_ceiling_cents bigint, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_quote public.saldo_quotes; v_due jsonb; v_principal bigint; v_tip bigint; v_fig record; v_ids uuid[];
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'diner', 'account', p_account, 'digest', p_digest, 'table', p_table,
+    'orders', (select jsonb_agg(x.order_id order by x.order_id) from unnest(p_orders) x(order_id)),
+    'ceiling', p_ceiling_cents)::text);
+  select * into v_quote from public.saldo_quotes q where q.restaurant_id = p_restaurant and q.client_key = p_client_key;
+  if found then
+    if v_quote.request_hash <> v_hash or v_quote.status <> 'settled' then raise exception 'saldo_refused:key_reused'; end if;
+    return v_quote.result || jsonb_build_object('replayed', true);
+  end if;
+  if p_table is null then raise exception 'saldo_refused:order'; end if;
+  perform public.saldo_spend_account_v1(p_restaurant, p_account, p_digest);
+  v_due := public.saldo_lock_orders_v1(p_restaurant, p_table, p_orders, true);
+  select sum((x.line->>'principal')::bigint), sum((x.line->>'tip')::bigint),
+      array_agg((x.line->>'id')::uuid order by x.place) into v_principal, v_tip, v_ids
+    from jsonb_array_elements(v_due) with ordinality x(line, place);
+  if v_tip > 0 then raise exception 'saldo_refused:tip_tender'; end if;
+  if v_principal <= 0 then raise exception 'saldo_refused:order'; end if;
+  if p_ceiling_cents is null or v_principal > p_ceiling_cents then raise exception 'saldo_refused:quote_stale'; end if;
+  select * into v_fig from public.saldo_figures_v1(p_account);
+  if v_fig.posted_cents - v_fig.held_cents <= 0 then raise exception 'saldo_refused:insufficient'; end if;
+  if v_fig.posted_cents - v_fig.held_cents < v_principal then raise exception 'saldo_refused:online_mixed'; end if;
+  insert into public.saldo_quotes (restaurant_id, account_id, target, table_id, order_ids, orders, total_cents,
+      saldo_cents, rest_cents, tip_due_cents, new_tip_cents, credential_digest, expires_at, client_key, request_hash)
+    values (p_restaurant, p_account, 'diner', p_table, v_ids, v_due, v_principal, v_principal, 0, 0, 0, p_digest,
+      pg_catalog.now(), p_client_key, v_hash)
+    returning * into v_quote;
+  return public.saldo_apply_quote_v1(v_quote, v_due, null, null, null, null, null, null);
+end $$;
+revoke all on function public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text) from public, anon, authenticated;
+grant execute on function public.saldo_pay_bill_v1(uuid, uuid, text, uuid, uuid[], bigint, text) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 5a: giving back a sale paid with the balance.
+--
+-- The balance's part of a cancelled or returned sale goes back to the account
+-- that paid, and to the very lots the sale drew, in the reverse of the order
+-- it drew them: paid lots newest first, then bonus lots newest first. It is
+-- never cash and never a card return. The journal is not edited: a return is a
+-- new entry (kind 'return') that names the spend it gives back, with one row
+-- per lot (`saldo_lot_returns`).
+--
+-- The refund operation (source 'saldo') is finished in the transaction that
+-- creates it: nobody has to hand anything over. The refund allocation and its
+-- credit exist only together, checked at commit both ways, so any other writer
+-- of a refund that forgets the credit fails instead of losing the value.
+--
+-- The return never asks whether the account is frozen, over its cap, or still
+-- linked to a card, nor whether the restaurant still offers saldo: it is the
+-- customer's own value. A frozen account holds it without being able to spend
+-- it; a balance over its cap only blocks new loads and bonuses; a reissued
+-- card keeps its account.
+-- ============================================================================
+alter table saldo_entries add column if not exists spend_entry_id uuid;
+do $$ begin
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.refund_operations'::regclass
+      and c.conname = 'refund_operations_source_check' and pg_get_constraintdef(c.oid) like '%saldo%') then
+    alter table public.refund_operations drop constraint if exists refund_operations_source_check;
+    alter table public.refund_operations add constraint refund_operations_source_check
+      check (source in ('stripe', 'cash', 'terminal', 'review', 'saldo'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_kind_check' and pg_get_constraintdef(c.oid) like '%return%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_kind_check;
+    alter table public.saldo_entries add constraint saldo_entries_kind_check
+      check (kind in ('load', 'bonus', 'spend', 'return'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_shape' and pg_get_constraintdef(c.oid) like '%return%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_shape;
+    alter table public.saldo_entries add constraint saldo_entries_shape check (
+      (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is not null and hold_id is null)
+      or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+        and reservation_id is null and hold_id is null)
+      or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+      or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+        and source_type = 'refund_allocation'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_return_link') then
+    alter table public.saldo_entries add constraint saldo_entries_return_link
+      check ((kind = 'return') = (spend_entry_id is not null));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_spend_fkey') then
+    alter table public.saldo_entries add constraint saldo_entries_spend_fkey
+      foreign key (restaurant_id, account_id, spend_entry_id) references public.saldo_entries(restaurant_id, account_id, id);
+  end if;
+end $$;
+create index if not exists saldo_entries_returns on saldo_entries(spend_entry_id) where kind = 'return';
+
+-- What each return put back, draw by draw: never more than that draw took.
+create table if not exists saldo_lot_returns (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  entry_id uuid not null,
+  draw_id uuid not null references saldo_lot_draws(id),
+  lot_id uuid not null,
+  amount_cents bigint not null check (amount_cents > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  unique (entry_id, draw_id),
+  foreign key (restaurant_id, account_id, entry_id) references saldo_entries(restaurant_id, account_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id)
+);
+create index if not exists saldo_lot_returns_lot on saldo_lot_returns(lot_id);
+create index if not exists saldo_lot_returns_draw on saldo_lot_returns(draw_id);
+alter table saldo_lot_returns enable row level security;
+revoke all on saldo_lot_returns from anon;
+revoke all on saldo_lot_returns from public, anon, authenticated, service_role;
+grant select on saldo_lot_returns to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+drop trigger if exists saldo_guard_immutable on saldo_lot_returns;
+create trigger saldo_guard_immutable before update or delete on saldo_lot_returns
+  for each row execute function public.saldo_guard_immutable_v1();
+
+-- Credit a saldo refund operation back and finish it. Internal: the two return
+-- writers (prepare_order_refund, return_on_order_v1) call it right after they
+-- write the operation and its allocations, holding the money lock and the
+-- order; it then locks the accounts. A shape it cannot prove is refused whole.
+create or replace function public.saldo_return_operation_v1(p_restaurant uuid, p_operation uuid, p_actor text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_op public.refund_operations; v_row record; v_spend public.saldo_entries; v_draw record;
+  v_cents bigint; v_left bigint; v_take bigint; v_paid bigint; v_bonus bigint; v_entry uuid;
+  v_draws uuid[]; v_lots uuid[]; v_takes bigint[];
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_op from public.refund_operations o where o.restaurant_id = p_restaurant and o.id = p_operation for update;
+  if not found or v_op.source <> 'saldo' or v_op.status <> 'pending' then raise exception 'saldo_refused:return_unmatched'; end if;
+  -- More than one account only if two balances paid one order: one lock order.
+  perform 1 from public.saldo_accounts s where s.restaurant_id = p_restaurant and s.id in (
+      select e.account_id from public.refund_allocations r
+        join public.payment_allocations a on a.id = r.allocation_id
+        join public.saldo_entries e on e.restaurant_id = p_restaurant and e.kind = 'spend' and e.source_type = 'payment'
+          and e.source_ref = a.payment_id::text
+       where r.operation_id = v_op.id)
+    order by s.id for update;
+  for v_row in
+    select r.id, r.amount, r.tip, p.id as payment_id, p.method
+      from public.refund_allocations r
+      join public.payment_allocations a on a.id = r.allocation_id
+      join public.payments p on p.id = a.payment_id
+     where r.restaurant_id = p_restaurant and r.operation_id = v_op.id
+     order by p.created_at, p.id, r.id
+  loop
+    v_cents := round(v_row.amount * 100)::bigint;
+    select * into v_spend from public.saldo_entries e where e.restaurant_id = p_restaurant and e.kind = 'spend'
+      and e.source_type = 'payment' and e.source_ref = v_row.payment_id::text;
+    if not found or v_row.method <> 'saldo' or v_row.tip <> 0 then raise exception 'saldo_refused:return_unmatched'; end if;
+    v_left := v_cents; v_paid := 0; v_bonus := 0; v_draws := '{}'; v_lots := '{}'; v_takes := '{}';
+    -- saldo_debit_v1 drew bonus first, then paid, each oldest first.
+    for v_draw in
+      select d.id, d.lot_id, l.kind, d.amount_cents - coalesce((select sum(b.amount_cents)
+          from public.saldo_lot_returns b where b.draw_id = d.id), 0) as left_cents
+        from public.saldo_lot_draws d join public.saldo_lots l on l.id = d.lot_id
+       where d.entry_id = v_spend.id
+       order by (l.kind = 'paid') desc, l.created_at desc, l.id desc
+    loop
+      exit when v_left = 0;
+      continue when v_draw.left_cents <= 0;
+      v_take := least(v_left, v_draw.left_cents);
+      v_draws := v_draws || v_draw.id;
+      v_lots := v_lots || v_draw.lot_id;
+      v_takes := v_takes || v_take;
+      if v_draw.kind = 'bonus' then v_bonus := v_bonus + v_take; else v_paid := v_paid + v_take; end if;
+      v_left := v_left - v_take;
+    end loop;
+    -- Never more than that sale drew and has not had back.
+    if v_left <> 0 then raise exception 'saldo_refused:return_unmatched'; end if;
+    insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+        bonus_delta_cents, source_type, source_ref, spend_entry_id, actor, client_key, request_hash)
+      values (p_restaurant, v_spend.account_id, 'return', v_cents, v_cents, v_paid, v_bonus,
+        'refund_allocation', v_row.id::text, v_spend.id, p_actor, 'return:' || v_row.id::text,
+        pg_catalog.md5(jsonb_build_object('op', 'return', 'spend', v_spend.id, 'amount', v_cents, 'allocation', v_row.id)::text))
+      returning id into v_entry;
+    insert into public.saldo_lot_returns (restaurant_id, account_id, entry_id, draw_id, lot_id, amount_cents)
+      select p_restaurant, v_spend.account_id, v_entry, d.draw, d.lot, d.take from unnest(v_draws, v_lots, v_takes) d(draw, lot, take);
+    -- Value of a top-up Stripe already took back is not the customer's again:
+    -- it covers that top-up's shortfall first (PR 5c).
+    perform public.saldo_recover_shortfalls_v1(v_spend.account_id);
+  end loop;
+  -- After the money lock, so it is dated when it commits, as every return is.
+  -- payout_actor is whoever collected the saldo payment: their figures come
+  -- down, never a drawer's cash. Null for a diner who paid from their phone.
+  update public.refund_operations set status = 'succeeded', completed_at = pg_catalog.clock_timestamp(),
+      confirmed_by = p_actor, payout_actor = original_collector, fee_verification_pending = false
+    where id = v_op.id;
+end $$;
+revoke all on function public.saldo_return_operation_v1(uuid, uuid, text) from public, anon, authenticated, service_role;
+
+-- A refund of saldo money and its credit exist only together. Checked at
+-- commit from each of the three tables: one return entry per refund allocation
+-- of a saldo payment, of its amount, against that payment's own spend, its lot
+-- rows adding up by kind, and no draw given back beyond what it took. Saldo
+-- money is never in an operation of another source, nor the reverse.
+create or replace function public.saldo_check_return_link_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_allocation text; v_entry uuid; v_method text; v_source text; v_status text;
+begin
+  if tg_table_name = 'refund_allocations' then
+    select p.method, o.source, o.status into v_method, v_source, v_status
+      from public.payment_allocations a join public.payments p on p.id = a.payment_id
+      join public.refund_operations o on o.id = new.operation_id
+     where a.id = new.allocation_id;
+    if v_method is distinct from 'saldo' and v_source is distinct from 'saldo' then return null; end if;
+    if v_method is distinct from 'saldo' or v_source is distinct from 'saldo' or v_status is distinct from 'succeeded' then
+      raise exception 'saldo_refused:return_unmatched';
+    end if;
+    v_allocation := new.id::text;
+  else
+    if tg_table_name = 'saldo_entries' then v_entry := new.id; else v_entry := new.entry_id; end if;
+    -- A clawback put back uses the same rows; saldo_check_clawback_v1 checks it (PR 5c).
+    if tg_table_name = 'saldo_lot_returns' and exists (select 1 from public.saldo_entries e
+        where e.id = v_entry and e.kind = 'clawback_reversal') then return null; end if;
+    select e.source_ref into v_allocation from public.saldo_entries e where e.id = v_entry and e.kind = 'return';
+  end if;
+  if not exists (
+    select 1 from public.refund_allocations r
+      join public.payment_allocations a on a.id = r.allocation_id
+      join public.refund_operations o on o.id = r.operation_id and o.source = 'saldo'
+      join public.saldo_entries spend on spend.restaurant_id = r.restaurant_id and spend.kind = 'spend'
+        and spend.source_type = 'payment' and spend.source_ref = a.payment_id::text
+      join public.saldo_entries e on e.restaurant_id = r.restaurant_id and e.kind = 'return'
+        and e.source_type = 'refund_allocation' and e.source_ref = r.id::text
+        and e.account_id = spend.account_id and e.spend_entry_id = spend.id
+     where r.id::text = v_allocation and r.restaurant_id = new.restaurant_id and e.amount_cents = round(r.amount * 100)
+       and e.paid_delta_cents = (select coalesce(sum(b.amount_cents), 0) from public.saldo_lot_returns b
+         join public.saldo_lots l on l.id = b.lot_id and l.kind = 'paid' where b.entry_id = e.id)
+       and e.bonus_delta_cents = (select coalesce(sum(b.amount_cents), 0) from public.saldo_lot_returns b
+         join public.saldo_lots l on l.id = b.lot_id and l.kind = 'bonus' where b.entry_id = e.id)
+       and not exists (select 1 from public.saldo_lot_returns b join public.saldo_lot_draws d on d.id = b.draw_id
+         where b.entry_id = e.id and (d.entry_id <> spend.id or d.lot_id <> b.lot_id
+           or d.amount_cents < (select sum(x.amount_cents) from public.saldo_lot_returns x where x.draw_id = d.id)))) then
+    raise exception 'saldo_refused:return_unmatched';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_return_link_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_return_link on refund_allocations;
+create constraint trigger saldo_check_return_link after insert on refund_allocations
+  deferrable initially deferred for each row execute function public.saldo_check_return_link_v1();
+drop trigger if exists saldo_check_return_link on saldo_entries;
+create constraint trigger saldo_check_return_link after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind = 'return')
+  execute function public.saldo_check_return_link_v1();
+drop trigger if exists saldo_check_return_link on saldo_lot_returns;
+create constraint trigger saldo_check_return_link after insert on saldo_lot_returns
+  deferrable initially deferred for each row execute function public.saldo_check_return_link_v1();
+
+-- Until this section, every refund of a sale with saldo in it was refused by
+-- name. The link above is what protects it now, so the refusal goes last.
+drop trigger if exists a_saldo_block_refund on order_adjustments;
+drop trigger if exists a_saldo_block_refund on refund_allocations;
+drop function if exists public.saldo_block_refund_v1();
+
+-- ============================================================================
+-- Saldo, PR 5b: refunding a top-up, and settling a refund that failed.
+--
+-- A manager or the owner gives back what is left of ONE top-up, whole or in
+-- parts, the way it came in: on its Stripe charge, in cash out of an open
+-- shift, or on the terminal. The balance is debited in the transaction that
+-- creates the refund (entry kind 'refund', one draw on that top-up's paid lot),
+-- so a spend and a refund can never both use the same value. From then on it is
+-- money owed, not balance: a Stripe failure leaves the refund 'failed' and
+-- never credits the balance again.
+--
+-- A failed refund, of a top-up or of a captured load owed back (PR 3), is
+-- settled once: a new Stripe attempt, or paid by hand. Only one that Stripe
+-- itself reported failed or canceled can be settled; while an attempt's
+-- outcome is unknown, both are refused.
+-- ============================================================================
+do $$ begin
+  -- PR 5a's shape already says 'refund_allocation', so look for the new names.
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_kind_check' and pg_get_constraintdef(c.oid) like '%''refund''%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_kind_check;
+    alter table public.saldo_entries add constraint saldo_entries_kind_check
+      check (kind in ('load', 'bonus', 'spend', 'return', 'refund'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_shape' and pg_get_constraintdef(c.oid) like '%saldo_refund%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_shape;
+    alter table public.saldo_entries add constraint saldo_entries_shape check (
+      (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is not null and hold_id is null)
+      or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+        and reservation_id is null and hold_id is null)
+      or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+      or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+        and source_type = 'refund_allocation')
+      or (kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_refund'));
+  end if;
+  -- An obligation whose first try failed and that Stripe is being asked again.
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_refund_obligations'::regclass
+      and c.conname = 'saldo_refund_obligations_status_check' and pg_get_constraintdef(c.oid) like '%retrying%') then
+    alter table public.saldo_refund_obligations drop constraint if exists saldo_refund_obligations_status_check;
+    alter table public.saldo_refund_obligations add constraint saldo_refund_obligations_status_check
+      check (status in ('due', 'retrying', 'refunded', 'failed'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_refund_obligations'::regclass
+      and c.conname = 'saldo_refund_obligations_state' and pg_get_constraintdef(c.oid) like '%retrying%') then
+    alter table public.saldo_refund_obligations drop constraint if exists saldo_refund_obligations_state;
+    alter table public.saldo_refund_obligations add constraint saldo_refund_obligations_state
+      check ((status in ('due', 'retrying')) = (completed_at is null)
+        and (status not in ('retrying', 'refunded') or stripe_refund_id is not null));
+  end if;
+end $$;
+
+-- A refund settles on evidence only, and never both ways: 'succeeded' needs a
+-- succeeded attempt or a payout, and one paid by hand is final. An attempt
+-- binds its Stripe refund once and never opens again.
+create or replace function public.saldo_guard_refund_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_free text[]; v_paid boolean; v_sent boolean;
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if tg_table_name = 'saldo_refunds' then
+    v_free := case when new.status <> old.status then array['status', 'completed_at'] else array[]::text[] end;
+    select exists (select 1 from public.saldo_refund_payouts p where p.refund_id = old.id) into v_paid;
+    select exists (select 1 from public.saldo_refund_attempts a where a.refund_id = old.id and a.status = 'succeeded') into v_sent;
+    if new.status <> old.status and (
+      (v_paid and old.status = 'succeeded')
+      or (new.status = 'succeeded' and not (v_paid or v_sent))
+      or (new.status = 'failed' and (v_paid or v_sent))
+      or (new.status = 'pending' and (old.status <> 'failed' or v_paid or v_sent))) then
+      raise exception 'a saldo refund settles on its evidence only';
+    end if;
+  else
+    if old.stripe_refund_id is not null and new.stripe_refund_id is distinct from old.stripe_refund_id then
+      raise exception 'a saldo refund reference is immutable';
+    end if;
+    v_free := case
+      when old.status = 'pending' then array['status', 'stripe_refund_id', 'completed_at', 'recovery_failures']
+      -- A refund Stripe reported succeeded and then failed: still owed.
+      when old.status = 'succeeded' and new.status = 'failed' then array['status', 'completed_at']
+      else array[]::text[] end;
+  end if;
+  if (pg_catalog.to_jsonb(new) - v_free) is distinct from (pg_catalog.to_jsonb(old) - v_free) then
+    raise exception 'a settled saldo refund is immutable';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_refund_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_guard_refund on saldo_refunds;
+create trigger saldo_guard_refund before update or delete on saldo_refunds
+  for each row execute function public.saldo_guard_refund_v1();
+drop trigger if exists saldo_guard_refund on saldo_refund_attempts;
+create trigger saldo_guard_refund before update or delete on saldo_refund_attempts
+  for each row execute function public.saldo_guard_refund_v1();
+drop trigger if exists saldo_guard_immutable on saldo_refund_payouts;
+create trigger saldo_guard_immutable before update or delete on saldo_refund_payouts
+  for each row execute function public.saldo_guard_immutable_v1();
+
+-- A refund and its debit exist only together, checked at commit both ways: one
+-- entry of its amount on its account, with one draw, on the paid lot its own
+-- credited top-up opened.
+create or replace function public.saldo_check_refund_link_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_entry uuid;
+begin
+  if tg_table_name = 'saldo_refunds' then v_entry := new.entry_id; else v_entry := new.id; end if;
+  if not exists (
+    select 1 from public.saldo_refunds r
+      join public.saldo_entries e on e.id = r.entry_id and e.kind = 'refund' and e.source_type = 'saldo_refund'
+        and e.source_ref = r.id::text and e.account_id = r.account_id and e.amount_cents = r.amount_cents
+      join public.saldo_fundings f on f.id = r.funding_id and f.status = 'credited' and f.account_id = r.account_id
+        and f.rail = r.rail
+      join public.saldo_lots l on l.id = r.lot_id and l.entry_id = f.entry_id and l.kind = 'paid'
+      join public.saldo_lot_draws d on d.entry_id = e.id and d.lot_id = l.id and d.amount_cents = r.amount_cents
+     where r.entry_id = v_entry and r.restaurant_id = new.restaurant_id
+       and (select count(*) from public.saldo_lot_draws x where x.entry_id = e.id) = 1) then
+    raise exception 'a saldo refund and its debit do not match';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_refund_link_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_refund_link on saldo_refunds;
+create constraint trigger saldo_check_refund_link after insert on saldo_refunds
+  deferrable initially deferred for each row execute function public.saldo_check_refund_link_v1();
+drop trigger if exists saldo_check_refund_link on saldo_entries;
+create constraint trigger saldo_check_refund_link after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind = 'refund')
+  execute function public.saldo_check_refund_link_v1();
+
+-- A refund, or an obligation, as every writer answers it: both in one shape,
+-- and the attempt Stripe still has to answer, if any. Internal.
+create or replace function public.saldo_refund_result_v1(p_refund uuid, p_obligation uuid, p_replayed boolean)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('kind', c.kind, 'id', c.id, 'funding_id', c.funding_id, 'account_id', c.account_id,
+      'amount_cents', c.amount_cents, 'currency', 'MXN', 'status', c.status,
+      'attempt_id', (select a.id from public.saldo_refund_attempts a
+        where a.status = 'pending' and (a.refund_id = p_refund or a.obligation_id = p_obligation)),
+      'paid_by', case when c.status = 'succeeded' then coalesce((select p.method from public.saldo_refund_payouts p
+        where p.refund_id = p_refund or p.obligation_id = p_obligation), 'stripe') end,
+      'replayed', p_replayed)
+    from (select 'refund' as kind, r.id, r.funding_id, r.account_id, r.amount_cents, r.status
+            from public.saldo_refunds r where r.id = p_refund
+          union all
+          select 'obligation', o.id, o.funding_id, f.account_id, o.amount_cents,
+                 case o.status when 'refunded' then 'succeeded' when 'failed' then 'failed' else 'pending' end
+            from public.saldo_refund_obligations o join public.saldo_fundings f on f.id = o.funding_id
+           where o.id = p_obligation) c;
+$$;
+revoke all on function public.saldo_refund_result_v1(uuid, uuid, boolean) from public, anon, authenticated, service_role;
+
+-- Record money handed back by a person, with its evidence: cash leaves the open
+-- MXN shift, and never more than that drawer holds; a terminal return names its
+-- voucher, used once here and by no top-up. Internal: callers hold the money
+-- lock, have checked the actor and that nothing else paid this refund.
+create or replace function public.saldo_record_payout_v1(p_restaurant uuid, p_refund uuid, p_obligation uuid,
+  p_method text, p_amount_cents bigint, p_terminal_ref text, p_actor uuid, p_role text, p_client_key text, p_hash text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_shift uuid; v_currency text; v_ref text;
+begin
+  if p_method = 'cash' then
+    if p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
+    select s.id, s.currency into v_shift, v_currency from public.cash_shifts s
+     where s.restaurant_id = p_restaurant and s.closed_at is null for share;
+    if v_shift is null then raise exception 'saldo_refused:shift'; end if;
+    if v_currency <> 'MXN' then raise exception 'saldo_refused:shift_currency'; end if;
+    begin
+      perform public.check_cash_withdrawal_room(p_restaurant, v_shift, p_amount_cents / 100.0, true);
+    exception when sqlstate 'PT422' then raise exception 'saldo_refused:drawer';
+    end;
+  else
+    v_ref := pg_catalog.btrim(p_terminal_ref);
+    if v_ref is null or char_length(v_ref) not between 4 and 100 then raise exception 'saldo_refused:terminal_ref'; end if;
+    if exists (select 1 from public.saldo_refund_payouts p where p.restaurant_id = p_restaurant and p.terminal_ref = v_ref)
+      or exists (select 1 from public.saldo_fundings f
+        where f.restaurant_id = p_restaurant and f.rail = 'terminal' and f.source_ref = v_ref) then
+      raise exception 'saldo_refused:terminal_ref_used';
+    end if;
+  end if;
+  insert into public.saldo_refund_payouts (restaurant_id, refund_id, obligation_id, method, amount_cents, cash_shift_id,
+      terminal_ref, actor_id, actor_role, client_key, request_hash)
+    values (p_restaurant, p_refund, p_obligation, p_method, p_amount_cents, v_shift, v_ref, p_actor, p_role,
+      p_client_key, p_hash);
+end $$;
+revoke all on function public.saldo_record_payout_v1(uuid, uuid, uuid, text, bigint, text, uuid, text, text, text) from public, anon, authenticated, service_role;
+
+-- Open the next Stripe attempt of a refund, under its own idempotency key, on
+-- the account, mode and charge the top-up was saved with. Nothing is sent
+-- here: the caller sends it, and recovery sends it again. Internal.
+create or replace function public.saldo_open_attempt_v1(p_restaurant uuid, p_refund uuid, p_obligation uuid,
+  p_funding uuid, p_amount_cents bigint, p_actor uuid, p_role text, p_client_key text, p_hash text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_id uuid := gen_random_uuid(); v_no int;
+begin
+  -- An obligation's first try is the obligation row itself.
+  select coalesce(max(a.attempt_no), case when p_obligation is null then 0 else 1 end) + 1 into v_no
+    from public.saldo_refund_attempts a where a.refund_id = p_refund or a.obligation_id = p_obligation;
+  insert into public.saldo_refund_attempts (id, restaurant_id, refund_id, obligation_id, attempt_no, funding_id,
+      amount_cents, stripe_account_id, livemode, stripe_payment_intent, idempotency_key, actor_id, actor_role,
+      client_key, request_hash)
+    select v_id, p_restaurant, p_refund, p_obligation, v_no, f.id, p_amount_cents, f.stripe_account_id, f.livemode,
+        f.stripe_payment_intent, 'saldo-refund-attempt-' || v_id::text, p_actor, p_role, p_client_key, p_hash
+      from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.id = p_funding
+        and f.rail = 'stripe_checkout' and f.stripe_payment_intent is not null;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+end $$;
+revoke all on function public.saldo_open_attempt_v1(uuid, uuid, uuid, uuid, bigint, uuid, text, text, text) from public, anon, authenticated, service_role;
+
+-- Give back part or all of what is left of one top-up, the way it came in.
+-- Owner or manager only. It never asks whether the account is frozen, still has
+-- its card, or is over its cap, nor whether saldo is still offered: this is the
+-- way out for that money. p_terminal_ref is for a terminal top-up only.
+create or replace function public.saldo_refund_load_v1(p_restaurant uuid, p_funding uuid, p_amount_cents bigint,
+  p_terminal_ref text, p_actor uuid, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_hash text; v_role text; v_row public.saldo_refunds; v_funding public.saldo_fundings; v_lot public.saldo_lots;
+  v_fig record; v_left bigint; v_id uuid := gen_random_uuid(); v_entry uuid; v_hand boolean;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
+  if v_role is null then raise exception 'saldo_refused:role'; end if;
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'refund', 'funding', p_funding, 'amount', p_amount_cents,
+    'terminal_ref', p_terminal_ref, 'actor', p_actor)::text);
+  select * into v_row from public.saldo_refunds r where r.restaurant_id = p_restaurant and r.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_refund_result_v1(v_row.id, null, true);
+  end if;
+  select * into v_funding from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.id = p_funding;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  -- One never credited has nothing on the balance; captured, it is an obligation.
+  if v_funding.status <> 'credited' then raise exception 'saldo_refused:deposit'; end if;
+  if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'saldo_refused:amount'; end if;
+  v_hand := v_funding.rail <> 'stripe_checkout';
+  if not v_hand and p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
+  perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
+  -- While its charge is disputed the bank decides who gets the money, and
+  -- Stripe would refuse the refund: wait, even for a part not disputed (PR 5c).
+  if exists (select 1 from public.saldo_clawbacks c where c.funding_id = v_funding.id and c.status in ('open', 'review')) then
+    raise exception 'saldo_refused:disputed';
+  end if;
+  select * into v_lot from public.saldo_lots l where l.entry_id = v_funding.entry_id and l.kind = 'paid' for update;
+  if not found then raise exception 'saldo lots disagree with the journal'; end if;
+  v_left := v_lot.amount_cents
+    - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d where d.lot_id = v_lot.id), 0)
+    + coalesce((select sum(b.amount_cents) from public.saldo_lot_returns b where b.lot_id = v_lot.id), 0);
+  if p_amount_cents > v_left then raise exception 'saldo_refused:refund_over_left'; end if;
+  select * into v_fig from public.saldo_figures_v1(v_funding.account_id);
+  if v_fig.posted_cents - v_fig.held_cents < p_amount_cents then raise exception 'saldo_refused:insufficient'; end if;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, actor, client_key, request_hash)
+    values (p_restaurant, v_funding.account_id, 'refund', p_amount_cents, -p_amount_cents, -p_amount_cents, 0,
+      'saldo_refund', v_id::text, p_actor::text, 'saldo-refund:' || v_id::text, v_hash)
+    returning id into v_entry;
+  insert into public.saldo_lot_draws (restaurant_id, account_id, entry_id, lot_id, amount_cents)
+    values (p_restaurant, v_funding.account_id, v_entry, v_lot.id, p_amount_cents);
+  insert into public.saldo_refunds (id, restaurant_id, account_id, funding_id, lot_id, entry_id, rail, amount_cents,
+      actor_id, actor_role, client_key, request_hash)
+    values (v_id, p_restaurant, v_funding.account_id, v_funding.id, v_lot.id, v_entry, v_funding.rail, p_amount_cents,
+      p_actor, v_role, p_client_key, v_hash);
+  if v_hand then
+    perform public.saldo_record_payout_v1(p_restaurant, v_id, null, v_funding.rail, p_amount_cents, p_terminal_ref,
+      p_actor, v_role, 'saldo-refund:' || v_id::text, v_hash);
+    update public.saldo_refunds set status = 'succeeded', completed_at = pg_catalog.clock_timestamp() where id = v_id;
+  else
+    perform public.saldo_open_attempt_v1(p_restaurant, v_id, null, v_funding.id, p_amount_cents, p_actor, v_role,
+      'saldo-refund:' || v_id::text, v_hash);
+  end if;
+  return public.saldo_refund_result_v1(v_id, null, false);
+end $$;
+revoke all on function public.saldo_refund_load_v1(uuid, uuid, bigint, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.saldo_refund_load_v1(uuid, uuid, bigint, text, uuid, text) to service_role;
+
+-- Settle a refund Stripe reported failed or canceled, one way: 'retry' opens a
+-- new Stripe attempt; 'cash' or 'terminal' records the money a person handed
+-- back. Exactly one of p_refund and p_obligation names it. Owner or manager only.
+create or replace function public.saldo_settle_refund_v1(p_restaurant uuid, p_refund uuid, p_obligation uuid,
+  p_action text, p_terminal_ref text, p_actor uuid, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_role text; v_seen record; v_account uuid; v_funding uuid; v_amount bigint; v_status text;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
+  if v_role is null then raise exception 'saldo_refused:role'; end if;
+  if (p_refund is null) = (p_obligation is null) then raise exception 'saldo_refused:refund'; end if;
+  if p_action is null or p_action not in ('retry', 'cash', 'terminal') then raise exception 'saldo_refused:refund_action'; end if;
+  v_hash := pg_catalog.md5(jsonb_build_object('op', 'settle', 'refund', p_refund, 'obligation', p_obligation,
+    'action', p_action, 'terminal_ref', p_terminal_ref, 'actor', p_actor)::text);
+  select s.request_hash into v_seen from (
+      select a.request_hash from public.saldo_refund_attempts a where a.restaurant_id = p_restaurant and a.client_key = p_client_key
+      union all
+      select p.request_hash from public.saldo_refund_payouts p where p.restaurant_id = p_restaurant and p.client_key = p_client_key) s
+    limit 1;
+  if found then
+    if v_seen.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return public.saldo_refund_result_v1(p_refund, p_obligation, true);
+  end if;
+  if p_refund is not null then
+    select r.account_id into v_account from public.saldo_refunds r where r.restaurant_id = p_restaurant and r.id = p_refund;
+    if not found then raise exception 'saldo_refused:refund'; end if;
+  else
+    select f.account_id into v_account from public.saldo_refund_obligations o join public.saldo_fundings f on f.id = o.funding_id
+     where o.restaurant_id = p_restaurant and o.id = p_obligation;
+    if not found then raise exception 'saldo_refused:obligation'; end if;
+  end if;
+  perform 1 from public.saldo_accounts a where a.id = v_account for update;
+  if p_refund is not null then
+    select r.funding_id, r.amount_cents, r.status into v_funding, v_amount, v_status
+      from public.saldo_refunds r where r.id = p_refund for update;
+  else
+    select o.funding_id, o.amount_cents, o.status into v_funding, v_amount, v_status
+      from public.saldo_refund_obligations o where o.id = p_obligation for update;
+  end if;
+  if v_status in ('succeeded', 'refunded') then raise exception 'saldo_refused:refund_settled'; end if;
+  -- Stripe may still send the money: neither another attempt nor cash.
+  if v_status <> 'failed' or exists (select 1 from public.saldo_refund_attempts a
+      where a.status <> 'failed' and (a.refund_id = p_refund or a.obligation_id = p_obligation)) then
+    raise exception 'saldo_refused:refund_unknown';
+  end if;
+  -- Stripe may be giving the same money back, or already did (PR 5c): never
+  -- more out of one charge than it brought in.
+  if exists (select 1 from public.saldo_clawbacks c where c.funding_id = v_funding and c.status in ('open', 'review')) then
+    raise exception 'saldo_refused:disputed';
+  end if;
+  if v_amount + public.saldo_charge_out_v1(v_funding)
+    > (select f.amount_cents from public.saldo_fundings f where f.id = v_funding) then
+    raise exception 'saldo_refused:charge_returned';
+  end if;
+  if p_action = 'retry' then
+    if p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
+    perform public.saldo_open_attempt_v1(p_restaurant, p_refund, p_obligation, v_funding, v_amount, p_actor, v_role,
+      p_client_key, v_hash);
+    update public.saldo_refunds set status = 'pending', completed_at = null where id = p_refund;
+    update public.saldo_refund_obligations set status = 'retrying', completed_at = null, recovery_failures = null
+      where id = p_obligation;
+  else
+    perform public.saldo_record_payout_v1(p_restaurant, p_refund, p_obligation, p_action, v_amount, p_terminal_ref,
+      p_actor, v_role, p_client_key, v_hash);
+    update public.saldo_refunds set status = 'succeeded', completed_at = pg_catalog.clock_timestamp() where id = p_refund;
+    update public.saldo_refund_obligations set status = 'refunded', completed_at = pg_catalog.clock_timestamp(),
+        recovery_failures = null where id = p_obligation;
+  end if;
+  return public.saldo_refund_result_v1(p_refund, p_obligation, false);
+end $$;
+revoke all on function public.saldo_settle_refund_v1(uuid, uuid, uuid, text, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.saldo_settle_refund_v1(uuid, uuid, uuid, text, text, uuid, text) to service_role;
+
+-- What Stripe says about one attempt: its own refund, with every fact matching
+-- what was saved. Succeeded or failed settles the attempt and its refund
+-- together; a success that fails later is owed again; anything else keeps it
+-- open with the refund to read again. A settled attempt answers as it is, so a
+-- late or repeated event changes nothing.
+create or replace function public.saldo_record_attempt_v1(p_restaurant uuid, p_attempt uuid, p_refund_id text,
+  p_refund_status text, p_stripe_account text, p_livemode boolean, p_payment_intent text, p_currency text,
+  p_amount_cents bigint)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_refund_attempts; v_status text; v_at timestamptz;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_row from public.saldo_refund_attempts a
+   where a.restaurant_id = p_restaurant and a.id = p_attempt for update;
+  if not found then raise exception 'saldo_refused:refund_attempt'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$'
+    or v_row.stripe_account_id is distinct from p_stripe_account or v_row.livemode is distinct from p_livemode
+    or v_row.stripe_payment_intent is distinct from p_payment_intent
+    or pg_catalog.upper(coalesce(p_currency, '')) <> v_row.currency or p_amount_cents is distinct from v_row.amount_cents
+    or (v_row.stripe_refund_id is not null and v_row.stripe_refund_id <> p_refund_id)
+    -- One Stripe refund is evidence for one attempt only.
+    or exists (select 1 from public.saldo_refund_attempts a where a.stripe_refund_id = p_refund_id and a.id <> v_row.id)
+    or exists (select 1 from public.saldo_refund_obligations o where o.stripe_refund_id = p_refund_id) then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  v_status := case when p_refund_status = 'succeeded' then 'succeeded'
+    when p_refund_status in ('failed', 'canceled') then 'failed' else 'pending' end;
+  if v_row.status = 'pending' or (v_row.status = 'succeeded' and v_status = 'failed') then
+    v_at := case when v_status = 'pending' then null else pg_catalog.clock_timestamp() end;
+    update public.saldo_refund_attempts set stripe_refund_id = p_refund_id, status = v_status, completed_at = v_at,
+        recovery_failures = case when v_status = 'pending' then recovery_failures end
+      where id = v_row.id;
+    if v_status <> 'pending' then
+      update public.saldo_refunds set status = v_status, completed_at = v_at where id = v_row.refund_id;
+      update public.saldo_refund_obligations set status = case v_status when 'succeeded' then 'refunded' else 'failed' end,
+          completed_at = v_at where id = v_row.obligation_id;
+    end if;
+  end if;
+  return public.saldo_refund_result_v1(v_row.refund_id, v_row.obligation_id, v_row.status <> 'pending');
+end $$;
+revoke all on function public.saldo_record_attempt_v1(uuid, uuid, text, text, text, boolean, text, text, bigint) from public, anon, authenticated;
+grant execute on function public.saldo_record_attempt_v1(uuid, uuid, text, text, text, boolean, text, text, bigint) to service_role;
+
+-- The recovery job's failure count of an open attempt, moved only from the
+-- value that run read. True when it moved.
+create or replace function public.saldo_count_attempt_failure_v1(p_restaurant uuid, p_attempt uuid, p_previous int, p_next int)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  update public.saldo_refund_attempts set recovery_failures = p_next where restaurant_id = p_restaurant and id = p_attempt
+    and status = 'pending' and recovery_failures is not distinct from p_previous;
+  return found;
+end $$;
+revoke all on function public.saldo_count_attempt_failure_v1(uuid, uuid, int, int) from public, anon, authenticated;
+grant execute on function public.saldo_count_attempt_failure_v1(uuid, uuid, int, int) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 5c: money pulled back through Stripe.
+--
+-- A dispute on an online top-up freezes what is left of THAT top-up at once:
+-- it cannot be spent, held or refunded. What was already spent is a shortfall
+-- the restaurant bears; the sale it paid stays paid. Won: the frozen value is
+-- released. Lost: only the frozen value is debited, once. Anything Stripe has
+-- not finished or that contradicts the top-up stays frozen and debits nothing.
+--
+-- A refund made by hand in Stripe's dashboard (it names no attempt or
+-- obligation of ours) debits what is left of its top-up up to its amount, once
+-- per Stripe refund, and the rest is a shortfall. If it fails later, exactly
+-- what it took goes back. It is never matched to a refund of ours by amount.
+--
+-- Both are rows of saldo_clawbacks, taken from one lot under the restaurant
+-- money lock, then the account, the lot and the clawback. A value already
+-- drawn, returned or frozen is never taken again, so a refund of ours, a
+-- dashboard refund and a dispute cannot take the same centavo twice. Value
+-- that comes back to the lot (a returned sale, a released dispute) covers the
+-- shortfalls of that same top-up first, oldest first.
+--
+-- Nothing here asks whether saldo is on, the plan carries it, the account is
+-- frozen or its card still exists.
+-- ============================================================================
+do $$ begin
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_kind_check' and pg_get_constraintdef(c.oid) like '%clawback_reversal%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_kind_check;
+    alter table public.saldo_entries add constraint saldo_entries_kind_check
+      check (kind in ('load', 'bonus', 'spend', 'return', 'refund', 'clawback', 'clawback_reversal'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_shape' and pg_get_constraintdef(c.oid) like '%clawback_reversal%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_shape;
+    alter table public.saldo_entries add constraint saldo_entries_shape check (
+      (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is not null and hold_id is null)
+      or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+        and reservation_id is null and hold_id is null)
+      or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+      or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+        and source_type = 'refund_allocation')
+      or (kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_refund')
+      or (kind = 'clawback' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_clawback')
+      or (kind = 'clawback_reversal' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_clawback'));
+  end if;
+end $$;
+
+-- The top-up a Stripe charge paid: account, mode and PaymentIntent together.
+-- Null when the charge is not a top-up's. Internal.
+create or replace function public.saldo_funding_of_charge_v1(p_stripe_account text, p_livemode boolean, p_payment_intent text)
+returns public.saldo_fundings language plpgsql stable security definer set search_path = '' as $$
+declare v_row public.saldo_fundings; v_count int;
+begin
+  select count(*) into v_count from public.saldo_fundings f where f.stripe_payment_intent = p_payment_intent
+    and f.stripe_account_id = p_stripe_account and f.livemode = p_livemode;
+  if v_count > 1 then raise exception 'two saldo top-ups name one charge'; end if;
+  select * into v_row from public.saldo_fundings f where f.stripe_payment_intent = p_payment_intent
+    and f.stripe_account_id = p_stripe_account and f.livemode = p_livemode;
+  return v_row;
+end $$;
+revoke all on function public.saldo_funding_of_charge_v1(text, boolean, text) from public, anon, authenticated, service_role;
+
+-- What a lot still holds that no open dispute froze. Internal.
+create or replace function public.saldo_lot_free_v1(p_lot uuid)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select (l.amount_cents
+      - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d where d.lot_id = l.id), 0)
+      + coalesce((select sum(b.amount_cents) from public.saldo_lot_returns b where b.lot_id = l.id), 0)
+      - coalesce((select sum(c.frozen_cents) from public.saldo_clawbacks c where c.lot_id = l.id), 0))::bigint
+    from public.saldo_lots l where l.id = p_lot;
+$$;
+revoke all on function public.saldo_lot_free_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Everything that already left a top-up's charge, or is on its way: what
+-- Stripe took back or may still take, and refunds of ours sent, paid or still
+-- open. Not a refund that failed. Internal.
+create or replace function public.saldo_charge_out_v1(p_funding uuid)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select (coalesce((select sum(c.amount_cents) from public.saldo_clawbacks c
+        where c.funding_id = p_funding and c.status <> 'released'), 0)
+      + coalesce((select sum(r.amount_cents) from public.saldo_refunds r
+        where r.funding_id = p_funding and r.status <> 'failed'), 0)
+      + coalesce((select sum(o.amount_cents) from public.saldo_refund_obligations o
+        where o.funding_id = p_funding and o.status <> 'failed'), 0))::bigint;
+$$;
+revoke all on function public.saldo_charge_out_v1(uuid) from public, anon, authenticated, service_role;
+
+-- A clawback keeps who and what it is for; only its state and its split move.
+-- One applied can only be released, and a dashboard refund that failed never
+-- comes back to life.
+create or replace function public.saldo_guard_clawback_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_free text[] := array['status', 'provider_status', 'frozen_cents', 'debited_cents', 'shortfall_cents',
+  'updated_at', 'settled_at', 'resolved_by', 'resolved_at', 'resolution_note', 'resolved_evidence'];
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if (pg_catalog.to_jsonb(new) - v_free) is distinct from (pg_catalog.to_jsonb(old) - v_free)
+    or (old.status = 'applied' and new.status not in ('applied', 'released'))
+    or (old.source = 'refund' and old.status = 'released' and new.status <> 'released') then
+    raise exception 'a saldo clawback moves forward only';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_clawback_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_guard_clawback on saldo_clawbacks;
+create trigger saldo_guard_clawback before update or delete on saldo_clawbacks
+  for each row execute function public.saldo_guard_clawback_v1();
+
+-- A clawback and its journal entries exist only together, checked at commit
+-- from both tables: its entries (source_ref '<clawback>:<n>') net to what it
+-- says it debited, each debit draws its own amount from its top-up's lot, each
+-- reversal gives back only those draws, and the lot still covers what is
+-- frozen on it.
+create or replace function public.saldo_check_clawback_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_id text; v_row public.saldo_clawbacks;
+begin
+  if tg_table_name = 'saldo_clawbacks' then v_id := new.id::text;
+  else v_id := pg_catalog.split_part(new.source_ref, ':', 1); end if;
+  select * into v_row from public.saldo_clawbacks c where c.restaurant_id = new.restaurant_id and c.id::text = v_id;
+  if not found
+    or v_row.lot_id is distinct from (select l.id from public.saldo_fundings f
+        join public.saldo_lots l on l.entry_id = f.entry_id and l.kind = 'paid'
+       where f.id = v_row.funding_id and f.account_id = v_row.account_id)
+    or v_row.debited_cents <> (select coalesce(sum(-e.delta_cents), 0) from public.saldo_entries e
+       where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback'
+         and pg_catalog.split_part(e.source_ref, ':', 1) = v_id)
+    or (v_row.lot_id is not null and public.saldo_lot_free_v1(v_row.lot_id) < 0)
+    or exists (select 1 from public.saldo_entries e
+       where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback' and e.kind = 'clawback'
+         and pg_catalog.split_part(e.source_ref, ':', 1) = v_id
+         and e.amount_cents <> (select coalesce(sum(case when d.lot_id = v_row.lot_id then d.amount_cents end), 0)
+           from public.saldo_lot_draws d where d.entry_id = e.id))
+    or exists (select 1 from public.saldo_entries e
+       where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback' and e.kind = 'clawback_reversal'
+         and pg_catalog.split_part(e.source_ref, ':', 1) = v_id
+         and e.amount_cents <> (select coalesce(sum(b.amount_cents), 0) from public.saldo_lot_returns b
+           join public.saldo_lot_draws d on d.id = b.draw_id and d.lot_id = b.lot_id
+           join public.saldo_entries taken on taken.id = d.entry_id and taken.kind = 'clawback'
+             and pg_catalog.split_part(taken.source_ref, ':', 1) = v_id
+          where b.entry_id = e.id and b.lot_id = v_row.lot_id)) then
+    raise exception 'a saldo clawback and its debits do not match';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_clawback_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_clawback on saldo_clawbacks;
+create constraint trigger saldo_check_clawback after insert or update on saldo_clawbacks
+  deferrable initially deferred for each row execute function public.saldo_check_clawback_v1();
+drop trigger if exists saldo_check_clawback on saldo_entries;
+create constraint trigger saldo_check_clawback after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind in ('clawback', 'clawback_reversal'))
+  execute function public.saldo_check_clawback_v1();
+
+-- Write one journal entry of a clawback. Taking draws p_cents from its lot;
+-- giving back returns whatever its draws still hold. Internal: callers hold
+-- the money lock and the account, and update the clawback in the same step.
+create or replace function public.saldo_write_clawback_v1(p_clawback uuid, p_kind text, p_cents bigint)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks; v_entry uuid; v_ref text;
+begin
+  if p_cents is null or p_cents <= 0 then return; end if;
+  select * into v_row from public.saldo_clawbacks c where c.id = p_clawback;
+  select v_row.id::text || ':' || (count(*) + 1)::text into v_ref from public.saldo_entries e
+   where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback'
+     and pg_catalog.split_part(e.source_ref, ':', 1) = v_row.id::text;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, actor, client_key, request_hash)
+    values (v_row.restaurant_id, v_row.account_id, p_kind, p_cents,
+      case when p_kind = 'clawback' then -p_cents else p_cents end,
+      case when p_kind = 'clawback' then -p_cents else p_cents end, 0,
+      'saldo_clawback', v_ref, 'stripe', 'clawback:' || v_ref,
+      pg_catalog.md5(jsonb_build_object('op', p_kind, 'clawback', v_row.id, 'amount', p_cents)::text))
+    returning id into v_entry;
+  if p_kind = 'clawback' then
+    insert into public.saldo_lot_draws (restaurant_id, account_id, entry_id, lot_id, amount_cents)
+      values (v_row.restaurant_id, v_row.account_id, v_entry, v_row.lot_id, p_cents);
+  else
+    insert into public.saldo_lot_returns (restaurant_id, account_id, entry_id, draw_id, lot_id, amount_cents)
+      select v_row.restaurant_id, v_row.account_id, v_entry, t.id, t.lot_id, t.left_cents
+        from (select d.id, d.lot_id, d.amount_cents - coalesce((select sum(b.amount_cents)
+                  from public.saldo_lot_returns b where b.draw_id = d.id), 0) as left_cents
+                from public.saldo_lot_draws d join public.saldo_entries e on e.id = d.entry_id
+               where e.account_id = v_row.account_id and e.kind = 'clawback' and e.source_type = 'saldo_clawback'
+                 and pg_catalog.split_part(e.source_ref, ':', 1) = v_row.id::text) t
+       where t.left_cents > 0;
+  end if;
+end $$;
+revoke all on function public.saldo_write_clawback_v1(uuid, text, bigint) from public, anon, authenticated, service_role;
+
+-- Cover every shortfall of an account with what its own top-up's lot holds
+-- now: frozen for an open dispute, debited for money already gone. Oldest
+-- first. Then, if live holds no longer fit in what is available, the newest
+-- are released until they do: their sales were not paid, and settling one is
+-- refused as insufficient. Internal: callers hold the money lock and the account.
+create or replace function public.saldo_recover_shortfalls_v1(p_account uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks; v_take bigint; v_hold uuid; v_available bigint;
+begin
+  for v_row in select * from public.saldo_clawbacks c
+    where c.account_id = p_account and c.shortfall_cents > 0 order by c.created_at, c.id for update
+  loop
+    v_take := least(v_row.shortfall_cents, public.saldo_lot_free_v1(v_row.lot_id));
+    continue when v_take <= 0;
+    if v_row.status = 'applied' then
+      perform public.saldo_write_clawback_v1(v_row.id, 'clawback', v_take);
+      update public.saldo_clawbacks set debited_cents = debited_cents + v_take, shortfall_cents = shortfall_cents - v_take,
+          updated_at = pg_catalog.clock_timestamp() where id = v_row.id;
+    else
+      update public.saldo_clawbacks set frozen_cents = frozen_cents + v_take, shortfall_cents = shortfall_cents - v_take,
+          updated_at = pg_catalog.clock_timestamp() where id = v_row.id;
+    end if;
+  end loop;
+  for v_hold in select h.id from public.saldo_holds h
+    where h.account_id = p_account and h.status = 'active' and h.expires_at > pg_catalog.now()
+    order by h.created_at desc, h.id desc for update
+  loop
+    select f.posted_cents - f.held_cents into v_available from public.saldo_figures_v1(p_account) f;
+    exit when v_available >= 0;
+    update public.saldo_holds set status = 'released', settled_at = pg_catalog.now() where id = v_hold;
+  end loop;
+end $$;
+revoke all on function public.saldo_recover_shortfalls_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Give up a clawback: put back exactly what it took, unfreeze what it froze,
+-- and let that value cover any other shortfall of the same top-up. Internal.
+create or replace function public.saldo_release_clawback_v1(p_clawback uuid, p_provider_status text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks;
+begin
+  select * into v_row from public.saldo_clawbacks c where c.id = p_clawback for update;
+  perform public.saldo_write_clawback_v1(v_row.id, 'clawback_reversal', v_row.debited_cents);
+  update public.saldo_clawbacks set status = 'released', provider_status = p_provider_status, frozen_cents = 0,
+      debited_cents = 0, shortfall_cents = 0, updated_at = pg_catalog.clock_timestamp(),
+      settled_at = pg_catalog.clock_timestamp()
+    where id = v_row.id;
+  perform public.saldo_recover_shortfalls_v1(v_row.account_id);
+end $$;
+revoke all on function public.saldo_release_clawback_v1(uuid, text) from public, anon, authenticated, service_role;
+
+-- What Stripe says of a dispute, as one fingerprint: its status, amount and
+-- every balance movement. Internal.
+create or replace function public.saldo_dispute_evidence_v1(p_dispute uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select pg_catalog.md5(jsonb_build_object('status', d.status, 'amount', d.amount_minor, 'currency', d.currency,
+      'moved', (select coalesce(jsonb_agg(jsonb_build_array(t.stripe_balance_transaction_id, t.amount_minor, t.currency)
+        order by t.stripe_balance_transaction_id), '[]'::jsonb) from public.stripe_dispute_movements t where t.dispute_id = d.id))::text)
+    from public.stripe_disputes d where d.id = p_dispute;
+$$;
+revoke all on function public.saldo_dispute_evidence_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Apply a dispute to the top-up its charge paid, from the verified case and
+-- its complete movements (finish_stripe_dispute_event wrote both, re-read from
+-- Stripe), never from an event. Answers the clawback's state, or null when
+-- nothing is claimed. The same evidence again changes nothing. Internal.
+--
+--   inquiry            nothing, unless Stripe did take money
+--   won                released, once the money is back; frozen until then
+--   lost               debited, once exactly the disputed amount left; frozen
+--                      for review when the figures disagree
+--   anything else      frozen
+--
+-- One applied is undone only by a win whose money came back. One released is
+-- taken up again only when Stripe holds the money out once more, so a late
+-- snapshot never reopens it.
+create or replace function public.saldo_apply_dispute_snapshot_v1(p_dispute uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_case public.stripe_disputes; v_funding public.saldo_fundings; v_row public.saldo_clawbacks; v_lot uuid;
+  v_count int; v_out bigint; v_foreign boolean; v_taken boolean; v_fits boolean; v_amount bigint; v_next text;
+begin
+  select * into v_case from public.stripe_disputes d where d.id = p_dispute;
+  if not found then return null; end if;
+  v_funding := public.saldo_funding_of_charge_v1(v_case.stripe_account_id, v_case.livemode, v_case.stripe_payment_intent);
+  if v_funding.id is null then return null; end if;
+  perform public.lock_restaurant_money(v_funding.restaurant_id);
+  perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
+  select l.id into v_lot from public.saldo_lots l where l.entry_id = v_funding.entry_id and l.kind = 'paid' for update;
+  select * into v_row from public.saldo_clawbacks c where c.dispute_id = v_case.id for update;
+
+  select count(*), coalesce(sum(-t.amount_minor) filter (where t.currency = 'MXN'), 0), coalesce(bool_or(t.currency <> 'MXN'), false)
+    into v_count, v_out, v_foreign from public.stripe_dispute_movements t where t.dispute_id = v_case.id;
+  v_taken := exists (select 1 from public.stripe_dispute_movements t where t.dispute_id = v_case.id
+    group by t.currency having sum(t.amount_minor) < 0);
+  -- A figure that is not a part of this top-up freezes all of it, for review.
+  v_fits := v_case.currency = 'MXN' and v_case.amount_minor between 1 and v_funding.amount_cents;
+  v_amount := case when v_fits then v_case.amount_minor else v_funding.amount_cents end;
+  v_next := case
+    when v_case.status = 'won' then case when v_taken or v_count = 0 then 'open' else 'released' end
+    when v_case.status in ('warning_needs_response', 'warning_under_review', 'warning_closed', 'prevented') and not v_taken
+      then 'released'
+    when v_case.status in ('warning_closed', 'prevented') or not v_fits or v_foreign then 'review'
+    when v_case.status = 'lost' and v_out = v_amount then 'applied'
+    when v_case.status = 'lost' and v_count > 0 then 'review'
+    else 'open' end;
+
+  if v_row.id is null then
+    if v_next = 'released' then return null; end if;
+    insert into public.saldo_clawbacks (restaurant_id, account_id, funding_id, lot_id, livemode, source, dispute_id,
+        amount_cents, status, provider_status, shortfall_cents)
+      values (v_funding.restaurant_id, v_funding.account_id, v_funding.id, v_lot, v_funding.livemode, 'dispute', v_case.id, v_amount,
+        case when v_next = 'review' then 'review' else 'open' end, v_case.status,
+        case when v_lot is null then 0 else v_amount end)
+      returning * into v_row;
+    perform public.saldo_recover_shortfalls_v1(v_funding.account_id);
+  elsif v_row.status = 'released' then
+    if v_next = 'released' or not v_taken then return 'released'; end if;
+    -- A person already gave this value back, knowing exactly these facts.
+    if v_row.resolved_evidence = public.saldo_dispute_evidence_v1(v_case.id) then return 'released'; end if;
+    update public.saldo_clawbacks set status = case when v_next = 'review' then 'review' else 'open' end,
+        provider_status = v_case.status, shortfall_cents = case when lot_id is null then 0 else amount_cents end,
+        settled_at = null, updated_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+    perform public.saldo_recover_shortfalls_v1(v_funding.account_id);
+  elsif v_row.status = 'applied' and v_next <> 'released' then
+    return 'applied';
+  end if;
+
+  if v_next = 'released' then
+    perform public.saldo_release_clawback_v1(v_row.id, v_case.status);
+  elsif v_next = 'applied' then
+    select * into v_row from public.saldo_clawbacks c where c.id = v_row.id;
+    perform public.saldo_write_clawback_v1(v_row.id, 'clawback', v_row.frozen_cents);
+    update public.saldo_clawbacks set status = 'applied', provider_status = v_case.status,
+        debited_cents = v_row.frozen_cents, frozen_cents = 0, updated_at = pg_catalog.clock_timestamp(),
+        settled_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+  else
+    update public.saldo_clawbacks set status = v_next, provider_status = v_case.status,
+        updated_at = pg_catalog.clock_timestamp()
+      where id = v_row.id and (status, provider_status) is distinct from (v_next, v_case.status);
+  end if;
+  return v_next;
+end $$;
+revoke all on function public.saldo_apply_dispute_snapshot_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Record one refund Stripe lists on a top-up's charge, as re-read from Stripe,
+-- unless it is one of ours (p_claim: the one its metadata names): every fact must match the saved top-up. One on its way
+-- counts as sent, since the customer is being paid. Failed or canceled puts
+-- back exactly what it took and is final, so an older answer read later cannot
+-- take it again. The same answer again changes nothing.
+create or replace function public.saldo_record_dashboard_refund_v1(p_restaurant uuid, p_funding uuid, p_refund_id text,
+  p_refund_status text, p_stripe_account text, p_livemode boolean, p_payment_intent text, p_currency text,
+  p_amount_cents bigint, p_claim uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_funding public.saldo_fundings; v_row public.saldo_clawbacks; v_lot uuid; v_failed boolean;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_funding from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.id = p_funding;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$'
+    or p_refund_status is null or p_refund_status not in ('succeeded', 'pending', 'requires_action', 'failed', 'canceled')
+    or v_funding.stripe_account_id is distinct from p_stripe_account or v_funding.livemode is distinct from p_livemode
+    or p_payment_intent is null or v_funding.stripe_payment_intent is distinct from p_payment_intent
+    or pg_catalog.upper(coalesce(p_currency, '')) <> v_funding.currency
+    or p_amount_cents is null or p_amount_cents <= 0 or p_amount_cents > v_funding.amount_cents then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  if exists (select 1 from public.saldo_refund_attempts a where a.stripe_refund_id = p_refund_id)
+    or exists (select 1 from public.saldo_refund_obligations o where o.stripe_refund_id = p_refund_id) then
+    return jsonb_build_object('outcome', 'ours');
+  end if;
+  -- Its metadata says it is ours, but anyone with the dashboard can write that.
+  -- Only a refund of ours still waiting for Stripe's answer, of this top-up and
+  -- amount, is believed: nothing is taken, and the charge is read again once
+  -- that one knows its Stripe refund.
+  if p_claim is not null and (
+      exists (select 1 from public.saldo_refund_attempts a where a.id = p_claim and a.funding_id = v_funding.id
+        and a.amount_cents = p_amount_cents and a.stripe_refund_id is null)
+      or exists (select 1 from public.saldo_refund_obligations o where o.id = p_claim and o.funding_id = v_funding.id
+        and o.amount_cents = p_amount_cents and o.stripe_refund_id is null)) then
+    return jsonb_build_object('outcome', 'unsettled');
+  end if;
+  v_failed := p_refund_status in ('failed', 'canceled');
+  perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
+  select l.id into v_lot from public.saldo_lots l where l.entry_id = v_funding.entry_id and l.kind = 'paid' for update;
+  select * into v_row from public.saldo_clawbacks c where c.stripe_refund_id = p_refund_id for update;
+  if v_row.id is null then
+    insert into public.saldo_clawbacks (restaurant_id, account_id, funding_id, lot_id, livemode, source, stripe_refund_id,
+        amount_cents, status, provider_status, shortfall_cents, settled_at)
+      values (p_restaurant, v_funding.account_id, v_funding.id, v_lot, v_funding.livemode, 'refund', p_refund_id, p_amount_cents,
+        case when v_failed then 'released' else 'applied' end, p_refund_status,
+        case when v_failed or v_lot is null then 0 else p_amount_cents end, pg_catalog.clock_timestamp())
+      returning * into v_row;
+    if not v_failed then perform public.saldo_recover_shortfalls_v1(v_funding.account_id); end if;
+  elsif v_row.funding_id <> v_funding.id or v_row.amount_cents <> p_amount_cents then
+    raise exception 'saldo_refused:refund_mismatch';
+  elsif v_row.status = 'applied' and v_failed then
+    perform public.saldo_release_clawback_v1(v_row.id, p_refund_status);
+  elsif v_row.status = 'applied' and v_row.provider_status <> p_refund_status then
+    update public.saldo_clawbacks set provider_status = p_refund_status, updated_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+  end if;
+  select * into v_row from public.saldo_clawbacks c where c.id = v_row.id;
+  return jsonb_build_object('outcome', v_row.status, 'clawback_id', v_row.id, 'amount_cents', v_row.amount_cents,
+    'debited_cents', v_row.debited_cents, 'shortfall_cents', v_row.shortfall_cents);
+end $$;
+revoke all on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint, uuid) to service_role;
+
+-- A refund event arrived for a charge: when a top-up paid it, queue reading
+-- that charge's refunds and answer the queue row. Null when it is not a
+-- top-up's. A charge nobody knows yet, on an account with a top-up still
+-- waiting for its payment, leaves a notice: the top-up may be credited later
+-- than its refund is reported, and crediting it adopts the notice.
+create or replace function public.saldo_queue_charge_read_v1(p_stripe_account text, p_livemode boolean, p_payment_intent text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_restaurant uuid; v_funding public.saldo_fundings; v_id uuid;
+begin
+  if p_stripe_account is null or p_livemode is null or p_payment_intent is null then return null; end if;
+  v_funding := public.saldo_funding_of_charge_v1(p_stripe_account, p_livemode, p_payment_intent);
+  v_restaurant := v_funding.restaurant_id;
+  if v_restaurant is null then
+    select f.restaurant_id into v_restaurant from public.saldo_fundings f
+     where f.stripe_account_id = p_stripe_account and f.livemode = p_livemode and f.stripe_payment_intent is null
+       and f.status in ('pending', 'cancelled')
+     order by f.created_at desc, f.id limit 1;
+    if v_restaurant is null then return null; end if;
+  end if;
+  perform public.lock_restaurant_money(v_restaurant);
+  v_funding := public.saldo_funding_of_charge_v1(p_stripe_account, p_livemode, p_payment_intent);
+  if v_funding.id is null then
+    if not exists (select 1 from public.diner_checkouts k where k.stripe_account_id = p_stripe_account
+        and k.livemode = p_livemode and k.stripe_payment_intent = p_payment_intent)
+      and not exists (select 1 from public.payments p where p.stripe_account_id = p_stripe_account
+        and p.stripe_payment_intent = p_payment_intent) then
+      insert into public.unmatched_refund_notices (restaurant_id, stripe_account_id, livemode, stripe_payment_intent)
+        values (v_restaurant, p_stripe_account, p_livemode, p_payment_intent) on conflict do nothing;
+    end if;
+    return null;
+  end if;
+  insert into public.saldo_charge_reads as q (restaurant_id, funding_id, stripe_account_id, livemode, stripe_payment_intent)
+    values (v_funding.restaurant_id, v_funding.id, p_stripe_account, p_livemode, p_payment_intent)
+    on conflict (funding_id) do update set generation = q.generation + 1, recovery_failures = null
+    returning q.id into v_id;
+  return v_id;
+end $$;
+revoke all on function public.saldo_queue_charge_read_v1(text, boolean, text) from public, anon, authenticated;
+grant execute on function public.saldo_queue_charge_read_v1(text, boolean, text) to service_role;
+
+-- Every refund of a queued charge was read and recorded: done, unless another
+-- event arrived after that reading began. True when nothing is left to read.
+create or replace function public.saldo_finish_charge_read_v1(p_restaurant uuid, p_read uuid, p_generation int)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  delete from public.saldo_charge_reads q where q.restaurant_id = p_restaurant and q.id = p_read and q.generation = p_generation;
+  return not exists (select 1 from public.saldo_charge_reads q where q.restaurant_id = p_restaurant and q.id = p_read);
+end $$;
+revoke all on function public.saldo_finish_charge_read_v1(uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.saldo_finish_charge_read_v1(uuid, uuid, int) to service_role;
+
+-- The recovery job's failure count of a queued charge, moved only from the
+-- value that run read. True when it moved.
+create or replace function public.saldo_count_charge_read_failure_v1(p_restaurant uuid, p_read uuid, p_previous int, p_next int)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  update public.saldo_charge_reads set recovery_failures = p_next where restaurant_id = p_restaurant and id = p_read
+    and recovery_failures is not distinct from p_previous;
+  return found;
+end $$;
+revoke all on function public.saldo_count_charge_read_failure_v1(uuid, uuid, int, int) from public, anon, authenticated;
+grant execute on function public.saldo_count_charge_read_failure_v1(uuid, uuid, int, int) to service_role;
+
+-- A top-up just learned which charge paid it. What Stripe said about that
+-- charge before: a dispute already read is applied now, in the transaction
+-- that credits, so its value is never spendable, and its latest event goes
+-- back to the worker to be matched; a refund notice becomes a queued reading.
+-- Internal: callers hold the money lock.
+create or replace function public.saldo_adopt_charge_v1(p_funding uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_fundings; v_case uuid;
+begin
+  select * into v_row from public.saldo_fundings f where f.id = p_funding;
+  delete from public.unmatched_refund_notices n where n.stripe_account_id = v_row.stripe_account_id
+    and n.livemode = v_row.livemode and n.stripe_payment_intent = v_row.stripe_payment_intent;
+  if found then
+    insert into public.saldo_charge_reads (restaurant_id, funding_id, stripe_account_id, livemode, stripe_payment_intent)
+      values (v_row.restaurant_id, v_row.id, v_row.stripe_account_id, v_row.livemode, v_row.stripe_payment_intent)
+      on conflict (funding_id) do nothing;
+  end if;
+  for v_case in select d.id from public.stripe_disputes d where d.stripe_account_id = v_row.stripe_account_id
+    and d.livemode = v_row.livemode and d.stripe_payment_intent = v_row.stripe_payment_intent
+    order by d.provider_created_at, d.id
+  loop
+    perform public.saldo_apply_dispute_snapshot_v1(v_case);
+  end loop;
+  update public.stripe_dispute_events e set state = 'pending', attempts = 0, last_error = null, claim_token = null, lease_until = null
+    where e.state = 'done' and e.id in (
+      select distinct on (x.stripe_dispute_id) x.id from public.stripe_dispute_events x
+        join public.stripe_disputes s on s.stripe_account_id = x.stripe_account_id and s.livemode = x.livemode
+          and s.stripe_dispute_id = x.stripe_dispute_id
+       where s.stripe_account_id = v_row.stripe_account_id and s.livemode = v_row.livemode
+         and s.stripe_payment_intent = v_row.stripe_payment_intent and s.reconciliation_state = 'review'
+       order by x.stripe_dispute_id, x.provider_created_at desc, x.created_at desc);
+end $$;
+revoke all on function public.saldo_adopt_charge_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Saldo, PR 5c: what the restaurant owes its customers, from one moment to
+-- another. The opening balance plus every movement is the closing one, because
+-- all of them are the same journal read in one snapshot. One row per local day
+-- with a movement. `owed_now` is apart, and as of now whatever the
+-- period: money already off the balances, or never on them, that has not reached
+-- its customer. A refund's past states are not kept, so no past figure is given.
+-- Writes nothing.
+create or replace function public.saldo_balance_report_v1(p_restaurant uuid, p_from timestamptz, p_to timestamptz)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v_zone text; v_result jsonb;
+begin
+  if p_from is null or p_to is null or p_from >= p_to or p_to - p_from > interval '400 days' then
+    raise exception 'saldo_balance_report: bad period';
+  end if;
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r where r.id = p_restaurant;
+  if not found then raise exception 'saldo_balance_report: no restaurant'; end if;
+  with entries as (
+    select e.kind, e.delta_cents, e.paid_delta_cents, e.created_at from public.saldo_entries e
+     where e.restaurant_id = p_restaurant and e.created_at < p_to
+  ), days as (
+    select (e.created_at at time zone v_zone)::date as day,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'load'), 0)::bigint as loads,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'bonus'), 0)::bigint as bonuses,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'spend'), 0)::bigint as spends,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'return'), 0)::bigint as returns,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'refund'), 0)::bigint as refunds,
+        -- A kind added later lands here, so the report still adds up.
+        coalesce(sum(e.delta_cents) filter (where e.kind not in ('load', 'bonus', 'spend', 'return', 'refund')), 0)::bigint as clawbacks
+      from entries e where e.created_at >= p_from group by 1
+  )
+  select jsonb_build_object(
+    'opening_cents', (select coalesce(sum(e.delta_cents), 0) from entries e where e.created_at < p_from),
+    'closing_cents', (select coalesce(sum(e.delta_cents), 0) from entries e),
+    'closing_paid_cents', (select coalesce(sum(e.paid_delta_cents), 0) from entries e),
+    'owed_now_cents',
+      (select coalesce(sum(r.amount_cents), 0) from public.saldo_refunds r where r.restaurant_id = p_restaurant
+          and r.status <> 'succeeded'
+          and not (r.status = 'failed' and public.saldo_charge_returned_v1(r.funding_id)))
+      + (select coalesce(sum(o.amount_cents), 0) from public.saldo_refund_obligations o where o.restaurant_id = p_restaurant
+          and o.status <> 'refunded'
+          and not (o.status in ('due', 'failed') and public.saldo_charge_returned_v1(o.funding_id))),
+    'days', (select coalesce(jsonb_agg(to_jsonb(d) order by d.day), '[]'::jsonb) from days d)) into v_result;
+  return v_result;
+end $$;
+revoke all on function public.saldo_balance_report_v1(uuid, timestamptz, timestamptz) from public, anon, authenticated;
+grant execute on function public.saldo_balance_report_v1(uuid, timestamptz, timestamptz) to service_role;
+
+-- Saldo, PR 6: a case in review is one Stripe's own figures contradict, so no
+-- rule can settle it. The platform admin, having looked in Stripe, says whether
+-- the bank kept the money ('taken': debit what is frozen; the rest stays the
+-- restaurant's shortfall) or it came back ('returned': unfreeze it all).
+-- `p_evidence` is the fingerprint they were shown: facts that moved since are
+-- refused, so nobody settles a case they did not see. Idempotent.
+create or replace function public.saldo_resolve_clawback_v1(p_restaurant uuid, p_clawback uuid, p_outcome text,
+  p_evidence text, p_note text, p_actor uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks; v_status text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if p_outcome is null or p_outcome not in ('taken', 'returned') then raise exception 'saldo_refused:outcome'; end if;
+  if p_actor is null or p_note is null or pg_catalog.char_length(pg_catalog.btrim(p_note)) not between 3 and 500 then
+    raise exception 'saldo_refused:note';
+  end if;
+  select * into v_row from public.saldo_clawbacks c where c.restaurant_id = p_restaurant and c.id = p_clawback;
+  if not found then raise exception 'saldo_refused:clawback'; end if;
+  perform 1 from public.saldo_accounts a where a.id = v_row.account_id for update;
+  perform 1 from public.saldo_lots l where l.id = v_row.lot_id for update;
+  select * into v_row from public.saldo_clawbacks c where c.id = p_clawback for update;
+  v_status := case p_outcome when 'taken' then 'applied' else 'released' end;
+  if v_row.status <> 'review' then
+    if v_row.resolved_at is not null and v_row.status = v_status and v_row.resolved_evidence = p_evidence then
+      return jsonb_build_object('status', v_row.status, 'replayed', true);
+    end if;
+    raise exception 'saldo_refused:not_in_review';
+  end if;
+  if p_evidence is distinct from public.saldo_dispute_evidence_v1(v_row.dispute_id) then
+    raise exception 'saldo_refused:evidence_moved';
+  end if;
+  update public.saldo_clawbacks set resolved_by = p_actor, resolved_at = pg_catalog.clock_timestamp(),
+      resolution_note = pg_catalog.btrim(p_note), resolved_evidence = p_evidence
+    where id = v_row.id;
+  if p_outcome = 'returned' then
+    perform public.saldo_release_clawback_v1(v_row.id, v_row.provider_status);
+  else
+    perform public.saldo_write_clawback_v1(v_row.id, 'clawback', v_row.frozen_cents);
+    update public.saldo_clawbacks set status = 'applied', debited_cents = v_row.frozen_cents, frozen_cents = 0,
+        updated_at = pg_catalog.clock_timestamp(), settled_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+  end if;
+  return jsonb_build_object('status', v_status, 'replayed', false);
+end $$;
+revoke all on function public.saldo_resolve_clawback_v1(uuid, uuid, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_resolve_clawback_v1(uuid, uuid, text, text, text, uuid) to service_role;
+
+-- Read again a charge the recovery job gave up on after three failures. True
+-- when it was waiting for a person.
+create or replace function public.saldo_retry_charge_read_v1(p_restaurant uuid, p_read uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  update public.saldo_charge_reads set recovery_failures = null
+    where restaurant_id = p_restaurant and id = p_read and recovery_failures = 3;
+  return found;
+end $$;
+revoke all on function public.saldo_retry_charge_read_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_retry_charge_read_v1(uuid, uuid) to service_role;
+
+-- The cases only a person can settle, oldest first, for the platform admin:
+-- what Stripe says beside what the top-up holds. Never a card or its code.
+create or replace function public.saldo_stuck_cases_v1(p_limit int)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(x.item order by x.created_at, x.id), '[]'::jsonb) from (
+    select * from (
+      select c.id, c.created_at, jsonb_build_object('kind', 'dispute', 'id', c.id, 'restaurant_id', r.id, 'restaurant', r.name,
+          'created_at', c.created_at, 'livemode', c.livemode, 'stripe_account', d.stripe_account_id, 'stripe_id', d.stripe_dispute_id,
+          'provider_status', d.status, 'disputed_minor', d.amount_minor, 'currency', d.currency, 'topup_cents', f.amount_cents,
+          'frozen_cents', c.frozen_cents, 'shortfall_cents', c.shortfall_cents,
+          'evidence', public.saldo_dispute_evidence_v1(d.id),
+          'moved', (select coalesce(jsonb_agg(jsonb_build_object('currency', m.currency, 'amount_minor', m.total) order by m.currency), '[]'::jsonb)
+            from (select t.currency, sum(t.amount_minor)::bigint as total from public.stripe_dispute_movements t
+              where t.dispute_id = d.id group by t.currency) m)) as item
+        from public.saldo_clawbacks c join public.stripe_disputes d on d.id = c.dispute_id
+        join public.saldo_fundings f on f.id = c.funding_id join public.restaurants r on r.id = c.restaurant_id
+       where c.status = 'review'
+      union all
+      select q.id, q.created_at, jsonb_build_object('kind', 'charge', 'id', q.id, 'restaurant_id', r.id, 'restaurant', r.name,
+          'created_at', q.created_at, 'livemode', q.livemode, 'stripe_account', q.stripe_account_id,
+          'stripe_id', q.stripe_payment_intent, 'topup_cents', f.amount_cents)
+        from public.saldo_charge_reads q join public.saldo_fundings f on f.id = q.funding_id
+        join public.restaurants r on r.id = q.restaurant_id
+       where q.recovery_failures = 3
+    ) every_case order by created_at, id limit least(greatest(coalesce(p_limit, 0), 0), 200)
+  ) x;
+$$;
+revoke all on function public.saldo_stuck_cases_v1(int) from public, anon, authenticated;
+grant execute on function public.saldo_stuck_cases_v1(int) to service_role;
+
+
+-- Saldo, a lost card: what one manager asks and a different one decides.
+-- Freezing needs one person; using the balance again needs two, each from
+-- their own login. saldo_audit keeps the decision itself.
+create table if not exists saldo_card_requests (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  action text not null check (action in ('unfreeze', 'reissue')),
+  -- The top-up whose receipt the claimant showed: required for a new card.
+  funding_id uuid,
+  reason text not null check (char_length(btrim(reason)) between 3 and 500),
+  requested_by uuid not null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  decided_by uuid,
+  decided_at timestamptz,
+  client_key text not null check (char_length(client_key) between 8 and 200),
+  request_hash text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (restaurant_id, client_key),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  constraint saldo_card_requests_proof check (action <> 'reissue' or funding_id is not null),
+  constraint saldo_card_requests_decided check ((status = 'pending') = (decided_by is null)
+    and (decided_by is null) = (decided_at is null)),
+  constraint saldo_card_requests_second_person check (status <> 'approved' or decided_by <> requested_by)
+);
+create unique index if not exists saldo_card_requests_one_pending on saldo_card_requests (restaurant_id, account_id)
+  where status = 'pending';
+alter table saldo_card_requests enable row level security;
+revoke all on saldo_card_requests from anon;
+revoke all on saldo_card_requests from public, authenticated, service_role;
+grant select on saldo_card_requests to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.saldo_request_card_change_v1(p_restaurant uuid, p_account uuid, p_actor uuid,
+  p_action text, p_funding uuid, p_reason text, p_client_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_hash text; v_row public.saldo_card_requests; v_account public.saldo_accounts;
+begin
+  perform public.saldo_check_key_v1(p_client_key);
+  perform public.lock_restaurant_money(p_restaurant);
+  v_hash := pg_catalog.md5(jsonb_build_object('account', p_account, 'actor', p_actor, 'action', p_action,
+    'funding', p_funding, 'reason', p_reason)::text);
+  select * into v_row from public.saldo_card_requests q where q.restaurant_id = p_restaurant and q.client_key = p_client_key;
+  if found then
+    if v_row.request_hash <> v_hash then raise exception 'saldo_refused:key_reused'; end if;
+    return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'replayed', true);
+  end if;
+  if public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  if p_action is null or p_action not in ('unfreeze', 'reissue') then raise exception 'saldo_refused:card_request'; end if;
+  if p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception 'saldo_refused:reason'; end if;
+  select * into v_account from public.saldo_accounts a where a.restaurant_id = p_restaurant and a.id = p_account for update;
+  if not found then raise exception 'saldo_refused:account'; end if;
+  if v_account.status <> 'frozen' then raise exception 'saldo_refused:not_frozen'; end if;
+  if p_action = 'reissue' and v_account.card_id is null then raise exception 'saldo_refused:card'; end if;
+  if (p_action = 'reissue' or p_funding is not null) and not exists (select 1 from public.saldo_fundings f
+      where f.restaurant_id = p_restaurant and f.id = p_funding and f.account_id = p_account and f.status = 'credited') then
+    raise exception 'saldo_refused:evidence';
+  end if;
+  if exists (select 1 from public.saldo_card_requests q
+      where q.restaurant_id = p_restaurant and q.account_id = p_account and q.status = 'pending') then
+    raise exception 'saldo_refused:request_pending';
+  end if;
+  insert into public.saldo_card_requests (restaurant_id, account_id, action, funding_id, reason, requested_by, client_key, request_hash)
+    values (p_restaurant, p_account, p_action, p_funding, btrim(p_reason), p_actor, p_client_key, v_hash)
+    returning * into v_row;
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'replayed', false);
+end $$;
+revoke all on function public.saldo_request_card_change_v1(uuid, uuid, uuid, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.saldo_request_card_change_v1(uuid, uuid, uuid, text, uuid, text, text) to service_role;
+
+-- The second person's answer. Anyone who may decide may also reject, the one
+-- who asked included: that only withdraws it. Approving a new card answers its
+-- code, and answers it again to the same person for 15 minutes, in case the
+-- first answer was lost; after that the code is readable by nobody.
+create or replace function public.saldo_decide_card_request_v1(p_restaurant uuid, p_request uuid, p_actor uuid, p_approve boolean)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_row public.saldo_card_requests; v_done jsonb; v_evidence text; v_key text;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']) is null then
+    raise exception 'saldo_refused:role';
+  end if;
+  select * into v_row from public.saldo_card_requests q where q.restaurant_id = p_restaurant and q.id = p_request for update;
+  if not found or p_approve is null then raise exception 'saldo_refused:card_request'; end if;
+  if v_row.status <> 'pending' and (v_row.decided_by <> p_actor or p_approve <> (v_row.status = 'approved')
+      or v_row.decided_at < pg_catalog.clock_timestamp() - interval '15 minutes') then
+    raise exception 'saldo_refused:request_decided';
+  end if;
+  if p_approve then
+    if v_row.requested_by = p_actor then raise exception 'saldo_refused:same_approver'; end if;
+    v_key := 'card-request:' || v_row.id;
+    if v_row.action = 'reissue' then
+      select 'Folio ' || f.folio into v_evidence from public.saldo_fundings f
+       where f.restaurant_id = p_restaurant and f.id = v_row.funding_id;
+      v_done := public.saldo_reissue_card_v1(p_restaurant, v_row.account_id, v_row.requested_by, p_actor, v_evidence, v_row.reason, v_key);
+    else
+      v_done := public.saldo_unfreeze_v1(p_restaurant, v_row.account_id, v_row.requested_by, p_actor, v_row.reason, v_key);
+    end if;
+  end if;
+  if v_row.status = 'pending' then
+    update public.saldo_card_requests set status = case when p_approve then 'approved' else 'rejected' end,
+      decided_by = p_actor, decided_at = pg_catalog.clock_timestamp() where id = v_row.id;
+  end if;
+  return jsonb_build_object('id', v_row.id, 'action', v_row.action, 'status', case when p_approve then 'approved' else 'rejected' end,
+    'card_id', v_done->>'card_id', 'code', v_done->>'code', 'replayed', v_row.status <> 'pending');
+end $$;
+revoke all on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) to service_role;

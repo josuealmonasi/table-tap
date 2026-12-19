@@ -51,6 +51,8 @@ function readsSpanish(text: string, minimum = 2): boolean {
 // `legal-pdf.mjs` is on the list because it writes the Spanish legal documents —
 // its strings ARE the copy — and `test-users.mjs` because `servicio` and
 // `grupo` are plan identifiers the database stores, not words to anybody.
+// `demo-support-login.mjs` holds one address, the Support login the owner was
+// given on production — an identifier, not copy.
 const SKIP = [
   "i18n/es.ts",
   "i18n/en.ts",
@@ -58,6 +60,7 @@ const SKIP = [
   "node_modules",
   "scripts/legal-pdf.mjs",
   "scripts/test-users.mjs",
+  "scripts/demo-support-login.mjs",
 ];
 
 /** Where the sources are. `supabase` holds the schema, which is source too. */

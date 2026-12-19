@@ -27,6 +27,31 @@ export async function everyRow<T>(
   }
 }
 
+interface CreatedRow { created_at: string; id: string }
+
+interface CreationQuery<T> {
+  or(filter: string): CreationQuery<T>;
+  order(column: string): CreationQuery<T>;
+  limit(size: number): PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
+}
+
+/** Continue after the last row even when earlier rows leave the queue. */
+export async function everyRowByCreation<T extends CreatedRow>(
+  query: () => CreationQuery<T>, what: string,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const last = rows.at(-1);
+    const page = query().order("created_at").order("id");
+    // Keep the database timestamp intact so the cursor preserves microseconds.
+    const next = last ? page.or(`created_at.gt.${last.created_at},and(created_at.eq.${last.created_at},id.gt.${last.id})`) : page;
+    const { data, error } = await next.limit(1000);
+    if (error) throw new Error(`Could not read ${what}: ${error.message}`);
+    if (!data?.length) return rows;
+    rows.push(...data);
+  }
+}
+
 /** Ids in one filter. Supabase refuses a URL past about 18 KB: 300 to 500 uuids. */
 export const IDS_PER_READ = 150;
 

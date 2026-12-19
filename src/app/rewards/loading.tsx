@@ -1,4 +1,4 @@
-import RewardsSkeleton from "@/components/rewards/RewardsSkeleton";
+import RewardsSkeleton from "@/components/rewards/RewardsSkeleton.react-component";
 
 // While the page itself loads — the menu's visit card row sends a diner here.
 export default function Loading() {

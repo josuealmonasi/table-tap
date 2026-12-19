@@ -1,3 +1,4 @@
+import { billOrderSessionIds, readBillFlagOrders, type BillOrderSession } from "@/lib/bill-flag-orders";
 import { dinerCheckoutOrders } from "@/lib/diner-checkout-orders";
 import { ordersTipBase, splitTipPrincipal } from "@/lib/tip-base";
 import { splitResumptions } from "@/lib/split-slots-resume";
@@ -8,6 +9,7 @@ import { fetchTableBill } from "@/lib/bill-data";
 import { tableBill } from "@/lib/table-bill";
 import type { TableMember } from "@/lib/table-membership";
 import { round2 } from "@/lib/money";
+import type { Order } from "@/lib/types";
 
 /**
  * The server's side of dividing a bill.
@@ -60,34 +62,34 @@ export async function splitInProgress(
   tableId: string,
   sessionId?: string,
 ): Promise<boolean> {
-  const db = createAdminClient();
-  let owedQuery = db
-    .from("orders")
-    .select("session_id")
-    .eq("restaurant_id", restaurantId)
-    .eq("table_id", tableId)
-    .eq("paid", false)
-    .is("account_id", null)
-    .eq("written_off", false)
-    .neq("status", "pending_payment")
-    .neq("status", "cancelled");
-  if (sessionId) owedQuery = owedQuery.eq("session_id", sessionId);
-  const { data: owed, error: owedError } = await owedQuery;
-  // Thrown, never "no": paying the whole bill is refused while shares of it
-  // are being collected, and a failed read answered "no split".
-  if (owedError) throw new Error(`Could not read the table's orders: ${owedError.message}`);
+  const orders = await readBillFlagOrders(restaurantId, tableId, sessionId);
+  return splitInProgressForOrders(restaurantId, orders);
+}
 
-  const sessions = [...new Set((owed ?? []).map(o => o.session_id).filter(Boolean))] as string[];
+export function splitInProgressFromRows(
+  orders: readonly BillOrderSession[],
+  lockedSplit: BillOrderSession | undefined,
+): boolean {
+  const sessionId = lockedSplit?.session_id;
+  return Boolean(sessionId) && orders.some(order => order.session_id === sessionId);
+}
+
+export async function splitInProgressForOrders(
+  restaurantId: string,
+  orders: readonly BillOrderSession[],
+): Promise<boolean> {
+  const sessions = billOrderSessionIds(orders);
   if (sessions.length === 0) return false;
 
-  const { count, error: countError } = await db
+  const { data, error } = await createAdminClient()
     .from("bill_splits")
-    .select("id", { count: "exact", head: true })
+    .select("session_id")
     .eq("restaurant_id", restaurantId)
     .in("session_id", sessions)
-    .eq("status", "locked");
-  if (countError) throw new Error(`Could not read the table's splits: ${countError.message}`);
-  return (count ?? 0) > 0;
+    .eq("status", "locked")
+    .limit(1);
+  if (error) throw new Error(`Could not read the table's splits: ${error.message}`);
+  return splitInProgressFromRows(orders, data?.[0]);
 }
 
 /**
@@ -99,11 +101,23 @@ export async function splitInProgress(
  * frozen at the lock, and it has no idea the table has settled.
  */
 export async function endSplitsFor(sessionId: string): Promise<void> {
-  await createAdminClient()
-    .from("bill_splits")
-    .update({ status: "done" })
-    .eq("session_id", sessionId)
-    .in("status", ["proposed", "locked"]);
+  const db = createAdminClient();
+  const { data: splits, error } = await db.from("bill_splits").select("id, order_ids")
+    .eq("session_id", sessionId).in("status", ["proposed", "locked"]);
+  if (error || !splits?.length) return;
+  // Only a split whose own orders are all settled is over. An expired sitting
+  // already has a close time, so collecting a dollar order there used to end
+  // a part-paid peso split beside it, leaving its other parts uncollectable
+  // (reviewbills 6). A legacy split froze no orders: it ends with the sitting.
+  const frozen = splits.flatMap(s => s.order_ids ?? []);
+  const { data: owing, error: readError } = frozen.length
+    ? await db.from("orders").select("id").in("id", frozen).eq("paid", false).eq("written_off", false).is("account_id", null)
+      .not("status", "in", "(cancelled,pending_payment)")
+    : { data: [], error: null };
+  if (readError) return;
+  const stillOwed = new Set((owing ?? []).map(o => o.id));
+  const over = splits.filter(s => !(s.order_ids ?? []).some((id: string) => stillOwed.has(id))).map(s => s.id);
+  if (over.length) await db.from("bill_splits").update({ status: "done" }).in("id", over).in("status", ["proposed", "locked"]);
 }
 
 /** The live proposal or lock for a sitting, if there is one. */
@@ -122,12 +136,13 @@ export async function currentSplit(
    */
   ownOrderIds: string[] = [],
   member?: TableMember,
+  billOrders?: Promise<Order[]>,
 ): Promise<SplitState | null> {
   if (!member || member.id !== diner || member.sessionId !== sessionId) return null;
   const db = createAdminClient();
   const { data: split } = await db
     .from("bill_splits")
-    .select("id, shares, status, amount, proposed_by, locked_at, expires_at, model_version, revision, currency, first_payment_attempt_at, food_principal, order_ids")
+    .select("id, shares, status, amount, proposed_by, locked_at, expires_at, model_version, revision, currency, first_payment_attempt_at, food_principal, food_tip_principal, order_ids")
     .eq("session_id", sessionId)
     .in("status", ["proposed", "locked"])
     .maybeSingle();
@@ -143,10 +158,11 @@ export async function currentSplit(
   const frozen = split.status === "locked" ? await dinerCheckoutOrders(split.order_ids ?? []) : [];
   if (split.status === "locked" && frozen.length !== split.order_ids?.length) throw new Error("Could not read frozen food");
   const tipPrincipal = splitTipPrincipal(split, frozen);
+  const readBill = () => billOrders ?? fetchTableBill(restaurantId, tableId, "diner", sessionId, member);
 
   if (split.model_version === 2) {
     const slots = await splitSlots(restaurantId, split.id);
-    const orders = await fetchTableBill(restaurantId, tableId, "diner", sessionId, member);
+    const orders = await readBill();
     return { id: split.id, shares: split.shares, status: split.status, amount: Number(split.amount),
       proposedBy: split.proposed_by, joined: slots.filter(s => s.paid).length, mine: null,
       outstanding: tableBill(orders, []).total, ownSince: 0, modelVersion: 2, revision: split.revision,
@@ -160,7 +176,7 @@ export async function currentSplit(
     .eq("split_id", split.id);
 
   const mine = (claims ?? []).find(c => c.diner === diner);
-  const orders = await fetchTableBill(restaurantId, tableId, "diner", sessionId, member);
+  const orders = await readBill();
   const bill = tableBill(orders, []);
 
   return {

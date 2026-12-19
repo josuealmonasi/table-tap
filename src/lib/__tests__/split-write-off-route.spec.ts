@@ -1,4 +1,5 @@
 const resolve = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/staff-request-guard", () => ({ staffWriteLimited: async () => false, repeatedStaffRequest: async () => null }));
 vi.mock("@/lib/whole-bill-pages", () => ({ resolveCheckoutPages: resolve }));
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -20,7 +21,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   },
   from: (table: string) => {
     const q: Record<string, unknown> = {};
-    for (const op of ["select", "eq", "is", "in"]) q[op] = (...args: unknown[]) => { state.filters.push([table, op, ...args]); return q; };
+    for (const op of ["select", "eq", "neq", "is", "in"]) q[op] = (...args: unknown[]) => { state.filters.push([table, op, ...args]); return q; };
     q.insert = (row: unknown) => { state.inserts.push(row); return q; };
     const result = () => ({ error: null, data: table === "orders" ? state.totals.map((total, index) => ({
       id: ["first", "second"][index], total, session_id: "session", paid: false, written_off: false, status: "received", currency: "MXN", table_id: "table",

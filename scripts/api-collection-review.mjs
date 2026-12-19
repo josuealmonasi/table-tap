@@ -8,5 +8,5 @@ export async function collectionReview(f, tableId) {
   if (readError) throw new Error(readError.message);
   const paid = new Map((coverage ?? []).map(o => [o.id,Number(o.amount)]));
   return { expected: Math.round(orders.reduce((sum,o) => sum + Number(o.total) - (paid.get(o.id) ?? 0),0)*100)/100,
-    currency: orders[0]?.currency ?? f.restaurant.currency };
+    currency: orders[0]?.currency ?? f.restaurant.currency, orderIds: orders.map(o => o.id) };
 }

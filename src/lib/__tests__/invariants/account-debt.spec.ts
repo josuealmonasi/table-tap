@@ -3,7 +3,7 @@ import ts from "typescript";
 import { read, walk, schema } from "./helpers";
 
 /** Discover database chains, rather than maintain a list that a new reader can
- * escape. Statement history is deliberately a separate non-debt query. */
+ * escape. The statement reads debt and payment history together in SQL. */
 function debtQueries(source: string): string[] {
   const ast = ts.createSourceFile("reader.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const queries: string[] = [];
@@ -33,7 +33,7 @@ const validSql = (q: string): boolean => /(?:written_off\s*=\s*false|not written
 
 it("every unpaid account debt query reads reduced total and excludes written-off orders", () => {
   const found = walk("src").flatMap(file => debtQueries(read(file)).map(q => ({ file, q })));
-  expect(found.length).toBeGreaterThanOrEqual(3);
+  expect(found.length).toBeGreaterThanOrEqual(2);
   expect(found.filter(({ q }) => !validQuery(q)).map(({ file }) => file)).toEqual([]);
   const sql = sqlDebtQueries(schema);
   expect(sql.length).toBeGreaterThanOrEqual(6);
@@ -61,4 +61,48 @@ it("collection and online payment still compare expected amounts inside the lock
     expect(body).toContain("written_off = false");
     expect(body).toContain("sum(total)");
   }
+});
+
+it("returns scoped debt and recent payments from one stable, server-only statement RPC", () => {
+  const reader = schema.split("create or replace function public.account_statement_v1(")[1].split("$$;")[0];
+  expect(reader).toContain("language sql stable security invoker");
+  expect(reader).toMatch(/select id, items, total,[^;]+from public.orders/);
+  expect(reader).toContain("and not paid and not written_off and status <> 'cancelled'");
+  expect(reader).toContain("from public.payments");
+  expect(reader.match(/where restaurant_id = p_restaurant and account_id = p_account/g)).toHaveLength(2);
+  expect(reader.match(/limit \d+/g)).toEqual(["limit 20"]);
+  expect(schema).toContain("revoke all on function public.account_statement_v1(uuid, uuid) from public, anon, authenticated;");
+});
+
+// A pickup order has no table, so it looks like a counter order to every
+// reader that asks only for `table_id is null`. It is prepaid: the database
+// refuses it as debt, and the counter readers leave it out by name.
+const PICKUP_EXCLUDED_READERS = [
+  "src/lib/bill-data.ts",
+  "src/lib/discount-bill.ts",
+  "src/app/api/table-payment/route.ts",
+  "src/app/api/bill/write-off/route.ts",
+  "src/app/dashboard/bills/page.tsx",
+];
+it("leaves pickup orders out of counter collection, open bills, discounts and write-offs", () => {
+  for (const file of PICKUP_EXCLUDED_READERS) {
+    expect(read(file), file).toMatch(/\.neq\(["']fulfilment["'],\s*["']pickup["']\)/);
+  }
+  expect(read("src/lib/table-bill.ts")).toContain('o.fulfilment !== "pickup"');
+  const counter = schema.split("create or replace function public.counter_pay_later_full(")[1].split("$$;")[0];
+  expect(counter).toContain("fulfilment = 'standard'");
+  // The till's settlement: the latest five-argument settle_orders_v2.
+  const settle = schema.split(/create or replace function public\.settle_orders_v2\(\s*p_restaurant uuid,\s*p_orders\s+uuid\[\],\s*p_method\s+text,\s*p_actor\s+text,\s*p_sittings\s+jsonb\s*\)/)[1].split("$$;")[0];
+  expect(settle).toContain("and fulfilment = 'standard'");
+});
+it("never lets a pickup become account debt, a write-off or pay-later debt in the database", () => {
+  expect(schema).toContain("alter table orders add constraint orders_pickup_shape check (fulfilment <> 'pickup'");
+  expect(schema).toMatch(/orders_pickup_shape check \(fulfilment <> 'pickup'\s+or \([^)]*account_id is null\)\)/);
+  expect(schema).toMatch(/orders_pickup_prepaid check \(fulfilment <> 'pickup'\s+or \(not written_off and \(paid or status in \('pending_payment', 'cancelled'\)\)\)\)/);
+});
+it("sabotage: unpaidOrders counts a standard order and not a pickup", async () => {
+  const { unpaidOrders } = await import("@/lib/table-bill");
+  const base = { paid: false, written_off: false, status: "received" as const, account_id: null };
+  expect(unpaidOrders([{ ...base, fulfilment: "standard" as const }, { ...base }])).toHaveLength(2);
+  expect(unpaidOrders([{ ...base, fulfilment: "pickup" as const }])).toHaveLength(0);
 });

@@ -1,9 +1,9 @@
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
-import { auditedAdminAction } from "@/lib/admin-audit";
+import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { jsonBody } from "@/lib/json-body";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { assignTier, TIER_BILLING, type TierBilling } from "@/lib/admin-tier";
 import { siteOrigin } from "@/lib/site-origin";
@@ -18,75 +18,37 @@ export const runtime = "nodejs";
 // its live data only when no payment or refund is outstanding. The locked RPC
 // retains accounting copies first; menus, tables and staff then cascade via FK.
 // The founding owner's LOGIN survives; delete it separately if wanted.
-async function deleteRestaurant(req: NextRequest) {
+async function deleteRestaurant(_req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
-  const body = await jsonBody<Record<string, unknown>>(req);
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { id } = body;
   if (typeof id !== "string" || !id) return await apiError("apiErr.invalidRequest", 400);
 
   const db = createAdminClient();
   try {
-    // Check before touching Stripe or a login, then check and delete atomically
-    // under the same money lock as refunds. The second check catches races.
-    const remove = async (checkOnly: boolean) => {
-      const { data, error } = await db.rpc("admin_delete_restaurant", {
-        p_restaurant: id, p_check_only: checkOnly,
-      });
-      if (error || !data) return await apiError("apiErr.restaurantDelete", 500);
-      if (data.outcome === "refundWindow") {
-        const unlock = typeof data.unlock_at === "string" ? new Date(data.unlock_at) : null;
-        if (!unlock || !Number.isFinite(unlock.getTime())) return await apiError("apiErr.restaurantDelete", 500);
-        const date = new Intl.DateTimeFormat(dateLocale(await getLocale()), {
-          year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
-          timeZone: "UTC", timeZoneName: "short",
-        }).format(unlock);
-        return await apiError("apiErr.restaurantDeleteRefundWindow", 409, { date }, { unlock_at: data.unlock_at });
-      }
-      const errors: Record<string, string> = {
-        refund: "apiErr.restaurantDeleteRefund", refundDue: "apiErr.restaurantDeleteRefundDue",
-        provider: "apiErr.restaurantDeleteProvider",
-        dispute: "disputes.deleteBlocked",
-        offlineSale: "apiErr.restaurantDeleteOfflineSale", refundFee: "apiErr.restaurantDeleteRefundFee",
-        refundFeeVerification: "apiErr.restaurantDeleteRefundFeeVerification",
-      };
-      if (errors[data.outcome]) return await apiError(errors[data.outcome], 409);
-      if (!checkOnly && ["deleted", "gone"].includes(data.outcome)) invalidatePublicMenu(id);
-      if (!["ready", "deleted", "gone"].includes(data.outcome)) return await apiError("apiErr.restaurantDelete", 500);
-      return null;
-    };
-    const refused = await remove(true);
-    if (refused) return refused;
     return await withRestaurantBilling(db, id, async operation => {
-      // Keep the IDs and staff until Stripe confirms nothing can charge.
-      // Scheduling cancellation is still a live contract until its paid end.
-      await endRestaurantBilling(db, id, operation);
-      // Staff logins would be orphaned auth users once their rows cascade — keep
-      // their IDs first, and remove the logins only after the guarded delete.
-      // A refusal must never take away the staff who can finish a refund.
-      const { data: members, error: staffError } = await db.from("staff").select("user_id").eq("restaurant_id", id);
-      if (staffError) throw new Error(`Staff lookup failed: ${staffError.message}`);
-      const { data: saved, error: savedError } = await db.from("restaurant_billing_operations")
-        .select("state").eq("restaurant_id", id).maybeSingle();
-      if (savedError) throw new Error(`Staff recovery lookup failed: ${savedError.message}`);
-      const previous: unknown = saved?.state?.staff_ids;
-      const staffIds = [...new Set([
-        ...(Array.isArray(previous) ? previous.filter((id): id is string => typeof id === "string") : []),
-        ...(members ?? []).map(m => m.user_id as string),
-      ])];
-      // Keep the cleanup list outside the cascade so a lost response or failed
-      // Auth deletion can be retried after the restaurant has disappeared.
-      await operation.record({ staff_ids: staffIds });
-      const refused = await operation.write(() => remove(false));
+      const close = async (finalize: boolean) => {
+        const { data, error } = await db.rpc("admin_close_restaurant_v2", {
+          p_restaurant: id, p_token: operation.token, p_finalize: finalize,
+        });
+        if (error || !data) return await apiError("apiErr.restaurantDelete", 500);
+        if (data.outcome === "gone" || data.outcome === (finalize ? "deleted" : "ready")) {
+          invalidatePublicMenu(id);
+          return null;
+        }
+        return await deletionRefusal(data);
+      };
+      const refused = await close(false);
       if (refused) return refused;
-      for (const userId of staffIds) {
-        const { error } = await db.auth.admin.deleteUser(userId);
-        if (error?.status === 404) continue; // A previous attempt already removed it.
-        if (error) throw new Error(`Staff deletion failed: ${error.message}`);
-      }
-      await operation.record({ deleted: true, staff_ids: [] });
+      await endRestaurantBilling(db, id, operation);
+      const finalRefusal = await operation.write(() => close(true));
+      if (finalRefusal) return finalRefusal;
+      const { data: cleaned, error } = await db.rpc("admin_cleanup_restaurant_logins_v1", {
+        p_restaurant: id, p_token: operation.token,
+      });
+      if (error || !cleaned) throw new Error(`Staff cleanup failed: ${error?.message ?? "claim lost"}`);
       return NextResponse.json({ ok: true });
     });
   } catch (err) {
@@ -94,27 +56,62 @@ async function deleteRestaurant(req: NextRequest) {
   }
 }
 
-// PATCH /api/admin/restaurants — a platform admin assigns a restaurant a
-// tier. Body: { id, plan, billing?, payBy? }. Its whole team moves with it:
-// the plan belongs to the restaurant. `billing` says how it is paid
-// (`assignTier`): from the next Stripe invoice, by a payment link the owner
-// gets by email, or free. Without it, free — the move this route always made.
-async function movePlan(req: NextRequest) {
-  const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+async function deletionRefusal(data: { outcome: string; unlock_at?: unknown }): Promise<NextResponse> {
+  if (data.outcome === "refundWindow") {
+    const unlock = typeof data.unlock_at === "string" ? new Date(data.unlock_at) : null;
+    if (!unlock || !Number.isFinite(unlock.getTime())) return await apiError("apiErr.restaurantDelete", 500);
+    const date = new Intl.DateTimeFormat(dateLocale(await getLocale()), {
+      year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+      timeZone: "UTC", timeZoneName: "short",
+    }).format(unlock);
+    return await apiError("apiErr.restaurantDeleteRefundWindow", 409, { date }, { unlock_at: data.unlock_at });
+  }
+  const errors: Record<string, string> = {
+    refund: "apiErr.restaurantDeleteRefund", refundDue: "apiErr.restaurantDeleteRefundDue",
+    provider: "apiErr.restaurantDeleteProvider",
+    dispute: "disputes.deleteBlocked",
+    offlineSale: "apiErr.restaurantDeleteOfflineSale", refundFee: "apiErr.restaurantDeleteRefundFee",
+    refundFeeVerification: "apiErr.restaurantDeleteRefundFeeVerification",
+    accountsOwed: "apiErr.restaurantDeleteAccountsOwed",
+    ordersOwed: "apiErr.restaurantDeleteOrdersOwed",
+    saldo: "apiErr.restaurantDeleteSaldo",
+    billingBusy: "apiErr.billingBusy",
+  };
+  if (errors[data.outcome]) return await apiError(errors[data.outcome], 409);
+  return await apiError("apiErr.restaurantDelete", 500);
+}
 
-  const body = await jsonBody<{ id?: unknown; plan?: unknown; billing?: unknown; payBy?: unknown }>(req);
-  if (!body || typeof body.id !== "string" || typeof body.plan !== "string") {
+// PATCH /api/admin/restaurants — a platform admin assigns a restaurant a
+// tier or extends it. Omitting billing keeps the current arrangement on an
+// extension, or defaults to a free assignment on the original request body.
+async function movePlan(req: NextRequest, audit: AdminAuditContext) {
+  const admin = await getPlatformAdmin();
+  if (!admin) return await adminForbidden();
+
+  const { body } = audit;
+  if (!body || typeof body.id !== "string" || !body.id
+    || (typeof body.plan !== "string" && (body.plan !== undefined || body.extendUntil === undefined || body.billing != null))) {
     return await apiError("apiErr.invalidRequest", 400);
   }
-  const billing = (body.billing ?? "free") as TierBilling;
-  if (!TIER_BILLING.includes(billing)) return await apiError("apiErr.invalidRequest", 400);
+  const billing = (body.billing ?? undefined) as TierBilling | undefined;
+  if (billing !== undefined && !TIER_BILLING.includes(billing)) return await apiError("apiErr.invalidRequest", 400);
 
-  const answer = await assignTier(createAdminClient(), {
-    restaurantId: body.id, plan: body.plan, billing, payBy: body.payBy, origin: siteOrigin(req),
+  const db = createAdminClient();
+  const answer = await assignTier(db, {
+    restaurantId: body.id, plan: body.plan as string | undefined, billing: billing ?? (body.extendUntil === undefined ? "free" : undefined),
+    payBy: body.payBy, extendUntil: body.extendUntil, origin: siteOrigin(req),
   }, admin.email);
   if (!answer.ok) return await apiError(answer.error, answer.status);
-  return NextResponse.json(answer);
+  audit.resultFacts = { billing: answer.billing, plan: answer.to };
+  if (answer.extendUntil) audit.resultFacts.extend_until = answer.extendUntil;
+  if (answer.canceledSubscriptions?.length) {
+    audit.resultFacts.canceled_subscriptions = answer.canceledSubscriptions.join(",");
+  }
+  const { data: billingState, error } = await db.from("restaurants")
+    .select("plan, plan_status, stripe_subscription_id, subscribed_price, trial_ends_at, plan_ends_at, plan_period_ends_at, suspended_at, suspended_reason, closing_at")
+    .eq("id", body.id).maybeSingle();
+  if (error) console.error("admin plan status read failed", body.id, error.message);
+  return NextResponse.json({ ...answer, billingState });
 }
 
 export const DELETE = auditedAdminAction("restaurant.delete", deleteRestaurant);

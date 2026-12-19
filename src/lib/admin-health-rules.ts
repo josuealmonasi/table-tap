@@ -11,6 +11,8 @@ export interface PlatformHealth {
   stuckPriceNotices: number;
   /** Restaurants that cannot take card payments (no Stripe account, or charges off). */
   noCards: number;
+  /** Payment recovery rows still set aside for review. */
+  recoveryNeedsReview: number;
   /** Each Stripe webhook endpoint's last accepted and last refused event. */
   webhooks: WebhookBeat[];
 }

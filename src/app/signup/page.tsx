@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import SignupForm from "@/components/auth/SignupForm";
+import SignupForm from "@/components/auth/SignupForm.react-component";
 import { currentUser } from "@/lib/current-user";
 
 export const dynamic = "force-dynamic";

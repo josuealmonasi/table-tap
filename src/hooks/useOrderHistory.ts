@@ -3,24 +3,43 @@
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { createClient } from "@/lib/supabase/client";
-import { filterValue, orderCodeRange, tableLabelQuery } from "@/lib/order-code";
+import { filterValue, orderCodeRange, paymentCodeRange, tableLabelQuery } from "@/lib/order-code";
 import type { Order } from "@/lib/types";
+import { CLOSED_STATUSES } from "@/lib/order-status";
+import { paymentOrderIds } from "@/hooks/usePaymentCodeOrders";
 
 /** Ten reads as a list; more than that and the page is a wall again. */
 export const HISTORY_PER_PAGE = 10;
 
-/** Orders that are done with — served and settled, or cancelled. */
-const CLOSED = ["completed", "cancelled"];
+/**
+ * Which statuses a history search covers: closed orders when browsing, every
+ * status when the search is a ticket code.
+ *
+ * A code names one sale, and the person holding its ticket wants THAT sale —
+ * open, waiting on a card, or closed. Searched only among closed orders, an
+ * ORD- code from a table still eating found nothing anywhere (owner report
+ * 2026-12-01). Null means no status filter.
+ */
+export function historyStatuses(query: string): readonly string[] | null {
+  return orderCodeRange(query) || paymentCodeRange(query) ? null : CLOSED_STATUSES;
+}
 
 async function fetchHistory([, restaurantId, page, debounced]: readonly [string, string, number, string]) {
   const from = (page - 1) * HISTORY_PER_PAGE;
   let request = createClient()
     .from("orders")
     .select("*", { count: "exact" })
-    .eq("restaurant_id", restaurantId)
-    .in("status", CLOSED);
+    .eq("restaurant_id", restaurantId);
+  const statuses = historyStatuses(debounced);
+  if (statuses) request = request.in("status", [...statuses]);
 
-  if (debounced) {
+  if (debounced && paymentCodeRange(debounced)) {
+    // A split share's or part payment's receipt: its code names the payment,
+    // which the server turns into the orders it paid for.
+    const ids = await paymentOrderIds(debounced);
+    if (!ids.length) return { restaurantId, orders: [] as Order[], total: 0 };
+    request = request.in("id", ids);
+  } else if (debounced) {
     // A code is a prefix of the id, so it becomes a range on the primary
     // key. Anything else is matched against the table it was served to and
     // the name the diner gave — the two other things anyone remembers

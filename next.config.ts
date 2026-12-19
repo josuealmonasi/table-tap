@@ -8,6 +8,8 @@ if (process.env.VERCEL && process.env.NEXT_PUBLIC_GATE_LIVE_UPDATES === "off") {
 }
 
 const nextConfig: NextConfig = {
+  // Legacy printed links still carry the card code on the first request.
+  logging: { incomingRequests: { ignore: [/^\/(?:api\/)?(?:rewards|loyalty)(?:[/?]|$)/] } },
   // The ticket's typefaces are read from disk by the routes that make the
   // PDF; tracing does not see a readFileSync path, so it is named here.
   // pdfkit reads its built-in font metrics (Helvetica.afm, loaded by every new
@@ -75,6 +77,13 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      ...["/rewards", "/api/rewards", "/api/loyalty/:path*"].map(source => ({
+        source,
+        headers: [
+          { key: "Cache-Control", value: "private, no-store" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      })),
     ];
   },
 };

@@ -13,7 +13,7 @@ describe.each(["en", "es"] as const)("forgiven bill in %s", locale => {
     const t = (key: string, vars?: Record<string, string | number>) => translate(messagesFor(locale), key, vars);
     const receipt = buildReceipt([order], { name: "Bistro", timeZone: "America/Mexico_City", locale }, t);
     const expected = [["totals.subtotal", "MX$100.00"], ["totals.discount", "−MX$10.00"], ["receipt.service", "MX$10.00"],
-      ["totals.tip", "MX$10.00"], ["receipt.originalBill", "MX$110.00"], ["receipt.forgiven", "−MX$40.00"], ["receipt.paid", "MX$70.00"]];
+      ["totals.tip", "MX$10.00"], ["receipt.originalBill", "MX$110.00"], ["receipt.forgiven", "−MX$40.00"], ["receipt.paid", "$70.00 MXN"]];
     for (const [key, amount] of expected) {
       expect(receipt.text).toContain(`${t(key)}  ${amount}`);
       expect(receipt.html).toContain(t(key)); expect(receipt.html).toContain(amount);
@@ -29,5 +29,5 @@ it("rounds each original bill before adding, so a table's losses add back to the
   const t = (key: string, vars?: Record<string, string | number>) => translate(messagesFor("en"), key, vars);
   const receipt = buildReceipt([small("first", "1.005", 1, 0.01), small("second", "2.675", 2, 0.68)],
     { name: "Bistro", locale: "en", timeZone: "America/Mexico_City" }, t);
-  expect(receipt.text).toContain("Original bill  MX$3.69"); expect(receipt.text).toContain("−MX$0.69"); expect(receipt.text).toContain("Paid  MX$3.00");
+  expect(receipt.text).toContain("Original bill  MX$3.69"); expect(receipt.text).toContain("−MX$0.69"); expect(receipt.text).toContain("Paid  $3.00 MXN");
 });

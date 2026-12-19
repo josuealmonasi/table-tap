@@ -20,7 +20,7 @@ const reply = (changes: Record<string, unknown> = {}) => Response.json({
 async function render(table: string | null = "table", restaurant = "restaurant"): Promise<void> {
   await act(async () => root.render(<Probe table={table} restaurant={restaurant} />));
 }
-async function advance(ms = MEMBER_POLL_MS): Promise<void> {
+async function advance(ms = 30_000): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 beforeEach(() => {
@@ -41,16 +41,39 @@ afterEach(async () => {
   vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-it("uses one admission POST per interval with no second pending-list request", async () => {
+it("checks an approved phone every 30 seconds without repeating the join transaction", async () => {
   await render();
   expect(latest.pending).toEqual([phone]);
   expect(calls).toHaveBeenCalledOnce();
   await advance(60_000);
-  expect(calls).toHaveBeenCalledTimes(13); // Initial check plus twelve regular polls.
-  for (const [url, options] of calls.mock.calls) {
-    expect(url).toBe("/api/table-membership");
-    expect(options?.method).toBe("POST");
+  expect(calls).toHaveBeenCalledTimes(3);
+  expect(calls.mock.calls[0][1]?.method).toBe("POST");
+  for (const [url, options] of calls.mock.calls.slice(1)) {
+    expect(String(url)).toBe("/api/table-membership?restaurantId=restaurant&tableId=table&admission=1");
+    expect(options?.method).toBeUndefined();
   }
+});
+
+it("backs off a waiting phone's join, pauses hidden, and goes read-only after approval", async () => {
+  calls.mockImplementation(async () => reply({ status: "pending", pending: [] }));
+  await render();
+  await advance(MEMBER_POLL_MS);
+  expect(calls).toHaveBeenCalledTimes(2);
+  await advance(9_999);
+  expect(calls).toHaveBeenCalledTimes(2);
+  await advance(1);
+  expect(calls).toHaveBeenCalledTimes(3);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  await advance(60_000);
+  expect(calls).toHaveBeenCalledTimes(3);
+  calls.mockImplementation(async () => reply());
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(latest.state?.status).toBe("approved");
+  expect(calls.mock.calls[3][1]?.method).toBe("POST");
+  await advance();
+  expect(calls.mock.calls[4][1]?.method).toBeUndefined();
 });
 
 it("retains the same sitting's last good list on a secondary read failure, then recovers", async () => {
@@ -125,10 +148,10 @@ it.each(["table", "restaurant"])("hides the previous %s before a new poll and ig
   await advance();
   const table = changed === "table" ? "new-table" : "table";
   const restaurant = changed === "restaurant" ? "new-restaurant" : "restaurant";
-  await render(table, restaurant);
-  expect(latest.state).toBeNull();
-  expect(latest.pending).toEqual([]);
   calls.mockImplementation(async () => reply({ sessionId: "new-sitting", pending: [] }));
+  await render(table, restaurant);
+  expect(latest.state?.sessionId).toBe("new-sitting");
+  expect(latest.pending).toEqual([]);
   await act(async () => finish(reply()));
   expect(latest.state?.sessionId).toBe("new-sitting");
   expect(latest.pending).toEqual([]);
@@ -146,7 +169,9 @@ it("M2: shows a full sitting as a refusal and keeps polling when a place frees",
   expect(latest.state?.status).toBe("full");
   expect(latest.error).toBe(false);
   expect(latest.pending).toEqual([]);
-  calls.mockImplementation(async () => reply({ status: "pending", diner: "me", pending: [] }));
+  calls.mockImplementation(async (_url, options) => options?.method === "POST"
+    ? reply({ status: "pending", diner: "me", pending: [] }) : Response.json({ status: "join" }));
   await advance();
   expect(latest.state?.status).toBe("pending");
+  expect(calls.mock.calls.slice(1).map(([, options]) => options?.method)).toEqual([undefined, "POST"]);
 });

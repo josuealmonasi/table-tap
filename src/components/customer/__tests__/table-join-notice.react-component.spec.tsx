@@ -1,7 +1,7 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import TableJoinNotice from "../table-join-notice";
+import TableJoinNotice from "../table-join-notice.react-component";
 import { LocaleProvider } from "@/lib/i18n/context";
 import { messagesFor, translate, type Locale } from "@/lib/i18n";
 

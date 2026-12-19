@@ -7,11 +7,16 @@ import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { getLocale } from "@/lib/i18n/server";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { buildReceipt, type ReceiptVersion } from "@/lib/receipt";
-import { MAX_RECEIPT_ORDERS, readOrderReceipt, readSlotReceipt, ReceiptReadError, type ReceiptSource } from "@/lib/receipt-source";
+import { MAX_RECEIPT_ORDERS, readOrderReceipt, readSlotReceipt, RECEIPT_SETTLING, ReceiptReadError, type ReceiptSource } from "@/lib/receipt-source";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
 import { dateLocale } from "@/lib/format";
 import { printableReceipt } from "@/lib/print-document";
+import { ticketPdfFile, ticketPdfResponse, ticketSite } from "@/lib/ticket-pdf-response";
+import { ticketHeaderLines, ticketPlace } from "@/lib/ticket-place";
+import { canReadOrderReceipt, canReadSlotReceipt } from "@/lib/receipt-access";
+import { receiptFacturaUrl } from "@/lib/receipt-factura";
+import { canonicalReceiptId } from "@/lib/receipt-ids";
 
 export const runtime = "nodejs";
 
@@ -40,64 +45,77 @@ const RESENDS_PER_ORDER = 4;
  * bother strangers.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  if (await isRoomLimited(req, "receipt", 5)) {
-    return await apiError("apiErr.tooManyRequests", 429);
-  }
-
+  // Confirmation reads have their own allowance for phones on shared Wi-Fi.
+  const statusOnly = req.nextUrl.searchParams.get("status") === "1";
+  const facturaOnly = !statusOnly && req.nextUrl.searchParams.get("factura") === "1";
   const body = await jsonBody<{
     orderId?: string;
     orderIds?: string[];
     email?: string;
     delivery?: "print";
+    /** With delivery "print": the 80 mm ticket instead of the email's HTML. */
+    format?: "html" | "pdf";
     paymentId?: string;
     version?: ReceiptVersion;
   }>(req);
+  const printing = body?.delivery === "print";
+  // Only sending mail refuses when the limiter cannot count; a status read,
+  // a print and the invoice link stay available.
+  const onLimiterError = statusOnly || printing || facturaOnly ? "allow" : "refuse";
+  const bucket = statusOnly ? "receipt-status" : facturaOnly ? "receipt-factura" : "receipt";
+  if (await isRoomLimited(req, bucket, statusOnly || facturaOnly ? 50 : 5, 60, onLimiterError)) {
+    return await apiError("apiErr.tooManyRequests", 429);
+  }
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { orderId, orderIds, email } = body;
-  const printing = body.delivery === "print";
-  const paymentId = typeof body.paymentId === "string" ? body.paymentId : "";
-  if ((body.paymentId !== undefined && (!paymentId || paymentId.length > 100))
+  const paymentId = canonicalReceiptId(body.paymentId);
+  if ((body.paymentId !== undefined && (!paymentId || statusOnly))
+    || (orderIds !== undefined && !Array.isArray(orderIds))
     || (body.version !== undefined && (!body.version || !Array.isArray(body.version.adjustmentIds)))) {
     return await apiError("apiErr.invalidRequest", 400);
   }
   // One ticket, or every ticket a table settled together. Capped: a table
   // settles a handful of orders, and an uncapped list is a way to make one
   // request read the whole table and build an enormous email.
-  // Read as an array only when it is one: JSON can say anything, and a string
-  // here once reached `.filter` and answered 500.
   // Refused above the cap, never shortened to it: the first 40 of 41 orders
   // went out by email as the whole bill, MX$10 short (sweep 4, finding 2).
-  const ids = (Array.isArray(orderIds) && orderIds.length ? orderIds : [orderId])
-    .filter((v): v is string => typeof v === "string" && v.length > 0);
-  if (ids.length > MAX_RECEIPT_ORDERS) return await apiError("receipt.tooManyOrders", 413);
+  const requested = orderIds?.length ? orderIds : orderId === undefined ? [] : [orderId];
+  if (requested.length > MAX_RECEIPT_ORDERS) return await apiError("receipt.tooManyOrders", 413);
+  const canonical = requested.map(canonicalReceiptId);
+  if (canonical.some(id => id === null)) return await apiError("apiErr.invalidRequest", 400);
+  const ids = [...new Set(canonical.filter((id): id is string => id !== null))];
   const address = normalizeEmail(String(email ?? ""));
-  if ((!paymentId && ids.length === 0) || (!printing && !isValidEmail(address))) {
+  if ((!paymentId && ids.length === 0) || (!statusOnly && !printing && !facturaOnly && !isValidEmail(address))) {
     return await apiError("receipt.badEmail", 400);
-  }
-
-  // Per ORDER (or slot PAYMENT) as well as per caller. The IP limit alone bounds how fast one
-  // machine can send, not how much: anybody holding a single order id could
-  // point our sender at any address they liked, five a minute, for as long as
-  // they cared to — from our domain, which is the part that gets a sending
-  // reputation blocked. A real diner asks for a receipt once, and mistypes the
-  // address at most a couple of times.
-  for (const id of paymentId ? [paymentId] : ids) {
-    if (await isRateLimited(`${printing ? "receipt-print" : "receipt-order"}:${id}`, printing ? 20 : RESENDS_PER_ORDER, 86_400)) {
-      return await apiError("apiErr.tooManyRequests", 429);
-    }
   }
 
   const db = createAdminClient();
   let source: ReceiptSource;
   try {
-    source = paymentId ? await readSlotReceipt(db, paymentId, undefined, body.version) : await readOrderReceipt(db, ids, true, orderIds, body.version);
+    source = paymentId
+      ? await readSlotReceipt(db, paymentId, undefined, body.version,
+        (payment, splitId, tableId) => canReadSlotReceipt(req, db, payment, splitId, tableId))
+      : await readOrderReceipt(db, ids, true, orderIds, body.version,
+        (restaurantId, orders) => canReadOrderReceipt(req, db, restaurantId, orders), statusOnly);
   } catch (error) {
-    return await apiError(error instanceof ReceiptReadError && error.status === 404 ? "apiErr.notFound" : "apiErr.generic",
-      error instanceof ReceiptReadError ? error.status : 503);
+    const status = error instanceof ReceiptReadError ? error.status : 503;
+    // Paid by card a moment ago, not yet confirmed by Stripe: the phone waits and asks again.
+    if (status === RECEIPT_SETTLING) return await apiError("receipt.confirming", 409, undefined, { settling: true });
+    return await apiError(status === 403 ? "apiErr.forbidden" : status === 404 ? "apiErr.notFound" : "apiErr.generic", status);
   }
-  // The table is known only now; the room was counted before anything was read.
-  if (await isTableLimited(req, "receipt", source.tableId, 5)) {
+  if (statusOnly) return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
+  if (facturaOnly) {
+    return NextResponse.json({ facturaUrl: receiptFacturaUrl(source) }, { headers: { "Cache-Control": "private, no-store" } });
+  }
+  // The room was counted before reading the receipt to discover its table.
+  if (await isTableLimited(req, "receipt", source.tableId, 5, 60, onLimiterError)) {
     return await apiError("apiErr.tooManyRequests", 429);
+  }
+  // Charge each authorized order or slot payment once per request, by its canonical ID.
+  for (const id of paymentId ? [paymentId] : ids) {
+    if (await isRateLimited(`${printing ? "receipt-print" : "receipt-order"}:${id}`, printing ? 20 : RESENDS_PER_ORDER, 86_400, onLimiterError)) {
+      return await apiError("apiErr.tooManyRequests", 429);
+    }
   }
 
   const { data: restaurant } = await db
@@ -111,27 +129,42 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const t = (key: string, vars?: Record<string, string | number>) =>
     translate(messages, key, vars);
 
-  const receipt = buildReceipt(
-    source.orders,
-    {
-      name: restaurant?.name ?? "TableTap",
-      timeZone: restaurant?.timezone ?? DEFAULT_TIME_ZONE,
-      locale: dateLocale(locale),
-    },
-    t,
-    source.payment,
-  );
+  const where = {
+    name: restaurant?.name ?? "TableTap",
+    timeZone: restaurant?.timezone ?? DEFAULT_TIME_ZONE,
+    locale: dateLocale(locale),
+  };
+  // The diner's paper is the same 80 mm ticket the till prints (owner,
+  // 2026-12-04): the email's layout on paper looked like an email.
+  if (printing && body.format === "pdf") {
+    // Fonts, a QR and maybe a logo per request: the staff route's throttle too.
+    if (await isRoomLimited(req, "ticket-pdf", 30)) return await apiError("apiErr.tooManyRequests", 429);
+    try { return await ticketPdfResponse(req, db, source.restaurantId, source, where, t); }
+    catch { return await apiError("apiErr.generic", 503); }
+  }
+  // The slip's legal header, as the 80 mm ticket prints it. Best effort: a
+  // failed read leaves the name alone, never the diner without a receipt.
+  const place = await ticketPlace(db, source.restaurantId, t).catch(() => null);
+  const printedAt = new Date();
+  const site = ticketSite(req.nextUrl.origin);
+  const facturaUrl = receiptFacturaUrl(source, site);
+  const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [], facturaUrl }, t, source.payment, printedAt);
   // Slot receipts already have their immutable payment id. Order copies keep
   // the included adjustment ids: an empty list still names the original bill.
   // The print/save path uses the same renderer as POS and email, without
   // sending mail or recording an email timestamp.
   if (printing) return NextResponse.json({ html: printableReceipt(receipt.html, receipt.subject), ...(source.version ? { version: source.version } : {}) });
+  // The 80 mm ticket rides along, as on the card's automatic email: the
+  // thermal-looking copy with the legal data and the visit card. A PDF that
+  // cannot be drawn never holds back the receipt itself.
+  const attachment = await ticketPdfFile(db, source.restaurantId, source, where, t, site, place ?? undefined, printedAt).catch(() => null);
   const result = await sendMail({
     to: address,
     subject: receipt.subject,
     text: receipt.text,
     html: receipt.html,
     fromName: restaurant?.name ?? "TableTap",
+    ...(attachment ? { attachments: [attachment] } : {}),
   });
 
   // Only a timestamp, and only when it actually went. If mail is not

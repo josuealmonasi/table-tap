@@ -1,3 +1,5 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
+import type { Role } from "@/lib/membership";
 import type { PlanFeature } from "@/lib/plan";
 
 export type NavItem = {
@@ -5,7 +7,7 @@ export type NavItem = {
   /** Present when a tier decides whether this area exists at all. */
   feature?: PlanFeature;
   /**
-   * Key into the shared icon set (src/components/ui/icons.tsx). A key rather
+   * Key into the shared icon set (src/components/ui/icons.react-component.tsx). A key rather
    * than a component, because this module is plain data — importing React
    * components here would drag the icon bundle into anything that reads the
    * nav, including the server.
@@ -22,6 +24,7 @@ export type NavItem = {
     | "Till"
     | "HeldSales"
     | "Bills"
+    | "Invoices"
     | "Accounts"
     | "Staff"
     | "Menu"
@@ -165,6 +168,12 @@ export const NAV_ITEMS: NavItem[] = [
     descKey: "nav.planDesc",
   },
   {
+    href: FACTURAS_PATH,
+    icon: "Invoices",
+    titleKey: "facturasStaff.title",
+    descKey: "facturasStaff.description",
+  },
+  {
     // What each product leaves: ingredients, recipes, the fee for taking the
     // money. The restaurant's private books, so owner and manager only, and
     // only on the tiers that carry it.
@@ -182,13 +191,7 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export type DashboardRole =
-  | "owner"
-  | "manager"
-  | "waiter"
-  | "cashier"
-  | "kitchen"
-  | "admin";
+export type DashboardRole = Role | "admin";
 
 // Staff management stays with the owner; Settings is owner + manager
 // (managers get the operational controls only — see SettingsForm).
@@ -225,6 +228,7 @@ export function navItemsFor(
 ): NavItem[] {
   const allowed = (items: NavItem[]): NavItem[] =>
     items.filter(i => !i.feature || includes(i.feature));
+  if (isFacturasOnlyRole(role)) return NAV_ITEMS.filter(i => i.href === FACTURAS_PATH);
   if (role === "admin") {
     return [
       {
@@ -234,6 +238,11 @@ export function navItemsFor(
         descKey: "nav.adminDesc",
       },
     ];
+  }
+  // Support has its own screen and nothing else (backlog 114): the requests
+  // it decides. Never the owner's list below.
+  if (role === "support") {
+    return [{ href: "/dashboard/support", icon: "Bills", titleKey: "support.title", shortKey: "support.short", descKey: "support.desc" }];
   }
   // The kitchen only gets its board. Waiter and cashier also get open bills:
   // one asks for a discount on a table, the other collects at the till, and
@@ -268,8 +277,8 @@ export function navItemsFor(
  * Ajustes, Perfil and every other page that has no tab of its own.
  */
 export const DASHBOARD_PAGES = [
-  "accounts", "admin", "analytics", "bills", "costs", "held-sales", "loyalty", "orders", "plan", "pos",
-  "profile", "promotions", "settings", "staff", "table-order", "tables", "waste",
+  "accounts", "admin", "analytics", "bills", "costs", "facturas", "held-sales", "loyalty", "orders", "plan", "pos",
+  "profile", "promotions", "settings", "staff", "support", "table-order", "tables", "waste",
 ];
 
 /** The tab a path belongs to: the longest matching tab, a menu's page to Menús, a page without a tab to none. */

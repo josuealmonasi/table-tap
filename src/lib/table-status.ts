@@ -29,7 +29,9 @@ export interface TableStatus {
   orders: number;
 }
 
-export function tableStatuses(orders: Order[]): Map<string, TableStatus> {
+type TableOrder = Pick<Order, "table_id" | "status" | "paid" | "written_off" | "account_id" | "currency" | "total" | "collected">;
+
+export function tableStatuses(orders: TableOrder[]): Map<string, TableStatus> {
   const byTable = new Map<string, TableStatus>();
 
   for (const order of unpaidOrders(orders)) {
@@ -38,7 +40,7 @@ export function tableStatuses(orders: Order[]): Map<string, TableStatus> {
     if (order.currency) {
       found.balances = currencyBalances([...(found.balances ?? []), { currency: order.currency, amount: Number(order.total) - Number(order.collected ?? 0) }]);
       found.owed = found.balances.length === 1 ? found.balances[0].amount : 0;
-    } else found.owed = Math.round((found.owed + Number(order.total)) * 100) / 100;
+    } else found.owed = Math.round((found.owed + Number(order.total) - Number(order.collected ?? 0)) * 100) / 100;
     found.orders += 1;
     byTable.set(order.table_id, found);
   }

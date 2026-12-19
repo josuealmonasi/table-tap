@@ -11,7 +11,7 @@ interface TicketEmailChoiceProps {
 export default function TicketEmailChoice({ email, skip, onSkip, disabled = false }: TicketEmailChoiceProps) {
   const t = useT();
   return <div>
-    <p style={{ overflowWrap: "anywhere" }} role="status">{t("cardEmail.notice", { email })}</p>
+    <p className="tt-card-email-address" role="status">{t("cardEmail.notice", { email })}</p>
     <label className="tt-check">
       <input type="checkbox" checked={skip} onChange={e => onSkip(e.target.checked)} disabled={disabled} />
       <span>{t("cardEmail.skip")}</span>

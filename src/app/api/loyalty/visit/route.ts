@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { jsonBody } from "@/lib/json-body";
 import { actingManager } from "@/lib/api-guard";
+import { frozenBlocks } from "@/lib/plan-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
 import { localToday } from "@/lib/loyalty/day";
+import { walletCardChanged } from "@/lib/loyalty/wallet/updates";
 
 export const runtime = "nodejs";
 
@@ -20,6 +22,8 @@ export const runtime = "nodejs";
 export async function DELETE(req: NextRequest) {
   const actor = await actingManager();
   if (!actor) return await apiError("apiErr.forbidden", 403);
+  const frozen = await frozenBlocks(actor.restaurantId);
+  if (frozen) return frozen;
 
   const body = await jsonBody<{ id?: unknown }>(req);
   const id = typeof body?.id === "string" ? body.id : null;
@@ -27,7 +31,7 @@ export async function DELETE(req: NextRequest) {
 
   const db = createAdminClient();
   const [{ data: visit }, { data: restaurant }] = await Promise.all([
-    db.from("loyalty_visits").select("visit_day, actor_email")
+    db.from("loyalty_visits").select("card_id, visit_day, actor_email")
       .eq("id", id).eq("restaurant_id", actor.restaurantId).maybeSingle(),
     db.from("restaurants").select("timezone").eq("id", actor.restaurantId).single(),
   ]);
@@ -47,11 +51,13 @@ export async function DELETE(req: NextRequest) {
   if (outcome === "gone") return await apiError("apiErr.loyaltyVisitGone", 404);
   if (outcome === "old") return await apiError("apiErr.loyaltyVisitOld", 409);
   if (outcome === "spent") return await apiError("apiErr.loyaltyVisitSpent", 409);
+  if (outcome === "adjusted") return await apiError("apiErr.loyaltyVisitAdjusted", 409);
   if (outcome !== "done") {
     console.error("loyalty visit undo answered", outcome);
     return await apiError("apiErr.generic", 500);
   }
 
+  walletCardChanged(actor.restaurantId, visit.card_id);
   await logEvent({
     restaurantId: actor.restaurantId,
     actor: actor.email,

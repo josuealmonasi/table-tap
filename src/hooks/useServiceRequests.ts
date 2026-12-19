@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { liveUpdatesEnabled } from "@/lib/supabase/live-updates";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 import { serviceRequestCutoff } from "@/lib/service-requests";
 import type { BoardRequest } from "@/lib/kitchen-ticket";

@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ signed: false, bearer: false, github: false, fail: false, ticketErrors: 0, rows: [] as string[] }));
 vi.mock("@/lib/cron-auth", () => ({ cronAuthorized: () => m.bearer }));
-vi.mock("@/lib/github-cron-auth", () => ({ githubCronAuthorized: async () => m.github }));
+vi.mock("@/lib/github-cron-auth", () => ({
+  githubCronAuthorized: async () => m.github ? { status: "authorized", heartbeatAt: null } : { status: "unauthorized" },
+}));
 vi.mock("@/lib/recovery/signed-auth", () => ({ signedRecoveryAuthorized: async () => m.signed }));
 vi.mock("@/lib/ticket-email", () => ({ drainTicketEmailQueue: async () => ({ claimed: 0, sent: 0, retrying: 0, failed: 0, released: 0, errors: m.ticketErrors }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (table: string) => {
@@ -12,10 +14,12 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (tabl
   return q;
 } }) }));
 vi.mock("@/lib/recovery/context", () => ({ recoveryContext: () => ({}) }));
+vi.mock("@/lib/recovery/stock-email", () => ({ recoverStockEmails: () => ({}) }));
 vi.mock("@/lib/recovery/stock", () => ({ recoverStock: () => ({}) }));
 vi.mock("@/lib/recovery/refunds", () => ({ recoverRefunds: () => ({}) }));
 vi.mock("@/lib/recovery/fees", () => ({ recoverFees: () => ({}) }));
 vi.mock("@/lib/recovery/subscriptions", () => ({ recoverSubscriptions: () => ({}) }));
+vi.mock("@/lib/recovery/price-moves", () => ({ recoverPriceMoves: () => ({}), recoverPriceCatalogue: () => ({}) }));
 vi.mock("@/lib/recovery/disputes", () => ({ recoverDisputes: () => ({}) }));
 vi.mock("@/lib/recovery/job", () => ({ isolateJob: async () => ({ failed: m.fail ? 1 : 0, pending: 0 }) }));
 import { GET } from "@/app/api/cron/recover/route";

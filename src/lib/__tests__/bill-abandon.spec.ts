@@ -15,7 +15,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc, from: 
 } }) }));
 const { abandonCheckout } = await import("@/lib/checkout-abandon");
 const context = { account: "acct_1", livemode: false };
-const session = (metadata: Record<string, string>) => ({ id: "checkout-a", payment_status: "unpaid", metadata }) as Stripe.Checkout.Session;
+const session = (metadata: Record<string, string>) => ({ id: "checkout-a", status: "expired", payment_status: "unpaid", metadata }) as Stripe.Checkout.Session;
 beforeEach(() => { finish.mockClear(); rpc.mockClear(); });
 
 it("E7 replaying an old bill expiry never invokes coupon cleanup by order", async () => {
@@ -28,6 +28,8 @@ it("E7 replaying an old bill expiry never invokes coupon cleanup by order", asyn
 it("E7 a pay-now expiry releases its own attempt before returning pending stock", async () => {
   const cart = session({ order_id: "pending-order" });
   await abandonCheckout(cart, context);
-  expect(finish).toHaveBeenCalledWith(cart, false);
-  expect(rpc).toHaveBeenCalledWith("abandon_checkout", expect.objectContaining({ p_order: "pending-order", p_delete_order: true }));
+  expect(finish).not.toHaveBeenCalled();
+  expect(rpc).toHaveBeenCalledWith("abandon_pay_now_order_v1", {
+    p_attempt: null, p_order: "pending-order", p_session: cart.id,
+  });
 });

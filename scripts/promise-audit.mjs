@@ -227,6 +227,8 @@ const { data: full } = await admin.from("restaurants").select("*").eq("id", rest
 const { data: menuRows } = await admin.from("menus").select("id, active").eq("restaurant_id", restaurant.id);
 const { data: loyaltyProgram } = await admin
   .from("loyalty_programs").select("active").eq("restaurant_id", restaurant.id).maybeSingle();
+const { data: pickupSettings } = await admin.from("restaurant_pickup_settings").select("*")
+  .eq("restaurant_id", restaurant.id).maybeSingle();
 const ctx = { restaurantId: restaurant.id, tableId: table.id };
 
 const RESTORED = {
@@ -249,6 +251,11 @@ async function restoreOnce() {
     const { error: cardError } = await admin.from("loyalty_programs")
       .update({ active: loyaltyProgram.active }).eq("restaurant_id", restaurant.id);
     if (cardError) left.push(`the visit card: ${cardError.message}`);
+  }
+  if (pickupSettings) {
+    const { error: pickupError } = await admin.from("restaurant_pickup_settings")
+      .upsert(pickupSettings, { onConflict: "restaurant_id" });
+    if (pickupError) left.push(`pickup settings: ${pickupError.message}`);
   }
   // Read back: an update that never reached the database returns no row and,
   // through some failures, no error either.
@@ -446,6 +453,14 @@ for (const state of STATES) {
     try {
       if (state.refuse && !state.refuse.afterOpen) await refuse();
       await tab.goto(BASE + path, { waitUntil: "networkidle" });
+      if (state.prepareCart) {
+        const add = tab.locator("button[aria-label^='Agregar ']").first();
+        await add.waitFor({ state: "visible", timeout: 10000 });
+        await add.click();
+        await tab.waitForTimeout(300);
+        await tab.evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>/Agregar al carrito|Add to (cart|order)/i.test(x.textContent)); if(b) b.click();})()`);
+        await tab.locator(".tt-fab").click();
+      }
       // Wait for what the case is about, not for a number of milliseconds. A
       // fixed 1.7s was usually enough; on a slow compile the plan lock arrived
       // after it, and "free plan · promotions" failed as "shows nothing and

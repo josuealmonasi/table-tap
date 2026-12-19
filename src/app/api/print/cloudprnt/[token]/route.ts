@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { printerForToken } from "@/lib/cloudprnt-printer";
-import { clientKey, isRateLimited } from "@/lib/rate-limit";
+import { isRateLimited } from "@/lib/rate-limit";
 import { kitchenTicket } from "@/lib/ticket";
 import { DEFAULT_LOCALE, messagesFor, translate } from "@/lib/i18n";
 
@@ -34,17 +34,21 @@ export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function printerFor(req: NextRequest, token: string) {
+async function printerFor(token: string) {
   if (!token || token.length < 32 || token.length > 128) return null;
-  // Bucketed by CALLER, not by token. Keying the limit on the token would give
-  // somebody guessing a fresh bucket with every guess, which is no limit at
-  // all. A real printer polls from one address every few seconds; 120 a minute
-  // is generous for that and useless for a search.
-  if (await isRateLimited(`cloudprnt:${clientKey(req)}`, 120, 60)) return null;
-  return printerForToken(token);
+  // Verified first, then counted. One shared per-address bucket let anybody on
+  // the restaurant's network (the same public IP) use up the printer's
+  // allowance and delay kitchen tickets (security sweep 2026-11-24). A known
+  // printer now counts against its own restaurant: 120 a minute is generous
+  // for a poll every few seconds. A wrong token gets nothing either way; the
+  // lookup it costs is one indexed equality on a 32+ character random token
+  // (unguessable), behind the firewall's per-address cap.
+  const printer = await printerForToken(token);
+  if (!printer) return null;
+  return (await isRateLimited(`cloudprnt:printer:${printer.restaurantId}`, 120, 60)) ? null : printer;
 }
 
-/** The oldest ticket this restaurant has not printed yet. */
+/** The next ticket in queue order. Repeated failures send a job to the back. */
 async function pendingJob(restaurantId: string) {
   const db = createAdminClient();
   const { data } = await db
@@ -58,6 +62,7 @@ async function pendingJob(restaurantId: string) {
     .neq("orders.status", "cancelled")
     .is("printed_at", null)
     .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   return data ?? null;
@@ -81,7 +86,7 @@ const IDLE = { jobReady: false, mediaTypes: ["text/plain"], deleteMethod: "DELET
 // POST — the printer's heartbeat, every few seconds. Answering `jobReady` is
 // what makes it come back with a GET.
 export async function POST(req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
-  const printer = await printerFor(req, (await ctx.params).token);
+  const printer = await printerFor((await ctx.params).token);
   if (!printer) return NextResponse.json(IDLE);
 
   const job = await pendingJob(printer.restaurantId);
@@ -90,11 +95,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
   return NextResponse.json({ ...IDLE, jobReady: true, jobToken: job.delivery_token as string });
 }
 
-// GET — hand over the ticket. Repeatable on purpose: the protocol says a GET
-// has no side effects, so a printer that jams and asks again gets the same
-// paper rather than the next order's.
+// GET — hand over the same ticket each time the printer names this delivery.
 export async function GET(req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
-  const printer = await printerFor(req, (await ctx.params).token);
+  const printer = await printerFor((await ctx.params).token);
   if (!printer) return new NextResponse(null, { status: 404 });
 
   const delivery = req.nextUrl.searchParams.get("token");
@@ -112,7 +115,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   if (!job) return new NextResponse(null, { status: 404 });
   const { data: order } = await db
     .from("orders")
-    .select("id, items, note, table_label, customer_name, created_at, status")
+    .select("id, items, note, table_label, customer_name, created_at, status, fulfilment")
     .eq("id", job.order_id as string)
     // Belt and braces: the job already named this restaurant, and the order
     // has to agree before a single character is printed.
@@ -121,11 +124,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   // Cancelled between the heartbeat and this fetch: no paper.
   if (!order || order.status === "cancelled") return new NextResponse(null, { status: 404 });
 
-  // A reprint can replace this copy while the order is being read. Claim only
-  // the generation we looked up, or do not hand out any paper.
+  // A reprint can replace this copy while the order is being read.
   const { data: claimed, error: claimError } = await db
     .from("print_jobs")
-    .update({ claimed_at: new Date().toISOString() })
+    .update({ claimed_at: new Date().toISOString(), claim_failure_recorded: false })
     .eq("id", job.id as string)
     .eq("restaurant_id", printer.restaurantId)
     .eq("delivery_token", delivery)
@@ -134,6 +136,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
     .maybeSingle();
   if (claimError) return new NextResponse(null, { status: 500 });
   if (!claimed) return new NextResponse(null, { status: 404 });
+
+  // A pickup prints its handoff reference and promise, never its contact.
+  const { data: pickup } = order.fulfilment === "pickup" ? await db.from("order_pickups")
+    .select("handoff_ref, promised_at").eq("order_id", order.id as string)
+    .eq("restaurant_id", printer.restaurantId).maybeSingle() : { data: null };
 
   // A printer carries no cookie, so nothing here can ask the reader what
   // language they want — the ticket has to pick one. It picks the app's own
@@ -148,6 +155,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
       table_label: order.table_label as string | null,
       customer_name: order.customer_name as string | null,
       created_at: order.created_at as string,
+      pickup: pickup ? { ref: pickup.handoff_ref as string, promisedAt: pickup.promised_at as string } : null,
     },
     { name: printer.name, timeZone: printer.timeZone },
     (key, vars) => translate(messages, key, vars),
@@ -161,7 +169,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
 
 // DELETE — it came out of the printer. Only then is the job closed.
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
-  const printer = await printerFor(req, (await ctx.params).token);
+  const printer = await printerFor((await ctx.params).token);
   if (!printer) return new NextResponse(null, { status: 404 });
 
   // Close the job the printer was actually handed. The protocol echoes the
@@ -174,24 +182,24 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ token: s
   const delivery = echoed && UUID.test(echoed) ? echoed : null;
   if (!delivery) return new NextResponse(null, { status: 200 });
 
-  // The printer says how it went in `code`: OK (or a 2xx) when the ticket came
-  // out, anything else when it could not print it. Every confirmation used to
-  // close the job, so a printer out of paper reported 520 and the order left
-  // the queue unprinted. A failure leaves it queued for the printer to try
-  // again; a printer that sends no code at all is read as it always was.
+  // OK, 2xx and absent codes confirm printing. A failure keeps the copy queued.
   const code = req.nextUrl.searchParams.get("code");
-  if (code !== null && !/^\s*(ok|2\d\d)\b/i.test(code)) return new NextResponse(null, { status: 200 });
+  const db = createAdminClient();
+  if (code !== null && !/^\s*(ok|2\d\d)\b/i.test(code)) {
+    const { error } = await db.rpc("record_print_failure_v1", {
+      p_restaurant: printer.restaurantId, p_delivery: delivery,
+    });
+    return new NextResponse(null, { status: error ? 500 : 200 });
+  }
 
-  const { error } = await createAdminClient()
+  const { error } = await db
     .from("print_jobs")
-    .update({ printed_at: new Date().toISOString() })
+    .update({ printed_at: new Date().toISOString(), consecutive_failures: 0 })
     .eq("delivery_token", delivery)
     // Scoped by the restaurant the TOKEN resolved to, so an echoed id from
     // somewhere else closes nothing.
     .eq("restaurant_id", printer.restaurantId)
     .is("printed_at", null)
     .not("claimed_at", "is", null);
-  // Not closed is not printed: answered 500, the printer confirms again.
-  if (error) return new NextResponse(null, { status: 500 });
-  return new NextResponse(null, { status: 200 });
+  return new NextResponse(null, { status: error ? 500 : 200 });
 }

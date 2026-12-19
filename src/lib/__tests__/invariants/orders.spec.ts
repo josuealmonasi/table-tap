@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { walkAll, schema, sources, read } from "./helpers";
+import { ORDER_CODE_LENGTH } from "@/lib/order-code";
 
 describe("an order stores only verified choices and a validated destination", () => {
   it("keeps client mods, extras and tableLabel out of every order builder", () => {
@@ -13,6 +14,10 @@ describe("an order stores only verified choices and a validated destination", ()
       const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
           node.expression.name.text === "insert" && /\.from\("orders"\)/.test(node.expression.expression.getText(source))) {
+          writesOrder = true;
+        }
+        // Checkout and waiter build order rows passed to their typed writers.
+        if (ts.isCallExpression(node) && /^(writeOrderIntent|writeCardOpening)$/.test(node.expression.getText(source))) {
           writesOrder = true;
         }
         if (ts.isPropertyAssignment(node) && node.name.getText(source) === "p_order" &&
@@ -30,7 +35,8 @@ describe("an order stores only verified choices and a validated destination", ()
     for (const file of writers.filter(file => file !== "src/lib/pos-offline.ts")) {
       const code = read(file);
       expect(code, file).toMatch(/const verified = result\.lines;/);
-      expect(code, file).toMatch(/(?:verifyCart|verifiedLines)\(/);
+      // Verified by the order guard's lines step, which prices through verifiedLines.
+      expect(code, file).toMatch(/const result = await guard\.lines\(items\);/);
       expect(code, file).not.toMatch(/\b(?:mods|extras|table_label):\s*(?:body\.|line\.|chosen\.|tableLabel\b)/);
       if (file.includes("/checkout/")) {
         expect(code).toMatch(/const table = tableId \? await tableOf\(restaurantId, tableId\) : null;/);
@@ -42,6 +48,7 @@ describe("an order stores only verified choices and a validated destination", ()
         else expect(code).not.toMatch(/table_label:|tableLabel/);
       }
     }
+    expect(read("src/lib/order-guard.ts")).toMatch(/await verifiedLines\(/);
     // A recovered sale already happened: only verified current lines, or the
     // bounded historical snapshot after manager approval, may record it.
     const offline = read("src/lib/pos-offline.ts");
@@ -57,7 +64,8 @@ describe("an order stores only verified choices and a validated destination", ()
       expect(code).toMatch(/verifyExtras\(/);
       expect(code).not.toMatch(/\b(?:mods|extras):\s*(?:line|chosen|component)\.(?:mods|extras)/);
     }
-    expect(read("src/app/api/service-requests/route.ts")).toContain("table_label: table.label");
+    expect(read("src/app/api/service-requests/route.ts")).toContain('rpc("raise_service_request_v1"');
+    expect(read("supabase/schema.sql")).toContain("values (p_restaurant, p_table, v_label, p_kind, p_session)");
     expect(read("src/hooks/useCart.ts")).toContain("removeLineExtras(line, drop)");
   });
 });
@@ -122,26 +130,58 @@ describe("which QR the diner came in through is never assumed", () => {
 });
 
 describe("one order, one code", () => {
-  it("builds the ORD- code in exactly one place", () => {
+  it("builds the ORD- and PAY- codes in exactly one place", () => {
     // There were two. `orderCode` in types.ts strips the dashes before taking
     // four characters; `shortCode` in open-bills.ts did not. For a uuid they
     // agree — 200,000 random ones, no difference — so nothing was ever wrong
     // on screen. But a cashier searching for a bill types the code the
     // customer reads off their phone, and two functions that must agree are
-    // one edit away from not.
-    const builders = walkAll("src/lib")
-      .concat(walkAll("src/components"))
+    // one edit away from not. Codes went from four characters to six on
+    // 2026-12-02: one place to change is why that was one line.
+    const builders = walkAll("src")
       .filter(f => /\.tsx?$/.test(f) && !f.includes("__tests__"))
-      .filter(f => /["'`]ORD-|ORD-\$\{/.test(read(f)))
-      .filter(f => !f.endsWith("src/lib/types.ts"))
-      // order-code.ts reads a code back into the id range it covers — the
-      // inverse, not a second copy. That the two agree is asserted directly in
+      // A code named in a comment (`PAY-` code, `PAY-…`) is prose, not a builder.
+      .filter(f => /["'`](ORD|PAY)-(?![`…\s])|(ORD|PAY)-\$\{/.test(read(f)))
+      // order-code.ts builds both codes, and reads them back into the id range
+      // they cover. That the two directions agree is asserted directly in
       // order-code.spec.ts rather than by counting files.
       .filter(f => !f.endsWith("src/lib/order-code.ts"));
     expect(
       builders,
-      `These build an order code of their own. There is one in \`types.ts\`:\n${builders.join("\n")}`,
+      `These build an order or payment code of their own. There is one in \`order-code.ts\`:\n${builders.join("\n")}`,
     ).toEqual([]);
+  });
+
+  it("slices no id into a code outside order-code.ts", () => {
+    // The other way a second code appears: an id cut short by hand, e.g.
+    // `order.id.slice(0, 8)` as a label, which no search box can find.
+    const slicers = walkAll("src")
+      .filter(f => /\.tsx?$/.test(f) && !f.includes("__tests__") && !f.endsWith("src/lib/order-code.ts"))
+      .filter(f => /\b(order_id|orderId|posRef|pos_ref|o\.id|order\.id)\.(replace\([^)]*\)\.)?slice\(0,/.test(read(f)));
+    expect(slicers, `These cut an order id into a code by hand:\n${slicers.join("\n")}`).toEqual([]);
+  });
+
+  it("gives the kitchen the same code length the tickets print", () => {
+    // The kitchen board reads kitchen_tickets.code, filled by SQL, because a
+    // kitchen login may not read orders.id. Its length must match orderCode's.
+    const sql = read("supabase/schema.sql");
+    const lengths = [...sql.matchAll(/left\(replace\((?:new\.)?id::text, '-', ''\), (\d+)\)/g)].map(m => Number(m[1]));
+    expect(lengths.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(lengths)).toEqual(new Set([ORDER_CODE_LENGTH]));
+  });
+
+  it("logs the same code length the tickets print, in every ORD- string SQL builds", () => {
+    // 2026-12-02 review: the offline writers still logged `ORD-` plus four
+    // characters while tickets printed six (#784), so the activity log named
+    // a code no ticket carried. Every `'ORD-' ||` in schema.sql must take
+    // ORDER_CODE_LENGTH characters, and one whose length cannot be read fails.
+    const sql = read("supabase/schema.sql");
+    const builds = [...sql.matchAll(/ORD-'\s*\|\|([^\n]*)/g)];
+    expect(builds.length, "no ORD- string found in schema.sql: the scan is broken").toBeGreaterThanOrEqual(6);
+    const wrong = builds
+      .map(m => ({ line: sql.slice(0, m.index).split("\n").length, length: /left\([^;]*?,\s*(\d+)\)/.exec(m[1])?.[1] }))
+      .filter(b => Number(b.length) !== ORDER_CODE_LENGTH);
+    expect(wrong, `ORD- built with a length other than ${ORDER_CODE_LENGTH}`).toEqual([]);
   });
 });
 
@@ -152,9 +192,9 @@ describe("a sale is handed back once", () => {
     // succeed, both log, and the sale leaves the drawer twice — while the
     // stock it held goes back on the shelf twice.
     const src = read("src/app/api/orders/cancel/route.ts");
-    expect(src).toContain('checkoutPageRpc("prepare_order_refund"');
-    expect(src.indexOf('data?.outcome !== "cancelled"')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund"'));
-    expect(src.indexOf('await executeOrderRefund')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund"'));
+    expect(src).toContain('checkoutPageRpc("prepare_order_refund_manager_v1"');
+    expect(src.indexOf('data?.outcome !== "cancelled"')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund_manager_v1"'));
+    expect(src.indexOf('await executeOrderRefund')).toBeGreaterThan(src.indexOf('checkoutPageRpc("prepare_order_refund_manager_v1"'));
     expect(src).not.toContain('action: "refunded"');
     const executor = read("src/lib/refunds/operations.ts");
     expect(executor).toContain('rpc("start_refund_attempt"');
@@ -248,7 +288,7 @@ describe("a customer account's orders are never a table's", () => {
 
     // The same, in the two functions that decide what a sitting owes.
     const schema = read("supabase/schema.sql");
-    for (const fn of ["close_session_if_clear", "collect_on_sitting_v2"]) {
+    for (const fn of ["close_session_if_clear_v2", "collect_on_sitting_v2"]) {
       const start = schema.indexOf(`create or replace function public.${fn}(`);
       expect(start, `${fn} is not in the schema`).toBeGreaterThan(-1);
       const body = schema.slice(start, schema.indexOf("$$;", start));
@@ -265,7 +305,7 @@ describe("a sitting lasts as long in SQL as in the app", () => {
     // a sitting the bill no longer shows, or kept out of one it still owes on.
     const hours = Number(/export const OPEN_BILL_HOURS = (\d+);/.exec(read("src/lib/table-bill.ts"))?.[1]);
     expect(hours, "OPEN_BILL_HOURS moved").toBeGreaterThan(0);
-    for (const name of ["request_table_member", "decide_table_member"]) {
+    for (const name of ["request_table_member", "decide_table_member", "request_table_member_v4", "decide_table_member_v2"]) {
       const start = schema.indexOf(`create or replace function public.${name}(`);
       expect(start, name).toBeGreaterThan(-1);
       const body = schema.slice(start, schema.indexOf("$$;", schema.indexOf("$$", start) + 2));

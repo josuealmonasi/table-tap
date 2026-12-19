@@ -3,12 +3,13 @@ import { currentUser } from "@/lib/current-user";
 import { redirect } from "next/navigation";
 import { getMembership, MANAGES, TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { getPlan } from "@/lib/plan-server";
-import { loyaltyOn } from "@/lib/loyalty/server";
 import { can, dashboardFrozen } from "@/lib/plan";
 import { loadOrderingData } from "@/lib/ordering-data";
-import PosScreen from "@/components/dashboard/pos/PosScreen";
-import UploadHeldSales from "@/components/dashboard/pos/UploadHeldSales";
-import PlanLock from "@/components/dashboard/plan/PlanLock";
+import PosScreen from "@/components/dashboard/pos/PosScreen.react-component";
+import UploadHeldSales from "@/components/dashboard/pos/UploadHeldSales.react-component";
+import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
+import PickupDesk from "@/components/dashboard/pickup/PickupDesk.react-component";
+import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { allPlans } from "@/lib/plan-server";
 import { cheapestWith } from "@/lib/plan";
 import { openShift } from "@/lib/cash-shift-server";
@@ -18,6 +19,7 @@ import { createClient } from "@/lib/supabase/server";
 import { LIVE_FLOW } from "@/lib/order-flow";
 import { topSellers } from "@/lib/pos-quick";
 import type { Order, OrderLineItem } from "@/lib/types";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -39,8 +41,14 @@ export default async function PosPage() {
   if (!TAKES_COUNTER_ORDERS(membership.role)) redirect("/dashboard/orders");
 
   const plan = await getPlan(membership.restaurant.id);
+  // Paid pickups already accepted are still handed over (and a no-show still
+  // decided) after a subscription lock or a move to a tier without the till.
+  const desk = (
+    <PickupDesk restaurantId={membership.restaurant.id} timeZone={membership.restaurant.timezone ?? DEFAULT_TIME_ZONE}
+      canDecideNoShow={MANAGES(membership.role)} />
+  );
   if (plan && dashboardFrozen(plan.status)) {
-    return <div className="tt-dash"><div className="container"><UploadHeldSales restaurantId={membership.restaurant.id} /></div></div>;
+    return <div className="tt-dash"><div className="container"><UploadHeldSales restaurantId={membership.restaurant.id} />{desk}</div></div>;
   }
   if (!plan || !can(plan.limits, "pos")) {
     // Named, not merely locked: the screen says which tier carries the till.
@@ -49,6 +57,7 @@ export default async function PosPage() {
       <div className="tt-dash">
         <div className="container">
           <UploadHeldSales restaurantId={membership.restaurant.id} />
+          {desk}
           <PlanLock feature="pos" unlocksWith={unlocks?.plan ?? "servicio"} isOwner={membership.role === "owner"} />
         </div>
       </div>
@@ -68,7 +77,8 @@ export default async function PosPage() {
   const [counterRes, soldRes] = await Promise.all([
     supabase.from("orders").select("*")
       .eq("restaurant_id", membership.restaurant.id).in("status", LIVE_FLOW).is("table_id", null)
-      .order("created_at", { ascending: true }),
+      // Pickups have their own desk, handed over by reference (PickupDesk).
+      .eq("fulfilment", "standard").order("created_at", { ascending: true }),
     supabase.from("orders").select("items")
       .eq("restaurant_id", membership.restaurant.id).neq("status", "cancelled").gte("created_at", since)
       .order("created_at", { ascending: false }).limit(1000),
@@ -99,8 +109,9 @@ export default async function PosPage() {
       closedNow={data.closedNow}
       dietaryTags={data.dietaryTags}
       canEmailReceipt={data.receipts}
-      loyalty={await loyaltyOn(membership.restaurant.id, plan.limits)}
+      loyalty={data.staffLoyalty}
       canChargeAccount={can(plan.limits, "openAccounts")}
+      canOfferSaldo={await staffCanOfferSaldo(membership.restaurant.id, membership.restaurant.currency, plan.limits)}
       shiftId={shift?.id}
       shiftOpen={shift !== null}
       shiftCurrency={shift?.currency}

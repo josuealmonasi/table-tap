@@ -130,7 +130,7 @@ export function productActions(ctx: EditorContext) {
   const deleteProduct = (id: string) =>
     run(
       "write.deleteProduct",
-      supabase.from("menu_items").delete().eq("id", id).select("id"),
+      supabase.rpc("delete_menu_items_v1", { p_restaurant: restaurantId, p_items: [id] }),
       "done.productDeleted",
     );
 

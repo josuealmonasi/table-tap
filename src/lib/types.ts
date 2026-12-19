@@ -90,9 +90,12 @@ export type Restaurant = {
   accepting_orders: boolean;
   /** Set while a platform admin has the restaurant suspended: no new sales. */
   suspended_at?: string | null;
+  stock_email?: unknown;
   suspended_reason?: string | null;
   /** IVA %, already included in menu prices (0 = no tax shown). */
   tax_pct: number;
+  /** The most Support may decide on one request; above it a manager decides. Owner only. */
+  support_limit?: number;
   /** Show the net + IVA split to customers, or just the total. */
   tax_show_breakdown: boolean;
   /** IANA zone the menu schedules are evaluated in. Only the dashboard reads
@@ -167,12 +170,20 @@ export type Restaurant = {
   trial_ends_at?: string | null;
   /** Set once Stripe bills this restaurant. */
   stripe_subscription_id?: string | null;
+  /** An admin-assigned tier awaiting payment by `trial_ends_at` (admin-tier.ts). */
+  tier_assignment_id?: string | null;
 };
 
 export type RestaurantTable = {
   id: string;
   restaurant_id: string;
   label: string;
+  /**
+   * The key the diner's QR carried (`?k=`), echoed back on a waiter call. It
+   * is what the phone brought, never read from the table: handing the stored
+   * key to every page view would let a stale QR learn the new one.
+   */
+  qrKey?: string;
 };
 
 export type OrderStatus =
@@ -252,6 +263,9 @@ export function lineUnitPrice(item: { price: number; extras?: OrderExtra[] }): n
   return item.price + (item.extras?.reduce((sum, e) => sum + e.price, 0) ?? 0);
 }
 
+/** How the food leaves; a pickup has no table, sitting or account (schema.sql). */
+export type OrderFulfilment = "standard" | "pickup";
+
 export type Order = {
   /** The server-verified member that placed a table order. */
   diner?: string | null;
@@ -265,6 +279,8 @@ export type Order = {
   status: OrderStatus;
   /** The stations that have finished their part (see src/lib/stations.ts). */
   stations_ready?: string[];
+  /** The preparation cycle; sending the ticket back starts a new one. */
+  prep_revision?: number;
   subtotal: number;
   service_fee: number;
   /** When a card checkout for this order last went to Stripe (see service-reprice). */
@@ -283,6 +299,8 @@ export type Order = {
   written_off?: boolean;
   /** On a customer's account: delivered, owed by the account, not the table. */
   account_id?: string | null;
+  /** 'pickup' is ordered ahead and prepaid online: never a debt (orders.fulfilment). */
+  fulfilment?: OrderFulfilment;
   /** The coupon this order was priced with, if any — it can't take another. */
   coupon_code?: string | null;
   /** What came off this order, whether at checkout or from the floor later. */
@@ -304,7 +322,5 @@ export type ServiceRequest = {
   created_at: string;
 };
 
-// Short display code derived from a UUID, e.g. "ORD-3F9A".
-export function orderCode(id: string): string {
-  return "ORD-" + id.replace(/-/g, "").slice(0, 4).toUpperCase();
-}
+// The ticket code is built in order-code.ts; re-exported for its many readers.
+export { orderCode } from "@/lib/order-code";

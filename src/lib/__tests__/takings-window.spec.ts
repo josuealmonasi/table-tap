@@ -31,7 +31,7 @@ beforeEach(() => {
 it("passes today's start into SQL instead of materializing the whole history", async () => {
   expect(await collectedToday("r1", "MXN", new Date(start))).toBe(-100);
   expect(db.rpc).toHaveBeenCalledWith("order_return_events_v1", {
-    p_restaurant: "r1", p_currency: "MXN", p_from: start, p_to: "infinity",
+    p_restaurant: "r1", p_currency: null, p_from: start, p_to: "infinity",
   });
 });
 

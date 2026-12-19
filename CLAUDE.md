@@ -27,8 +27,8 @@ the simpler one.
 
 ## File & folder naming
 
-- **React component:** `<name>.tsx`
-- **Test:** `<name>.spec.tsx`, inside a `__tests__/` folder
+- **React component:** `<name>.react-component.tsx`
+- **Test:** `<name>.react-component.spec.tsx`, inside a `__tests__/` folder
 - **Storybook story:** inside a `__stories__/` folder
 
 ## Writing components
@@ -152,6 +152,13 @@ real, and production's ledger is somebody's real accounting. Nor are `rls`,
 What reads the deployed site is `smoke:prod`, `roles:prod`, `layout:prod`,
 `dialogs:prod`, `money:prod`, `rls:audit:prod` and the sweeps of
 `promises:prod`.
+
+`pnpm sql` calls the database functions that guard money and accounts
+directly — refund and receipt allocations, the refund-fee epochs, divided
+bills, account limits, offline sales, the account journal — each case inside a
+transaction that is always rolled back. It reaches the hosted dev project only
+and refuses production. The app's own tests mock the database, so this is the
+only check that the SQL itself still refuses what it should.
 
 `pnpm attack` is the other half of that: what somebody who IS signed in can do
 that they should not. Another restaurant's table, a kitchen login collecting

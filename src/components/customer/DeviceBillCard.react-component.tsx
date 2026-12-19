@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { readDeviceCard } from "@/lib/loyalty/device";
+import { readDeviceCard, type DeviceCard } from "@/lib/loyalty/device";
 import { normalizeCode } from "@/lib/loyalty/code";
 import AttachCard from "@/components/dashboard/loyalty/AttachCard.react-component";
 
@@ -12,10 +12,13 @@ interface DeviceBillCardProps {
   onBusy: (busy: boolean) => void;
 }
 export default function DeviceBillCard({ restaurantId, tableId, sessionId, disabled, onBusy }: DeviceBillCardProps) {
-  const [code, setCode] = useState<string | null>(null);
+  const [card, setCard] = useState<DeviceCard>(null);
   useEffect(() => {
-    const card = readDeviceCard(restaurantId);
-    setCode(card && "code" in card ? normalizeCode(card.code) : null);
+    setCard(readDeviceCard(restaurantId));
   }, [restaurantId]);
-  return code ? <AttachCard key={sessionId} active target={{ restaurantId, tableId, sessionId }} deviceCode={code} disabled={disabled} onBusy={onBusy} /> : null;
+  if (!card || "declined" in card) return null;
+  const legacyCode = "code" in card ? normalizeCode(card.code) : null;
+  if ("code" in card && !legacyCode) return null;
+  return <AttachCard key={sessionId} active target={{ restaurantId, tableId, sessionId }}
+    deviceCode={legacyCode ?? undefined} useDeviceCard={"saved" in card} disabled={disabled} onBusy={onBusy} />;
 }

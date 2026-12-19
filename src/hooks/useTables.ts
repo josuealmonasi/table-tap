@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 import { parsePlanLimit, planLimitText } from "@/lib/plan-error";
 import { planLabel } from "@/lib/plan";
@@ -11,11 +11,11 @@ import { writeError, type WriteResult } from "@/lib/write-result";
 
 /**
  * CRUD for a restaurant's tables via the RLS-protected browser client (writes
- * authorised as the logged-in owner). After each change it calls
- * router.refresh() so the server re-renders the page with fresh tables and
+ * authorised as the logged-in owner). After each change the page refreshes
+ * with fresh tables and
  * regenerated QR codes. Surfaces a toast if a write fails.
  */
-export function useTables(restaurantId: string) {
+export function useTables(restaurantId: string, onRefresh?: () => void) {
   const supabase = createClient();
   const router = useRouter();
   const toast = useToast();
@@ -55,7 +55,8 @@ export function useTables(restaurantId: string) {
       const ok = reportError(key, writeError(await write));
       if (ok) {
         if (done) toast(t(done));
-        router.refresh();
+        if (onRefresh) onRefresh();
+        else if (navigator.onLine !== false) router.refresh();
       }
       return ok;
     } catch {

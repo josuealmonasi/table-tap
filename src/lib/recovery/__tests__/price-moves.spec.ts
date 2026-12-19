@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Each job's handler is fed the rows directly: what matters here is what it
 // does with one notice, not the paging around it.
 const state = vi.hoisted(() => ({ rows: [] as unknown[], results: [] as unknown[], updates: [] as Record<string, unknown>[] }));
+const { plan, lock } = vi.hoisted(() => ({ plan: vi.fn(), lock: vi.fn() }));
 vi.mock("../job", () => ({
   runBatch: async (_name: string, _ctx: unknown, _page: unknown, handle: (row: unknown) => Promise<boolean>) => {
     for (const row of state.rows) {
@@ -11,15 +12,24 @@ vi.mock("../job", () => ({
     return { done: 0, pending: 0, failed: 0 };
   },
 }));
-vi.mock("@/lib/subscription-price", () => ({ registerSubscriptionPrice: vi.fn(async () => {}) }));
+vi.mock("@/lib/subscription-price", () => ({ registerSubscriptionPrice: vi.fn(async () => {}), subscriptionPlan: plan }));
+vi.mock("@/lib/billing-operation", () => ({ withRestaurantBilling: lock }));
 import { moveBoundary, recoverPriceMoves, recoverPriceCatalogue, NOTICE_DAYS } from "../price-moves";
 
 const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+const restaurant = { stripe_subscription_id: "sub_1", stripe_customer_id: "cus_1", founding_number: null as number | null };
+let move: Record<string, unknown>;
 const db = {
-  from: () => {
+  from: (table: string) => {
     const q: Record<string, unknown> = {};
     const chain = () => q;
-    Object.assign(q, { eq: chain, is: chain, update: (p: Record<string, unknown>) => (state.updates.push(p), q),
+    Object.assign(q, { eq: chain, is: chain, select: chain,
+      maybeSingle: async () => ({ data: table === "restaurants" ? restaurant : { ...move }, error: null }),
+      update: (p: Record<string, unknown>) => {
+        state.updates.push(p);
+        if (table === "plan_price_notices") Object.assign(move, p);
+        return q;
+      },
       then: (resolve: (v: unknown) => void) => resolve({ error: null }) });
     return q;
   },
@@ -27,17 +37,20 @@ const db = {
 const calls: { schedule?: Record<string, unknown>; price?: Record<string, unknown> } = {};
 const subscription = (over: Record<string, unknown> = {}) => ({
   id: "sub_1", status: "active", cancel_at_period_end: false, cancel_at: null, schedule: null,
+  customer: "cus_1", metadata: { restaurant_id: "r1" },
   items: { data: [{ current_period_end: sec("2026-12-05T00:00:00Z"),
     price: { id: "price_old", currency: "mxn", product: "prod_casa", recurring: { interval: "month", interval_count: 1 } } }] },
   ...over,
 });
 let sub = subscription();
+const schedule = { id: "sched_1", phases: [{ start_date: sec("2026-11-05T00:00:00Z") }] };
 const client = {
   subscriptions: { retrieve: async () => sub },
   prices: { create: async (p: Record<string, unknown>) => ((calls.price = p), { id: "price_new" }) },
   subscriptionSchedules: {
-    create: async () => ({ id: "sched_1", phases: [{ start_date: sec("2026-11-05T00:00:00Z") }] }),
-    update: async (_id: string, p: Record<string, unknown>) => ((calls.schedule = p), { id: "sched_1" }),
+    create: vi.fn(async () => schedule),
+    retrieve: vi.fn(async () => schedule),
+    update: vi.fn(async (_id: string, p: Record<string, unknown>) => ((calls.schedule = p), { id: "sched_1" })),
   },
 };
 const ctx = () => ({ db, client, deadline: Date.now() + 60_000 }) as never;
@@ -47,7 +60,15 @@ const notice = (sentAt: string, effectiveAt: string) => ({
   restaurants: { stripe_subscription_id: "sub_1" },
 });
 
-beforeEach(() => { state.rows = []; state.results = []; state.updates = []; calls.schedule = undefined; calls.price = undefined; sub = subscription(); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.rows = []; state.results = []; state.updates = [];
+  calls.schedule = undefined; calls.price = undefined; sub = subscription();
+  move = { stripe_schedule_id: null, move_attempt: null, moves_at: null, move_skipped: null };
+  restaurant.founding_number = null;
+  plan.mockResolvedValue("casa");
+  lock.mockImplementation((_db, _restaurant, action) => action({ write: async (write: () => Promise<unknown>) => await write() }));
+});
 
 describe("the renewal the new price starts at", () => {
   it("is the first period end on or after the later of the date and 30 days of notice", () => {
@@ -75,6 +96,7 @@ describe("moving a notified subscriber", () => {
     sub = subscription({ cancel_at_period_end: true });
     await recoverPriceMoves(ctx());
     expect(state.updates.at(-1)).toEqual({ move_skipped: "cancels" });
+    move.move_skipped = null;
     sub = subscription({ items: { data: [{ current_period_end: 0, price: { id: "p", currency: "mxn", product: "x", recurring: { interval: "year", interval_count: 1 } } }] } });
     await recoverPriceMoves(ctx());
     expect(state.updates.at(-1)).toEqual({ move_skipped: "not_monthly" });
@@ -87,6 +109,51 @@ describe("moving a notified subscriber", () => {
     await recoverPriceMoves(ctx());
     expect(state.results).toEqual(["subscription not in good standing"]);
     expect(state.updates).toEqual([]);
+  });
+
+  it("does not schedule the old tier's new price after the owner upgrades", async () => {
+    const row = notice("2026-11-18T00:00:00Z", "2026-12-01T00:00:00Z");
+    row.plan_price_changes.plan = "servicio";
+    state.rows = [row];
+    await recoverPriceMoves(ctx());
+    expect(lock).toHaveBeenCalledWith(db, "r1", expect.any(Function));
+    expect(move.move_skipped).toBe("tier_changed");
+    expect(client.subscriptionSchedules.create).not.toHaveBeenCalled();
+  });
+
+  it("rechecks founding eligibility after a notice was queued", async () => {
+    state.rows = [notice("2026-11-18T00:00:00Z", "2026-12-01T00:00:00Z")];
+    restaurant.founding_number = 12;
+    await recoverPriceMoves(ctx());
+    expect(move.move_skipped).toBe("founder");
+    expect(client.subscriptionSchedules.create).not.toHaveBeenCalled();
+  });
+
+  it("resumes phase configuration after Stripe created the schedule and the update failed", async () => {
+    state.rows = [notice("2026-11-18T00:00:00Z", "2026-12-01T00:00:00Z")];
+    client.subscriptionSchedules.update.mockRejectedValueOnce(new Error("interrupted"));
+    await recoverPriceMoves(ctx());
+    expect(state.results).toEqual(["interrupted"]);
+    expect(move).toMatchObject({ stripe_schedule_id: schedule.id, moves_at: null, move_skipped: null });
+    sub = subscription({ schedule: schedule.id });
+    await recoverPriceMoves(ctx());
+    expect(client.subscriptionSchedules.create).toHaveBeenCalledTimes(1);
+    expect(client.subscriptionSchedules.retrieve).toHaveBeenCalledWith(schedule.id);
+    expect(state.results).toEqual(["interrupted", true]);
+    expect(move.moves_at).toBe("2027-01-05T00:00:00.000Z");
+  });
+
+  it("reuses the persisted creation key when Stripe attaches a schedule before the reply is lost", async () => {
+    state.rows = [notice("2026-11-18T00:00:00Z", "2026-12-01T00:00:00Z")];
+    client.subscriptionSchedules.create.mockRejectedValueOnce(new Error("lost reply"));
+    await recoverPriceMoves(ctx());
+    expect(move.stripe_schedule_id).toBeNull();
+    expect(move.move_attempt).toMatchObject({ id: expect.any(String), subscription: "sub_1" });
+    sub = subscription({ schedule: schedule.id });
+    await recoverPriceMoves(ctx());
+    expect(client.subscriptionSchedules.create).toHaveBeenCalledTimes(2);
+    expect(client.subscriptionSchedules.create.mock.calls[1]).toEqual(client.subscriptionSchedules.create.mock.calls[0]);
+    expect(move.moves_at).toBe("2027-01-05T00:00:00.000Z");
   });
 });
 

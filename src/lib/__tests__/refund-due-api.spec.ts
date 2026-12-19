@@ -4,7 +4,7 @@ import { POST } from "@/app/api/refunds-due/route";
 import { refundDue } from "@/lib/refund-due";
 import { actingManager } from "@/lib/api-guard";
 
-vi.mock("@/lib/api-guard", () => ({ actingManager: vi.fn() }));
+vi.mock("@/lib/api-guard", async () => { const actingManager = vi.fn(); return { actingManager, actingDecider: async () => { const a = await actingManager(); return a ? { actor: a, limit: null } : null; }, withinDecisionLimit: () => true }; });
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ admin: true }) }));
 vi.mock("@/lib/refund-due", () => ({ refundDue: vi.fn() }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
@@ -17,7 +17,7 @@ it("returns a pending fee separately from a completed customer refund", async ()
   const response = await POST(request());
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ ok: true, alreadyInStripe: true, feePending: true });
-  expect(refundDue).toHaveBeenCalledWith({ admin: true }, "r1", "due", "manager");
+  expect(refundDue).toHaveBeenCalledWith({ admin: true }, "r1", "due", "manager", undefined, undefined);
 });
 
 it("still refuses anyone who cannot manage the restaurant", async () => {

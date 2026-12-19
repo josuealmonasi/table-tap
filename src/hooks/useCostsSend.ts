@@ -18,9 +18,9 @@ export interface CostsSender {
  * null when it was saved. The routes already word their refusals in the
  * owner's language; a dropped connection is worded here.
  */
-export function useCostsSend(retry = false): CostsSender {
+export function useCostsSend(retry = false, storageKey?: string): CostsSender {
   const t = useT();
-  const attempt = useRetryIntent();
+  const attempt = useRetryIntent(storageKey);
   const inFlight = useRef(false);
   const send = useCallback(async (path: string, method: string, body: unknown) => {
     if (inFlight.current) return t("common.saving");

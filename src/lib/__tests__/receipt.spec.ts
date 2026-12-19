@@ -32,6 +32,20 @@ describe("the receipt a diner asked for", () => {
     expect(r.subject).toContain("ORD-1960");
   });
 
+  it("shows the same ticket metadata in the email text and print HTML", () => {
+    const now = new Date("2026-08-18T21:30:00Z");
+    const r = buildReceipt([order({ session_id: "ab12cd34-1234-4567-89ab-cdef01234567" })], PLACE, t, undefined, now);
+    for (const content of [r.text, r.html]) {
+      expect(content).toContain("Ticket de venta");
+      expect(content).toContain("Comer aquí · Mesa 6");
+      expect(content).toContain("ID de sesión");
+      expect(content).toContain("SES-AB12CD");
+      expect(content).toContain("Hora de entrada");
+      expect(content).toContain("Fecha de impresión");
+      expect(content).toContain("$26.00 MXN");
+    }
+  });
+
   it("shows what a promotion took off, the way the bill did", () => {
     // The lines add up to more than the total; without the discount row the
     // receipt is the arithmetic nobody can follow.
@@ -56,7 +70,7 @@ describe("the receipt a diner asked for", () => {
     );
     expect(r.text).toContain("2× Tonkotsu Ramen");
     expect(r.text).toContain("1× Green Tea");
-    expect(r.text).toContain("MX$29.00");
+    expect(r.text).toContain("Total  $29.00 MXN");
   });
 
   it("keeps the tip and the service charge separate from the food", () => {
@@ -67,7 +81,7 @@ describe("the receipt a diner asked for", () => {
     );
     expect(r.text).toContain("Servicio");
     expect(r.text).toContain("Propina");
-    expect(r.text).toContain("MX$33.60");
+    expect(r.text).toContain("Total  $33.60 MXN");
   });
 
   it("stamps the restaurant's own clock, not the server's", () => {

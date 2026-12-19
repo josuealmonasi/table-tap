@@ -28,18 +28,18 @@ export function useFinishedOrders(orderIds: string[]): string[] {
 
   useEffect(() => {
     setDone([]);
-    const ids = key ? key.split(",") : [];
-    if (ids.length === 0) return;
+    const remaining = new Set(key ? key.split(",") : []);
+    if (remaining.size === 0) return;
 
     let alive = true;
     const read = async (signal?: AbortSignal): Promise<void> => {
       // All of them each pass. A diner has one or two orders open, not
       // twenty — the cap on what is remembered keeps this small.
       const finished = await Promise.all(
-        ids.map(async id => {
+        [...remaining].map(async id => {
           try {
             const res = await fetch(`/api/order-status?id=${id}`, { signal });
-            // A 404 is an order that was deleted; the next pass will say so.
+            if (res.status === 404) return id;
             if (!res.ok) return null;
             const order = (await res.json()) as { status?: string; written_off?: boolean };
             // Written off is finished too, and it is the one the kitchen never
@@ -55,7 +55,11 @@ export function useFinishedOrders(orderIds: string[]): string[] {
         }),
       );
       const out = finished.filter((id): id is string => id !== null);
-      if (alive && out.length > 0) setDone(prev => [...new Set([...prev, ...out])]);
+      if (alive && out.length > 0) {
+        for (const id of out) remaining.delete(id);
+        setDone(prev => [...prev, ...out]);
+        if (!remaining.size) poll.stop();
+      }
     };
 
     // Only with the tab in view, like the menu refresh: a phone in a pocket has no
@@ -63,7 +67,9 @@ export function useFinishedOrders(orderIds: string[]): string[] {
     // up to date matters.
     // The background heartbeat, for the button sitting on the menu; the open
     // tracker goes faster.
-    const poll = pollAfterSettle(read, ORDER_HEARTBEAT_MS, { pauseWhenHidden: true, refreshOnVisible: true });
+    const poll = pollAfterSettle(read, ORDER_HEARTBEAT_MS, {
+      pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true,
+    });
     return () => {
       alive = false;
       poll.stop();

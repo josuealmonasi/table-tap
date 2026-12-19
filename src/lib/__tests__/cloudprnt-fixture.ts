@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 export interface PrintJob extends Record<string, unknown> {
   id: string;
   restaurant_id: string;
@@ -6,6 +8,8 @@ export interface PrintJob extends Record<string, unknown> {
   created_at: string;
   claimed_at: string | null;
   printed_at: string | null;
+  consecutive_failures: number;
+  claim_failure_recorded: boolean;
 }
 export const TOKEN = "a".repeat(43);
 export const A = "00000000-0000-4000-8000-000000000001";
@@ -15,13 +19,15 @@ export const state = {
 };
 export function job(id: string, restaurant = "r1"): PrintJob {
   return { id, restaurant_id: restaurant, order_id: `order-${id}`, delivery_token: id,
-    created_at: id, claimed_at: null, printed_at: null };
+    created_at: "2026-10-21T00:00:00Z", claimed_at: null, printed_at: null,
+    consecutive_failures: 0, claim_failure_recorded: false };
 }
 
 interface Result { data: Record<string, unknown> | null; error: { message: string } | null }
 class Query implements PromiseLike<Result> {
   private filters: ((row: Record<string, unknown>) => boolean)[] = [];
   private values: Record<string, unknown> | null = null;
+  private orderKeys: string[] = [];
   constructor(private table: string) {}
   select() { return this; }
   eq(key: string, value: unknown) { this.filters.push(row => row[key] === value); return this; }
@@ -33,26 +39,27 @@ class Query implements PromiseLike<Result> {
   not(key: string, _operator: string, value: unknown) {
     this.filters.push(row => row[key] !== value); return this;
   }
-  order() { return this; }
+  order(key: string) { this.orderKeys.push(key); return this; }
   limit() { return this; }
   update(values: Record<string, unknown>) { this.values = values; return this; }
-  async upsert(values: Record<string, unknown>) {
-    if (state.failWrite) return { error: { message: "write failed" } };
-    const found = state.jobs.find(row => row.order_id === values.order_id);
-    if (found) Object.assign(found, values);
-    return { error: null };
-  }
   async maybeSingle(): Promise<Result> { return this.execute(); }
   private execute(): Result {
     if (this.values?.claimed_at && state.beforeClaim) {
       const race = state.beforeClaim; state.beforeClaim = null; race();
     }
     if (this.values && state.failWrite) return { data: null, error: { message: "write failed" } };
-    const rows = this.table === "print_jobs" ? state.jobs
+    const rows: Record<string, unknown>[] = this.table === "print_jobs" ? state.jobs
       : this.table === "restaurants" ? [{ id: "r1", print_token: TOKEN, name: "Bistro", timezone: "UTC" }]
       : state.jobs.map(row => ({ id: row.order_id, restaurant_id: row.restaurant_id,
         items: [], created_at: "2026-10-21T00:00:00Z", status: row.order_status ?? "received" }));
-    const row = rows.find(row => this.filters.every(filter => filter(row)));
+    const matches = rows.filter(row => this.filters.every(filter => filter(row)));
+    const [row] = matches.sort((left, right) => {
+      for (const key of this.orderKeys) {
+        const result = String(left[key]).localeCompare(String(right[key]));
+        if (result) return result;
+      }
+      return 0;
+    });
     if (row && this.values) Object.assign(row, this.values);
     return { data: row ? { ...row } : null, error: null };
   }
@@ -61,4 +68,26 @@ class Query implements PromiseLike<Result> {
     reject?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ): PromiseLike<TResult1 | TResult2> { return Promise.resolve(this.execute()).then(resolve, reject); }
 }
-export const database = { from: (table: string) => new Query(table) };
+export const database = {
+  from: (table: string) => new Query(table),
+  async rpc(name: string, args: { p_restaurant: string; p_order?: string; p_delivery?: string }) {
+    if (state.failWrite) return { data: null, error: { message: "write failed" } };
+    const jobs = state.jobs.filter(row => row.restaurant_id === args.p_restaurant);
+    if (name === "record_print_failure_v1") {
+      const found = jobs.find(row => row.delivery_token === args.p_delivery &&
+        row.printed_at === null && row.claimed_at !== null && !row.claim_failure_recorded);
+      if (found) {
+        found.consecutive_failures++;
+        found.claim_failure_recorded = true;
+        if (found.consecutive_failures % 3 === 0) found.created_at = new Date().toISOString();
+      }
+      return { data: null, error: null };
+    }
+    if (name !== "rearm_kitchen_print_v2") return { data: null, error: { message: "unknown RPC" } };
+    const found = jobs.find(row => row.order_id === args.p_order);
+    if (!found || found.order_status === "cancelled") return { data: false, error: null };
+    Object.assign(found, { delivery_token: randomUUID(), created_at: new Date().toISOString(),
+      claimed_at: null, printed_at: null, consecutive_failures: 0, claim_failure_recorded: false });
+    return { data: true, error: null };
+  },
+};

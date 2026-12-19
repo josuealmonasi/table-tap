@@ -14,6 +14,7 @@ import { DEV_URL } from "./dev-url.mjs";
 import { apiInScope, pageInScope, reportScope } from "./gate-scope.mjs";
 import { sessionCookieHeader } from "./session-cookie.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 const prod = process.argv.includes("--prod");
 process.loadEnvFile(join(process.cwd(), prod ? ".env.production.local" : ".env.development.local"));
@@ -33,6 +34,7 @@ const ROLES = [
   { email: "demo-waiter@tabletap.shop", password, role: "waiter" },
   { email: "demo-cashier@tabletap.shop", password, role: "cashier" },
   { email: "demo-kitchen@tabletap.shop", password, role: "kitchen" },
+  { email: DEMO_SUPPORT_EMAIL, password, role: "support" },
 ];
 
 // Page → who should be able to open it, and text ONLY that page prints.
@@ -49,6 +51,9 @@ const SERVES = ["owner", "manager", "waiter", "cashier"];
 const ALL = ["owner", "manager", "waiter", "cashier", "kitchen"];
 
 const PAGES = {
+  "/dashboard/facturas": { allow: MANAGES, marker: 'id="invoice-requests"' },
+  // Support's one screen; every other page sends it here (backlog 114).
+  "/dashboard/support": { allow: ["support"], marker: "En orden de llegada" },
   "/dashboard/held-sales": { allow: MANAGES, marker: "Las ventas recibidas aquí están a salvo" },
   "/dashboard": { allow: MANAGES, marker: "Pedidos entrantes en vivo" },
   // "Activos" rather than a column heading: the board only renders "En
@@ -109,8 +114,9 @@ const ROUTES = [
   { m: "POST", p: "/api/menu/duplicate", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/pos/recover", allow: MANAGES },
   { m: "POST", p: "/api/pos/recover", body: {}, allow: MANAGES, passes: 400 },
-  { m: "GET", p: "/api/order-refunds", allow: MANAGES },
-  { m: "POST", p: "/api/order-refunds", body: {}, allow: MANAGES, passes: 400 },
+  // Support decides card refunds up to the owner's limit (backlog 114).
+  { m: "GET", p: "/api/order-refunds", allow: [...MANAGES, "support"] },
+  { m: "POST", p: "/api/order-refunds", body: {}, allow: [...MANAGES, "support"], passes: 400 },
   { m: "GET", p: "/api/payment-attribution", allow: MANAGES },
   { m: "POST", p: "/api/payment-attribution", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/badges", allow: ALL },
@@ -121,10 +127,16 @@ const ROUTES = [
   { m: "GET", p: "/api/table-bill?tableId=", allow: SERVES, needsTable: true },
   // No field at all: answered ok before anything is written.
   { m: "POST", p: "/api/settings", body: {}, allow: MANAGES, passes: 200 },
+  { m: "POST", p: "/api/saldo/settings", body: { enabled: false, caps: { max_load_cents: 1.5 }, key: "roles-probe-key" }, allow: OWNER, passes: 400 },
   { m: "POST", p: "/api/coupons", body: { code: "not a code", kind: "percent", value: 5 }, allow: MANAGES, passes: 400 },
   // Not an address at all, so nothing reaches Supabase. The probe was a real
   // address with an account — refused only because the account existed, and
   // sent to production's invite endpoint on every roles:prod run.
+  { m: "POST", p: "/api/facturas/staff/transition", body: {}, allow: MANAGES, passes: 400 },
+  { m: "POST", p: "/api/facturas/staff/match", body: {}, allow: MANAGES, passes: 400 },
+  { m: "POST", p: "/api/facturas/staff/files", body: {}, allow: MANAGES, passes: 400 },
+  { m: "GET", p: "/api/facturas/staff/export", allow: MANAGES, passes: 200 },
+  { m: "GET", p: "/api/saldo/report?month=2026-12", allow: MANAGES, passes: 200 },
   { m: "POST", p: "/api/staff", body: { email: "not an address", role: "waiter" }, allow: OWNER, passes: 400 },
   // Customer accounts: everyone who takes money, never the kitchen. Every
   // write probe is refused on its shape — no name, no account, no amount — so
@@ -142,6 +154,8 @@ const ROUTES = [
   // A station finishing its part: the people who move orders, never the floor.
   { m: "POST", p: "/api/orders/station", body: {}, allow: ["owner", "manager", "kitchen"], passes: 400 },
   { m: "DELETE", p: "/api/cash-drawer", body: {}, allow: MANAGES, passes: 400 },
+  // A cashier's pending withdrawal is approved or rejected by a manager alone.
+  { m: "PATCH", p: "/api/cash-drawer", body: {}, allow: MANAGES, passes: 400 },
   // Its shifts: opened, closed on a count, explained — by those who run it.
   { m: "POST", p: "/api/cash-shift", body: {}, allow: ["owner", "manager", "cashier"], passes: 400 },
   // Costs: owner and managers. Refused on shape — no unit, no id, no lines,
@@ -149,6 +163,7 @@ const ROUTES = [
   { m: "POST", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
   { m: "PATCH", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
   { m: "DELETE", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
+  { m: "GET", p: "/api/costs/recipe", allow: MANAGES, passes: 400 },
   { m: "PUT", p: "/api/costs/recipe", body: {}, allow: MANAGES, passes: 400 },
   { m: "PATCH", p: "/api/costs/settings", body: {}, allow: MANAGES, passes: 400 },
   // Waste: anyone on the team records it, a manager takes it back; deliveries
@@ -172,6 +187,7 @@ const ROUTES = [
   { m: "GET", p: "/api/admin/audit", allow: [], passes: 200 },
   { m: "PATCH", p: "/api/admin/restaurants", body: {}, allow: [], passes: 400 },
   { m: "DELETE", p: "/api/admin/restaurants", body: {}, allow: [], passes: 400 },
+  { m: "PATCH", p: "/api/admin/restaurants/saldo-cases", body: {}, allow: [], passes: 400 },
   { m: "POST", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
   { m: "PATCH", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
   { m: "DELETE", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
@@ -257,6 +273,14 @@ if (pageInScope("/dashboard/admin")) {
       const cookie = sessionCookieHeader(data.session, process.env.NEXT_PUBLIC_SUPABASE_URL);
       const res = await retryFetch(BASE + "/dashboard/admin", { headers: { cookie, "accept-language": "es-MX" } }, BASE);
       const html = res.status === 200 ? await res.text() : "";
+      // With two-step verification on, a password-only sign-in must be asked
+      // for the code — and refused by the admin API — instead of the console.
+      if (html.includes("Escribe tu código")) {
+        ok("the platform admin is asked for the two-step code before the console");
+        const api = await retryFetch(BASE + "/api/admin/audit", { headers: { cookie } }, BASE);
+        if (api.status === 403) ok("the admin API refuses a password-only session (403)");
+        else bad(`/api/admin/audit answered ${api.status} to a password-only session; expected 403`);
+      } else {
       if (html.includes(PAGES["/dashboard/admin"].marker)) ok("opens /dashboard/admin, and sees its marker");
       else bad("/dashboard/admin: the platform admin does not see «" + PAGES["/dashboard/admin"].marker + "» — every bounce above proves nothing");
       // The read-only owner view, opened from the console's first restaurant.
@@ -269,6 +293,7 @@ if (pageInScope("/dashboard/admin")) {
         const body = page.status === 200 ? await page.text() : "";
         if (body.includes("Vista de solo lectura")) ok("opens the read-only owner view");
         else bad(`${view}: the platform admin does not see the read-only owner view (${page.status})`);
+      }
       }
     }
   }

@@ -6,7 +6,10 @@ import { foodRevenue } from "@/lib/report-revenue";
 
 const db = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db }));
-import { returnedAdjustments } from "@/lib/refunds/adjustments";
+import { returnAdjustment, returnedAdjustments } from "@/lib/refunds/adjustments";
+import { returnMethod, type ReturnEvent } from "@/lib/refunds/events";
+import { en } from "@/lib/i18n/en";
+import { es } from "@/lib/i18n/es";
 import { corteFrom } from "@/lib/corte";
 
 let fixture: ReturnType<typeof returnFixture>;
@@ -42,6 +45,13 @@ describe("a return keeps the sale and has its own completion day", () => {
     expect(foodRevenue(order)).toBe(70);
   });
 
+  it("names the tender a return came out of: saldo is never cash or a card", () => {
+    expect((["cash", "stripe", "terminal", "saldo"] as const).map(returnMethod)).toEqual(["cash", "card", "card", "saldo"]);
+    const event = { source: "saldo", amount_cents: 4000, payout_actor: "ana@x.dev" } as ReturnEvent;
+    expect(returnAdjustment(event)).toEqual({ action: "refunded", detail: "amount=40.00 method=saldo collector=ana@x.dev" });
+    for (const lang of [en, es]) expect(lang.returns.saldo).toBeTruthy();
+  });
+
   it("shows original, completed, pending and retained amounts on a receipt", () => {
     const order: ReceiptOrder & { return_components: object; returns: object[] } = {
       id: "11111111-1111-4111-8111-111111111111", items: [], subtotal: 70, total: 30, tip: 10,
@@ -53,9 +63,10 @@ describe("a return keeps the sale and has its own completion day", () => {
     };
     const receipt = buildReceipt([order], { name: "Restaurant", timeZone: "America/Mexico_City", locale: "en-US" }, key => key);
     for (const [key, amount] of [["original", 80], ["returned", 40], ["returnPending", 10], ["retained", 30]] as const) {
-      expect(receipt.text).toContain(`receipt.${key}  MX$${amount.toFixed(2)}`);
+      const value = key === "retained" ? `$${amount.toFixed(2)} MXN` : `MX$${amount.toFixed(2)}`;
+      expect(receipt.text).toContain(`receipt.${key}  ${value}`);
       expect(receipt.html).toContain(`receipt.${key}`);
-      expect(receipt.html).toContain(`MX$${amount.toFixed(2)}`);
+      expect(receipt.html).toContain(value);
     }
   });
 });

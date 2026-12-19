@@ -1,3 +1,5 @@
+import { PERIOD_GRACE_MS } from "@/lib/subscription-coverage";
+import { recoverSubscriptionCheckouts } from "./subscription-checkouts";
 import { applySubscription } from "@/lib/subscription-sync";
 import { combineResults, isolateJob, runBatch, type PendingItem, type RecoveryContext } from "./job";
 
@@ -5,8 +7,6 @@ interface SubscriptionRow extends PendingItem { id: string; stripe_subscription_
 
 const UNPAID = ["locked", "past_due"];
 const PAID = ["active", "trialing"];
-/** How long after a period end the renewal or cancellation webhook may still arrive. */
-export const PERIOD_GRACE_MS = 3 * 24 * 3600 * 1000;
 
 /** Re-read the linked subscription and store it through the webhook's
  * revision-checked transition. A Stripe read that fails throws before any
@@ -25,7 +25,7 @@ export async function recoverSubscriptions(context: RecoveryContext) {
   // source so they cannot spend the cancellation and backfill budget too.
   const started = Date.now();
   const work = Math.max(0, context.deadline - started - 2000);
-  const turn = (n: number) => ({ ...context, deadline: Math.min(context.deadline, started + work * n / 3 + 2000) });
+  const turn = (n: number) => ({ ...context, deadline: Math.min(context.deadline, started + work * n / 4 + 2000) });
   const columns = "id, restaurant_id:id, created_at, stripe_subscription_id";
   const unpaid = await isolateJob("unpaid subscriptions", () => runBatch("unpaid subscriptions", turn(1), (limit, offset = 0) => db.from("restaurants")
     .select(columns, { count: "exact" }).in("plan_status", UNPAID).not("stripe_subscription_id", "is", null)
@@ -56,7 +56,7 @@ export async function recoverSubscriptions(context: RecoveryContext) {
   // Restaurants synced before plan_period_ends_at existed have none stored:
   // read Stripe once (a page per run) and store it through the same
   // transition, so they are covered without waiting for their next webhook.
-  const unknown = await isolateJob("subscription period backfill", () => runBatch("subscription period backfill", context, (limit, offset = 0) => db.from("restaurants")
+  const unknown = await isolateJob("subscription period backfill", () => runBatch("subscription period backfill", turn(3), (limit, offset = 0) => db.from("restaurants")
     .select(columns, { count: "exact" }).in("plan_status", PAID).neq("plan", "carta").not("stripe_subscription_id", "is", null)
     .is("plan_period_ends_at", null).order("created_at").order("id").range(offset, offset + limit - 1).returns<SubscriptionRow[]>(), async row => {
     await refresh(context, row);
@@ -64,5 +64,6 @@ export async function recoverSubscriptions(context: RecoveryContext) {
     if (error) throw new Error(error.message);
     return !data || data.plan === "carta" || !PAID.includes(data.plan_status) || data.plan_period_ends_at !== null;
   }, "restaurant_created_at_upper_bound"));
-  return combineResults([unpaid, expired, unknown], "restaurant_created_at_upper_bound");
+  const unlinked = await isolateJob("unlinked subscription checkouts", () => recoverSubscriptionCheckouts(context));
+  return combineResults([unpaid, expired, unknown, unlinked], "restaurant_created_at_upper_bound");
 }

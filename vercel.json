@@ -1,5 +1,8 @@
 {
   "regions": ["pdx1"],
-  "crons": [{ "path": "/api/cron/recover", "schedule": "0 9 * * *" }],
+  "crons": [
+    { "path": "/api/cron/recover", "schedule": "0 9 * * *" },
+    { "path": "/api/cron/cfdi-purge", "schedule": "0 10 * * *" }
+  ],
   "git": { "deploymentEnabled": { "main": true, "**": false } }
 }

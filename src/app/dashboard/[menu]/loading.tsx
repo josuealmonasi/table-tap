@@ -1,5 +1,5 @@
-import { SectionSkeleton } from "@/components/ui/Skeleton";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import { SectionSkeleton } from "@/components/ui/Skeleton.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 export default function MenuEditorLoading() {
   return (

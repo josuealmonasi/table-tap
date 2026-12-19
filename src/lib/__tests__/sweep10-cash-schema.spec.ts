@@ -26,8 +26,9 @@ it("F1: every online payment is dated after its money lock, not at transaction s
   }
   expect([...new Set(missing)], "Online writers still use the transaction-start payment date").toEqual([]);
   // The journal turned the two legacy account writers into delegates of their
-  // _v2 writers, which are counted above: 20 insert sites became 18.
-  expect(checked).toBe(18);
+  // _v2 writers, which are counted above: 20 insert sites became 18; the
+  // reviewed account collection (backlog 35) made 19.
+  expect(checked).toBe(19);
   expect(body("account_settle")).toContain("return public.account_settle_v2(");
   expect(body("account_checkout_settle")).toContain("return public.account_checkout_settle_v2(");
   expect(body("account_settle")).not.toContain("insert into payments");
@@ -53,10 +54,12 @@ it("F2: held cash is rechecked under the queue writer's lock before signing a sh
   expect(close.indexOf("'outcome', 'held_cash'")).toBeLessThan(close.indexOf("update cash_shifts"));
   const queue = body("queue_offline_sale");
   expect(queue).toContain("perform public.lock_restaurant_money(p_restaurant);");
-  expect(queue.indexOf("perform public.lock_restaurant_money(p_restaurant);")).toBeLessThan(queue.indexOf("insert into offline_sale_queue"));
+  expect(queue.indexOf("perform public.lock_restaurant_money(p_restaurant);")).toBeLessThan(queue.search(/insert into (public\.)?offline_sale_queue/));
+  expect(queue.search(/insert into (public\.)?offline_sale_queue/)).toBeGreaterThan(-1);
   const once = body("close_cash_shift_once");
   expect(once.indexOf("return s.close_result")).toBeLessThan(once.indexOf("public.close_cash_shift("));
-  expect(once).toContain("if v_result->>'outcome' = 'held_cash' then return v_result; end if;");
+  // A close refused for pending withdrawals is returned unsigned the same way.
+  expect(once).toContain("if v_result->>'outcome' in ('held_cash', 'pending_withdrawals') then return v_result; end if;");
 });
 
 it("F1/F2: modified SQL objects retain service-only grants and teardown parity", () => {

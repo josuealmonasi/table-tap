@@ -32,6 +32,8 @@ export interface PlanLimits {
   order_fee: number;
   max_tables: number | null;
   max_staff: number | null;
+  /** Support logins, counted apart from the team's seats (backlog 112). */
+  max_support?: number | null;
   max_menus: number | null;
   max_items: number | null;
   allows_dine_in: boolean;
@@ -57,6 +59,17 @@ export interface PlanLimits {
   allows_open_accounts?: boolean;
   /** Ingredients, recipes and what each product leaves. Casa and above. */
   allows_costs?: boolean;
+  /**
+   * Order ahead: prepaid online, collected at the counter when ready.
+   * Servicio, Casa and Grupo. The restaurant still switches it on itself
+   * (`restaurant_pickup_settings`, off by default).
+   */
+  allows_pickup?: boolean;
+  /**
+   * Saldo: a prepaid balance on the loyalty card, spent only here. Servicio,
+   * Casa and Grupo. Off until the owner switches it on (`saldo_settings`).
+   */
+  allows_saldo?: boolean;
   allows_staff_discounts: boolean;
   /** A configured Stripe Price; otherwise checkout creates and registers one
    *  from monthly_price so a tier is buyable with no setup in Stripe. */
@@ -77,7 +90,9 @@ export type PlanFeature =
   | "onlineOrdering"
   | "kitchenBoard"
   | "openAccounts"
-  | "costs";
+  | "costs"
+  | "pickup"
+  | "saldo";
 
 const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   dineIn: "allows_dine_in",
@@ -94,6 +109,8 @@ const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   kitchenBoard: "allows_kitchen_board",
   openAccounts: "allows_open_accounts",
   costs: "allows_costs",
+  pickup: "allows_pickup",
+  saldo: "allows_saldo",
 };
 
 /**
@@ -245,7 +262,9 @@ export function cheapestWith(
 }
 
 /** Every role a login can have, in the order the team screen lists them. */
-export const TEAM_ROLES = ["kitchen", "waiter", "cashier", "manager", "owner"] as const;
+// Support sits between the floor and the managers: it decides refunds and
+// discounts up to the owner's limit, with seats of its own on every tier.
+export const TEAM_ROLES = ["kitchen", "waiter", "cashier", "support", "manager", "owner"] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
 
 /**

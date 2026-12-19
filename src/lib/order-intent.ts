@@ -1,6 +1,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { stockDemand, toDemandPayload, type StockWarning, type StockShortfall } from "@/lib/stock";
+import { parseReserveResult, stockDemand, toDemandPayload, type StockWarning, type StockShortfall } from "@/lib/stock";
 import type { OrderLineItem } from "@/lib/types";
+import { RESTAURANT_CLOSING_CODE } from "@/lib/restaurant-suspension";
+import type { CouponQuote } from "@/lib/coupon-service";
+import { ORDER_CATALOG_CHANGED_CODE } from "@/lib/order-catalog";
 
 export interface OrderIntent {
   restaurantId: string;
@@ -24,6 +27,13 @@ export interface OrderIntentResult {
   conflict?: boolean;
   counterFull?: boolean;
   couponReason?: string;
+  couponChanged?: boolean;
+  /** A waiter's round, or a diner's order, whose sitting closed before it could be saved. */
+  sittingClosed?: boolean;
+  /** A diner's pay-later order the database refused (`diner_pay_later_refusal_v2`). */
+  notMember?: boolean;
+  payLaterNeedsStaff?: boolean;
+  sittingPayLaterFull?: boolean;
   short?: StockShortfall[];
   low?: StockWarning[];
 }
@@ -50,15 +60,30 @@ export async function writeOrderIntent(intent: OrderIntent, input: {
   lines: OrderLineItem[];
   inventory: boolean;
   threshold: number;
-  coupon?: object | null;
-}): Promise<OrderIntentResult> {
-  const { data, error } = await createAdminClient().rpc("create_order_intent", {
+  catalogRevision: string;
+  coupon?: CouponQuote | null;
+  /**
+   * A diner's pay-later order at a table: the member who sent it. Saved only
+   * into the open sitting, and only while that member may order on the bill
+   * (2026-11-26).
+   */
+  dinerMember?: string;
+}): Promise<OrderIntentResult | { closing: true } | { catalogChanged: true }> {
+  const demand = toDemandPayload(stockDemand(input.lines));
+  const { data, error } = await createAdminClient().rpc("create_online_order_intent_v2", {
     p_restaurant: intent.restaurantId, p_ref: intent.ref, p_scope: intent.scope,
-    p_order: input.order, p_demand: toDemandPayload(stockDemand(input.lines)),
-    p_inventory: input.inventory, p_threshold: input.threshold, p_coupon: input.coupon ?? null,
+    p_order: input.order, p_demand: demand, p_inventory: input.inventory, p_threshold: input.threshold,
+    p_coupon: input.coupon ?? null, p_member: input.dinerMember ?? null, p_revision: input.catalogRevision,
   });
+  // The closing guard (#748) refuses either path once the restaurant is being deleted.
+  if (error?.code === RESTAURANT_CLOSING_CODE) return { closing: true };
+  if (error?.code === ORDER_CATALOG_CHANGED_CODE) return { catalogChanged: true };
   if (error || !data) throw new Error(`Order could not be recorded: ${error?.message ?? "no result"}`);
   const result = data as OrderIntentResult;
+  if (result.short || result.low) {
+    const stock = parseReserveResult(data);
+    return { ...result, short: result.short ? stock.short : undefined, low: stock.low };
+  }
   // The transaction re-checks the reference with the new scope only. A row an
   // older server saved meanwhile, under the old one, is the same order.
   if (result.conflict && intent.legacyScope) {

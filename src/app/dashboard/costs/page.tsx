@@ -1,18 +1,19 @@
+import { currentUser } from "@/lib/current-user";
 import { requireManager } from "@/lib/page-guard";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
 import { readCosts } from "@/lib/costs/server";
 import { readStock } from "@/lib/costs/stock-server";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import Breadcrumb from "@/components/layout/Breadcrumb";
-import PlanLock from "@/components/dashboard/plan/PlanLock";
-import CostsView from "@/components/dashboard/costs/CostsView";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
+import CostsView from "@/components/dashboard/costs/CostsView.react-component";
 import { COSTS_TABS, type CostsTab } from "@/lib/costs/tabs";
-import MarginsPanel from "@/components/dashboard/costs/MarginsPanel";
-import IngredientsPanel from "@/components/dashboard/costs/IngredientsPanel";
-import WastePanel from "@/components/dashboard/costs/WastePanel";
-import StockPanel from "@/components/dashboard/costs/StockPanel";
-import BuyPanel from "@/components/dashboard/costs/BuyPanel";
+import MarginsPanel from "@/components/dashboard/costs/MarginsPanel.react-component";
+import IngredientsPanel from "@/components/dashboard/costs/IngredientsPanel.react-component";
+import WastePanel from "@/components/dashboard/costs/WastePanel.react-component";
+import StockPanel from "@/components/dashboard/costs/StockPanel.react-component";
+import BuyPanel from "@/components/dashboard/costs/BuyPanel.react-component";
 
 export const dynamic = "force-dynamic";
 
@@ -51,13 +52,14 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
       ? <MarginsPanel view={view} currency={currency} />
       : <IngredientsPanel ingredients={view.ingredients} recipes={view.recipes} currency={currency} />;
   } else {
-    const stock = await readStock(r.id);
+    const [stock, actor] = await Promise.all([readStock(r.id), currentUser()]);
+    const retryScope = `${r.id}:${actor!.id}`;
     const timeZone = r.timezone ?? undefined;
     panel = tab === "waste"
       ? <WastePanel stock={stock} currency={currency} timeZone={timeZone} />
       : tab === "stock"
-        ? <StockPanel stock={stock} currency={currency} timeZone={timeZone} />
-        : <BuyPanel stock={stock} currency={currency} timeZone={timeZone} />;
+        ? <StockPanel key={retryScope} retryScope={retryScope} stock={stock} currency={currency} timeZone={timeZone} />
+        : <BuyPanel key={retryScope} retryScope={retryScope} stock={stock} currency={currency} timeZone={timeZone} />;
   }
   return (
     <ConfirmProvider>

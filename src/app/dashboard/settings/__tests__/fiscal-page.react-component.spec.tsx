@@ -17,16 +17,16 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
 } }) }) }));
 vi.mock("@/lib/ordering-data", async () => await import("@/lib/unwrap"));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null, allPlans: async () => [] }));
-vi.mock("@/components/ui/ConfirmDialog", () => ({ ConfirmProvider: () => null }));
-vi.mock("@/components/dashboard/settings/SettingsForm", () => ({ default: () => null }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ ConfirmProvider: () => null }));
+vi.mock("@/components/dashboard/settings/SettingsForm.react-component", () => ({ default: () => null }));
 import SettingsPage from "../page";
 beforeEach(() => { vi.stubGlobal("React", React); state.role = "owner"; state.columns = []; state.ids = []; state.error = false; state.missing = false; });
 afterEach(() => vi.unstubAllGlobals());
 
 it("reads fiscal columns through admin and passes them separately only for the owner", async () => {
   const page = await SettingsPage();
-  expect(state.columns).toEqual(["print_token", FISCAL_COLUMNS]);
-  expect(state.ids).toEqual(["own-r", "own-r"]);
+  expect(state.columns).toEqual(["print_token", FISCAL_COLUMNS, "enabled, prep_minutes, hours", expect.stringContaining("max_load_cents")]);
+  expect(state.ids).toEqual(["own-r", "own-r", "own-r", "own-r"]);
   expect(page.props.children.props.fiscal).toEqual(fiscal);
   for (const field of FISCAL_KEYS) expect(page.props.children.props.restaurant).not.toHaveProperty(field);
   expect(JSON.stringify(page)).not.toContain("secret");
@@ -34,7 +34,7 @@ it("reads fiscal columns through admin and passes them separately only for the o
 it("never selects fiscal columns or serializes a fiscal prop for the manager", async () => {
   state.role = "manager";
   const page = await SettingsPage();
-  expect(state.columns).toEqual(["print_token"]);
+  expect(state.columns).toEqual(["print_token", "enabled, prep_minutes, hours"]);
   expect(page.props.children.props).not.toHaveProperty("fiscal");
   expect(JSON.stringify(page)).not.toContain("private");
 });

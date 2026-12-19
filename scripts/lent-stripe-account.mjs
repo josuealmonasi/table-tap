@@ -20,3 +20,16 @@ export function accountToRestore(was) {
   }
   return { stripe_account_id: was.stripe_account_id, stripe_charges_enabled: was.stripe_charges_enabled ?? false };
 }
+
+/** Lends one restaurant card payments and returns the function that takes them back. */
+export async function lendCardAccount(admin, restaurantId) {
+  const { data: was, error: unread } = await admin.from("restaurants")
+    .select("stripe_account_id, stripe_charges_enabled").eq("id", restaurantId).single();
+  if (unread) throw new Error(`could not read the card account to lend over: ${unread.message}`);
+  const set = async (fields, what) => {
+    const { error } = await admin.from("restaurants").update(fields).eq("id", restaurantId);
+    if (error) throw new Error(`could not ${what} the card account: ${error.message}`);
+  };
+  await set({ stripe_account_id: LENT_ACCOUNT_PREFIX, stripe_charges_enabled: true }, "lend");
+  return () => set(accountToRestore(was), "take back");
+}

@@ -42,8 +42,31 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
-  // 2026-11-19 (#642): the legal review — identity, ARCO procedure, providers,
-  // processor clause, IVA, CFDI, disputes, jurisdiction. Every owner re-accepts.
+  // 2026-12-19, bumped from 2026-12-18 (#642): the legal review (identity, ARCO
+  // procedure, named providers, processor clause, IVA, CFDI, disputes,
+  // jurisdiction), plus factura requests and Saldo, which the notice never
+  // mentioned. New categories of data, so every restaurant is asked again.
+  // 2026-12-18, bumped from 2026-11-25.3: order ahead (pickup) collects the
+  // collector's name, an optional email for the ready notice, an optional
+  // phone and the order's language, kept apart from the order and deleted 30
+  // days after resolution (held while a refund, duplicate-charge return or
+  // dispute is open). The notice stopped saying no diner phone is asked for.
+  // A new category of data, so every restaurant is asked again.
+  // 2026-11-25.3, bumped from 2026-11-25.2: signup limits mail per inbox, so
+  // a keyed code is also derived from the confirmation email (deleted within a
+  // day). A new source for an existing kind of data: every restaurant is asked again.
+  // 2026-11-25.2, bumped from 2026-11-25: a guest's own change of the card's
+  // ticket email waits for confirmation from that inbox (pending address and a
+  // hashed code kept up to seven days), and staff changes are logged by name.
+  // New handling of an existing category, so every restaurant is asked again.
+  // 2026-11-25, bumped from 2026-11-24: the owner can add up to five outside
+  // addresses (an accountant, a partner) to the daily digest, each confirmed
+  // from its own inbox. Third parties' emails are a new category of data, so
+  // every restaurant is asked again.
+  // 2026-11-24, bumped from 2026-11-18.2: deleting a visit card from its page
+  // now needs the phone that created it (staff see the printed code when they
+  // scan it); from elsewhere the restaurant deletes it on request. A change to
+  // how a diner exercises cancellation, so every restaurant is asked again.
   // 2026-11-18.2: the privacy notice promised the fiscal data is "not shown on
   // the menu", but the menu and checkout show the legal name and address
   // (PlaceIdentity). It now says exactly which two are shown and why.
@@ -77,15 +100,15 @@ describe("the text and the version cannot drift apart", () => {
   // kept the version as a clarification.)
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-11-19",
-      text: "7563cd14008ed769",
+      version: "2026-12-19",
+      text: "0079899c38cc3af9",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-11-19",
-      text: "56eb2ed4b2d55a1f",
+      version: "2026-12-19",
+      text: "2b61bbab2eebc39d",
     });
   });
 });

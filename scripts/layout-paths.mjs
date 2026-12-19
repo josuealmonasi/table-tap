@@ -5,7 +5,14 @@
 // screen or a role is added, you touch this file and nothing else.
 // ============================================================================
 
+import { DEMO_CFDI_REQUEST } from "./mock-facturas.mjs";
 import { SEED_STOP_TOKEN } from "./seed-stop-token.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
+
+// The detail fixture is guaranteed on a freshly seeded development database.
+const invoiceDetail = process.argv.includes("--prod") ? [] : [
+  `/dashboard/facturas?status=in_progress&request=${DEMO_CFDI_REQUEST}`,
+];
 
 /** The five demo team logins, with what each one actually reaches. */
 export const CREW = [
@@ -32,6 +39,9 @@ export const CREW = [
       "/dashboard/promotions",
       "/dashboard/loyalty",
       "/dashboard/accounts",
+      "/dashboard/facturas",
+      "/dashboard/facturas?status=in_progress",
+      ...invoiceDetail,
       "/dashboard/settings",
       "/dashboard/staff",
       "/dashboard/plan",
@@ -57,6 +67,9 @@ export const CREW = [
       "/dashboard/promotions",
       "/dashboard/loyalty",
       "/dashboard/accounts",
+      "/dashboard/facturas",
+      "/dashboard/facturas?status=in_progress",
+      ...invoiceDetail,
       "/dashboard/settings",
       "/dashboard/profile",
     ],
@@ -64,6 +77,7 @@ export const CREW = [
   { role: "waiter", email: "demo-waiter@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/table-order", "/dashboard/bills", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
   { role: "cashier", email: "demo-cashier@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/bills", "/dashboard/pos", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
   { role: "kitchen", email: "demo-kitchen@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/waste", "/dashboard/profile"] },
+  { role: "support", email: DEMO_SUPPORT_EMAIL, pages: ["/dashboard/support", "/dashboard/profile"] },
   // The platform admin runs the whole business from one screen and was in no
   // check at all: at 390px its five columns gave the name 31px, so every
   // restaurant came out one letter per line and the headers overlapped.
@@ -72,7 +86,9 @@ export const CREW = [
     role: "admin",
     email: "admin@tabletap.shop",
     passwordEnv: "PLATFORM_ADMIN_PASSWORD",
-    pages: ["/dashboard/admin"],
+    // The two-step page: enrol while it is off (the admin's normal state in
+    // the gates), the code once it is on.
+    pages: ["/dashboard/admin", "/dashboard/admin/mfa"],
   },
 ];
 
@@ -88,25 +104,41 @@ export const PUBLIC = [
   "/login",
   "/signup",
   "/signup/verify",
+  "/signup/confirm",
+  `/signup/confirm#token=${"a".repeat(64)}`,
   "/forgot-password",
   "/reset-password",
   "/terminos",
+  "/terminos/saldo",
   "/privacidad",
   // The "stop emailing my tickets" page a ticket email links to.
   "/tickets/stop",
+  "/digest/opt-out",
   `/tickets/stop?t=${SEED_STOP_TOKEN}`,
+  "/tickets/confirm",
+  `/tickets/confirm?t=${"A".repeat(43)}`,
+  // The daily digest's confirm and stop pages: one button each. A made-up
+  // token shows the real screen and spends nothing.
+  "/digest/confirm",
+  "/digest/stop",
+  "/digest/confirm?t=layoutPreviewToken0000000000000000000000000",
+  "/digest/stop?t=layoutPreviewToken0000000000000000000000000",
+  "/stock-email/confirm",
+  "/stock-email/stop",
+  `/stock-email/confirm?t=${"A".repeat(43)}`,
+  `/stock-email/stop?t=${"A".repeat(43)}`,
   "/rewards",
   // Where the auth emails land: one button that posts the token. Opening it
   // spends nothing, so a made-up token shows the real screen.
   "/auth/confirm",
-  "/auth/confirm?token_hash=layout-preview-token&type=email",
+  "/auth/confirm?next=/signup/complete#token_hash=layout-preview-token&type=email",
 ];
 
 /**
  * Pages that only send a person on and never draw a screen of their own, so
  * no width can measure them. /signup/complete finishes an owner's sign-up and
  * redirects; its one drawn state, the completion error, is held by
- * signup-completion.spec.tsx and wears the login card /login is measured in.
+ * signup-completion.react-component.spec.tsx and wears the login card /login is measured in.
  * Listed so the invariant still sees every page.
  */
 export const REDIRECT_ONLY = ["/signup/complete"];
@@ -186,7 +218,10 @@ export const DIALOGS = {
  * crowded screen in the app — photo, options, extras, note, price and counter
  * — and the coupon and the tip open modals on top of the cart.
  */
+export const FACTURA_PATH = "/r/:restaurantId/factura";
+
 export const DINER = [
+  { name: "invoice request", at: FACTURA_PATH, readySelector: "input[name=rfc]", steps: [] },
   // `expect` is what proves we arrived: without it, a step that does not fire
   // leaves the previous screen up and the menu gets measured as something else.
   // It happened — a dish row is a div with role="button", not a <button>, so the
@@ -205,6 +240,15 @@ export const DINER = [
     expect: { es: "Total", en: "Total" },
     steps: [{ addToCart: true }, { click: ".tt-fab" }, { bottom: true }],
     escape: 0,
+  },
+  {
+    // From the restaurant's own link: a table QR never offers pickup. Intake
+    // needs card payments, so this runs apart, with a lent account.
+    name: "pickup choice",
+    at: "/r/:restaurantId",
+    cardReader: true,
+    expect: { es: "Nombre de quien recoge", en: "Name for pickup" },
+    steps: [{ addToCart: true }, { click: ".tt-fab" }, { text: { es: "Para recoger", en: "For pickup" } }],
   },
   {
     name: "coupon",

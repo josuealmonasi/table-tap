@@ -1,6 +1,7 @@
 import { cents, time } from "./money-drawer-values.mjs";
 
-/** Independent joins matching the terminal ledger, including imported whole-sale voids. */
+/** Independent joins matching the terminal ledger: imported whole-sale voids, and Saldo's
+ *  terminal top-ups with what was given back there. */
 export function terminalLedger(rows, restaurant, currency) {
   const mine = r => r.restaurant_id === restaurant;
   const receipts = rows.payments.filter(p => mine(p) && p.currency === currency
@@ -12,7 +13,17 @@ export function terminalLedger(rows, restaurant, currency) {
       : order && Math.abs(Number(order.total) - Number(p.amount)) < 0.005 ? order.tip ?? 0 : 0;
     return { ...p, tip, payment_id: p.id, voided_at: legacyVoid ? order.cancelled_at ?? p.created_at : null };
   });
+  for (const f of (rows.saldo_fundings ?? []).filter(f => mine(f) && f.currency === currency && f.rail === "terminal" && f.status === "credited")) {
+    receipts.push({ id: f.id, payment_id: f.id, amount: f.amount_cents / 100, tip: 0, created_at: f.credited_at, recorded_at: f.credited_at, voided_at: null });
+  }
   const returns = [];
+  for (const x of (rows.saldo_refund_payouts ?? []).filter(x => mine(x) && x.currency === currency && x.method === "terminal")) {
+    const refund = rows.saldo_refunds.find(g => mine(g) && g.id === x.refund_id);
+    const charge = receipts.find(p => p.id === refund?.funding_id);
+    // No terminal charge behind it: an online top-up, debited whole by the bank.
+    returns.push({ id: `saldo:${x.id}`, payment_id: charge?.id ?? null, amount: x.amount_cents / 100, tip: 0,
+      created_at: charge?.created_at ?? new Date(time(x.paid_at) - 2 * 86_400_000).toISOString(), recorded_at: x.paid_at, returned_at: x.paid_at });
+  }
   for (const ra of rows.refund_allocations.filter(mine)) {
     const operation = rows.refund_operations.find(r => mine(r) && r.id === ra.operation_id
       && r.currency === currency && r.source === "terminal" && r.status === "succeeded" && r.completed_at);

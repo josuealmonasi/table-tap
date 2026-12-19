@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useT } from "@/lib/i18n/context";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { rememberSlotSettling } from "@/lib/slot-receipt-offer";
 import { rememberSettling } from "@/hooks/useReceiptOffer";
 

@@ -51,6 +51,29 @@ describe("the cancel dialog says what will really happen", () => {
     expect(w.done).toBe("orders.cancelledHandBack(MX$40.00)");
   });
 
+  it("says saldo goes back by itself, and asks a person only for the rest", () => {
+    expect(cancelWording(summary({ saldo: 80 }), money, t)).toEqual({
+      message: "orders.saldoCancelMsg(MX$80.00)", confirmKey: "orders.cancelRefund", done: "orders.cancelledSaldo",
+    });
+    const mixed = cancelWording(summary({ saldo: 40, cash: 60, pending: true }), money, t);
+    expect(mixed.message).toBe("orders.cashCancelMsg(MX$60.00) orders.saldoCancelMsg(MX$40.00)");
+    expect(mixed.done).toBe("orders.refundPendingDone");
+    expect(cancelWording(summary({ saldo: 40, terminal: 60 }), money, t).done).toBe("orders.cancelledHandBack(MX$60.00)");
+    for (const lang of [en, es]) expect(lang.orders.saldoCancelMsg).toContain("{amount}");
+  });
+
+  it("shows the review amount alongside any Stripe request and uses the review currency", () => {
+    const w = cancelWording(summary({ pending: true, refund: 60, review: [{ amount: 350, currency: "USD" }] }),
+      (amount, currency) => currency ? `${currency} ${amount}` : money(amount), t);
+    expect(w).toEqual({
+      message: "orders.refundMsg(MX$60.00) orders.reviewCancelMsg(USD 350)",
+      confirmKey: "orders.cancelOrder",
+      done: "orders.refundPendingDone",
+    });
+    expect(en.orders.reviewCancelMsg).toContain("{amount}");
+    expect(es.orders.reviewCancelMsg).toContain("{amount}");
+  });
+
   it("just cancels an order nobody paid", () => {
     expect(cancelWording(summary({ paid: false }), money, t)).toEqual({
       message: "orders.unpaidCancelMsg",
@@ -61,7 +84,7 @@ describe("the cancel dialog says what will really happen", () => {
 
   it("has every sentence it can say in both languages", () => {
     const keys = ["terminalCancelMsg", "withTableCancelMsg", "cancelHandBack", "cancelledHandBack",
-      "refundMsg", "cashCancelMsg", "cancelRefund", "cancelCashOrder", "cancelledRefunded", "cancelledCash"];
+      "refundMsg", "cashCancelMsg", "saldoCancelMsg", "cancelledSaldo", "cancelRefund", "cancelCashOrder", "cancelledRefunded", "cancelledCash"];
     for (const lang of [en, es]) {
       for (const k of keys) expect(lang.orders[k as keyof typeof lang.orders], k).toBeTruthy();
     }

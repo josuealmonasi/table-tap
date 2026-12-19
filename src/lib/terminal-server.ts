@@ -2,7 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { everyRow } from "@/lib/paged";
 import { subtractLocalDays } from "@/lib/day-window";
 import { orderCode } from "@/lib/types";
-import { depositDays, localDay, type DepositDay, type DepositRecord, type TerminalPayment } from "./terminal";
+import { depositDays, localDay, saleDayOf, signedDays, type DepositDay, type DepositRecord, type TerminalPayment } from "./terminal";
 
 /** The recent window; older unsigned days and late receipts remain visible. */
 export const TERMINAL_WINDOW_DAYS = 14;
@@ -15,6 +15,8 @@ export interface TerminalPaymentRow {
   ref: string | null;
   /** The sale it paid, as the board names it; null for a bill settled at a table. */
   code: string | null;
+  /** A balance top-up, not a sale. */
+  saldo: boolean;
   /** Its sale was cancelled and the charge voided on the terminal. */
   voided: boolean;
 }
@@ -56,13 +58,16 @@ export async function readTerminal(restaurantId: string, timeZone: string, now =
   // Read complete days, including old unreconciled sales and their allocations.
   // Joined through foreign keys in PostgreSQL, so no list of ids rides in the URL.
   // A creation-time window alone drops both a day's morning and offline recovery.
-  const [ledger, deposits] = await Promise.all([
+  const [ledger, deposits, loads] = await Promise.all([
     everyRow<PaymentRead>((a, b) => db.rpc("terminal_deposit_ledger_v1", { p_restaurant: restaurantId, p_currency: currency })
       .order("id").range(a, b), "the terminal's payments and returns"),
     everyRow<DepositRecord>((a, b) => db.from("terminal_deposits")
       .select("sales_day, currency, expected, received, note, recorded_by, created_at, payment_ids, return_ids, snapshot_at, fee_pct")
       .eq("restaurant_id", restaurantId).eq("currency", currency)
       .order("sales_day").range(a, b), "the deposits"),
+    everyRow<{ id: string }>((a, b) => db.from("saldo_fundings").select("id")
+      .eq("restaurant_id", restaurantId).eq("currency", currency).eq("rail", "terminal").eq("status", "credited")
+      .order("id").range(a, b), "the balance top-ups on the terminal"),
   ]);
   // Terminal charges taken before `since` whose sale was cancelled after it
   // are in this ledger too, so their later return can reach the next deposit.
@@ -73,12 +78,14 @@ export async function readTerminal(restaurantId: string, timeZone: string, now =
     .filter(d => d.day >= localDay(since, timeZone) || !d.deposit || d.late !== 0);
   const visible = new Set(days.map(d => d.day));
   const byDay: Record<string, TerminalPaymentRow[]> = {};
+  const signed = signedDays(deposits);
+  const topUps = new Set(loads.map(l => l.id));
   for (const p of rows.sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-    const day = localDay(p.created_at, timeZone);
+    const day = saleDayOf(p, timeZone, signed);
     if (!visible.has(day)) continue;
     (byDay[day] ??= []).push({
       id: p.id, at: p.created_at, amount: Number(p.amount), tip: Number(p.tip), ref: p.terminal_ref,
-      code: p.order_id ? orderCode(p.order_id) : null, voided: Boolean(p.voided_at) || ledger.filter(r => r.returned_at && r.payment_id === p.id).reduce((n, r) => n + Number(r.amount), 0) >= Number(p.amount),
+      code: p.order_id ? orderCode(p.order_id) : null, saldo: topUps.has(p.id), voided: Boolean(p.voided_at) || ledger.filter(r => r.returned_at && r.payment_id === p.id).reduce((n, r) => n + Number(r.amount), 0) >= Number(p.amount),
     });
   }
   return {

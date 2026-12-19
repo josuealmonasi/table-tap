@@ -26,7 +26,7 @@ const STATEMENTS_PER_RESTAURANT = 100;
 export async function POST(req: NextRequest): Promise<NextResponse> {
   // A statement is a message to a stranger's inbox with the restaurant's name
   // on it: few, so the code cannot be used to mail somebody a hundred times.
-  if (await isRateLimited(`account-mail:${clientKey(req)}`, 3, 600)) {
+  if (await isRateLimited(`account-mail:${clientKey(req)}`, 3, 600, "refuse")) {
     return await apiError("apiErr.tooManyWait", 429);
   }
   if (!mailConfigured()) return await apiError("apiErr.mailOff", 409);
@@ -49,8 +49,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // same stranger, from our sender; more addresses meant more allowances. Kept
   // on the account and the restaurant, never on the recipient: a limit on the
   // address typed would have to store something about a stranger's inbox.
-  if (await isRateLimited(`account-mail-account:${account.id}`, STATEMENTS_PER_ACCOUNT, 86_400)
-    || await isRateLimited(`account-mail-restaurant:${account.restaurant_id}`, STATEMENTS_PER_RESTAURANT, 86_400)) {
+  if (await isRateLimited(`account-mail-account:${account.id}`, STATEMENTS_PER_ACCOUNT, 86_400, "refuse")
+    || await isRateLimited(`account-mail-restaurant:${account.restaurant_id}`, STATEMENTS_PER_RESTAURANT, 86_400, "refuse")) {
     return await apiError("apiErr.tooManyWait", 429);
   }
 

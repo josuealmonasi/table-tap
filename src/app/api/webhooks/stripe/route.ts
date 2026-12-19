@@ -3,6 +3,8 @@ import { readStripeEvent } from "@/lib/stripe-webhook";
 import { applySubscription } from "@/lib/subscription-sync";
 import { enqueueCreatedFee } from "@/lib/refunds/created-fee";
 import type Stripe from "stripe";
+import { stripe } from "@/lib/stripe";
+import { stripeObjectId } from "@/lib/subscription-coverage";
 
 export const runtime = "nodejs";
 
@@ -28,11 +30,14 @@ export async function POST(req: NextRequest) {
     await enqueueCreatedFee(event!.data.object as Stripe.ApplicationFee);
   }
 
-  // A subscription started, changed tier, lapsed or ended. Every one of those
-  // arrives as the same event, and the subscription itself carries the truth —
-  // so there is one handler rather than one per transition.
+  // Invoice changes can change access even when Stripe keeps the same
+  // subscription status. Both event streams re-read the current evidence.
   if (event!.type.startsWith("customer.subscription.")) {
     await applySubscription(event!.data.object as Stripe.Subscription);
+  } else if (["invoice.paid", "invoice.payment_failed", "invoice.voided"].includes(event!.type)) {
+    const invoice = event!.data.object as Stripe.Invoice & { subscription?: string | Stripe.Subscription | null };
+    const subscription = stripeObjectId(invoice.parent?.subscription_details?.subscription ?? invoice.subscription);
+    if (subscription) await applySubscription(await stripe.subscriptions.retrieve(subscription));
   }
 
   return NextResponse.json({ received: true });

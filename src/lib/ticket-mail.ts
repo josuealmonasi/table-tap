@@ -10,8 +10,10 @@ export function ticketMail(
   const kept = (text: string) => text.split(copy.receiptFooter).join("");
   return {
     text: mailText([kept(receipt.text), "", copy.footer, "", `${copy.stopLabel}:`, copy.stop]),
+    // The receipt's footer promises the address is not kept; the card keeps
+    // it, so that line is replaced by the card's own, inside the slip.
     html: receipt.html
-      .replace(`<p style="margin-top:24px;color:#70707a;font-size:12px">${copy.receiptFooter.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`, "")
-      .replace(/<\/div>$/, `<p style="margin-top:24px;color:#70707a;font-size:12px">${escapeHtml(copy.footer)} <a style="color:#0e6e6e" href="${escapeHtml(copy.stop)}">${escapeHtml(copy.stopLabel)}</a></p>\n</div>`),
+      .replace(/<p data-receipt-footer[^>]*>[\s\S]*?<\/p>/, "")
+      .replace("<!--receipt-end-->", `<p style="margin:10px 0 0;text-align:center;font-size:12px;color:#70707a">${escapeHtml(copy.footer)} <a style="color:#0e6e6e" href="${escapeHtml(copy.stop)}">${escapeHtml(copy.stopLabel)}</a></p>`),
   };
 }

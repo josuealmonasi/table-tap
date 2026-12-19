@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 
 /**
@@ -10,7 +10,7 @@ import { useT } from "@/lib/i18n/context";
  * (own-row RLS); email and password go through Supabase auth, which handles
  * them safely — an email change must be confirmed from the new inbox.
  */
-export function useProfile(userId: string) {
+export function useProfile(userId: string, saveDigestAction: (enabled: boolean) => Promise<boolean>) {
   const supabase = createClient();
   const toast = useToast();
   const t = useT();
@@ -59,5 +59,19 @@ export function useProfile(userId: string) {
     return true;
   }
 
-  return { saving, saveName, saveEmail, savePassword };
+  const saveDigest = useCallback(async (digest: boolean): Promise<boolean> => {
+    setSaving(true);
+    try {
+      if (!await saveDigestAction(digest)) throw new Error("Digest preference refused");
+      toast(t("done.profileSaved"));
+      return true;
+    } catch {
+      toast(t("write.saveProfile"), "error");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [saveDigestAction, t, toast]);
+
+  return { saving, saveName, saveEmail, savePassword, saveDigest };
 }

@@ -1,4 +1,4 @@
-import { posSuspensionAnswer } from "@/lib/restaurant-suspension";
+import { RESTAURANT_CLOSING_CODE, RESTAURANT_SUSPENDED_CODE, queuedBeforeSuspension } from "@/lib/restaurant-suspension";
 import { after } from "next/server";
 import { drainTicketEmails } from "@/lib/ticket-email";
 import { saleCard } from "@/lib/loyalty/sale-card";
@@ -8,18 +8,21 @@ import { orderRequestScope } from "@/lib/order-request";
 import { readOfflineContext, contextCoveredSale } from "@/lib/offline-authority";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { rejectionMessage } from "@/lib/cart-rejection";
 import { jsonBody } from "@/lib/json-body";
-import { actingStaff } from "@/lib/api-guard";
+import { actingFrontOfHouseMember, actingStaff } from "@/lib/api-guard";
+import { recordOrderTaker } from "@/lib/order-taker";
 import { TAKES_COUNTER_ORDERS } from "@/lib/membership";
-import { frozenBlocks, planBlocks } from "@/lib/plan-guard";
+import { guardOrder } from "@/lib/order-guard";
 import { getPlan } from "@/lib/plan-server";
 import { can } from "@/lib/plan";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { capName, capNote } from "@/lib/notes";
-import { priceCart } from "@/lib/pricing";
-import { promotionsOnSale } from "@/lib/promotions-on-sale";
-import { toCartPromos } from "@/lib/promotions";
+import { priceTillCart, TILL_RESTAURANT } from "@/lib/till-pricing";
+import { logSpend } from "@/lib/saldo/after-spend";
+import { isUuid } from "@/lib/saldo/load-request";
+import { saldoRefusal } from "@/lib/saldo/refusal";
+import { spendRefusal } from "@/lib/saldo/route-refusal";
+import { settlementAnswer, type SaldoSettlement } from "@/lib/saldo/spend";
 import { raiseStockNotifications } from "@/lib/stock-service";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
@@ -30,8 +33,8 @@ import { stockDemand, toDemandPayload, parseReserveResult } from "@/lib/stock";
 import { saleReceipt } from "@/lib/pos-receipt";
 import { existingTicket, otherRestaurant, terminalRef, type PosSaleBody } from "@/lib/pos-sale";
 import { receiveOffline } from "@/lib/offline-intake";
-import { orderableNow } from "@/lib/checkout/orderable-now";
-import { verifiedLines } from "@/lib/checkout/verified-lines";
+import { collectingShiftId } from "@/lib/collecting-shift";
+import { ORDER_CATALOG_CHANGED_CODE } from "@/lib/order-catalog";
 
 export const runtime = "nodejs";
 
@@ -77,9 +80,10 @@ export async function POST(req: NextRequest) {
   // Receiving its money may queue a manager review after a freeze or downgrade;
   // the checks below still refuse new sales on that same plan.
   if (body.offline !== undefined) return await receiveOffline(actor, body);
-  const frozen = await frozenBlocks(actor.restaurantId);
-  if (frozen) return frozen;
-  const blocked = await planBlocks(actor.restaurantId, "pos");
+  // Every precondition of a new sale, in the till's order (ORDER_CHANNELS):
+  // a frozen subscription and the till tier, before the body is read.
+  const guard = guardOrder({ channel: "till", restaurantId: actor.restaurantId });
+  const blocked = await guard.access();
   if (blocked) return blocked;
   const { posRef, items, method } = body;
 
@@ -88,20 +92,33 @@ export async function POST(req: NextRequest) {
   if (typeof posRef !== "string" || !UUID.test(posRef) || !Array.isArray(items) || items.length === 0) {
     return await apiError("apiErr.invalidRequest", 400);
   }
-  if (method !== "cash" && method !== "card" && method !== "account") {
+  if (method !== "cash" && method !== "card" && method !== "account" && method !== "saldo") {
     return await apiError("apiErr.invalidRequest", 400);
+  }
+  // Paid with the customer's balance, all of it or with the rest in cash or on
+  // the terminal: the quote holds that part (/api/saldo/quote).
+  const saldoQuote = body.saldoQuote;
+  let spender: string | null = null;
+  if (saldoQuote !== undefined || method === "saldo") {
+    if (method === "account") return await spendRefusal("on_account");
+    if (body.collected !== undefined) return await spendRefusal("offline");
+    if (!isUuid(saldoQuote)) return await spendRefusal("quote");
+    // The database checks this login's role again as the balance is spent.
+    spender = (await actingFrontOfHouseMember())?.userId ?? null;
+    if (!spender) return await apiError("apiErr.forbidden", 403);
   }
   // "Ponlo en mi cuenta": the food goes out now and the account owes it. The
   // cashier ringing it is the approval; the account's ceiling is checked
   // under its lock, in the same transaction that creates the sale.
   const onAccount = method === "account";
-  if (onAccount) {
-    if (typeof body.accountId !== "string") return await apiError("apiErr.invalidRequest", 400);
-    const noAccounts = await planBlocks(actor.restaurantId, "openAccounts");
-    if (noAccounts) return noAccounts;
-  }
+  if (onAccount && typeof body.accountId !== "string") return await apiError("apiErr.invalidRequest", 400);
+  // An open account needs its tier; cash and card need nothing more here.
+  const payable = await guard.method({ pay: method === "saldo" ? "cash" : method });
+  if (payable.refused) return payable.refused;
 
   const db = createAdminClient();
+  // The drawer this cash goes into, captured as the sale starts.
+  const cashShift = method === "cash" ? await collectingShiftId(db, actor.restaurantId) : null;
 
   // The same sale, sent twice. Answer with the ticket that already exists
   // rather than ringing it again — and only this restaurant's ticket.
@@ -115,46 +132,28 @@ export async function POST(req: NextRequest) {
   // restaurant, which is what makes that safe.
   const { data: restaurant } = await db
     .from("restaurants")
-    .select("id, name, currency, tax_pct, service_pct, service_enabled, timezone, low_stock_threshold, low_stock_alerts_enabled, suspended_at")
+    .select(TILL_RESTAURANT)
     .eq("id", actor.restaurantId)
     .single();
   if (!restaurant) return await apiError("apiErr.forbidden", 403);
-  // Suspended: no new sale; money already collected is kept (posSuspensionAnswer).
-  const suspendedAnswer = await posSuspensionAnswer(restaurant.suspended_at,
-    body.collected === undefined ? null : offlineCharge(body.collected)?.at ?? null);
-  if (suspendedAnswer) return suspendedAnswer;
+  // Closing; suspended (no new sale, but money already collected is kept:
+  // posSuspensionAnswer); and only a menu serving now, as on a diner's phone.
+  const closed = await guard.state(db, restaurant, {
+    held: body.collected !== undefined,
+    collectedAt: body.collected === undefined ? null : offlineCharge(body.collected)?.at ?? null,
+    queuedBefore: () => queuedBeforeSuspension(db, actor.restaurantId, posRef, restaurant.suspended_at),
+  });
+  if (closed) return closed;
 
-  // Only what the restaurant is actually serving right now: a cashier should
-  // not be able to ring a dish from a menu that closed at lunch. The same
-  // decision the diner's own menu makes, from the same function.
-  const { closedNow, onOpenMenu } = await orderableNow(db, actor.restaurantId);
-  if (closedNow) return await apiError("apiErr.closedNow", 409);
-
-  // Priced from the database by the same function checkout uses, so a dish
+  // Priced from the database by the same guard checkout uses, so a dish
   // cannot be one price at the counter and another on a phone.
-  const promotions = await promotionsOnSale(db, actor.restaurantId);
-  const result = await verifiedLines(db, actor.restaurantId, { items, promotions, onOpenMenu });
-  if (!result.ok) {
-    if (!result.rejection) return await apiError("apiErr.verifyItems", 400);
-    const { key, vars } = rejectionMessage(result.rejection);
-    return await apiError(key, 400, vars);
-  }
+  const result = await guard.lines(items);
+  if (result.refused) return result.refused;
+  const { promotions } = result;
   const verified = result.lines;
 
-  // No coupon: a code is the diner's to spend, not the till's to apply. The
-  // tip and the service charge come from the same `priceCart` the diner's own
-  // cart runs — two ways to price the same sale is the bug this shares code to
-  // avoid, and an exact tip is capped there rather than trusted from here.
-  const pricing = priceCart({
-    items: verified,
-    servicePct: restaurant.service_pct,
-    serviceEnabled: restaurant.service_enabled,
-    // On an account there is no tip yet: it is left when the account is paid.
-    tipPct: onAccount ? 0 : Number(body.tipPct) || 0,
-    tipAmount: !onAccount && typeof body.tipAmount === "number" ? body.tipAmount : undefined,
-    coupon: null,
-    promos: toCartPromos(promotions),
-  });
+  // On an account there is no tip yet: it is left when the account is paid.
+  const pricing = priceTillCart(verified, promotions, restaurant, onAccount ? {} : body);
 
   // Only at the counter. The flag means "needs no preparation", and the
   // counter is the one place where that also means already delivered — a
@@ -187,12 +186,13 @@ export async function POST(req: NextRequest) {
       return await apiError("apiErr.offlineCollector", 409, undefined, { held: true });
     }
   }
-  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode);
+  const loyalty = await saleCard(actor.restaurantId, body.loyaltyCode, false, body.loyaltyAttachment);
   if (loyalty.error) return loyalty.error;
   const common = {
     p_restaurant: actor.restaurantId, p_ref: posRef, p_actor: actor.email, p_status: finalStatus,
     p_threshold: Number(restaurant.low_stock_threshold) || 0,
     p_inventory: Boolean(plan && can(plan.limits, "inventory")),
+    p_revision: result.catalogRevision,
     p_demand: toDemandPayload(stockDemand(verified)),
     p_order: {
       loyalty_card_id: loyalty.cardId,
@@ -209,21 +209,34 @@ export async function POST(req: NextRequest) {
   // Nothing of this reaches Stripe, so there is no application fee to take:
   // the subscription is what pays for the till (`platform_fee` is 0 in SQL).
   const { data: ticket, error } = onAccount
-    ? await db.rpc("ring_pos_account_v2", { ...common, p_account: body.accountId })
-    : await db.rpc("ring_pos_sale_v2", {
-        ...common, p_method: method, p_at: null,
+    ? await db.rpc("ring_pos_account_v5", { ...common, p_account: body.accountId })
+    : saldoQuote !== undefined
+    ? await db.rpc("ring_pos_saldo_sale_v1", {
+        ...common, p_quote: saldoQuote, p_user: spender, p_cash_shift: cashShift,
+        p_method: method === "saldo" ? null : method,
+        p_terminal: method === "card" ? terminalRef(body.terminalRef) : null,
+      })
+    : await db.rpc("ring_pos_sale_v5", {
+        ...common, p_method: method, p_cash_shift: cashShift,
         p_terminal: method === "card" ? terminalRef(body.terminalRef) : null,
       });
   // The transaction owns cleanup: a lost response may already have committed.
+  if (error?.code === RESTAURANT_CLOSING_CODE) return await guard.refuseClosing();
+  if (error?.code === ORDER_CATALOG_CHANGED_CODE) return await guard.refuseCatalogChanged();
+  if (error?.code === RESTAURANT_SUSPENDED_CODE) {
+    return await apiError("apiErr.restaurantSuspended", 409, undefined, { held: !onAccount });
+  }
+  const refusedSaldo = saldoQuote !== undefined ? saldoRefusal(error) : null;
+  if (refusedSaldo) return await spendRefusal(refusedSaldo);
   if (error || !ticket) return await apiError("apiErr.orderCreate", 503);
   if (ticket.outcome === "stock") {
-    return NextResponse.json({ short: parseReserveResult(ticket).short, code: "outOfStock" }, { status: 409 });
+    return await guard.refuseShortStock(parseReserveResult(ticket).short);
   }
   if (ticket.outcome !== "settled") {
     // Every account refusal is final, including the currency one: answered
     // as `held`, the till kept the refused account request and sent it
     // again even when the cashier then chose cash.
-    if (onAccount && ["limit", "limit_currency", "closed", "stale", "paying", "partly_paid", "mixed_currency"].includes(ticket.outcome)) {
+    if (onAccount && ["limit", "limit_currency", "limit_unapproved", "closed", "stale", "paying", "partly_paid", "mixed_currency"].includes(ticket.outcome)) {
       return await chargeRefusal(ticket as Exclude<ChargeResult, { outcome: "charged" }>, restaurant.currency);
     }
     // A reference that belongs to another order, here or anywhere: refused,
@@ -236,6 +249,8 @@ export async function POST(req: NextRequest) {
   if (parseReserveResult({ ok: true, low: ticket.low }).low.some(w => w.stock === 0)) invalidatePublicMenu(actor.restaurantId);
   if (ticket.repeat) return NextResponse.json({ ...ticket, code: orderCode(ticket.orderId) });
   const order = { id: ticket.orderId as string };
+  // The cashier's name goes on the ticket (owner, 2026-12-08).
+  await recordOrderTaker(db, actor.restaurantId, order.id, actor.email);
   if (restaurant.low_stock_alerts_enabled) {
     await raiseStockNotifications(actor.restaurantId, parseReserveResult({ ok: true, low: ticket.low }).low);
   }
@@ -251,7 +266,9 @@ export async function POST(req: NextRequest) {
   // other. `pnpm money` compares `bill/paid` rows with the payments they
   // should match; filing a counter sale anywhere else made the two records of
   // the same cash disagree by exactly the counter's takings.
-  await logEvent({
+  const bySaldo = ticket.saldo as SaldoSettlement | undefined;
+  if (bySaldo) await logSpend(actor, bySaldo, { code: orderCode(order.id) });
+  else await logEvent({
     restaurantId: actor.restaurantId,
     actor: actor.email,
     entity: "bill",
@@ -271,7 +288,8 @@ export async function POST(req: NextRequest) {
     verified,
     pricing,
     restaurant,
-    method,
+    // Two tenders have no single name, as a table paid in parts has none.
+    method: bySaldo && bySaldo.rest_cents > 0 ? null : method,
     body,
   });
 
@@ -280,6 +298,7 @@ export async function POST(req: NextRequest) {
     code: orderCode(order.id as string),
     total: pricing.total,
     currency: restaurant.currency, method,
+    ...(bySaldo ? { saldo: settlementAnswer(bySaldo) } : {}),
     // What the device waits for before it lets go of its held copy.
     settled: true,
     receipt,

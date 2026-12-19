@@ -1,5 +1,5 @@
 import type { createClient } from "@/lib/supabase/client";
-import type { useToast } from "@/components/ui/Toast";
+import type { useToast } from "@/components/ui/Toast.react-component";
 import { reorderRows, type Reorderable, type ReorderTable } from "@/lib/menu-data";
 import { parsePlanLimit, planLimitText } from "@/lib/plan-error";
 import { planLabel } from "@/lib/plan";

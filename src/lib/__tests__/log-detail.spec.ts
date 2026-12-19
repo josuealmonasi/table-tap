@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { entitiesNamedBy } from "@/lib/log-detail";
+import { readFileSync } from "node:fs";
 
 describe("searching by the name shown on the row", () => {
   // The column stores "settings"; the row shows "Ajustes". Without this, typing
@@ -40,4 +41,15 @@ describe("searching by the name shown on the row", () => {
     expect(entitiesNamedBy("demo@tabletap.shop", es)).toEqual([]);
     expect(entitiesNamedBy("   ", es)).toEqual([]);
   });
+});
+
+const read = (file: string) => readFileSync(file, "utf8");
+
+it("an opened account is found again from its log row", async () => {
+  // The parser must read what logDetail writes.
+  const { logDetail } = await import("@/lib/log-detail");
+  const id = "6b1f0c2e-0000-4000-8000-000000000001";
+  const detail = logDetail({ name: "Ana López", link: id });
+  expect(/(?:^| )link=([0-9a-f-]{36})(?: |$)/.exec(detail)?.[1]).toBe(id);
+  expect(read("src/lib/staff-removal.ts")).toContain("/(?:^| )link=([0-9a-f-]{36})(?: |$)/");
 });

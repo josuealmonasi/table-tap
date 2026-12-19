@@ -12,6 +12,17 @@ const redemption = (over: Row = {}) => ({ id: "use", restaurant_id: "r1", order_
 const read = () => reportDiscounts({ from: f.from } as never, "r1", "MXN", since, until);
 beforeEach(() => { f = returnFixture(); f.tables.orders = []; f.tables.coupon_redemptions = []; });
 
+it.each(["apply_bill_discount_v3", "approve_discount_request_v4"])("%s timestamps the redemption after locking and writing the shares", name => {
+  const sql = readFileSync("supabase/schema.sql", "utf8");
+  const writer = sql.split(`function public.${name}(`)[1]?.split("$$;")[0] ?? "";
+  const clock = writer.indexOf("v_confirmed_at := clock_timestamp()");
+  expect(clock).toBeGreaterThan(writer.indexOf("lock_restaurant_money(p_restaurant)"));
+  expect(clock).toBeGreaterThan(writer.indexOf("if v_allocated <> p_amount"));
+  expect(clock).toBeLessThan(writer.indexOf("insert into coupon_redemptions"));
+  expect(writer).toMatch(/values \([^\n]+p_amount, v_confirmed_at\)/);
+  if (name.startsWith("approve")) expect(writer).toContain("decided_at = v_confirmed_at");
+});
+
 it("counts checkout item, product and coupon savings once with or without its redemption", async () => {
   f.tables.orders = [order()];
   expect(await read()).toBe(60);
@@ -59,7 +70,7 @@ it("refuses to publish a partial discount total when durable evidence cannot be 
 
 it("staff grants and checkout store the evidence in the same SQL transaction as the order changes", () => {
   const schema = readFileSync("supabase/schema.sql", "utf8");
-  for (const name of ["apply_bill_discount", "approve_discount_request_v2", "create_order_intent"]) {
+  for (const name of ["apply_bill_discount_v2", "approve_discount_request_v3", "create_order_intent"]) {
     const start = schema.indexOf(`create or replace function public.${name}(`);
     const body = schema.slice(start, schema.indexOf("$$;", start));
     expect(body, name).toContain("insert into coupon_redemptions");

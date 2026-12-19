@@ -23,7 +23,7 @@ export interface FeePayment {
   stripe_account_id?: string | null;
   /** Provider processing fee allocated to this row, in its collected currency. */
   processing_fee?: number;
-  method: "card" | "cash";
+  method: "card" | "cash" | "saldo";
   /** Set when Stripe took it; a card with none was the restaurant's own terminal. */
   stripe_payment_intent: string | null;
 }
@@ -31,7 +31,8 @@ export interface FeePayment {
 /** What one payment cost to take. */
 export function paymentFee(p: FeePayment, terminalPct: number): number {
   const amount = Number(p.amount);
-  if (p.method === "cash") return 0;
+  // A balance was paid for when it was loaded; spending it costs nothing more.
+  if (p.method === "cash" || p.method === "saldo") return 0;
   if (p.stripe_payment_intent && p.processing_fee !== undefined) return p.processing_fee;
   if (p.stripe_payment_intent && p.currency && p.currency !== "MXN") throw new Error("Processing fee evidence required");
   if (p.stripe_payment_intent) return (amount * (STRIPE_PCT / 100) + STRIPE_FIXED) * (1 + FEE_IVA_PCT / 100);
@@ -47,6 +48,7 @@ export interface FeeRate {
   cash: number;
   online: number;
   terminal: number;
+  saldo: number;
 }
 
 /**
@@ -61,6 +63,7 @@ export function feeRate(payments: FeePayment[], platformFees: number, terminalPc
   let cash = 0;
   let online = 0;
   let terminal = 0;
+  let saldo = 0;
   const charged = new Set<string>();
   for (const p of payments) {
     const amount = Number(p.amount);
@@ -69,8 +72,9 @@ export function feeRate(payments: FeePayment[], platformFees: number, terminalPc
     if (p.stripe_payment_intent && p.processing_fee === undefined && charged.has(p.stripe_payment_intent)) fees -= STRIPE_FIXED * (1 + FEE_IVA_PCT / 100);
     if (p.stripe_payment_intent) charged.add(p.stripe_payment_intent);
     if (p.method === "cash") cash += amount;
+    else if (p.method === "saldo") saldo += amount;
     else if (p.stripe_payment_intent) online += amount;
     else terminal += amount;
   }
-  return { rate: takings > 0 ? fees / takings : 0, takings, fees, cash, online, terminal };
+  return { rate: takings > 0 ? fees / takings : 0, takings, fees, cash, online, terminal, saldo };
 }

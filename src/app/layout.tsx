@@ -1,26 +1,27 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import { isFacturasOnlyRole } from "@/lib/facturas-access";
 import { getMembership } from "@/lib/membership";
 import { getPlatformAdmin } from "@/lib/admin";
-import Navbar from "@/components/layout/Navbar";
-import FrozenBanner from "@/components/dashboard/plan/FrozenBanner";
-import TrialBanner from "@/components/dashboard/plan/TrialBanner";
+import Navbar from "@/components/layout/Navbar.react-component";
+import FrozenBanner from "@/components/dashboard/plan/FrozenBanner.react-component";
+import TrialBanner from "@/components/dashboard/plan/TrialBanner.react-component";
 import { trialNotice } from "@/lib/trial-notice";
-import SuspendedBanner from "@/components/dashboard/SuspendedBanner";
+import SuspendedBanner from "@/components/dashboard/SuspendedBanner.react-component";
 import { dashboardFrozen } from "@/lib/plan";
 import type { PlanStatus } from "@/lib/plan";
-import SectionNav from "@/components/layout/SectionNav";
-import TermsGate from "@/components/legal/TermsGate";
+import SectionNav from "@/components/layout/SectionNav.react-component";
+import TermsGate from "@/components/legal/TermsGate.react-component";
 import { needsTerms } from "@/lib/legal";
-import Footer from "@/components/layout/Footer";
-import { ToastProvider } from "@/components/ui/Toast";
+import Footer from "@/components/layout/Footer.react-component";
+import { ToastProvider } from "@/components/ui/Toast.react-component";
 import { LocaleProvider } from "@/lib/i18n/context";
 import { getLocale } from "@/lib/i18n/server";
 import { NAV_FEATURES } from "@/lib/nav";
 import { getPlan } from "@/lib/plan-server";
 import { can, type PlanFeature } from "@/lib/plan";
-import ServiceWorkerRegistrar from "@/components/pwa/ServiceWorkerRegistrar";
+import ServiceWorkerRegistrar from "@/components/pwa/ServiceWorkerRegistrar.react-component";
 import { createClient } from "@/lib/supabase/server";
 import { currentUser } from "@/lib/current-user";
 import { privateCacheIdentity } from "@/lib/private-cache-identity";
@@ -58,14 +59,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const locale = await getLocale();
   const user = membership ? await currentUser() : null;
   const session = membership ? (await (await createClient()).auth.getSession()).data.session : null;
-  // Membership was checked with getUser. A cookie alone cannot label a private page.
-  const cacheIdentity = membership && user?.id === session?.user.id
-    ? privateCacheIdentity(session, membership.restaurant.id, membership.role)
+  // Membership was checked with getUser. A cookie alone cannot label a private
+  // page: the label is refused unless the token is that verified user's.
+  const cacheIdentity = membership && user
+    ? privateCacheIdentity(session, membership.restaurant.id, membership.role, user.id)
     : null;
 
   // Which areas this tier includes at all. Read once here so the drawer, the
   // section bar and the home tiles cannot disagree about what exists.
-  const plan = membership ? await getPlan(membership.restaurant.id) : null;
+  const facturasOnly = isFacturasOnlyRole(membership?.role);
+  const plan = membership && !facturasOnly ? await getPlan(membership.restaurant.id) : null;
   // Derived, not listed. This named "pos" and nothing else, so the next tiered
   // area added to the nav was filtered out of it by a line that had no idea the
   // area existed — the link simply never appeared, on a plan that includes it.
@@ -95,7 +98,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                     features={features}
                   />
                 )}
-                {membership && (
+                {membership && !facturasOnly && (
                   <SectionNav role={membership.role} features={features} />
                 )}
                 {admin && <SectionNav role="admin" />}
@@ -140,7 +143,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 dinner over a contract with their restaurant would be absurd. */}
             {membership?.role === "owner" &&
               needsTerms(membership.restaurant.terms_version) && <TermsGate />}
-            <main style={{ flex: 1 }}>{children}</main>
+            <main className="tt-flex-1">{children}</main>
             <Footer />
           </ToastProvider>
         </LocaleProvider>

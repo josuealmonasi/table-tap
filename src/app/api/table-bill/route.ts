@@ -3,8 +3,7 @@ import { PaymentAttributionRequired } from "@/lib/payment-coverage";
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { actingFrontOfHouse } from "@/lib/api-guard";
-import { fetchCounterBill, fetchTableBill } from "@/lib/bill-data";
-import { tableOutstanding } from "@/lib/table-outstanding";
+import { fetchCounterBill, fetchStaffTableBill } from "@/lib/bill-data";
 import { unpaidOrders } from "@/lib/table-bill";
 import { billTotal } from "@/lib/table-balance";
 import { summary } from "@/lib/part-payment";
@@ -43,10 +42,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // scoped to the caller's restaurant just like the table: another business's
     // id finds nothing.
     if (tableId) {
-      const [orders, outstanding] = await Promise.all([
-        fetchTableBill(actor.restaurantId, tableId, "staff"),
-        tableOutstanding(actor.restaurantId, tableId),
-      ]);
+      const { orders, outstanding } = await fetchStaffTableBill(actor.restaurantId, tableId);
       // The rows themselves are already in `orders`, in the shape the bill
       // screen wants; only the arithmetic goes back a second time.
       return NextResponse.json({

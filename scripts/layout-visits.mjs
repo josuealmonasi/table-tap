@@ -91,10 +91,11 @@ export async function dinerVisit({ ctx, tab, phase, log }, { lang, flow, base, r
   // Spanish no matter what and only the cookie changes it. Setting the browser
   // `locale` and believing it was English measured Spanish twice.
   await ctx.addCookies([{ name: "tt-locale", value: lang, url: base }]);
-  // Most flows start at the table. One does not: the tracker has its own
-  // URL, so it says where it begins.
-  const start = flow.at ? `${base}${flow.at.replace(":orderId", anyOrder ?? "")}` : `${base}/r/${r.id}/t/${table.id}`;
-  if (flow.at && !anyOrder) throw new Error("no order in the demo data to track");
+  // Flows with their own URL provide the route and its fixture parameters.
+  const start = flow.at
+    ? `${base}${flow.at.replace(":restaurantId", r.id).replace(":orderId", anyOrder ?? "")}`
+    : `${base}/r/${r.id}/t/${table.id}`;
+  if (flow.at?.includes(":orderId") && !anyOrder) throw new Error("no order in the demo data to track");
   const pending = trackData(tab);
   await navigate(tab, start, phase, pending);
   for (const step of flow.steps) {
@@ -126,6 +127,7 @@ export async function dinerVisit({ ctx, tab, phase, log }, { lang, flow, base, r
     await phase("readiness", () => ready(tab, { pending }));
   }
   await phase("readiness", () => ready(tab, { pending, expect: flow.expect?.[lang] }));
+  if (flow.readySelector) await phase("readiness", () => tab.waitForSelector(flow.readySelector, { state: "visible" }));
   let failures = await look(tab, `diner ${lang} · ${flow.name}`, phase, log);
   if (flow.escape !== undefined) {
     // Escape answers the topmost dialog only. Before S24 the sheets ignored it,

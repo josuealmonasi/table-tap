@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import LegalDoc from "@/components/legal/LegalDoc";
+import LegalDoc from "@/components/legal/LegalDoc.react-component";
 import { PRIVACY_ES, PRIVACY_ES_META } from "@/lib/legal/privacy-es";
 
 export const metadata: Metadata = { title: "Aviso de Privacidad · TableTap" };

@@ -29,3 +29,11 @@ export function statusMeta(status: OrderStatus): { labelKey: string; color: stri
   // has never heard of — a migration ahead of a deploy. Better grey than blank.
   return STATUS_META[status] ?? STATUS_META.completed;
 }
+
+/** Orders that are done with — served and settled, or cancelled. What history lists. */
+export const CLOSED_STATUSES: readonly OrderStatus[] = ["completed", "cancelled"];
+
+/** Not closed yet: a code search in history can reach an order the board is still working. */
+export function stillOpen(status: OrderStatus): boolean {
+  return !CLOSED_STATUSES.includes(status);
+}

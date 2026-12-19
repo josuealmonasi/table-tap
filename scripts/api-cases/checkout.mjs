@@ -133,6 +133,29 @@ export function checkoutCounterCases(fx) {
       expect: [400] },
     { name: "POST /api/receipt", as: "diner", method: "POST", path: "/api/receipt",
       body: { orderId: paidOrder, email: "nobody@tabletap.shop" }, expect: [200, 400, 409, 503] },
+    // "Imprimir o guardar recibo" for an order paid online: needs no mail
+    // provider, so unlike the case above it can only pass by doing its job.
+    { name: "POST /api/receipt (print a paid order)", as: "diner", method: "POST", path: "/api/receipt",
+      body: { orderId: paidOrder, delivery: "print" }, expect: [200],
+      check: d => (typeof d.html === "string" && d.html.length > 0) || `answered ${JSON.stringify(d).slice(0, 80)}` },
+    // Back from Stripe before its webhook (2026-12-01): the diner read "No
+    // encontrado". A card order still being confirmed answers 409 settling,
+    // which the dialog waits out — never 404.
+    { name: "POST /api/receipt (a card payment Stripe has not confirmed yet)", as: "diner", method: "POST",
+      path: "/api/receipt",
+      arrange: async f => {
+        const { data, error } = await f.admin.from("orders").insert({
+          restaurant_id: r, table_id: null, table_label: null, note: MARK, status: "pending_payment", paid: false,
+          items: [{ itemId: dish.id, name: dish.name, price: Number(dish.price), qty: 1, emoji: "🍽️", mods: {} }],
+          subtotal: Number(dish.price), service_fee: 0, tip: 0, tax_pct: 0, discount: 0, total: Number(dish.price),
+        }).select("id").single();
+        if (error) throw new Error(`could not create the settling order: ${error.message}`);
+        f.settlingOrder = data.id;
+        return async () => { await f.admin.from("orders").delete().eq("id", data.id).eq("restaurant_id", r); };
+      },
+      body: async f => ({ orderId: f.settlingOrder, delivery: "print" }),
+      expect: [409], expectError: /confirmando tu pago|confirming your payment/i,
+      check: d => d.settling === true || `answered ${JSON.stringify(d).slice(0, 80)}` },
   ];
 }
 

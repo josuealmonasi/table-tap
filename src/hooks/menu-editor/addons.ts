@@ -36,7 +36,7 @@ export function addonActions(ctx: EditorContext) {
   /** Bulk delete: removes any mix of products and extras in one call. */
   const deleteItems = (ids: string[]) => ids.length ? run(
     "write.deleteSelected",
-    supabase.from("menu_items").delete({ count: "exact" }).in("id", ids).select("id"),
+    supabase.rpc("delete_menu_items_v1", { p_restaurant: restaurantId, p_items: ids }, { count: "exact" }),
     undefined,
     ids.length,
   ) : Promise.resolve(false);

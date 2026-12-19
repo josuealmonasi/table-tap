@@ -20,7 +20,7 @@ vi.mock("react", () => ({
 vi.mock("@/hooks/useOnline", () => ({ useOnline: () => ({ online: false }) }));
 vi.mock("@/hooks/useBadges", () => ({ badgesChanged: vi.fn() }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => {
   const channel = {
     on: (_kind: string, options: { table: string; event: string; filter: string }, receive: (p: Change) => void) => {

@@ -1,12 +1,11 @@
-import { loyaltyOn } from "@/lib/loyalty/server";
 import { redirect } from "next/navigation";
 import { getMembership, TAKES_TABLE_ORDERS } from "@/lib/membership";
 import { getPlan, allPlans } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { loadOrderingData, unwrap } from "@/lib/ordering-data";
-import TableOrderScreen from "@/components/dashboard/waiter/TableOrderScreen";
-import PlanLock from "@/components/dashboard/plan/PlanLock";
+import { loadOrderingData } from "@/lib/ordering-data";
+import { readWaiterTables } from "@/lib/read-waiter-tables";
+import TableOrderScreen from "@/components/dashboard/waiter/TableOrderScreen.react-component";
+import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
 
 export const dynamic = "force-dynamic";
 
@@ -50,18 +49,11 @@ export default async function TableOrderPage() {
   // the history search.
   // A failed read is not a restaurant with no tables: the pad would have had
   // nowhere to send an order.
-  const tables = unwrap(
-    await createAdminClient()
-      .from("restaurant_tables")
-      .select("id, label")
-      .eq("restaurant_id", membership.restaurant.id)
-      .order("label"),
-    "the tables",
-  );
+  const tables = await readWaiterTables(membership.restaurant.id);
 
   return (
     <TableOrderScreen
-      loyalty={await loyaltyOn(membership.restaurant.id, plan.limits)}
+      loyalty={data.staffLoyalty}
       restaurant={data.restaurant}
       categories={data.categories}
       items={data.items}
@@ -71,7 +63,7 @@ export default async function TableOrderPage() {
       combos={data.combos}
       closedNow={data.closedNow}
       dietaryTags={data.dietaryTags}
-      tables={(tables ?? []) as { id: string; label: string }[]}
+      tables={tables}
     />
   );
 }

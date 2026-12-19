@@ -26,6 +26,8 @@ const LEGACY_KEY = "tt-offline-sales";
 
 export interface HeldSale {
   loyaltyCode?: string;
+  loyaltyAttachment?: string;
+  loyaltyLabel?: string;
   /** A declined email stays declined if the sale has to be sent again. */
   skipTicketEmail?: boolean;
   /** The till's reference, which becomes the sale's id: sent twice, rung once. */
@@ -45,6 +47,11 @@ export interface HeldSale {
   customerName?: string;
   note?: string;
   terminalRef?: string;
+  /**
+   * A cash sale: the shift this till had open when it was taken, which holds
+   * the money. Absent when none was open, and on sales held by older tills.
+   */
+  cashShiftId?: string;
   /**
    * The currency it was charged in. Absent on a sale held by a till from
    * before this was recorded.
@@ -144,10 +151,11 @@ export function markHeldError(posRef: string, restaurantId: string, error: strin
 export function replayBody(sale: HeldSale): Record<string, unknown> {
   return {
     loyaltyCode: sale.loyaltyCode,
+    loyaltyAttachment: sale.loyaltyAttachment,
     skipTicketEmail: sale.skipTicketEmail,
     posRef: sale.posRef, restaurantId: sale.restaurantId, items: sale.items, method: sale.method,
     tipPct: sale.tipPct, tipAmount: sale.tipAmount, customerName: sale.customerName, note: sale.note,
-    terminalRef: sale.terminalRef, currency: sale.currency, collectorContext: sale.collectorContext, noReceipt: true,
+    terminalRef: sale.terminalRef, cashShiftId: sale.cashShiftId, currency: sale.currency, collectorContext: sale.collectorContext, noReceipt: true,
     offline: { at: sale.at, ...sale.charge, ...(sale.preparationPending !== undefined ? { preparationPending: sale.preparationPending } : {}) },
   };
 }

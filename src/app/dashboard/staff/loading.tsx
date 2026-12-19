@@ -1,11 +1,11 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 import {
   FormSkeleton,
   LogRowsSkeleton,
   SectionSkeletonCard,
   StaffTableSkeleton,
-} from "@/components/ui/DashSkeletons";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+} from "@/components/ui/DashSkeletons.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 /**
  * Shaped like the Staff page: team table + add-login form, then the activity
@@ -25,8 +25,8 @@ export default function StaffLoading() {
         <div className="tt-cols">
           <SectionSkeletonCard headWidth={120}>
             <StaffTableSkeleton rows={3} />
-            <div style={{ marginTop: 16 }}>
-              <Skeleton width={130} height={15} style={{ marginBottom: 12 }} />
+            <div className="tt-mt-4">
+              <Skeleton width={130} height={15} className="tt-mb-3" />
               <FormSkeleton fields={3} />
             </div>
           </SectionSkeletonCard>

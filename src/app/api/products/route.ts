@@ -11,12 +11,11 @@ import { createClient } from "@/lib/supabase/server";
 import { duplicateModifierLabels } from "@/lib/clean-modifiers";
 import { modifierEditBlocks } from "@/lib/costs/modifier-edit";
 import { uuidOf } from "@/lib/costs/guard";
+import { isProductStock } from "@/lib/product-stock";
 
 export const runtime = "nodejs";
 const FIELDS = new Set(["name", "description", "price", "image_url", "emoji", "popular",
   "modifiers", "dietary", "discount_pct", "skips_kitchen", "category_id"]);
-const count = (value: unknown): value is number | null => value === null ||
-  (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 2147483647);
 
 /** A description or price edit never writes the stock a form opened with. */
 export async function PATCH(req: NextRequest): Promise<NextResponse> {
@@ -43,7 +42,7 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     if (!id && body.categoryId != null && !categoryId) return await apiError("apiErr.invalidRequest", 400);
     if (!id && "stock" in input) {
       const stock = (input as { stock?: unknown }).stock;
-      if (!count(stock)) return await apiError("apiErr.invalidRequest", 400);
+      if (!isProductStock(stock)) return await apiError("apiErr.invalidRequest", 400);
       if (stock !== null) {
         const blocked = await planBlocks(actor.restaurantId, "inventory");
         if (blocked) return blocked;
@@ -90,7 +89,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (blocked) return blocked;
   const body = await jsonBody<{ id?: unknown; stock?: unknown; expectedStock?: unknown; expectedEpoch?: unknown }>(req);
   const id = uuidOf(body?.id);
-  if (!id || !body || !count(body.stock) || !count(body.expectedStock) ||
+  if (!id || !body || !isProductStock(body.stock) || !isProductStock(body.expectedStock) ||
     typeof body.expectedEpoch !== "number" || !Number.isInteger(body.expectedEpoch) || body.expectedEpoch < 0 || body.expectedEpoch > 2147483647) {
     return await apiError("apiErr.invalidRequest", 400);
   }

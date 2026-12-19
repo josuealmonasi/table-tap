@@ -12,6 +12,7 @@
 // Visits are on real past days and stamped by the people who work the floor,
 // the way the scanner writes them: one per card per day, never by the kitchen.
 // ============================================================================
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 import { randomBytes } from "node:crypto";
 import { bulkInsert } from "./menu-catalog.mjs";
 import { SEED_STOP_TOKEN } from "./seed-stop-token.mjs";
@@ -85,6 +86,17 @@ export async function seedLoyalty(pg, rid) {
       ["card_id", "restaurant_id", "visit_day", "actor_email", "created_at"],
       days.map((day, i) => [card.id, rid, day, FLOOR[i % FLOOR.length], `${day}T20:00:00Z`]),
     );
+    // Stamps by hand (backlog 115): one added and one taken back, so the
+    // history shows both and the card's standing is what its visits say.
+    if (stage.visits === 1) {
+      await bulkInsert(
+        pg,
+        "loyalty_adjustments",
+        ["card_id", "restaurant_id", "delta", "reason", "actor_email", "created_at"],
+        [[card.id, rid, 1, "Till missed a visit", DEMO_SUPPORT_EMAIL, `${days[0]}T21:00:00Z`],
+          [card.id, rid, -1, "Stamped twice", DEMO_SUPPORT_EMAIL, `${days[0]}T21:05:00Z`]],
+      );
+    }
     if (stage.spent.length > 0) {
       // Each spent on the visit that reached it, by whoever was at the till.
       // `days` runs newest first, so the visit that made N is days[len - N].

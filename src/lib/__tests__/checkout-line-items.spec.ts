@@ -25,3 +25,9 @@ describe("what Stripe Checkout lists and charges", () => {
     expect(checkoutLineItems({ verified: [taco], currency: "mxn", serviceFee: 0, servicePct: 10, tip: 0, tipLabel: "Tip" })).toHaveLength(1);
   });
 });
+
+it("checkout generates Spanish service and tip labels", () => {
+  const lines = checkoutLineItems({ verified: [], currency: "mxn", serviceFee: 10, servicePct: 10, tip: 12.34, tipPct: 0, locale: "es" });
+  expect(lines.map(l => l.price_data?.product_data?.name)).toEqual(["Servicio (10%)", "Propina"]);
+  expect(checkoutLineItems({ verified: [], currency: "mxn", serviceFee: 0, servicePct: 0, tip: 10, tipPct: 15, locale: "es" })[0].price_data?.product_data?.name).toBe("Propina (15%)");
+});

@@ -1,3 +1,4 @@
+import { completedNoCostOrder } from "@/lib/checkout-completion";
 import { matchesDinerCheckout, type DinerCheckoutRecord } from "@/lib/diner-checkout";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkoutOrderIds, checkoutRows, checkoutRowsIn, checkoutScope, type CheckoutPageScope } from "@/lib/checkout-page-scope";
@@ -34,7 +35,7 @@ async function closePage(restaurantId: string, page: Page, statusOnly: boolean):
   const session = await stripe.checkout.sessions.retrieve(page.stripe_session_id, {}, { stripeAccount: page.stripe_account_id });
   // A paid page belongs to the verified webhook, even when its answer is late.
   if (!matchesDinerCheckout(session, { ...page, stripe_session_id: page.stripe_session_id, stripe_account_id: page.stripe_account_id, metadata: page.metadata ?? {} })) return "unverified";
-  if (statusOnly && session.payment_status === "paid") return "paid";
+  if (statusOnly && (session.payment_status === "paid" || completedNoCostOrder(session))) return "paid";
   if (session.status !== "expired" || session.payment_status !== "unpaid") return "unresolved";
   if (page.metadata?.order_id) {
     // A pay-now cart still owns stock. Its complete expiry path returns that

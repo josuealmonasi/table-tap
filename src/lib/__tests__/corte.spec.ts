@@ -68,6 +68,13 @@ describe("closing the register", () => {
   it("has nothing to show before the first payment of the day", () => {
     expect(corteFrom([])).toEqual(EMPTY_CORTE);
   });
+
+  it("counts a saldo sale once, in nobody's cash and on no card", () => {
+    const corte = corteFrom([took("ana@x.dev", 100, "cash"), took("ana@x.dev", 60, "saldo"),
+      { actor_email: null, amount: 40, method: "saldo" }, { actor_email: null, amount: 30, method: "card" }]);
+    expect(corte.totals).toMatchObject({ total: 160, cash: 100, card: 0, saldo: 60 });
+    expect([corte.online, corte.onlineSaldo]).toEqual([30, 40]);
+  });
 });
 
 /**
@@ -97,6 +104,15 @@ describe("money handed back after it arrived", () => {
     expect(beto.cash).toBe(30);
     // And it is said out loud, so the drawer and the screen agree for a reason.
     expect(corte.refunded).toBe(100);
+  });
+
+  it("takes saldo given back off the saldo column, never the drawer or the card", () => {
+    const corte = corteFrom(
+      [took("ana@x.dev", 60, "cash"), took("ana@x.dev", 40, "saldo"), { actor_email: null, amount: 25, method: "saldo" }],
+      [handedBack("ana@x.dev", 15, "saldo"), handedBack(null, 25, "saldo")],
+    );
+    expect(corte.people).toEqual([{ actor: "ana@x.dev", count: 2, cash: 60, card: 0, saldo: 25, total: 85 }]);
+    expect([corte.online, corte.onlineSaldo, corte.refunded]).toEqual([0, 0, 40]);
   });
 
   it("takes a card refund off the card column, which does not have to match a drawer", () => {
@@ -162,6 +178,7 @@ const EMPTY_CORTE: Corte = {
   people: [],
   totals: EMPTY_TILL,
   online: 0,
+  onlineSaldo: 0,
   writtenOff: 0,
   discounted: 0,
   refunded: 0,

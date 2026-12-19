@@ -28,7 +28,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const origin = siteOrigin(req);
   const session = await stripe.billingPortal.sessions.create({
     customer: customerId,
-    return_url: `${origin}/dashboard`,
+    return_url: `${origin}/billing/return`,
   });
 
   return NextResponse.json({ url: session.url });

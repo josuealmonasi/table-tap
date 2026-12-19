@@ -18,13 +18,13 @@ import { round2 } from "@/lib/money";
  *
  * It reads from two places, because they are two different facts. Money that
  * ARRIVED is `payments`, where the amount is a number and the method is one of
- * two words the database constrains. Money that never arrived cannot be in a
+ * three words the database constrains. Money that never arrived cannot be in a
  * payments table at all. Write-offs come from activity; the page supplies
  * discounts from durable order snapshots and transactional redemptions.
  *
  * It will not always match the revenue tiles beside it, and that is correct.
- * The tiles count orders CREATED in the period; a corte counts money RECORDED
- * during the shift. A table that ordered at 23:50 and settled at 00:05 belongs
+ * The tiles date ordinary orders by creation and tabs by collection. A corte
+ * counts money recorded during the shift. A table that ordered at 23:50 and settled at 00:05 belongs
  * to yesterday's sales and to today's drawer — which is exactly what the person
  * counting that drawer needs it to do.
  */
@@ -59,13 +59,18 @@ export interface Corte {
    * invisible to the one document that closes the night.
    */
   online: number;
+  /**
+   * Paid from a diner's own phone with their prepaid balance. A sale, in no
+   * drawer and on no card: that money came in when the balance was loaded.
+   */
+  onlineSaldo: number;
   /** Served and never charged for. Not revenue, and not in the drawer. */
   writtenOff: number;
   /** Taken off bills as promotions. Also money that did not arrive. */
   discounted: number;
   /**
    * Handed back after it arrived: a cancelled sale's money, returned in cash at
-   * the till or refunded to a card. Unlike the two above it WAS in somebody's
+   * the till, refunded to a card or put back on a prepaid balance. Unlike the two above it WAS in somebody's
    * drawer, so it is also taken out of that person's line — shown here as well
    * so a drawer that reads lower than its payments reads lower for a reason.
    */
@@ -88,7 +93,7 @@ export interface Corte {
 /** Returns and waived bills are activity even when nobody collected today. */
 export function hasCorteActivity(corte: Corte): boolean {
   return corte.people.length > 0 || Object.values(corte.totals).some(v => v !== 0)
-    || [corte.online, corte.writtenOff, corte.discounted, corte.refunded, corte.onAccount,
+    || [corte.online, corte.onlineSaldo, corte.writtenOff, corte.discounted, corte.refunded, corte.onAccount,
       corte.accountsOwed, corte.unverifiedAdjustments].some(v => v !== 0);
 }
 
@@ -98,12 +103,15 @@ export function corteFrom(
 ): Corte {
   const byActor = new Map<string, PaymentLine[]>();
   let online = 0;
+  let onlineSaldo = 0;
 
   for (const payment of payments) {
     // Nobody was holding a till, so this is not anybody's drawer to count.
     if (!payment.actor_email) {
       const amount = Number(payment.amount);
-      if (Number.isFinite(amount)) online += amount;
+      if (!Number.isFinite(amount)) continue;
+      if (payment.method === "saldo") onlineSaldo += amount;
+      else online += amount;
       continue;
     }
     const lines = byActor.get(payment.actor_email) ?? [];
@@ -117,8 +125,9 @@ export function corteFrom(
   let onAccount = 0;
   // Money handed back, by the drawer it leaves and the column it leaves from.
   // Keyed by the person who TOOK it, not the manager who pressed cancel: the
-  // cash comes out of the till that took it in.
-  const handedBack = new Map<string, { cash: number; card: number }>();
+  // cash comes out of the till that took it in. A prepaid balance's share comes
+  // off their saldo column, never off their cash.
+  const handedBack = new Map<string, { cash: number; card: number; saldo: number }>();
 
   for (const row of adjustments) {
     const fields = parseLogDetail(row.detail);
@@ -132,16 +141,19 @@ export function corteFrom(
       // corte that guesses is a corte nobody can sign. Card cancels logged
       // before this carried no amount at all, and are skipped above.
       const method = fields?.method;
-      if (method !== "cash" && method !== "card") continue;
+      if (method !== "cash" && method !== "card" && method !== "saldo") continue;
       refunded += amount;
       const collector = fields?.collector;
       if (collector) {
-        const back = handedBack.get(collector) ?? { cash: 0, card: 0 };
+        const back = handedBack.get(collector) ?? { cash: 0, card: 0, saldo: 0 };
         back[method] += amount;
         handedBack.set(collector, back);
       } else if (method === "card") {
         // Paid online by the diner, so it came out of nobody's drawer.
         online -= amount;
+      } else if (method === "saldo") {
+        // Paid from the diner's own balance, and back on it.
+        onlineSaldo -= amount;
       }
     }
   }
@@ -153,13 +165,14 @@ export function corteFrom(
   const people = [...actors]
     .map(actor => {
       const till = tillFrom(byActor.get(actor) ?? []);
-      const back = handedBack.get(actor) ?? { cash: 0, card: 0 };
+      const back = handedBack.get(actor) ?? { cash: 0, card: 0, saldo: 0 };
       return {
         actor,
         count: till.count,
         cash: round2(till.cash - back.cash),
         card: round2(till.card - back.card),
-        total: round2(till.total - back.cash - back.card),
+        saldo: round2(till.saldo - back.saldo),
+        total: round2(till.total - back.cash - back.card - back.saldo),
       };
     })
     .sort((a, b) => b.total - a.total);
@@ -170,6 +183,7 @@ export function corteFrom(
       count: sum.count + p.count,
       cash: round2(sum.cash + p.cash),
       card: round2(sum.card + p.card),
+      saldo: round2(sum.saldo + p.saldo),
       total: round2(sum.total + p.total),
     }),
     { ...EMPTY_TILL },
@@ -179,6 +193,7 @@ export function corteFrom(
     people,
     totals,
     online: round2(online),
+    onlineSaldo: round2(onlineSaldo),
     writtenOff: round2(writtenOff),
     discounted: round2(discounted),
     refunded: round2(refunded),

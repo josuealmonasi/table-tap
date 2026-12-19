@@ -16,6 +16,14 @@ function ticket(over: Partial<Order>): Order {
 }
 
 describe("what is ready to carry out", () => {
+  it("never sends a waiter out with an order-ahead pickup: the counter hands it over", () => {
+    const trips = readyToDeliver([
+      ticket({ id: "table" }),
+      ticket({ id: "pickup", table_id: null, table_label: null, fulfilment: "pickup" } as Partial<Order>),
+    ]);
+    expect(trips.flatMap(trip => trip.orderIds)).toEqual(["table"]);
+  });
+
   it("is one trip per table, however many tickets", () => {
     const [table] = readyToDeliver([
       ticket({ id: "a", created_at: "2026-09-10T12:05:00Z" }),
@@ -54,7 +62,7 @@ describe("what is ready to carry out", () => {
       ticket({ id: "abcd1234-0000-0000-0000-000000000000", table_id: null, table_label: null }),
     ]);
     expect(counter.label).toBeNull();
-    expect(counter.code).toBe("ORD-ABCD");
+    expect(counter.code).toBe("ORD-ABCD12");
     expect(counter.orderIds).toHaveLength(1);
   });
 

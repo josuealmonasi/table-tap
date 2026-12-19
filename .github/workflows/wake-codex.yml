@@ -1,0 +1,14 @@
+# The owner's phone button (2026-12-04): GitHub app → Actions → Wake Codex →
+# Run workflow. This run does nothing itself. The Mac's relay
+# (tabletap-release/loop/tools/relay.sh, every 10 minutes) sees a new run of
+# this workflow and starts Codex with loop/tools/codex-wake.sh, so Codex can
+# take over when Claude is out of usage and nobody is at the computer.
+name: Wake Codex
+on: workflow_dispatch
+permissions: {}
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "Codex starts within 10 minutes, when the Mac's relay sees this run."

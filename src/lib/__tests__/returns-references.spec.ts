@@ -3,7 +3,8 @@ import { REF, REF_TWO, operation, prepared, returnFixture, returnRequest } from 
 
 const db = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db }));
-vi.mock("@/lib/api-guard", () => ({ actingManager: async () => ({ restaurantId: "r1", email: "manager", role: "manager" }) }));
+vi.mock("@/lib/api-guard", () => { const guard = { actingManager: async () => ({ restaurantId: "r1", email: "manager", role: "manager" }) };
+  return { ...guard, actingDecider: async () => { const a = await guard.actingManager(); return a ? { actor: a, limit: null } : null; }, withinDecisionLimit: () => true }; });
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock("@/lib/stripe", () => ({ stripe: {} }));
 import { POST } from "@/app/api/order-refunds/route";

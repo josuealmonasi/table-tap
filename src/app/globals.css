@@ -66,6 +66,17 @@
 
   /* Corner radii. Two values, not the eleven that had accumulated: containers
      agree, and controls inside them agree. Anything rounder is a pill. */
+  /* Spacing scale (owner, 2026-12-08): every gap, margin and padding uses
+     one of these. 1–2px hairlines are the only literals allowed; the
+     spacing invariant fails on anything else. */
+  --tt-space-1: 4px;
+  --tt-space-2: 8px;
+  --tt-space-3: 12px;
+  --tt-space-4: 16px;
+  --tt-space-5: 24px;
+  --tt-space-6: 32px;
+  --tt-space-7: 48px;
+  --tt-space-8: 64px;
   --tt-radius: 12px; /* cards, panels, tiles, dialogs, sheets */
   --tt-radius-sm: 8px; /* inputs, thumbnails, small controls */
 
@@ -125,7 +136,7 @@ body {
 }
 code {
   background: var(--tt-surface);
-  padding: 1px 6px;
+  padding: 1px var(--tt-space-2);
   border-radius: var(--tt-radius-sm);
   font-size: 0.9em;
 }
@@ -159,16 +170,16 @@ h2.tt-serif {
   max-width: 1100px;
   margin: 0 auto;
   width: 100%;
-  padding: 0 24px;
+  padding: 0 var(--tt-space-5);
 }
 @media (max-width: 1024px) {
   .container {
-    padding: 0 20px;
+    padding: 0 var(--tt-space-5);
   }
 }
 @media (max-width: 640px) {
   .container {
-    padding: 0 16px;
+    padding: 0 var(--tt-space-4);
   }
 }
 
@@ -202,11 +213,11 @@ h2.tt-serif {
   font-weight: 600;
   cursor: pointer;
   font-size: 15px;
-  padding: 12px 24px;
+  padding: var(--tt-space-3) var(--tt-space-5);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   /* A label, not a paragraph. Left to wrap, "Marcar listo" came out two lines
      tall on a phone and stood a head above the "Cancelar" beside it, and
      "Empezar a preparar" went three lines and out over the edge of its own
@@ -249,22 +260,34 @@ a.tt-btn {
 }
 /* A screen's second option, not a link: it looks tappable without competing
    with the main one. `tt-btn-ghost` is loose text — fine for "Cancelar" beside
-   a button, but on its own, full width, it does not read as a button at all. */
-.tt-btn-outline {
+   a button, but on its own, full width, it does not read as a button at all.
+   `tt-btn-secondary` is the same button under an older name: it was never
+   defined, so its ten uses rendered as the browser's grey default. */
+.tt-btn-outline,
+.tt-btn-secondary {
   background: var(--tt-white);
   color: var(--tt-ink);
   border: 1px solid var(--tt-line);
 }
-.tt-btn-outline:hover:not(:disabled) {
+.tt-btn-outline:hover:not(:disabled),
+.tt-btn-secondary:hover:not(:disabled) {
   background: var(--tt-surface);
+}
+/* A toggle that is on (a tab, a filter): the accent wash, so the chosen one
+   reads at a glance without turning into a second primary. */
+.tt-btn-outline[aria-pressed="true"],
+.tt-btn-secondary[aria-pressed="true"] {
+  background: var(--tt-accent-wash);
+  color: var(--tt-accent);
+  border-color: var(--tt-accent);
 }
 .tt-btn-sm {
   font-size: 13px;
-  padding: 8px 16px;
+  padding: var(--tt-space-2) var(--tt-space-4);
 }
 .tt-btn-lg {
   font-size: 16px;
-  padding: 16px 28px;
+  padding: var(--tt-space-4) var(--tt-space-6);
 }
 
 /* ── cards ── */
@@ -276,19 +299,19 @@ a.tt-btn {
   border: 1px solid var(--tt-line);
   border-radius: 12px;
   overflow: hidden;
-  margin-bottom: 12px;
+  margin-bottom: var(--tt-space-3);
 }
 
 /* ── badges & chips ── */
 .tt-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--tt-space-1);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 4px 10px;
+  padding: var(--tt-space-1) var(--tt-space-3);
   border-radius: 20px;
   background: color-mix(in srgb, var(--tt-sage) 15%, transparent);
   color: var(--tt-sage);
@@ -313,6 +336,26 @@ a.tt-btn {
   border: 1px solid var(--tt-header-ctrl-border);
 }
 
+/* A state, not an action: "a manager decides" where a button would be.
+   Neutral and pill-shaped so it cannot be mistaken for a control, and in
+   sentence case so a longer reason still reads. */
+.tt-status-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  font-size: 12px;
+  font-weight: 600;
+  /* 8px tall padding: a bordered chip this wide reads as a box, and its
+     text sat 4px from the border (layout gate, 2026-12-10). It now matches
+     the small buttons it stands in for. */
+  padding: var(--tt-space-2) var(--tt-space-3);
+  border-radius: 20px;
+  background: var(--tt-surface);
+  color: var(--tt-ink-2);
+  border: 1px solid var(--tt-line);
+  white-space: nowrap;
+}
+
 /* Customer EN/ES language switch (menu + tracker headers). */
 /* Language switcher: a dropdown (button + menu), styled like the account menu. */
 /* The header's search and language controls.
@@ -331,9 +374,9 @@ a.tt-btn {
      so a row is the only arrangement it ever wants. */
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex-shrink: 0;
-  margin-right: -4px;
+  margin-right: calc(-1 * var(--tt-space-1));
 }
 
 .tt-lang {
@@ -342,7 +385,7 @@ a.tt-btn {
 }
 .tt-lang-caret {
   font-size: 10px;
-  margin-left: 4px;
+  margin-left: var(--tt-space-1);
   opacity: 0.7;
 }
 /* Sits in the customer header beside the round search button, so it takes the
@@ -356,7 +399,7 @@ a.tt-btn {
   height: 34px;
   font-size: 13px;
   font-weight: 700;
-  padding: 0 12px;
+  padding: 0 var(--tt-space-3);
   border-radius: 999px;
   background: var(--tt-header-ctrl-bg);
   color: var(--tt-header-ink);
@@ -373,7 +416,7 @@ a.tt-btn {
   align-items: center;
   font-size: 13px;
   font-weight: 700;
-  padding: 6px 12px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 20px;
   background: transparent;
   color: var(--tt-ink);
@@ -393,7 +436,7 @@ a.tt-btn {
   border-radius: 12px;
   border: 1px solid var(--tt-line);
   min-width: 180px;
-  padding: 6px;
+  padding: var(--tt-space-2);
   z-index: 60;
 }
 .tt-lang-option {
@@ -401,7 +444,7 @@ a.tt-btn {
   text-align: left;
   background: none;
   border: none;
-  padding: 10px 12px;
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: 8px;
   font-size: 14px;
   color: var(--tt-ink);
@@ -409,7 +452,7 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-lang-option:hover {
   background: rgba(0, 0, 0, 0.05);
@@ -428,7 +471,7 @@ a.tt-btn {
   background: color-mix(in srgb, var(--tt-sale) 13%, transparent);
   color: var(--tt-sale);
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 2px var(--tt-space-2);
   border-radius: var(--tt-radius-sm);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -441,7 +484,7 @@ a.tt-btn {
   background: var(--tt-sale);
   color: var(--tt-sale-ink);
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 2px var(--tt-space-2);
   border-radius: var(--tt-radius-sm);
   letter-spacing: 0.03em;
   /* Spanish ("Ahorra MX$4.00") is longer than English and was breaking across
@@ -451,7 +494,7 @@ a.tt-btn {
 
 /* Coupon entry above the totals card. */
 .tt-coupon-row {
-  margin: 12px 0;
+  margin: var(--tt-space-3) 0;
 }
 
 /* Whose food this is, above the totals that count it.
@@ -461,7 +504,7 @@ a.tt-btn {
    against these. A control row that depends on what comes after it is a row
    that is right until something is hidden. */
 .tt-bill-scope {
-  margin: 14px 0 12px;
+  margin: var(--tt-space-4) 0 var(--tt-space-3);
 }
 
 .tt-linkbtn {
@@ -478,7 +521,7 @@ a.tt-btn {
 /* An icon in a text link ("¿Tienes un cupón?") got only a space, about 3px:
    the coupon glyph read as part of the word (icon-touches-label, cart). */
 .tt-linkbtn > svg {
-  margin-right: 4px;
+  margin-right: var(--tt-space-1);
   vertical-align: -2px;
 }
 
@@ -494,7 +537,7 @@ a.tt-btn {
   font-size: 14px;
   color: inherit;
   text-align: left;
-  margin-bottom: 10px;
+  margin-bottom: var(--tt-space-3);
   cursor: pointer;
 }
 .tt-paid-toggle .tt-muted {
@@ -506,8 +549,8 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: 12px;
   font-size: 14px;
   background: var(--tt-success-wash);
@@ -525,7 +568,7 @@ a.tt-btn {
   background: var(--tt-sale);
   color: var(--tt-sale-ink);
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 2px var(--tt-space-2);
   border-radius: var(--tt-radius-sm);
   letter-spacing: 0.03em;
 }
@@ -534,8 +577,8 @@ a.tt-btn {
 .tt-hints {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 12px 0 4px;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0 var(--tt-space-1);
 }
 
 /* The notice with its link beside it. It wraps on a narrow screen rather than
@@ -567,7 +610,10 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  /* A field meets a button: 8px beside it, 12px once the row wraps on a
+     phone and Escanear drops under the search (spacing sweep, 2026-12-10). */
+  row-gap: var(--tt-space-3);
+  column-gap: var(--tt-space-2);
 }
 .tt-bill-find .tt-bill-search {
   flex: 1 1 220px;
@@ -578,7 +624,7 @@ a.tt-btn {
 /* …and the row carries it, so the list below is clear of the controls whether
    they wrapped onto two lines or one. */
 .tt-bill-find {
-  margin-bottom: 12px;
+  margin-bottom: var(--tt-space-3);
 }
 
 /* A block, not the inline box a <video> is by default: inline, it sat on a
@@ -598,12 +644,12 @@ a.tt-btn {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 4px;
-  padding: 16px;
-  margin-top: 12px;
+  gap: var(--tt-space-1);
+  padding: var(--tt-space-4);
+  margin-top: var(--tt-space-3);
 }
 .tt-pay-qr p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--tt-space-2);
   font-size: 13px;
   max-width: 320px;
 }
@@ -620,8 +666,8 @@ a.tt-btn {
 }
 .tt-corte-table {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) auto auto auto auto;
-  min-width: 460px;
+  grid-template-columns: minmax(150px, 1fr) auto auto auto auto auto;
+  min-width: 540px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
@@ -635,15 +681,20 @@ a.tt-btn {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--tt-muted);
-  padding: 0 0 8px;
+  padding: 0 0 var(--tt-space-2);
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-corte-row > * {
-  padding: 10px 0;
+  padding: var(--tt-space-3) 0;
   border-bottom: 1px solid var(--tt-line);
 }
+.tt-corte-head > *:not(:first-child),
+.tt-corte-row > *:not(:first-child),
+.tt-corte-sum > *:not(:first-child) {
+  white-space: nowrap;
+}
 .tt-corte-sum > * {
-  padding: 10px 0 0;
+  padding: var(--tt-space-3) 0 0;
   /* The rule that says "add these up". */
   border-top: 2px solid var(--tt-ink);
 }
@@ -652,7 +703,7 @@ a.tt-btn {
 .tt-corte-row > * + *,
 .tt-corte-sum > * + * {
   text-align: right;
-  padding-left: 18px;
+  padding-left: var(--tt-space-4);
 }
 .tt-corte-who {
   font-weight: 600;
@@ -661,8 +712,8 @@ a.tt-btn {
 .tt-corte-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 20px;
-  margin-top: 12px;
+  gap: var(--tt-space-2) var(--tt-space-5);
+  margin-top: var(--tt-space-3);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
@@ -672,9 +723,9 @@ a.tt-btn {
 .tt-cashbox {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 0 16px;
-  margin-bottom: 14px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-4) 0 var(--tt-space-4);
+  margin-bottom: var(--tt-space-4);
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-cashbox-head {
@@ -682,12 +733,12 @@ a.tt-btn {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--tt-space-2) var(--tt-space-3);
 }
 .tt-cashbox-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-cashbox-sum {
   display: flex;
@@ -699,8 +750,8 @@ a.tt-btn {
 .tt-cashbox-line {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  padding: 6px 0;
+  gap: var(--tt-space-4);
+  padding: var(--tt-space-2) 0;
 }
 /* A label can wrap; the figure beside it never does. */
 .tt-cashbox-line > :first-child {
@@ -710,8 +761,8 @@ a.tt-btn {
   white-space: nowrap;
 }
 .tt-cashbox-total {
-  margin-top: 4px;
-  padding-top: 10px;
+  margin-top: var(--tt-space-1);
+  padding-top: var(--tt-space-3);
   border-top: 2px solid var(--tt-ink);
 }
 .tt-cashbox-list {
@@ -720,20 +771,20 @@ a.tt-btn {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
   font-size: 13px;
 }
 .tt-cashbox-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-cashbox-what {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 10px;
+  gap: 2px var(--tt-space-3);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -746,8 +797,8 @@ a.tt-btn {
 .tt-shift-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-top: 6px;
+  gap: var(--tt-space-3);
+  margin-top: var(--tt-space-2);
 }
 .tt-shift-list-title {
   font-size: 14px;
@@ -755,8 +806,8 @@ a.tt-btn {
 .tt-shift {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 0 0;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3) 0 0;
   border-top: 1px solid var(--tt-line);
 }
 /* A difference is the line a manager is looking for. */
@@ -775,7 +826,7 @@ a.tt-btn {
 .tt-shift-explain {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
   max-width: 420px;
 }
 
@@ -784,7 +835,7 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px 12px;
+  gap: var(--tt-space-2) var(--tt-space-3);
 }
 .tt-import-source .tt-field {
   flex: 1 1 240px;
@@ -793,19 +844,19 @@ a.tt-btn {
 .tt-import-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-import-plan {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
   font-size: 14px;
 }
 .tt-import-scroll {
   overflow-x: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
   font-size: 13px;
 }
 .tt-import-table {
@@ -818,11 +869,11 @@ a.tt-btn {
   font-size: 12px;
   font-weight: 600;
   color: var(--tt-muted);
-  padding: 0 12px 6px 0;
+  padding: 0 var(--tt-space-3) var(--tt-space-2) 0;
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-import-table td {
-  padding: 6px 12px 6px 0;
+  padding: var(--tt-space-2) var(--tt-space-3) var(--tt-space-2) 0;
   border-bottom: 1px solid var(--tt-line);
   overflow-wrap: anywhere;
 }
@@ -837,12 +888,21 @@ a.tt-btn {
   font-size: 13px;
 }
 .tt-import-problems ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: var(--tt-space-1) 0 0;
+  padding-left: var(--tt-space-4);
   color: var(--tt-danger);
 }
 
 /* The owner's setup checklist on the dashboard home. */
+/* A numbered how-to inside a dialog: each step reads on its own (the NFC
+   sticker guide's steps ran together, #857 dialogs gate). */
+.tt-steps {
+  margin: 0;
+  padding-left: var(--tt-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+}
 .tt-setup-list {
   list-style: none;
   margin: 0;
@@ -853,8 +913,8 @@ a.tt-btn {
 .tt-setup-step {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 0;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) 0;
   border-top: 1px solid var(--tt-line);
 }
 .tt-setup-mark {
@@ -890,22 +950,33 @@ a.tt-btn {
 .tt-setup-step > .tt-btn {
   flex: none;
 }
+/* A step still to do: an accent outline, so the way to it reads as a button
+   and not as one more muted state word like the done steps' "Listo". */
+.tt-setup-go {
+  color: var(--tt-accent);
+  border-color: var(--tt-accent);
+}
+/* "Ocultar" at the far end of the title line, out of the title's way. */
+.tt-setup-head {
+  justify-content: space-between;
+}
 
 .tt-till-figures {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px 20px;
+  gap: var(--tt-space-2) var(--tt-space-5);
 }
 .tt-till-main {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-till-main strong {
   font-size: 26px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .tt-till-main .tt-muted {
   font-size: 13px;
@@ -913,13 +984,14 @@ a.tt-btn {
 .tt-till-split {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
+  gap: var(--tt-space-2) var(--tt-space-4);
   font-size: 14px;
   color: var(--tt-muted);
 }
 .tt-till-split strong {
   color: var(--tt-ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ── The counter till ──────────────────────────────────────────────────────
@@ -929,7 +1001,7 @@ a.tt-btn {
    tiles rendered as bare text on the page. */
 .tt-pos {
   display: grid;
-  gap: 16px;
+  gap: var(--tt-space-4);
   align-items: start;
 }
 /* A grid child's default min-width is auto, so the tile grid inside pushed
@@ -964,17 +1036,17 @@ a.tt-btn {
   }
 }
 .tt-pos-search {
-  margin-bottom: 12px;
+  margin-bottom: var(--tt-space-3);
 }
 /* Jump to a section without hiding the others. */
 .tt-pos-jump {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 20px;
+  gap: var(--tt-space-2);
+  margin-bottom: var(--tt-space-5);
 }
 .tt-pos-jump button {
-  padding: 7px 14px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   border: 1px solid var(--tt-line);
   border-radius: 999px;
   background: var(--tt-white);
@@ -990,10 +1062,10 @@ a.tt-btn {
 }
 /* Sections need air between them or the grid reads as one wall of tiles. */
 .tt-pos-section + .tt-pos-section {
-  margin-top: 32px;
+  margin-top: var(--tt-space-6);
 }
 .tt-pos-cat {
-  margin: 0 0 12px;
+  margin: 0 0 var(--tt-space-3);
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
@@ -1006,7 +1078,7 @@ a.tt-btn {
 .tt-pos-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 @media (min-width: 900px) {
   .tt-pos-grid {
@@ -1019,10 +1091,10 @@ a.tt-btn {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
   align-items: flex-start;
   min-height: 76px;
-  padding: 12px;
+  padding: var(--tt-space-3);
   text-align: left;
   background: var(--tt-white);
   border: 1px solid var(--tt-line);
@@ -1038,7 +1110,7 @@ a.tt-btn {
   top: 8px;
   right: 8px;
   min-width: 26px;
-  padding: 2px 7px;
+  padding: 2px var(--tt-space-2);
   border-radius: 999px;
   background: var(--tt-accent);
   color: var(--tt-accent-ink);
@@ -1052,9 +1124,9 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  margin: 0 0 14px;
-  padding: 10px 12px;
+  gap: var(--tt-space-2) var(--tt-space-3);
+  margin: 0 0 var(--tt-space-4);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border: 1px solid var(--tt-success);
   border-radius: 12px;
   background: var(--tt-success-wash);
@@ -1065,14 +1137,14 @@ a.tt-btn {
 .tt-pos-pickup-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-pos-pickup-chip {
   display: inline-flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 999px;
   border: 1px solid var(--tt-line);
   background: var(--tt-white);
@@ -1086,17 +1158,76 @@ a.tt-btn {
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
 }
+/* Order-ahead pickups at the counter (PickupDesk): one row per paid pickup,
+   its reference first, the actions at the end of the row or under it. */
+.tt-pickup-desk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
+  margin: 0 0 var(--tt-space-4);
+  padding: var(--tt-space-3);
+  border: 1px solid var(--tt-accent);
+  border-radius: 12px;
+  background: var(--tt-accent-wash);
+}
+.tt-pickup-desk-title {
+  font-size: 14px;
+}
+.tt-pickup-desk-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tt-pickup-desk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tt-space-2) var(--tt-space-3);
+  padding: var(--tt-space-2) var(--tt-space-3);
+  border: 1px solid var(--tt-line);
+  border-radius: 10px;
+  background: var(--tt-white);
+}
+.tt-pickup-desk-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tt-space-1) var(--tt-space-2);
+  min-width: 0;
+}
+.tt-pickup-desk-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tt-pickup-desk-actions,
+.tt-pickup-noshow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--tt-space-2);
+}
+.tt-pickup-ready {
+  color: var(--tt-success);
+  background: var(--tt-success-wash);
+}
+@media (max-width: 640px) {
+  .tt-pickup-desk .tt-btn,
+  .tt-pickup-noshow-actions .tt-btn {
+    min-height: 44px;
+  }
+}
 .tt-pos-tile:hover:not(:disabled) {
   border-color: var(--tt-accent);
 }
 /* The price, and — where a dish is counted — how many are left, on one line at
-   the foot of the tile. `margin-top: auto` pins it to the bottom so tiles of
-   different name lengths still line their numbers up with each other. */
-.tt-pos-tile-foot {
-  display: flex;
+   the foot of the tile. `margin-top: auto` pins it to the bottom so tiles of different name lengths still line their numbers up with each other. */ .tt-pos-tile-foot { display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
   width: 100%;
   margin-top: auto;
 }
@@ -1149,8 +1280,8 @@ a.tt-btn {
 .tt-pos-cart {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px;
+  gap: var(--tt-space-4);
+  padding: var(--tt-space-4);
   background: var(--tt-white);
   border: 1px solid var(--tt-line);
   border-radius: 12px;
@@ -1172,13 +1303,13 @@ a.tt-btn {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--tt-space-3);
   /* The rule is 2px of near-black and the heaviest thing on the pad, so it
      needs MORE air than the panel's own 14px gap or it reads as underlining
      the block above and crowding the total below. These are what it wants on
      top of that gap, not instead of it: 14 + 6 above, 14 + 2 below. */
-  margin-top: 6px;
-  padding-top: 18px;
+  margin-top: var(--tt-space-2);
+  padding-top: var(--tt-space-4);
   margin-bottom: 2px;
   border-top: 2px solid var(--tt-ink);
   font-size: 15px;
@@ -1209,7 +1340,7 @@ a.tt-btn {
    would push the scan button off the side of the pad. */
 .tt-waiter-table {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
   align-items: stretch;
 }
 .tt-waiter-table > select {
@@ -1224,7 +1355,7 @@ a.tt-btn {
 .tt-pos-charge {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-pos-charge .tt-btn {
   min-width: 0;
@@ -1240,13 +1371,13 @@ a.tt-btn {
 /* The ticket, which is the only thing on screen once it is rung. */
 .tt-pos-done {
   text-align: center;
-  padding: 56px 20px;
+  padding: var(--tt-space-8) var(--tt-space-5);
 }
 .tt-pos-code {
   font-size: 38px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  margin: 6px 0 6px;
+  margin: var(--tt-space-2) 0 var(--tt-space-2);
   font-variant-numeric: tabular-nums;
 }
 /* The dish screen, shown over the till. Same panel the diner gets, sized for
@@ -1256,23 +1387,23 @@ a.tt-btn {
 .tt-pos-ask {
   width: min(420px, 100%);
   margin: auto;
-  padding: 24px;
+  padding: var(--tt-space-5);
   background: var(--tt-white);
   border-radius: 12px;
 }
 .tt-pos-tip {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-1);
 }
 .tt-pos-ask .tt-field {
-  margin-top: 14px;
+  margin-top: var(--tt-space-4);
 }
 .tt-pos-ask-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 20px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-5);
 }
 .tt-pos-ask-actions .tt-btn {
   flex: 1;
@@ -1288,7 +1419,7 @@ a.tt-btn {
    is the one thing that is particular to it: everything centred. */
 .tt-pos-ticket-body {
   text-align: center;
-  padding: 8px 0 4px;
+  padding: var(--tt-space-2) 0 var(--tt-space-1);
 }
 /* Said once, plainly: it worked, this is the number, this is what they paid. */
 .tt-pos-ticket-mark {
@@ -1296,7 +1427,7 @@ a.tt-btn {
   place-items: center;
   width: 52px;
   height: 52px;
-  margin: 0 auto 14px;
+  margin: 0 auto var(--tt-space-4);
   border-radius: 999px;
   background: var(--tt-success-wash);
   color: var(--tt-success);
@@ -1310,7 +1441,7 @@ a.tt-btn {
   color: var(--tt-muted);
 }
 .tt-pos-ticket-total {
-  margin: 0 0 4px;
+  margin: 0 0 var(--tt-space-1);
   font-size: 17px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1321,21 +1452,21 @@ a.tt-btn {
 .tt-pos-noticket {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   /* Bound to the field BELOW it, not the note above: this is the switch that
      decides what happens to the receipt, so it sits with the receipt. */
-  margin: 14px 0 6px;
+  margin: var(--tt-space-4) 0 var(--tt-space-2);
   font-size: 14px;
   cursor: pointer;
 }
 .tt-pos-ticket-hint {
-  margin: 0 0 20px;
+  margin: 0 0 var(--tt-space-5);
   font-size: 13px;
 }
 .tt-pos-sheet {
   max-width: 420px;
   margin: 10vh auto;
-  padding: 20px;
+  padding: var(--tt-space-5);
   background: var(--tt-white);
   border-radius: 12px;
 }
@@ -1355,8 +1486,8 @@ a.tt-btn {
 .tt-pos-extras label {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 0;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) 0;
   cursor: pointer;
 }
 .tt-pos-extras label span:last-child {
@@ -1370,9 +1501,9 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
-  margin-bottom: 14px;
-  padding: 10px 16px;
+  gap: var(--tt-space-2) var(--tt-space-4);
+  margin-bottom: var(--tt-space-4);
+  padding: var(--tt-space-3) var(--tt-space-4);
   border-radius: var(--tt-radius);
   font-size: 13px;
   font-weight: 500;
@@ -1391,7 +1522,7 @@ a.tt-btn {
 .tt-pending-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 /* The request it is about, read back compactly: what was asked for, under
    the banner, without a paragraph's gap between every line of it. */
@@ -1402,8 +1533,8 @@ a.tt-btn {
 .tt-pending-order ol {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-left: 20px;
+  gap: var(--tt-space-2);
+  padding-left: var(--tt-space-5);
 }
 .tt-pending-order li p {
   color: var(--tt-muted);
@@ -1418,8 +1549,8 @@ a.tt-btn {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
-  padding: 10px 20px;
+  gap: var(--tt-space-2) var(--tt-space-4);
+  padding: var(--tt-space-3) var(--tt-space-5);
   font-size: 13px;
   font-weight: 500;
   background: var(--tt-warning-wash);
@@ -1441,7 +1572,7 @@ a.tt-btn {
 .tt-frozen-text {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   /* Wraps instead of pushing the button off a phone. */
   min-width: 0;
 }
@@ -1450,7 +1581,7 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: var(--tt-space-1) var(--tt-space-3);
 }
 .tt-hint-row a {
   color: inherit;
@@ -1460,7 +1591,7 @@ a.tt-btn {
 
 .tt-hint {
   margin: 0;
-  padding: 8px 12px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 12px;
   font-size: 13px;
   background: var(--tt-warning-wash);
@@ -1486,7 +1617,7 @@ a.tt-btn {
 }
 
 .tt-chip-qty {
-  margin: 0 6px;
+  margin: 0 var(--tt-space-2);
   font-weight: 700;
 }
 
@@ -1497,7 +1628,7 @@ a.tt-btn {
 .tt-cols {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 16px;
+  gap: var(--tt-space-4);
   align-items: start;
 }
 
@@ -1511,11 +1642,11 @@ a.tt-btn {
   .tt-cols {
     display: block;
     columns: 2;
-    column-gap: 16px;
+    column-gap: var(--tt-space-4);
   }
   .tt-cols > * {
     break-inside: avoid;
-    margin-bottom: 16px;
+    margin-bottom: var(--tt-space-4);
   }
   /* A card that should keep the full width inside a .tt-cols grid. */
   .tt-cols-full {
@@ -1535,7 +1666,7 @@ a.tt-btn {
 .tt-promo-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--tt-space-4);
 }
 
 /* Name, price, the price comparison and submit share one line, so the
@@ -1544,7 +1675,7 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 
 /* Scoped to the form so these beat the generic `.tt-input { width: 100% }`
@@ -1586,14 +1717,14 @@ a.tt-btn {
 .tt-promo-terms {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex-wrap: wrap;
 }
 
 .tt-promo-tiers {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 
 /* ── Searchable product picker ────────────────────────────────────────── */
@@ -1616,16 +1747,16 @@ a.tt-btn {
   background: var(--tt-white);
   border-radius: 12px;
   border: 1px solid var(--tt-line);
-  padding: 6px;
+  padding: var(--tt-space-2);
 }
 
 .tt-picker-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--tt-space-3);
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border: none;
   border-radius: 8px;
   background: none;
@@ -1648,7 +1779,7 @@ a.tt-btn {
 .tt-picker-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex-shrink: 0;
   font-size: 13px;
   color: var(--tt-muted);
@@ -1656,7 +1787,7 @@ a.tt-btn {
 
 .tt-picker-cat {
   font-size: 11px;
-  padding: 2px 6px;
+  padding: 2px var(--tt-space-2);
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.06);
   white-space: nowrap;
@@ -1664,12 +1795,12 @@ a.tt-btn {
 
 .tt-picker-empty {
   margin: 0;
-  padding: 10px;
+  padding: var(--tt-space-3);
   font-size: 13px;
 }
 
 .tt-chip-remove {
-  margin-left: 6px;
+  margin-left: var(--tt-space-2);
   font-weight: 700;
 }
 
@@ -1677,16 +1808,16 @@ a.tt-btn {
 .tt-coupon-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: var(--tt-space-2);
+  margin-bottom: var(--tt-space-4);
 }
 
 .tt-coupon-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: 12px;
 }
@@ -1698,7 +1829,7 @@ a.tt-btn {
   .tt-coupon-item {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
+    gap: var(--tt-space-2);
   }
   .tt-coupon-item > div:last-child {
     justify-content: flex-end;
@@ -1712,12 +1843,12 @@ a.tt-btn {
 }
 
 .tt-coupon-off {
-  margin-left: 8px;
+  margin-left: var(--tt-space-2);
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 2px 6px;
+  padding: 2px var(--tt-space-2);
   border-radius: var(--tt-radius-sm);
   background: rgba(0, 0, 0, 0.06);
   color: var(--tt-muted);
@@ -1726,19 +1857,25 @@ a.tt-btn {
 /* An add control that sits above the list it feeds. One value everywhere, so
    the gap doesn't drift between Tables, Menus, Coupons and the menu editor. */
 .tt-add-above {
-  margin-bottom: 18px;
+  margin-bottom: var(--tt-space-4);
 }
 
 .tt-coupon-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 /* Rows stretch so a `flex: 1` field (like "Max claims") actually grows and its
    placeholder fits; only the submit button hugs its own width. */
 .tt-coupon-form > button {
   align-self: flex-start;
 }
+/* The coupon form's labelled fields, sized to what each one holds. */
+.tt-coupon-field-kind { width: 160px; }
+.tt-coupon-field-value { width: 100px; }
+.tt-coupon-field-uses { flex: 1; min-width: 110px; }
+.tt-coupon-field-min { width: 190px; }
+.tt-coupon-field-date { width: 175px; }
 
 /* Money coming off the bill — green, so a saving never reads as a charge. */
 .tt-save {
@@ -1750,14 +1887,14 @@ a.tt-btn {
 .tt-was {
   color: var(--tt-muted);
   font-weight: 500;
-  margin-right: 6px;
+  margin-right: var(--tt-space-2);
   text-decoration: line-through;
 }
 /* Same role on the accent-filled button, where the muted grey would vanish.
    Scoped rather than changing .tt-was, which five other places rely on. */
 .tt-btn-primary .tt-was {
   color: rgba(255, 255, 255, 0.72);
-  margin-right: 5px;
+  margin-right: var(--tt-space-1);
 }
 /* The add button carries a label and now two prices. Laid out as a row with
    the prices grouped, the label keeps one line instead of breaking mid-phrase
@@ -1773,9 +1910,9 @@ a.tt-btn {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: center;
-  gap: 2px 10px;
+  gap: 2px var(--tt-space-3);
   min-width: 0;
-  padding-inline: 14px;
+  padding-inline: var(--tt-space-4);
   line-height: 1.25;
 }
 .tt-detail-actions .tt-btn-primary > span {
@@ -1798,7 +1935,7 @@ a.tt-btn {
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   top: 12px;
   /* Same inset as the header's own padding, so it lines up with the name and
      search below it. */
@@ -1827,7 +1964,7 @@ a.tt-btn {
 /* Name and search share a line, at opposite ends. */
 .tt-brand-row {
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 /* The table's badge and the visit card's chip, on one line under the tagline.
    They wrap to a second line only when a long label meets a narrow phone. */
@@ -1835,9 +1972,9 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   min-width: 0;
-  margin-top: 10px;
+  margin-top: var(--tt-space-3);
 }
 
 /* Cover photo, above the header band. The ratio is reserved before the photo
@@ -1895,7 +2032,7 @@ a.tt-btn {
 /* No icon, no avatar — so the padding has to come back, or the name sits
    flush against the photo. */
 .tt-cover + .tt-menu-header:not(:has(.tt-brand-logo)) {
-  padding-top: 18px;
+  padding-top: var(--tt-space-4);
 }
 .tt-cover + .tt-menu-header .tt-brand-logo {
   position: relative;
@@ -1903,8 +2040,8 @@ a.tt-btn {
   /* The whole disc sits over the photo, clearing its bottom edge by 10px.
      The margin below has to carry that 10px as well, or the name lands hard
      against the photo instead of a comfortable distance under it. */
-  margin-top: -74px;
-  margin-bottom: 24px;
+  margin-top: -74px; /* off-scale: pulls the logo disc over the cover photo */
+  margin-bottom: var(--tt-space-5);
   width: 64px;
   height: 64px;
   font-size: 30px;
@@ -1922,8 +2059,8 @@ a.tt-btn {
    every width. */
 @media (min-width: 1025px) {
   .tt-cover + .tt-menu-header .tt-brand-logo {
-    margin-top: -96px;
-    margin-bottom: 28px;
+    margin-top: -96px; /* off-scale: pulls the logo disc over the cover photo */
+    margin-bottom: var(--tt-space-6);
     width: 84px;
     height: 84px;
     font-size: 38px;
@@ -1947,8 +2084,8 @@ a.tt-btn {
 .tt-logo-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-top: 12px;
+  gap: var(--tt-space-4);
+  margin-top: var(--tt-space-3);
 }
 .tt-logo-preview {
   flex: none;
@@ -1967,7 +2104,7 @@ a.tt-btn {
 /* Settings preview: the same banner, plus a placeholder holding its shape so
    the card doesn't resize the moment a photo lands. */
 .tt-cover-preview {
-  margin-top: 12px;
+  margin-top: var(--tt-space-3);
 }
 .tt-cover-preview .tt-cover {
   border-radius: 12px;
@@ -1987,7 +2124,7 @@ a.tt-btn {
   /* The bottom padding matters: the gap under the tagline used to come from
      the service-button row's own margin, so on a table-less menu (no such
      row) the tagline sat flush against the edge of the dark block. */
-  padding: 20px 20px 16px;
+  padding: var(--tt-space-5) var(--tt-space-5) var(--tt-space-4);
   color: var(--tt-header-ink);
 }
 /* On desktop this dark block is a panel inside a centred column, not a band
@@ -1996,10 +2133,10 @@ a.tt-btn {
    gutters either side. */
 @media (min-width: 1025px) {
   .tt-menu-header {
-    padding: 30px 32px 20px;
+    padding: var(--tt-space-6) var(--tt-space-6) var(--tt-space-5);
   }
   .tt-menu-sticky {
-    padding: 12px 32px 14px;
+    padding: var(--tt-space-3) var(--tt-space-6) var(--tt-space-4);
   }
 }
 /* The identity block: logo, name, tagline. These were three bare divs relying
@@ -2007,7 +2144,7 @@ a.tt-btn {
 .tt-brand-logo {
   font-size: 26px;
   line-height: 1;
-  margin-bottom: 10px;
+  margin-bottom: var(--tt-space-3);
 }
 .tt-brand-name {
   font-size: 22px;
@@ -2018,19 +2155,19 @@ a.tt-btn {
   color: var(--tt-header-sub);
   font-size: 13px;
   line-height: 1.4;
-  margin-top: 7px;
+  margin-top: var(--tt-space-2);
 }
 @media (min-width: 1025px) {
   .tt-brand-logo {
     font-size: 34px;
-    margin-bottom: 12px;
+    margin-bottom: var(--tt-space-3);
   }
   .tt-brand-name {
     font-size: 30px;
   }
   .tt-brand-tagline {
     font-size: 15px;
-    margin-top: 9px;
+    margin-top: var(--tt-space-2);
   }
 }
 .tt-menu-header .tt-serif {
@@ -2042,7 +2179,7 @@ a.tt-btn {
   /* On a dark band the edge came free. On paper the strip needs a rule, or
      the menu appears to start halfway through the chips. */
   border-bottom: 1px solid var(--tt-line);
-  padding: 10px 20px;
+  padding: var(--tt-space-3) var(--tt-space-5);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -2052,7 +2189,7 @@ a.tt-btn {
      filter control against that box dropped it 8px below the chips it is
      supposed to sit level with. */
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 /* Categories take the room; the filter button holds its width at the end. */
 .tt-menu-sticky .tt-cats {
@@ -2061,16 +2198,16 @@ a.tt-btn {
 }
 .tt-cats {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
   overflow-x: auto;
-  padding-bottom: 16px;
+  padding-bottom: var(--tt-space-4);
   scrollbar-width: none;
 }
 .tt-cats::-webkit-scrollbar {
   display: none;
 }
 .tt-cat {
-  padding: 8px 16px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   border-radius: 100px;
   border: none;
   flex-shrink: 0;
@@ -2097,7 +2234,7 @@ a.tt-btn {
 .tt-side-link-usual {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 
 /* ── menu item rows ── */
@@ -2113,8 +2250,8 @@ a.tt-btn {
 .tt-item {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 12px 0;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) 0;
   cursor: pointer;
   border-bottom: 1px solid var(--tt-line);
 }
@@ -2129,7 +2266,7 @@ a.tt-btn {
   .tt-dish-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    gap: var(--tt-space-4);
     align-items: start;
   }
   .tt-item,
@@ -2139,7 +2276,7 @@ a.tt-btn {
   .tt-item:last-child {
     border: 1px solid var(--tt-line);
     border-radius: var(--tt-radius);
-    padding: 14px;
+    padding: var(--tt-space-4);
   }
 }
 /* Square, and on the right. Square wins because a dish photo is the thing
@@ -2172,7 +2309,7 @@ a.tt-btn {
    absolutely positioned menu inside one is clipped by it — which is what went
    wrong the last time a dropdown lived in a dialog. */
 .tt-code-list {
-  margin-top: 8px;
+  margin-top: var(--tt-space-2);
   /* A fixed box, loading or loaded: the number of promotions isn't known until
      the server answers, so anything that sizes to its contents moves the
      buttons underneath it right as somebody is reaching for them. */
@@ -2184,9 +2321,9 @@ a.tt-btn {
 .tt-code-option {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   width: 100%;
-  padding: 10px 12px;
+  padding: var(--tt-space-3) var(--tt-space-3);
   border: 0;
   border-top: 1px solid var(--tt-line);
   background: none;
@@ -2216,10 +2353,10 @@ a.tt-btn {
 .tt-bill-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  margin-top: 12px;
-  margin-bottom: 12px;
+  gap: var(--tt-space-2);
+  padding: 0 var(--tt-space-3);
+  margin-top: var(--tt-space-3);
+  margin-bottom: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: 999px;
   background: var(--tt-white);
@@ -2228,7 +2365,7 @@ a.tt-btn {
 .tt-bill-search .tt-input {
   border: 0;
   background: transparent;
-  padding: 11px 0;
+  padding: var(--tt-space-3) 0;
   width: 100%;
 }
 .tt-bill-search .tt-input:focus {
@@ -2248,13 +2385,13 @@ a.tt-btn {
   .tt-bill-list {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-    margin-top: 12px;
+    gap: var(--tt-space-3);
+    margin-top: var(--tt-space-3);
   }
   .tt-bill-list .tt-bill-row {
     border: 1px solid var(--tt-line);
     border-radius: 12px;
-    padding: 14px;
+    padding: var(--tt-space-4);
   }
   .tt-bill-list .tt-bill-row:first-child {
     border-top: 1px solid var(--tt-line);
@@ -2270,10 +2407,10 @@ a.tt-btn {
 .tt-bill-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   width: 100%;
   text-align: left;
-  padding: 14px 4px;
+  padding: var(--tt-space-4) var(--tt-space-1);
   /* Reset first: a bare <button> keeps the browser's own outset border on the
      three sides a `border-top` doesn't name, which drew a box around every row. */
   border: 0;
@@ -2334,8 +2471,13 @@ a.tt-btn {
    rather than squeezing the amount they refer to. */
 .tt-bill-actions-row {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex: none;
+}
+/* The refund row wraps its full-width drawer select above the confirm button:
+   a stacked field and button need 12px, not the row's 8px (2026-12-10). */
+.tt-refund-actions {
+  row-gap: var(--tt-space-3);
 }
 @media (max-width: 560px) {
   .tt-bill-approval {
@@ -2361,16 +2503,80 @@ a.tt-btn {
 /* The bill's running total, ruled off from the items above it. */
 .tt-bill-total {
   border-top: 1px solid var(--tt-line);
-  padding-top: 12px;
-  margin-top: 4px;
+  padding-top: var(--tt-space-3);
+  margin-top: var(--tt-space-1);
 }
 .tt-bill-actions {
-  margin-top: 18px;
+  margin-top: var(--tt-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
 }
 
 /* The waiter's calculator: what the table ordered, what is in, what is left. */
 .tt-calc-figures {
-  margin-bottom: 16px;
+  margin-bottom: var(--tt-space-4);
+}
+/* Paying with Saldo: one column of steps, evenly apart. */
+.tt-saldo-spend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-4);
+}
+/* The gap is the only space between them: a paragraph's own margin doubled it. */
+.tt-saldo-spend > p {
+  margin: 0;
+}
+.tt-saldo-spend .tt-field-error {
+  margin: 0;
+}
+/* The balance on a customer's own card: a form to read and fill in, so it does
+   not follow the card's centred text. */
+.tt-card-saldo {
+  margin: var(--tt-space-4) 0;
+  padding-top: var(--tt-space-4);
+  border-top: 1px solid var(--tt-line);
+  text-align: left;
+}
+/* The terms a customer accepts before a top-up: read in place, scrolled when long. */
+.tt-saldo-terms {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: var(--tt-space-3);
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius-sm);
+  font-size: 13px;
+  white-space: pre-line;
+}
+.tt-saldo-figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+  margin: 0;
+}
+.tt-saldo-figures > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--tt-space-3);
+}
+.tt-saldo-figures dd {
+  margin: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* A stuck Saldo case: its Stripe ids have no spaces, so they break anywhere,
+   and the button drops below them when the row is narrow. */
+.tt-saldo-case {
+  flex-wrap: wrap;
+}
+.tt-saldo-case > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.tt-saldo-case,
+.tt-wrap-anywhere {
+  overflow-wrap: anywhere;
 }
 /* The three answers to "how much are they paying?", as one set of options.
    Same pills as the tip chips, which is what they are — a row of choices — so
@@ -2378,14 +2584,14 @@ a.tt-btn {
 .tt-calc-modes {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: var(--tt-space-2);
+  margin-bottom: var(--tt-space-4);
 }
 
 /* A waiter is coming: a settled state, not another thing to press. */
 .tt-bill-called {
-  margin-top: 16px;
-  padding: 14px;
+  margin-top: var(--tt-space-4);
+  padding: var(--tt-space-4);
   border-radius: 12px;
   background: var(--tt-surface);
   border: 1px solid var(--tt-line);
@@ -2396,7 +2602,7 @@ a.tt-btn {
    read as one dense block. Spacing only: the callers keep their own size and
    emphasis, since a kitchen note and a list of extras are not the same voice. */
 .tt-subline {
-  margin-top: 4px;
+  margin-top: var(--tt-space-1);
   line-height: 1.45;
 }
 
@@ -2415,8 +2621,8 @@ a.tt-btn {
 .tt-dish-photo {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 12px;
+  gap: var(--tt-space-4);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
 }
@@ -2506,7 +2712,7 @@ a.tt-btn {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-detail-head > h2 {
   min-width: 0;
@@ -2522,16 +2728,16 @@ a.tt-btn {
 }
 .tt-mod-label {
   font-weight: 700;
-  margin-bottom: 10px;
+  margin-bottom: var(--tt-space-3);
   font-size: 14px;
 }
 .tt-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-chip {
-  padding: 8px 14px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   border-radius: var(--tt-radius-sm);
   font-size: 13px;
   border: 1.5px solid var(--tt-cream);
@@ -2543,22 +2749,22 @@ a.tt-btn {
 /* A section's station, beside its rename and delete: sized to its words. */
 .tt-station-select {
   width: auto;
-  padding: 5px 8px;
+  padding: var(--tt-space-1) var(--tt-space-2);
   font-size: 13px;
 }
 /* The board's stations: everything, the kitchen, the bar. */
 .tt-station-filter {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 14px;
+  gap: var(--tt-space-2);
+  margin: 0 0 var(--tt-space-4);
 }
 /* On a card made by more than one station: which have finished. */
 .tt-order-stations {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 6px;
+  gap: var(--tt-space-1) var(--tt-space-3);
+  margin-top: var(--tt-space-2);
   font-size: 12px;
 }
 .tt-order-station-done {
@@ -2575,7 +2781,7 @@ a.tt-btn {
   width: 100%;
   border: 1.5px solid var(--tt-cream);
   border-radius: var(--tt-radius-sm);
-  padding: 12px;
+  padding: var(--tt-space-3);
   font-size: 13px;
   font-family: inherit;
   resize: none;
@@ -2591,10 +2797,10 @@ a.tt-btn {
 .tt-stepper {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   background: var(--tt-surface);
   border-radius: 12px;
-  padding: 8px 16px;
+  padding: var(--tt-space-2) var(--tt-space-4);
 }
 .tt-stepper button {
   background: none;
@@ -2615,7 +2821,7 @@ a.tt-btn {
    rather than owning a row of its own. */
 .tt-stepper-sm {
   gap: 2px;
-  padding: 3px 4px;
+  padding: var(--tt-space-1) var(--tt-space-1);
 }
 .tt-stepper-sm button {
   width: 26px;
@@ -2653,7 +2859,7 @@ a.tt-btn {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: var(--tt-space-2) var(--tt-space-3);
 }
 /* The dish's picture on a cart or bill line. A fixed box, so a line is the
    same height whether the kitchen has photographed that dish or not — the
@@ -2684,7 +2890,7 @@ a.tt-btn {
 .tt-line-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--tt-space-1);
   flex-shrink: 0;
   /* When they drop to the second line they stay on the right, where the price
      always was. */
@@ -2727,10 +2933,10 @@ a.tt-btn {
 .tt-header {
   background: var(--tt-white);
   border-bottom: 1px solid var(--tt-cream);
-  padding: 16px 20px;
+  padding: var(--tt-space-4) var(--tt-space-5);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -2744,14 +2950,18 @@ a.tt-btn {
 }
 .tt-add-more {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tt-space-2);
   border: 1.5px dashed var(--tt-cream);
   border-radius: 12px;
-  padding: 14px;
+  padding: var(--tt-space-4);
   background: transparent;
   color: var(--tt-muted);
   font-size: 14px;
   cursor: pointer;
-  margin-bottom: 20px;
+  margin-bottom: var(--tt-space-5);
 }
 /* The add control now leads its list rather than trailing it, so as the first
    child it lands directly under the section header's rule. It only had a
@@ -2760,11 +2970,11 @@ a.tt-btn {
 .tt-section-right > .tt-add-more:first-child,
 .tt-section-right > .tt-prod-editing:first-child,
 .tt-section > .tt-add-more:first-of-type {
-  margin-top: 14px;
+  margin-top: var(--tt-space-4);
 }
 .tt-total {
-  padding-top: 12px;
-  margin-top: 8px;
+  padding-top: var(--tt-space-3);
+  margin-top: var(--tt-space-2);
   border-top: 1px solid var(--tt-cream);
   font-weight: 700;
 }
@@ -2775,10 +2985,10 @@ a.tt-btn {
 /* "Anything else?" above the totals: three cards that scroll sideways on a
    phone, so the question never pushes the order button off the screen. */
 .tt-suggest {
-  margin-top: 18px;
+  margin-top: var(--tt-space-4);
 }
 .tt-suggest-head {
-  margin: 0 0 10px;
+  margin: 0 0 var(--tt-space-3);
   font-size: 14px;
   font-weight: 700;
 }
@@ -2786,9 +2996,9 @@ a.tt-btn {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(112px, 1fr);
-  gap: 10px;
+  gap: var(--tt-space-3);
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: var(--tt-space-1);
   scrollbar-width: none;
 }
 .tt-suggest-row::-webkit-scrollbar {
@@ -2797,8 +3007,8 @@ a.tt-btn {
 .tt-suggest-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: 12px;
   background: var(--tt-white);
@@ -2847,7 +3057,7 @@ a.tt-btn {
   transform: translateX(-50%);
   width: 100%;
   max-width: 460px; /* matches .tt-root */
-  padding: 0 16px;
+  padding: 0 var(--tt-space-4);
   z-index: 40;
 }
 @media (min-width: 1025px) {
@@ -2861,7 +3071,7 @@ a.tt-btn {
    when the cart has something in it, but reserving the space unconditionally
    keeps the list from shifting the moment the first item is added. */
 .tt-dish-layout {
-  padding-bottom: 92px;
+  padding-bottom: 92px; /* off-scale: room for the cart bar */
 }
 .tt-fab {
   width: 100%;
@@ -2869,7 +3079,7 @@ a.tt-btn {
   color: var(--tt-white);
   border: none;
   border-radius: var(--tt-radius);
-  padding: 16px 20px;
+  padding: var(--tt-space-4) var(--tt-space-5);
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
@@ -2880,7 +3090,7 @@ a.tt-btn {
 .tt-fab-count {
   background: var(--tt-accent);
   border-radius: 8px;
-  padding: 2px 10px;
+  padding: 2px var(--tt-space-3);
   font-size: 13px;
 }
 
@@ -2891,21 +3101,21 @@ a.tt-btn {
   position: relative;
 }
 .tt-track-body {
-  padding: 20px;
+  padding: var(--tt-space-5);
 }
 /* Inside the dialog the hero has to reach the panel's edges — indented by the
    panel's own 24px it read as a black rectangle pasted onto a white card. The
    negative margin gives it the full width back, and the panel's rounding
    clips its top corners. */
 .tt-track-dialog {
-  margin: -24px;
+  margin: calc(-1 * var(--tt-space-5));
 }
 .tt-track-dialog .tt-track-hero {
   border-radius: var(--tt-radius) var(--tt-radius) 0 0;
 }
 .tt-track-hero {
   background: var(--tt-ink);
-  padding: 28px 20px;
+  padding: var(--tt-space-6) var(--tt-space-5);
   color: var(--tt-white);
   text-align: center;
   /* The way back is absolutely placed in this corner, as it is on the dish
@@ -2932,7 +3142,7 @@ a.tt-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-step-dot {
   width: 44px;
@@ -2968,7 +3178,7 @@ a.tt-btn {
   flex: 1;
   height: 2px;
   background: var(--tt-cream);
-  margin: 0 8px 20px;
+  margin: 0 var(--tt-space-2) var(--tt-space-5);
   transition: all 0.3s;
 }
 .tt-step-line-done {
@@ -2980,15 +3190,15 @@ a.tt-btn {
 .tt-dash {
   min-height: 100vh;
   background: var(--tt-paper);
-  padding: 24px 0;
+  padding: var(--tt-space-5) 0;
 }
 .tt-dash-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: var(--tt-space-5);
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-dash-head h1 {
   font-size: 26px;
@@ -2996,7 +3206,7 @@ a.tt-btn {
 .tt-stat {
   background: var(--tt-white);
   border-radius: 12px;
-  padding: 10px 18px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   text-align: center;
   border: 1px solid var(--tt-line);
   display: flex;
@@ -3012,7 +3222,7 @@ a.tt-btn {
 .tt-orders-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 16px;
+  gap: var(--tt-space-4);
 }
 /* The card opens the full order. It stays a card rather than becoming a
    button so the controls inside it keep working — they stop the click. */
@@ -3028,17 +3238,17 @@ a.tt-btn {
 .tt-order-print {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 16px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-4);
 }
 .tt-order-print .tt-btn {
   flex: 1 1 150px;
 }
 .tt-order-detail-line {
   display: flex;
-  gap: 12px;
+  gap: var(--tt-space-3);
   align-items: flex-start;
-  padding: 10px 0;
+  padding: var(--tt-space-3) 0;
   border-top: 1px solid var(--tt-line);
 }
 .tt-order-detail-line:first-of-type {
@@ -3048,7 +3258,7 @@ a.tt-btn {
 .tt-order-card {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 18px;
+  padding: var(--tt-space-4);
   border: 1px solid var(--tt-line);
 }
 .tt-status-badge {
@@ -3056,7 +3266,7 @@ a.tt-btn {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 4px 10px;
+  padding: var(--tt-space-1) var(--tt-space-3);
   border-radius: 20px;
   /* One pill, one line. .tt-order-flags already wraps, so two badges stack
      instead of each folding in half. */
@@ -3070,7 +3280,7 @@ a.tt-btn {
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 /* Red, because whoever carries the food out has to see it without looking. */
 .tt-unpaid-badge {
@@ -3088,7 +3298,7 @@ a.tt-btn {
 .tt-ticket-wait-warn,
 .tt-ticket-wait-late {
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 1px var(--tt-space-2);
   border-radius: 999px;
 }
 .tt-ticket-wait-warn {
@@ -3101,17 +3311,17 @@ a.tt-btn {
 }
 .tt-order-items {
   border-top: 1px solid var(--tt-cream);
-  padding-top: 10px;
-  margin: 12px 0;
+  padding-top: var(--tt-space-3);
+  margin: var(--tt-space-3) 0;
 }
 .tt-empty {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 60px;
+  padding: var(--tt-space-8);
   text-align: center;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
   align-items: center;
 }
 
@@ -3122,12 +3332,12 @@ a.tt-btn {
   align-items: center;
   justify-content: center;
   background: var(--tt-ink);
-  padding: 20px;
+  padding: var(--tt-space-5);
 }
 .tt-login-card {
   background: var(--tt-white);
   border-radius: 20px;
-  padding: 36px;
+  padding: var(--tt-space-6);
   max-width: 380px;
   width: 100%;
   margin: 0 auto;
@@ -3137,8 +3347,18 @@ a.tt-btn {
   background: var(--tt-success-wash);
   color: var(--tt-success);
   border-radius: 12px;
-  padding: 16px;
+  padding: var(--tt-space-4);
   font-size: 14px;
+}
+.tt-login-icon {
+  font-size: 32px;
+}
+.tt-login-title {
+  margin: var(--tt-space-2) 0 var(--tt-space-1);
+}
+.tt-login-foot {
+  font-size: 13px;
+  margin-top: var(--tt-space-5);
 }
 
 /* ── landing ── */
@@ -3147,7 +3367,7 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--tt-space-5);
   background: var(--tt-paper);
 }
 .tt-landing-inner {
@@ -3157,7 +3377,7 @@ a.tt-btn {
 }
 .tt-landing-title {
   font-size: 48px;
-  margin: 8px 0;
+  margin: var(--tt-space-2) 0;
 }
 .tt-landing-sub {
   color: var(--tt-muted);
@@ -3165,20 +3385,20 @@ a.tt-btn {
   line-height: 1.6;
 }
 .tt-landing-actions {
-  margin-top: 24px;
+  margin-top: var(--tt-space-5);
 }
 
 /* ── responsive ── */
 /* Tablet */
 @media (max-width: 1024px) {
   .tt-dash {
-    padding: 20px 0;
+    padding: var(--tt-space-5) 0;
   }
 }
 /* Mobile */
 @media (max-width: 640px) {
   .tt-dash {
-    padding: 16px 0;
+    padding: var(--tt-space-4) 0;
   }
   .tt-orders-grid {
     grid-template-columns: 1fr;
@@ -3200,18 +3420,18 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 14px;
-  padding-bottom: 14px;
+  padding-top: var(--tt-space-4);
+  padding-bottom: var(--tt-space-4);
 }
 .tt-navbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-navbar-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   text-decoration: none;
   color: var(--tt-ink);
   font-size: 16px;
@@ -3226,10 +3446,10 @@ a.tt-btn {
   display: none;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
+  gap: var(--tt-space-1);
   width: 38px;
   height: 38px;
-  padding: 9px;
+  padding: var(--tt-space-2);
   flex-shrink: 0;
   border: 1px solid var(--tt-cream);
   border-radius: var(--tt-radius-sm);
@@ -3260,7 +3480,7 @@ a.tt-btn {
   width: 82%;
   max-width: 300px;
   height: 100%;
-  padding: 16px;
+  padding: var(--tt-space-4);
   border: 1px solid var(--tt-line);
   display: flex;
   flex-direction: column;
@@ -3277,8 +3497,8 @@ a.tt-btn {
 .tt-drawer-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 4px 14px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-1) var(--tt-space-1) var(--tt-space-4);
   border-bottom: 1px solid var(--tt-cream);
 }
 .tt-drawer-head strong {
@@ -3291,7 +3511,7 @@ a.tt-btn {
   font-size: 15px;
   cursor: pointer;
   color: var(--tt-muted);
-  padding: 6px;
+  padding: var(--tt-space-2);
   border-radius: 8px;
   line-height: 1;
 }
@@ -3301,14 +3521,14 @@ a.tt-btn {
 .tt-drawer-nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 12px;
+  gap: var(--tt-space-1);
+  margin-top: var(--tt-space-3);
 }
 .tt-drawer-link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   text-decoration: none;
   color: var(--tt-ink);
@@ -3346,14 +3566,14 @@ a.tt-btn {
   cursor: pointer;
   border-top: 1px solid var(--tt-cream);
   border-radius: 0;
-  padding-top: 16px;
+  padding-top: var(--tt-space-4);
 }
 
 /* breadcrumbs — page location + heading (replaces the old per-page h1) */
 .tt-breadcrumb {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   font-size: 15px;
 }
 .tt-breadcrumb a {
@@ -3389,7 +3609,7 @@ a.tt-btn {
   color: var(--tt-ink);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-menu-switcher-btn:hover {
   color: var(--tt-accent);
@@ -3415,7 +3635,7 @@ a.tt-btn {
   background: var(--tt-white);
   border-radius: 12px;
   border: 1px solid var(--tt-line);
-  padding: 6px;
+  padding: var(--tt-space-2);
   z-index: 50;
 }
 .tt-menu-switcher-item {
@@ -3427,7 +3647,7 @@ a.tt-btn {
   cursor: pointer;
   font: inherit;
   font-size: 14px;
-  padding: 8px 10px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 8px;
   color: var(--tt-ink);
 }
@@ -3451,7 +3671,10 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  /* On a phone the buttons wrap under the name field: a field over a button
+     keeps 12px (owner rule, 2026-12-10). */
+  row-gap: var(--tt-space-3);
+  column-gap: var(--tt-space-2);
 }
 /* A width, not only a flex basis: the row sizes itself from what its children
    say they need, and `.tt-input` says 100% — which counts as nothing there, so
@@ -3463,7 +3686,7 @@ a.tt-btn {
 }
 .tt-menu-switcher-rename-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--tt-space-2);
   flex-shrink: 0;
 }
 
@@ -3500,7 +3723,7 @@ a.tt-btn {
   border-radius: 12px;
   border: 1px solid var(--tt-line);
   min-width: 190px;
-  padding: 6px;
+  padding: var(--tt-space-2);
   z-index: 60;
 }
 .tt-user-item {
@@ -3508,7 +3731,7 @@ a.tt-btn {
   text-align: left;
   background: none;
   border: none;
-  padding: 10px 12px;
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: 8px;
   font-size: 14px;
   cursor: pointer;
@@ -3532,7 +3755,7 @@ a.tt-btn {
 .tt-user-divider {
   height: 1px;
   background: var(--tt-cream);
-  margin: 6px 0;
+  margin: var(--tt-space-2) 0;
 }
 
 /* ── footer ── */
@@ -3545,9 +3768,9 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
-  padding-top: 20px;
-  padding-bottom: 20px;
+  gap: var(--tt-space-2);
+  padding-top: var(--tt-space-5);
+  padding-bottom: var(--tt-space-5);
   font-size: 13px;
 }
 .tt-footer-brand {
@@ -3557,12 +3780,12 @@ a.tt-btn {
 
 @media (max-width: 640px) {
   .tt-navbar-inner {
-    padding-top: 12px;
-    padding-bottom: 12px;
+    padding-top: var(--tt-space-3);
+    padding-bottom: var(--tt-space-3);
   }
   .tt-footer-inner {
-    padding-top: 16px;
-    padding-bottom: 16px;
+    padding-top: var(--tt-space-4);
+    padding-bottom: var(--tt-space-4);
     flex-direction: column;
     text-align: center;
   }
@@ -3590,15 +3813,15 @@ a.tt-btn {
 .tt-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
+  gap: var(--tt-space-4);
 }
 .tt-tile {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 24px;
+  padding: var(--tt-space-5);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--tt-space-1);
   text-decoration: none;
   color: var(--tt-ink);
   border: 1px solid var(--tt-line);
@@ -3612,7 +3835,7 @@ a.tt-btn {
 }
 .tt-tile-emoji {
   font-size: 34px;
-  margin-bottom: 8px;
+  margin-bottom: var(--tt-space-2);
 }
 .tt-tile-soon {
   opacity: 0.6;
@@ -3661,7 +3884,7 @@ a.tt-btn {
 .tt-skel-tile {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 24px;
+  padding: var(--tt-space-5);
   border: 1px solid var(--tt-line);
 }
 
@@ -3669,13 +3892,13 @@ a.tt-btn {
 .tt-menu-grid {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--tt-space-4);
 }
 /* sections column + Extras side panel: stacked on mobile, side-by-side on desktop */
 .tt-menu-layout {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--tt-space-4);
 }
 @media (min-width: 1025px) {
   /* the Extras column scales with the screen (~1/3) but never below 400px,
@@ -3683,7 +3906,7 @@ a.tt-btn {
   .tt-menu-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(400px, 34%);
-    gap: 24px;
+    gap: var(--tt-space-5);
     align-items: start;
   }
   /* give the two columns room to breathe on large screens (navbar matches) */
@@ -3693,15 +3916,15 @@ a.tt-btn {
   }
   /* compact rows inside the side panel so name + price + controls fit */
   .tt-menu-side .tt-prod {
-    gap: 8px;
-    padding: 10px 4px;
+    gap: var(--tt-space-2);
+    padding: var(--tt-space-3) var(--tt-space-1);
   }
   .tt-menu-side .tt-prod-body {
-    gap: 8px;
+    gap: var(--tt-space-2);
     flex-wrap: wrap;
   }
   .tt-menu-side .tt-prod-right {
-    gap: 8px;
+    gap: var(--tt-space-2);
     margin-left: auto;
   }
   .tt-menu-side .tt-prod-thumb {
@@ -3716,13 +3939,13 @@ a.tt-btn {
 .tt-menu-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-menu-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
   background: var(--tt-surface);
@@ -3736,7 +3959,7 @@ a.tt-btn {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   text-align: left;
   background: none;
   border: none;
@@ -3764,7 +3987,7 @@ a.tt-btn {
 .tt-menu-body {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   flex: 1;
   min-width: 0;
 }
@@ -3772,7 +3995,7 @@ a.tt-btn {
 .tt-menu-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   flex-shrink: 0;
 }
 
@@ -3786,7 +4009,7 @@ a.tt-btn {
     flex-direction: column;
     align-items: stretch;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--tt-space-2);
   }
   .tt-menu-controls {
     justify-content: flex-end;
@@ -3796,14 +4019,14 @@ a.tt-btn {
 .tt-field-error {
   color: var(--tt-danger);
   font-size: 13px;
-  margin: 8px 0 0;
+  margin: var(--tt-space-2) 0 0;
 }
 
 /* A labelled form field (label stacked above its input). */
 .tt-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-field .tt-mod-label {
   margin-bottom: 0;
@@ -3815,16 +4038,16 @@ a.tt-btn {
 .tt-writeoff-fields {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--tt-space-4);
 }
 /* The write-off's reason and note: the same field groups, 16px under the
    amount. The note's label was an inline <label> whose margins did nothing,
    so it sat 2px under the chips and touched its own textarea. */
 .tt-writeoff-fields {
-  margin-top: 16px;
+  margin-top: var(--tt-space-4);
 }
 .tt-credit-preview p {
-  margin: 0 0 4px;
+  margin: 0 0 var(--tt-space-1);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3837,14 +4060,14 @@ a.tt-btn {
   z-index: 200;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
   align-items: center;
   pointer-events: none;
 }
 .tt-toast {
   background: var(--tt-ink);
   color: var(--tt-white);
-  padding: 10px 18px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   border-radius: var(--tt-radius-sm);
   font-size: 14px;
   border: 1px solid var(--tt-line);
@@ -3871,12 +4094,12 @@ a.tt-btn {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 12px 0 4px;
+  padding: var(--tt-space-3) 0 var(--tt-space-1);
 }
 .tt-empty-emoji {
   font-size: 40px;
   line-height: 1;
-  margin-bottom: 8px;
+  margin-bottom: var(--tt-space-2);
 }
 .tt-empty .tt-add-section {
   width: 100%;
@@ -3885,7 +4108,7 @@ a.tt-btn {
 .tt-section {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 18px;
+  padding: var(--tt-space-4);
   border: 1px solid var(--tt-line);
 }
 /* The dashboard's vertical rhythm, in one place.
@@ -3896,10 +4119,10 @@ a.tt-btn {
    below them, and Open bills' two cards had no gap at all. Nothing to
    remember now. */
 .tt-dash > .container > * + * {
-  margin-top: 16px;
+  margin-top: var(--tt-space-4);
 }
 .tt-section + .tt-section {
-  margin-top: 16px;
+  margin-top: var(--tt-space-4);
 }
 /* …except inside a container that already spaces its children. A grid's gap
    and this margin both apply, which stacked to 32px on a phone where the two
@@ -3909,11 +4132,11 @@ a.tt-btn {
 }
 /* Settings: "Operación" first, then "Tu restaurante" (SettingsForm). */
 .tt-settings-group {
-  margin: 24px 0 12px;
+  margin: var(--tt-space-5) 0 var(--tt-space-3);
   font-size: 20px;
 }
 .tt-settings-group:first-of-type {
-  margin-top: 8px;
+  margin-top: var(--tt-space-2);
 }
 /* The heading and its hint share a line, but the hint is a full sentence and a
    flex item won't shrink past its min-content width — on a narrow phone that
@@ -3923,8 +4146,8 @@ a.tt-btn {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-bottom: 12px;
+  gap: var(--tt-space-1) var(--tt-space-3);
+  margin-bottom: var(--tt-space-3);
 }
 @media (max-width: 700px) {
   .tt-section-head > span {
@@ -3935,11 +4158,18 @@ a.tt-btn {
   font-size: 18px;
 }
 
+/* The menu editor's section head holds controls: on a phone the station
+   select wraps under the reorder arrows, and a stacked field and button need
+   12px, not the 4px row gap the text-only heads use (2026-12-10). */
+.tt-section-split .tt-section-left .tt-section-head {
+  row-gap: var(--tt-space-3);
+}
+
 /* desktop: section name as a header row above its products (no side column) */
 @media (min-width: 1025px) {
   .tt-section-split .tt-section-left .tt-section-head {
     margin-bottom: 0;
-    padding-bottom: 12px;
+    padding-bottom: var(--tt-space-3);
     border-bottom: 1px solid var(--tt-cream);
   }
 }
@@ -3947,8 +4177,8 @@ a.tt-btn {
 .tt-prod {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3);
   border-top: 1px solid var(--tt-cream);
 }
 .tt-prod:first-of-type {
@@ -3957,7 +4187,7 @@ a.tt-btn {
 /* Orders board: Live / History tabs */
 .tt-board-tabs {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-board-tab {
   /* Analytics' periods and Costs' tabs are links: without this they were
@@ -3966,7 +4196,7 @@ a.tt-btn {
   border: 1px solid var(--tt-cream);
   background: var(--tt-white);
   border-radius: 999px;
-  padding: 8px 18px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   font-size: 14px;
   cursor: pointer;
   font-family: inherit;
@@ -3988,8 +4218,8 @@ a.tt-btn {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) 84px 32px;
   align-items: center;
-  gap: 12px;
-  padding: 10px 4px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-1);
   border-top: 1px solid var(--tt-cream);
   font-size: 14px;
 }
@@ -4001,7 +4231,7 @@ a.tt-btn {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding-bottom: 6px;
+  padding-bottom: var(--tt-space-2);
 }
 /* long names/emails truncate instead of wrecking the columns */
 .tt-staff-cell {
@@ -4021,7 +4251,7 @@ a.tt-btn {
   }
 }
 .tt-role-select {
-  padding: 6px 8px;
+  padding: var(--tt-space-2) var(--tt-space-2);
   font-size: 13px;
 }
 
@@ -4035,11 +4265,11 @@ a.tt-btn {
   }
   .tt-staff-tr {
     grid-template-columns: 1fr auto;
-    gap: 4px 10px;
-    padding: 12px;
+    gap: var(--tt-space-1) var(--tt-space-3);
+    padding: var(--tt-space-3);
     border: 1px solid var(--tt-line);
     border-radius: var(--tt-radius-sm);
-    margin-bottom: 8px;
+    margin-bottom: var(--tt-space-2);
   }
   .tt-staff-tr:first-of-type {
     border-top: 1px solid var(--tt-line);
@@ -4065,11 +4295,11 @@ a.tt-btn {
     overflow-wrap: anywhere;
   }
   .tt-staff-tr > *:nth-child(3) {
-    margin-top: 6px;
+    margin-top: var(--tt-space-2);
     width: 100%;
   }
   .tt-staff-tr > *:nth-child(4) {
-    margin-top: 6px;
+    margin-top: var(--tt-space-2);
     justify-self: end;
   }
 }
@@ -4079,14 +4309,14 @@ a.tt-btn {
    34%/min-400px on desktop so the search lines up over Extras. */
 .tt-editor-tools {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
   align-items: center;
   width: 100%;
 }
 .tt-menu-search {
   flex: 1;
   min-width: 0;
-  padding: 9px 12px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   font-size: 14px;
 }
 @media (min-width: 641px) and (max-width: 1024px) {
@@ -4109,8 +4339,8 @@ a.tt-btn {
 .tt-modgroup {
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
-  padding: 12px;
-  margin-bottom: 8px;
+  padding: var(--tt-space-3);
+  margin-bottom: var(--tt-space-2);
 }
 
 /* bulk select: row checkboxes + the floating action bar */
@@ -4132,11 +4362,11 @@ a.tt-btn {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: var(--tt-space-5);
   z-index: 40;
   background: var(--tt-white);
   border-radius: 999px;
-  padding: 10px 18px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   border: 1px solid var(--tt-line);
 }
 /* On a phone it sits above the tab bar, which it used to cover, and inside the
@@ -4150,8 +4380,8 @@ a.tt-btn {
     right: 12px;
     transform: none;
     bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-    gap: 8px 12px;
-    padding: 8px 12px;
+    gap: var(--tt-space-2) var(--tt-space-3);
+    padding: var(--tt-space-2) var(--tt-space-3);
     flex-wrap: wrap;
     justify-content: center;
     border-radius: 16px;
@@ -4166,7 +4396,7 @@ a.tt-btn {
 .tt-analytics-tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 @media (max-width: 640px) {
   .tt-analytics-tiles {
@@ -4176,20 +4406,23 @@ a.tt-btn {
 .tt-analytics-tile {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 16px;
+  padding: var(--tt-space-4);
   border: 1px solid var(--tt-line);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--tt-space-1);
   min-width: 0;
   /* The figure is sized by its tile, not the screen: full size on a desk,
      just small enough to fit on a phone. */
   container-type: inline-size;
 }
 /* A month's takings fit their tile whole: 24px where there is room, down to
-   14px on a narrow one — wrapping, mid-number, only past that. */
+   12px on a narrow one — wrapping, mid-number, only past that. Sized for
+   "MX$1,906,921.00" (15 characters, ~0.6em each in bold): at 14cqi a busy
+   restaurant's MX$190,692.10 already wrapped on production (2026-11-25),
+   because thirteen characters need ~1.1× the tile at that size. */
 .tt-analytics-tile strong {
-  font-size: clamp(14px, 14cqi, 24px);
+  font-size: clamp(12px, 10cqi, 24px);
   line-height: 1.1;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
@@ -4203,7 +4436,7 @@ a.tt-btn {
 .tt-bars {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--tt-space-2);
   height: 160px;
 }
 .tt-bars-hours {
@@ -4215,7 +4448,7 @@ a.tt-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
   height: 100%;
 }
 .tt-bar-track {
@@ -4244,8 +4477,8 @@ a.tt-btn {
 }
 .tt-bar-labels {
   display: grid;
-  column-gap: 6px;
-  margin-top: 6px;
+  column-gap: var(--tt-space-2);
+  margin-top: var(--tt-space-2);
 }
 .tt-bar-labels .tt-bar-label {
   min-width: 0;
@@ -4270,8 +4503,8 @@ a.tt-btn {
   grid-template-columns: subgrid;
   grid-column: 1 / -1;
   align-items: center;
-  gap: 12px;
-  padding: 9px 4px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-2) var(--tt-space-1);
   border-top: 1px solid var(--tt-cream);
   font-size: 14px;
 }
@@ -4287,6 +4520,9 @@ a.tt-btn {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+.tt-analytics-num {
+  text-align: right;
+}
 
 /* platform admin tables */
 .tt-admin-table {
@@ -4297,8 +4533,8 @@ a.tt-btn {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 124px minmax(0, 1fr) 60px;
   align-items: center;
-  gap: 12px;
-  padding: 9px 4px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-2) var(--tt-space-1);
   border-top: 1px solid var(--tt-cream);
   font-size: 14px;
 }
@@ -4307,28 +4543,187 @@ a.tt-btn {
    every rule in this file, which is what stopped the phone layout below from
    applying. */
 .tt-admin-tr--rest {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) 132px 56px 90px 104px;
+  /* Every row is its own grid, so no column may be sized by its content:
+     an `auto` actions column put each row's columns somewhere else and the
+     header lined up with none of them. */
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 64px 72px 336px;
 }
-/* The row's actions (suspend, delete) side by side in the last column. */
+/* Tablet band: the row's three actions take a line of their own under it,
+   rather than squeezing the name and owner to a word each. */
+@media (min-width: 701px) and (max-width: 1024px) {
+  .tt-admin-tr--rest {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 104px 72px 72px;
+  }
+  /* The wrapped line starts where the restaurant's name does — past the
+     chevron (its 14px icon and the button's gap) — so it reads as that
+     restaurant's actions rather than floating under the table. */
+  .tt-admin-tr--rest > .tt-admin-row-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: calc(14px + var(--tt-space-2));
+  }
+  .tt-admin-tr--rest.tt-staff-thead > :last-child {
+    display: none;
+  }
+}
+/* A login inside a restaurant's own row: no Restaurante column. */
+.tt-admin-tr--team {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 124px 60px;
+}
+/* The restaurant's name opens its team: a chevron that turns when open. */
+.tt-admin-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tt-space-2);
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tt-admin-expand strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The restaurant's cell wraps instead of clipping: from 701px to the desktop
+   pivot its column is about 150px, and the chevron left "🍱 Test Restau…" with
+   its number cut off, and the Abrir link clipped to "…". The name takes a
+   second line and the row's buttons move under it. */
+.tt-admin-rest-name {
+  white-space: normal;
+}
+.tt-admin-expand svg { flex: none; transition: transform 0.15s ease; }
+.tt-admin-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .tt-admin-expand svg { transition: none; }
+}
+/* The opened team, under its restaurant's row. */
+.tt-admin-team {
+  margin: 0 0 var(--tt-space-2) var(--tt-space-5);
+  padding: var(--tt-space-1) var(--tt-space-2) var(--tt-space-2);
+  border-left: 2px solid var(--tt-cream);
+  overflow-x: auto;
+}
+/* The plan chip is the Plan column's only content, under its header. */
+.tt-admin-plan {
+  justify-self: start;
+}
+/* Counts read down the column: right-aligned, every digit the same width. */
+.tt-admin-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 701px) {
+  .tt-admin-tr--rest > .tt-admin-num {
+    padding-right: var(--tt-space-3);
+  }
+}
+/* The row's actions: its plan, the owner's view, and a menu for the rest. */
 .tt-admin-row-actions {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tt-space-2);
   justify-content: flex-end;
 }
-
-/* The plan a platform admin moves a restaurant to: a field, sized to its cell. */
-.tt-admin-plan {
-  width: 100%;
-  min-width: 0;
-  padding: 5px 8px;
+/* The ⋯ menu opens leftward from its button (`.tt-user-dropdown` is
+   `right: 0`). On a phone the button wraps onto a line of its own, and at the
+   start of that line the menu opened off the left edge of the screen, over
+   the next restaurant. Kept at the end of whatever line it lands on, the
+   menu always opens inward. */
+.tt-admin-row-actions > .tt-user-menu {
+  margin-left: auto;
+}
+.tt-admin-row-menu {
+  min-width: 200px;
+  max-width: calc(100vw - 2 * var(--tt-space-4));
+}
+.tt-admin-row-menu .tt-admin-row-menu--danger {
+  color: var(--tt-danger);
+}
+/* The console's title line: where you are, and how big the platform is. */
+.tt-admin-head {
+  align-items: baseline;
+}
+/* The console's sections: restaurants, logins, prices. */
+.tt-admin-tabs {
+  display: flex;
+  gap: var(--tt-space-1);
+  border-bottom: 1px solid var(--tt-line);
+  overflow-x: auto;
+}
+.tt-admin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3) var(--tt-space-4);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--tt-muted);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (max-width: 700px) {
+  .tt-admin-tab { padding: var(--tt-space-3); }
+}
+.tt-admin-tab[aria-selected="true"] {
+  color: var(--tt-ink);
+  border-bottom-color: var(--tt-accent);
+}
+.tt-admin-tab-count {
+  padding: 0 var(--tt-space-2);
+  border-radius: 999px;
+  background: var(--tt-cream);
+  font-size: 12px;
+  font-weight: 600;
+}
+/* Health: the count of what needs a look, beside the title. */
+.tt-admin-health-count {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tt-success);
+}
+.tt-admin-health-count--bad {
+  color: var(--tt-danger);
+}
+.tt-admin-health-fine {
+  margin-top: var(--tt-space-3);
+}
+.tt-admin-health-fine summary {
+  cursor: pointer;
+  color: var(--tt-muted);
   font-size: 13px;
 }
-/* How a restaurant pays, under its name in the admin list: one line, cut with
-   an ellipsis like the name above it, the whole text in its tooltip. */
+.tt-admin-health-fine > ul {
+  margin-top: var(--tt-space-3);
+}
+/* Two-step: the ask, and whether it is required, in one banner. */
+.tt-admin-mfa-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--tt-space-1);
+}
+.tt-admin-mfa-policy {
+  font-size: 12px;
+}
+
+/* How a restaurant pays, under its name in the admin list. It wraps instead of
+   being cut like the name above it: it carries the date a trial or a pay link
+   runs out, and "hasta e…" hid exactly that (layout gate, 820px, 2026-11-19).
+   The cell is nowrap for the name, so this line opts back in. */
 .tt-admin-billing {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 12px;
   font-weight: 400;
   color: var(--tt-muted);
@@ -4342,13 +4737,13 @@ a.tt-btn {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-admin-health li {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: var(--tt-space-1);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: var(--tt-radius-sm);
   font-size: 13px;
@@ -4361,8 +4756,8 @@ a.tt-btn {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) auto;
   align-items: center;
-  gap: 12px;
-  padding: 9px 4px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-2) var(--tt-space-1);
   border-top: 1px solid var(--tt-cream);
   font-size: 14px;
 }
@@ -4375,15 +4770,15 @@ a.tt-btn {
 /* The platform team's notes about a restaurant, newest first. */
 .tt-admin-notes {
   list-style: none;
-  margin: 8px 0 0;
+  margin: var(--tt-space-2) 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-admin-notes li {
   border-top: 1px solid var(--tt-cream);
-  padding-top: 8px;
+  padding-top: var(--tt-space-2);
 }
 .tt-admin-tr:first-of-type {
   border-top: none;
@@ -4411,11 +4806,11 @@ a.tt-btn {
   .tt-admin-tr,
   .tt-admin-tr--rest {
     grid-template-columns: 1fr auto auto;
-    gap: 4px 10px;
-    padding: 12px;
+    gap: var(--tt-space-1) var(--tt-space-3);
+    padding: var(--tt-space-3);
     border: 1px solid var(--tt-line);
     border-radius: var(--tt-radius-sm);
-    margin-bottom: 8px;
+    margin-bottom: var(--tt-space-2);
   }
   .tt-admin-tr:first-of-type {
     border-top: 1px solid var(--tt-line);
@@ -4440,12 +4835,12 @@ a.tt-btn {
   }
   .tt-admin-tr > *:nth-child(3),
   .tt-admin-tr > *:nth-child(4) {
-    margin-top: 6px;
+    margin-top: var(--tt-space-2);
     white-space: normal;
     overflow-wrap: anywhere;
   }
   .tt-admin-tr > *:nth-child(5) {
-    margin-top: 6px;
+    margin-top: var(--tt-space-2);
     justify-self: end;
   }
   /* A login's last line is role, restaurant · plan, actions. The role is a
@@ -4464,9 +4859,24 @@ a.tt-btn {
   .tt-admin-tr--rest > *:nth-child(5) {
     justify-self: auto;
   }
+  /* Its own line, from the card's left edge like every other cell. The menu
+     opens leftward from the ⋯ button, which sits after the two buttons, so it
+     stays on screen; a lone ⋯ at the left edge ran 128px off a 360px one. */
   .tt-admin-tr--rest > *:nth-child(6) {
-    margin-top: 6px;
+    grid-column: 1 / -1;
+    margin-top: var(--tt-space-2);
+    justify-content: flex-start;
+  }
+  /* A team login's last line is its role and its actions. */
+  .tt-admin-tr.tt-admin-tr--team {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tt-admin-tr--team > *:nth-child(4) {
+    margin-top: var(--tt-space-2);
     justify-self: end;
+  }
+  .tt-admin-team {
+    margin-left: var(--tt-space-2);
   }
 }
 
@@ -4475,14 +4885,14 @@ a.tt-btn {
    list of sentences on a phone, where a header row has nothing to head. */
 .tt-log-sort {
   display: flex;
-  gap: 8px;
-  margin: 12px 0 4px;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0 var(--tt-space-1);
 }
 .tt-sort-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 12px;
+  gap: var(--tt-space-1);
+  padding: var(--tt-space-2) var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: 999px;
   background: var(--tt-white);
@@ -4507,7 +4917,7 @@ a.tt-btn {
   flex: none;
   white-space: nowrap;
   overflow-wrap: normal;
-  padding: 1px 8px;
+  padding: 1px var(--tt-space-2);
   border-radius: 999px;
   background: var(--tt-surface);
   color: var(--tt-ink-2);
@@ -4530,8 +4940,8 @@ a.tt-btn {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 20px;
-  padding: 16px 4px;
+  gap: var(--tt-space-5);
+  padding: var(--tt-space-4) var(--tt-space-1);
   border-top: 1px solid var(--tt-line);
   font-size: 13px;
   line-height: 1.5;
@@ -4539,11 +4949,11 @@ a.tt-btn {
 .tt-log-line {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-log-detail {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--tt-space-1);
   color: var(--tt-muted);
   font-size: 12.5px;
 }
@@ -4559,8 +4969,8 @@ a.tt-btn {
 @media (max-width: 560px) {
   .tt-log-row {
     flex-direction: column;
-    gap: 6px;
-    padding: 14px 2px;
+    gap: var(--tt-space-2);
+    padding: var(--tt-space-4) 2px;
   }
 }
 .tt-log-row:first-of-type {
@@ -4588,39 +4998,39 @@ a.tt-btn {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-3);
 }
 /* Two labels and a count have to share one line on a phone, and at the standard
    width they need 352px of the 323 there are. These ghost buttons are labels
    with a tap target around them — the same reasoning as .tt-plan-actions — so
    the side padding comes off and the outer two sit flush with the column. */
 .tt-log-pager .tt-btn {
-  padding-inline: 6px;
+  padding-inline: var(--tt-space-2);
 }
 .tt-log-pager .tt-btn:first-child {
-  margin-left: -6px;
+  margin-left: calc(-1 * var(--tt-space-2));
 }
 .tt-log-pager .tt-btn:last-child {
-  margin-right: -6px;
+  margin-right: calc(-1 * var(--tt-space-2));
 }
 
 /* Orders board: open call-waiter / request-bill chips */
 .tt-requests-bar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: var(--tt-space-2);
+  margin-bottom: var(--tt-space-4);
 }
 .tt-request-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--tt-space-2) var(--tt-space-3);
   background: var(--tt-white);
   border-radius: 12px;
-  padding: 10px 14px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   font-size: 14px;
   /* The shorthand FIRST. It was written under the left rail, which resets all
      four sides — so the gold edge that says "somebody has their hand up" was
@@ -4642,7 +5052,7 @@ a.tt-btn {
    banners above it; it sat flush against «Sigue tu pedido». The staff bar
    spaces its chips with its own gap. */
 .tt-menu-header .tt-request-chip {
-  margin-top: 12px;
+  margin-top: var(--tt-space-3);
 }
 .tt-request-chip > .tt-btn {
   margin-left: auto;
@@ -4651,19 +5061,19 @@ a.tt-btn {
 /* Customer menu: call-waiter / request-bill buttons (table QR only) */
 .tt-service-row {
   display: flex;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-3);
 }
 .tt-service-btn {
   flex: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
   border: 1px solid var(--tt-cream);
   background: var(--tt-white);
   border-radius: 999px;
-  padding: 8px 0;
+  padding: var(--tt-space-2) 0;
   font-size: 13px;
   cursor: pointer;
   font-family: inherit;
@@ -4677,10 +5087,15 @@ a.tt-btn {
 
 /* Cash: "Recibido" and the change to hand back (CashChange). It reuses the
    tip chips, so the amounts read as the same kind of option. */
+/* 12px above: in the settle dialog "Recibido" sat 4px under the "Total a
+   cobrar" row. The dialogs that hold it are plain blocks whose children each
+   carry their own margin, so the space is set here, once, for all five. */
 .tt-cash-change {
   display: grid;
-  gap: 8px;
-  margin: 4px 0 12px;
+  /* "Recibido" stacked over the Exacto chip: a field above a button needs
+     12px (spacing sweep, 2026-12-10). */
+  gap: var(--tt-space-3);
+  margin: var(--tt-space-3) 0;
 }
 .tt-cash-change-result {
   margin: 0;
@@ -4693,7 +5108,7 @@ a.tt-btn {
 .tt-tip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
   /* The percentage chips carry a second line with the money; "Sin propina" and
      "Otro" do not. Stretching keeps every pill the same height so the row reads
      as one set of options rather than two sizes of button. */
@@ -4714,7 +5129,7 @@ a.tt-btn {
   border: 1px solid var(--tt-cream);
   background: var(--tt-white);
   border-radius: 999px;
-  padding: 8px 14px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   font-size: 14px;
   cursor: pointer;
   font-family: inherit;
@@ -4742,16 +5157,58 @@ a.tt-btn {
   font-weight: 600;
 }
 
+/* Cart: ordering here or for pickup (order ahead). Two equal options side by
+   side, each a full 44px tap target; chosen reads like a chosen tip. */
+.tt-fulfilment-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--tt-space-2);
+}
+.tt-fulfilment-option {
+  min-height: 44px;
+  min-width: 0;
+  border: 1px solid var(--tt-line);
+  background: var(--tt-white);
+  border-radius: var(--tt-radius-sm);
+  padding: var(--tt-space-2) var(--tt-space-3);
+  font: inherit;
+  font-size: 14px;
+  color: var(--tt-muted);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.tt-fulfilment-option-on {
+  border-color: var(--tt-accent);
+  color: var(--tt-accent);
+  background: color-mix(in srgb, var(--tt-accent) 6%, transparent);
+  font-weight: 600;
+}
+/* The pickup block under the name: quote, optional contact, then the small
+   print, 12px apart so no field touches the next, 16px above the note. */
+.tt-pickup-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
+  margin-bottom: var(--tt-space-4);
+}
+
+/* Settings: the pickup card's switch, time and hours, 16px apart. */
+.tt-pickup-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-4);
+}
+
 /* Dietary / allergen badges on menu items */
 .tt-diet-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 4px 0;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-1) 0;
 }
 .tt-diet-badge {
   font-size: 11px;
-  padding: 2px 8px;
+  padding: 2px var(--tt-space-2);
   border-radius: 999px;
   background: var(--tt-success-wash);
   color: var(--tt-success);
@@ -4764,14 +5221,14 @@ a.tt-btn {
 .tt-diet-filter {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-diet-chip {
   border: 1px solid var(--tt-cream);
   background: var(--tt-white);
   color: var(--tt-ink-2);
   border-radius: 999px;
-  padding: 7px 14px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   font-size: 13px;
   cursor: pointer;
   font-family: inherit;
@@ -4844,7 +5301,7 @@ a.tt-btn {
   place-items: center;
   min-width: 17px;
   height: 17px;
-  padding: 0 4px;
+  padding: 0 var(--tt-space-1);
   border-radius: 999px;
   background: var(--tt-sale);
   color: var(--tt-sale-ink);
@@ -4857,8 +5314,8 @@ a.tt-btn {
 /* Customer menu: search box above the category tabs — the same breathing
    room above and below so the pinned strip doesn't look cramped */
 .tt-customer-search {
-  margin: 12px 0;
-  padding: 10px 14px;
+  margin: var(--tt-space-3) 0;
+  padding: var(--tt-space-3) var(--tt-space-4);
   font-size: 15px;
   border-radius: 999px;
 }
@@ -4886,10 +5343,10 @@ a.tt-btn {
   .tt-search-field {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--tt-space-3);
     width: min(340px, 30vw);
     height: 44px;
-    padding: 0 16px;
+    padding: 0 var(--tt-space-4);
     border-radius: 999px;
     background: var(--tt-header-ctrl-bg);
     color: var(--tt-muted);
@@ -4918,8 +5375,8 @@ a.tt-btn {
    warning tokens: it was a frozen rgba of the orange the brand left behind,
    with teal text on it — the one place a diner still saw the old palette. */
 .tt-closed-banner {
-  margin-top: 12px;
-  padding: 10px 14px;
+  margin-top: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-4);
   border-radius: 12px;
   font-size: 14px;
   background: var(--tt-warning-wash);
@@ -4931,10 +5388,10 @@ a.tt-btn {
 .tt-usual {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tt-space-3);
   min-width: 0;
-  margin: 12px 0;
-  padding: 16px;
+  margin: var(--tt-space-3) 0;
+  padding: var(--tt-space-4);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius);
   background: var(--tt-white);
@@ -4943,7 +5400,7 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-usual-hint {
   margin: 0;
@@ -4955,7 +5412,7 @@ a.tt-btn {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
   font-size: 14px;
   overflow-wrap: anywhere;
 }
@@ -4966,11 +5423,11 @@ a.tt-btn {
 .tt-loyalty-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
   min-width: 0;
   max-width: 100%;
   min-height: 28px;
-  padding: 4px 12px;
+  padding: var(--tt-space-1) var(--tt-space-3);
   border-radius: 999px;
   font-family: inherit;
   font-size: 12px;
@@ -4992,12 +5449,17 @@ a.tt-btn {
 }
 /* "You have an order in progress" link on the menu — tappable, accent-filled. */
 .tt-track-banner {
-  display: block;
+  /* Icon and words held apart by a gap, not a typed space (layout gate,
+     icon-touches-label 2.8px). */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tt-space-2);
   width: 100%;
   font-family: inherit;
   cursor: pointer;
-  margin-top: 12px;
-  padding: 10px 14px;
+  margin-top: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-4);
   border-radius: 12px;
   font-size: 14px;
   font-weight: 600;
@@ -5018,28 +5480,28 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
 }
 .tt-ticket-font-pick {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--tt-space-3);
   flex: 1 1 auto;
   min-width: 0;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.tt-ticket-font-pick input { margin-top: 3px; flex-shrink: 0; }
+.tt-ticket-font-pick input { margin-top: var(--tt-space-1); flex-shrink: 0; }
 .tt-ticket-font > .tt-btn { flex-shrink: 0; }
 .tt-settings-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 12px;
+  gap: var(--tt-space-4);
+  padding: var(--tt-space-4) var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
   cursor: pointer;
@@ -5051,9 +5513,16 @@ a.tt-btn {
   line-height: 1.35;
 }
 .tt-settings-toggle > span > .tt-muted {
-  margin-top: 4px;
+  margin-top: var(--tt-space-1);
   line-height: 1.45;
 }
+/* Settings fields that hold a short value don't stretch the card. After
+   `.tt-input` so the emoji box's width wins over its 100%. */
+.tt-settings-field-md { max-width: 260px; }
+.tt-settings-field-sm { max-width: 200px; }
+.tt-restaurant-emoji-input { width: 80px; }
+.tt-inventory-limit-input { max-width: 110px; }
+.tt-profile-section { max-width: 520px; }
 
 /* AddonsPanel wraps each row (row + its edit modal) in a .tt-addon div, so the
    first-of-type trick above can't draw dividers — do it between the wrappers. */
@@ -5064,7 +5533,7 @@ a.tt-btn {
 .tt-prod-body {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   flex: 1;
   min-width: 0;
 }
@@ -5075,7 +5544,7 @@ a.tt-btn {
   display: block;
   background: var(--tt-surface);
   border-radius: 12px;
-  margin: 8px 0;
+  margin: var(--tt-space-2) 0;
 }
 .tt-prod-thumb {
   width: 48px;
@@ -5097,26 +5566,28 @@ a.tt-btn {
 .tt-prod-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tt-space-3);
   flex-shrink: 0;
 }
 .tt-prod-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  /* 8px: edit and delete 4px apart invited the wrong tap, and the station
+     select beside the pencil is a field meeting a button (2026-12-10). */
+  gap: var(--tt-space-2);
 }
 
 /* move-to-section picker (uncategorized products) */
 .tt-move-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-move-option {
   border: 1px solid var(--tt-cream);
   background: var(--tt-white);
   border-radius: 999px;
-  padding: 8px 14px;
+  padding: var(--tt-space-2) var(--tt-space-4);
   font-size: 14px;
   cursor: pointer;
   font-family: inherit;
@@ -5151,7 +5622,7 @@ a.tt-btn {
        sideways. They wrap now, the actions under the price, only when there
        is not room; at 390px nothing moves. */
     flex-wrap: wrap;
-    row-gap: 6px;
+    row-gap: var(--tt-space-2);
     min-width: 0;
   }
 }
@@ -5160,7 +5631,7 @@ a.tt-btn {
   border: none;
   cursor: pointer;
   font-size: 16px;
-  padding: 4px;
+  padding: var(--tt-space-1);
   display: inline-grid;
   place-items: center;
   color: var(--tt-ink-2);
@@ -5169,6 +5640,29 @@ a.tt-btn {
 .tt-iconbtn:hover {
   background: var(--tt-surface);
 }
+/* A 16px icon with 4px of padding is a 24px target: on a phone edit and
+   delete sat so close that a thumb aimed at one hit the other. The icon stays
+   16px; the button around it grows to the 44px a finger needs. */
+@media (max-width: 640px) {
+  .tt-iconbtn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* The cart line's edit pill matches the 30px stepper beside it, so it keeps
+     its size and reaches 44x44 with an invisible hit area instead: into the
+     price on its left (plain text), only half the 4px gap on the stepper's
+     side, so a tap meant for "minus" still lands on "minus". */
+  .tt-line-actions .tt-iconbtn {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  .tt-line-actions .tt-iconbtn::after {
+    content: "";
+    position: absolute;
+    inset: -7px -2px -7px -12px;
+  }
+}
 
 /* up/down reorder buttons */
 .tt-reorder {
@@ -5176,7 +5670,7 @@ a.tt-btn {
   flex-direction: column;
   /* Up and down are opposite moves: at 2px apart a near miss sent a menu
      the wrong way (controls-touching, dashboard and menu editor). */
-  gap: 6px;
+  gap: var(--tt-space-2);
   flex-shrink: 0;
 }
 .tt-reorder-btn {
@@ -5206,7 +5700,7 @@ a.tt-btn {
 /* on touch screens, grow to a comfortable tap target */
 @media (max-width: 640px) {
   .tt-reorder {
-    gap: 6px;
+    gap: var(--tt-space-2);
     justify-content: space-between;
   }
   .tt-reorder-btn {
@@ -5262,12 +5756,12 @@ a.tt-btn {
 .tt-prodform {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-4);
 }
 .tt-prodform-row {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
   /* A hint sits level with the field it describes. Left at the default
      `stretch`, the hint's box grew to the height of the row and its words
      rendered at the top of it, so every hint floated above the middle of its
@@ -5292,11 +5786,11 @@ a.tt-btn {
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--tt-space-2);
   background: var(--tt-white);
   border-top: 1px solid var(--tt-line);
-  margin: 6px -14px -14px;
-  padding: 12px 14px;
+  margin: var(--tt-space-2) calc(-1 * var(--tt-space-4)) calc(-1 * var(--tt-space-4));
+  padding: var(--tt-space-3) var(--tt-space-4);
 }
 /* In a modal the form's own padding is zeroed and the dialog's 24px provides
    the inset, so the bleed has to match that instead.
@@ -5306,10 +5800,18 @@ a.tt-btn {
    bar 24px above the visible edge and the chips scrolled through the strip
    underneath it. Cancelling the padding puts it back on the edge. Both -24s
    below are .tt-dialog's padding; they move together. */
+/* Whatever the dialog scrolls into view (keyboard focus, a jump to a field)
+   stops above the sticky save bar instead of behind it. Without it the last
+   add-on chips parked under the bar, 2.6px from its button (layout gate). */
+.tt-modal:has(.tt-prodform-actions) {
+  scroll-padding-bottom: var(--tt-space-8);
+}
 .tt-modal .tt-prodform-actions {
   bottom: -24px;
-  margin: 6px -24px -24px;
-  padding: 14px 24px;
+  margin: var(--tt-space-2) calc(-1 * var(--tt-space-5)) calc(-1 * var(--tt-space-5));
+  /* 12px, not 16: the taller bar sat 2.6px from the last add-on chip at
+     820px (layout gate, spacing scale). */
+  padding: var(--tt-space-3) var(--tt-space-5);
 }
 /* On a phone the dashboard's tab bar is fixed to the bottom of the screen, so
    a bar sticking to bottom: 0 sat UNDER it: editing the restaurant in
@@ -5327,13 +5829,27 @@ a.tt-btn {
 .tt-check {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   font-size: 14px;
   cursor: pointer;
 }
+/* Ajustes, low-stock email: the settings half of the card, with the same
+   sticky save bar as the other Ajustes cards. Its toggles, selects and day
+   chips were stacked with nothing between them, bordered box against
+   bordered box; the gap spaces them, and the bar bleeds to the card's edges
+   without the bottom pull it uses at the end of a card, because the
+   recipients list follows it here. */
+.tt-stock-email-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
+}
+.tt-stock-email-form > .tt-prodform-actions {
+  margin: 0 calc(-1 * var(--tt-space-4));
+}
 .tt-add-section {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 /* The input carries `width: 100%`, which squeezed the button until its label
    wrapped ("+ Add" / "table"). Let the input flex and keep the button intact. */
@@ -5356,14 +5872,19 @@ a.tt-btn {
 .tt-acc-item + .tt-acc-item {
   border-top: 1px solid var(--tt-cream);
 }
+/* The group's name and the picked emoji are held apart: "Complementos de
+   bebida" ran 0.9px from its 🥛 in the add-on dialog, which the dialogs sweep
+   first reached once it followed buttons a click reveals. */
 .tt-acc-head {
   width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: var(--tt-space-3);
+  text-align: left;
   background: var(--tt-white);
   border: none;
-  padding: 12px 14px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   cursor: pointer;
   font-family: inherit;
   font-size: 12px;
@@ -5378,13 +5899,13 @@ a.tt-btn {
 .tt-acc-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-acc-chevron {
   font-size: 11px;
 }
 .tt-acc-body {
-  padding: 12px 14px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   background: var(--tt-surface);
 }
 
@@ -5397,12 +5918,12 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: var(--tt-space-5);
 }
 .tt-dialog {
   background: var(--tt-white);
   border-radius: var(--tt-radius);
-  padding: 24px;
+  padding: var(--tt-space-5);
   max-width: 360px;
   width: 100%;
   border: 1px solid var(--tt-line);
@@ -5414,8 +5935,8 @@ a.tt-btn {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 20px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-5);
 }
 /* On a phone the two share the width: side by side when they fit, and one per
    line, still full width, when a pair like "Cancelar" / "Cancelar y
@@ -5447,7 +5968,7 @@ a.tt-btn {
 .tt-qr-card {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: var(--tt-space-4);
 }
 .tt-qr-code {
   width: 140px;
@@ -5456,7 +5977,7 @@ a.tt-btn {
   background: var(--tt-white);
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
-  padding: 8px;
+  padding: var(--tt-space-2);
 }
 .tt-qr-code svg {
   width: 100%;
@@ -5466,7 +5987,7 @@ a.tt-btn {
 .tt-qr-meta {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--tt-space-1);
   min-width: 0;
 }
 .tt-qr-url {
@@ -5482,14 +6003,14 @@ a.tt-btn {
 .tt-qr-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-2);
 }
 
 .tt-table-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 /* Tables get their own QR each, so on desktop they read better as a grid —
    a full-width row per table made them look like the one-off fast-food QR. */
@@ -5514,8 +6035,8 @@ a.tt-btn {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: 12px;
   background: var(--tt-surface);
@@ -5560,15 +6081,15 @@ a.tt-btn {
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 12px;
-  padding: 32px 24px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-6) var(--tt-space-5);
   max-width: 420px;
   margin: 0 auto;
 }
 .tt-fallback-emoji {
   font-size: 44px;
   line-height: 1;
-  margin-bottom: 4px;
+  margin-bottom: var(--tt-space-1);
 }
 .tt-fallback h1 {
   margin: 0;
@@ -5580,7 +6101,7 @@ a.tt-btn {
   line-height: 1.5;
 }
 .tt-fallback .tt-btn {
-  margin-top: 8px;
+  margin-top: var(--tt-space-2);
 }
 
 /* ── bottom sheet ─────────────────────────────────────────────────────────
@@ -5596,7 +6117,7 @@ a.tt-btn {
   max-width: none !important;
   border-radius: 16px 16px 0 0;
   max-height: 85vh;
-  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  padding: var(--tt-space-5) var(--tt-space-5) calc(20px + env(safe-area-inset-bottom));
   animation: tt-sheet-up 0.18s ease-out;
 }
 /* The grab handle. Purely a signal that this panel came from the bottom edge
@@ -5608,7 +6129,7 @@ a.tt-btn {
   height: 4px;
   border-radius: 2px;
   background: var(--tt-line);
-  margin: -6px auto 14px;
+  margin: calc(-1 * var(--tt-space-2)) auto var(--tt-space-4);
 }
 @keyframes tt-sheet-up {
   from {
@@ -5623,7 +6144,7 @@ a.tt-btn {
 @media (min-width: 700px) {
   .tt-overlay-sheet {
     align-items: center;
-    padding: 24px;
+    padding: var(--tt-space-5);
   }
   .tt-sheet {
     max-width: 460px !important;
@@ -5641,8 +6162,8 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-1);
 }
 /* What the deal on this line would still give, if the diner takes one more.
    Deliberately not --tt-success: green on a cart line is money already saved,
@@ -5675,7 +6196,7 @@ a.tt-btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 32px;
+    padding: var(--tt-space-6);
   }
   .tt-detail-panel {
     min-height: 0;
@@ -5715,7 +6236,7 @@ a.tt-btn {
    and the filters stay a bottom sheet, which is right for a thumb. Above it
    there's a column to spare, so both become a standing list. */
 .tt-dish-layout {
-  padding: 16px;
+  padding: var(--tt-space-4);
 }
 .tt-dish-side {
   display: none;
@@ -5724,14 +6245,14 @@ a.tt-btn {
   .tt-dish-layout {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
-    gap: 28px;
-    padding: 24px 16px;
+    gap: var(--tt-space-6);
+    padding: var(--tt-space-5) var(--tt-space-4);
     align-items: start;
   }
   .tt-dish-side {
     display: flex;
     flex-direction: column;
-    gap: 22px;
+    gap: var(--tt-space-5);
     position: sticky;
     top: 16px;
   }
@@ -5752,7 +6273,7 @@ a.tt-btn {
   font: inherit;
   font-size: 14px;
   text-align: left;
-  padding: 9px 12px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   color: var(--tt-ink-2);
   cursor: pointer;
   border-radius: 0 var(--tt-radius-sm) var(--tt-radius-sm) 0;
@@ -5771,9 +6292,9 @@ a.tt-btn {
 .tt-side-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
   border-top: 1px solid var(--tt-line);
-  padding-top: 18px;
+  padding-top: var(--tt-space-4);
 }
 .tt-side-title {
   margin: 0 0 2px;
@@ -5786,10 +6307,10 @@ a.tt-btn {
 .tt-side-check {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--tt-space-2);
   font-size: 14px;
   cursor: pointer;
-  padding: 3px 0;
+  padding: var(--tt-space-1) 0;
 }
 .tt-side-check input {
   width: 16px;
@@ -5808,15 +6329,15 @@ a.tt-btn {
   bottom: 0;
   z-index: 1;
   display: flex;
-  gap: 12px;
+  gap: var(--tt-space-3);
   /* stretch, not center: the stepper is 41px tall and the button 56px, so
      centring two different heights left neither edge lining up with the
      other. Stretching makes them one bar. */
   align-items: stretch;
   background: var(--tt-white);
   border-top: 1px solid var(--tt-line);
-  margin: 4px -20px -20px;
-  padding: 14px 20px calc(14px + env(safe-area-inset-bottom));
+  margin: var(--tt-space-1) calc(-1 * var(--tt-space-5)) calc(-1 * var(--tt-space-5));
+  padding: var(--tt-space-4) var(--tt-space-5) calc(14px + env(safe-area-inset-bottom));
 }
 
 /* A scrolling choice can otherwise stop right beside the pinned button. Clip
@@ -5837,10 +6358,10 @@ a.tt-btn {
   position: static;
   flex: none;
   margin: 0;
-  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  padding: var(--tt-space-5) var(--tt-space-5) calc(20px + env(safe-area-inset-bottom));
 }
 .tt-dish-detail > .tt-req-note {
-  margin: 0 20px;
+  margin: 0 var(--tt-space-5);
 }
 @media (min-width: 1025px) {
   .tt-detail-panel .tt-dish-detail {
@@ -5853,7 +6374,7 @@ a.tt-btn {
    gets a border so both read as the same kind of thing. */
 .tt-detail-actions .tt-stepper {
   flex: none;
-  padding: 0 14px;
+  padding: 0 var(--tt-space-4);
   border-radius: var(--tt-radius-sm);
   border: 1px solid var(--tt-line);
   background: var(--tt-white);
@@ -5868,7 +6389,7 @@ a.tt-btn {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--tt-muted);
-  margin-left: 8px;
+  margin-left: var(--tt-space-2);
 }
 .tt-req-missing {
   color: var(--tt-sale);
@@ -5876,7 +6397,7 @@ a.tt-btn {
 /* Names the groups still to answer, so a disabled button is never a dead end
    with no explanation. */
 .tt-req-note {
-  margin: 0 0 10px;
+  margin: 0 0 var(--tt-space-3);
   font-size: 13px;
   font-weight: 600;
   color: var(--tt-sale);
@@ -5887,16 +6408,16 @@ a.tt-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: var(--tt-space-4);
   text-align: center;
-  padding: 48px 16px 56px;
+  padding: var(--tt-space-7) var(--tt-space-4) var(--tt-space-8);
 }
 
 /* Empty-state pictogram, now a glyph rather than a 48px emoji. Muted, because
    an empty state should be quiet — it's the absence of content, not an alert. */
 .tt-empty-icon {
   display: block;
-  margin: 0 auto 10px;
+  margin: 0 auto var(--tt-space-3);
   color: var(--tt-line);
 }
 
@@ -5926,14 +6447,14 @@ a.tt-btn {
 .tt-rate-list {
   display: flex;
   flex-direction: column;
-  margin-top: 14px;
+  margin-top: var(--tt-space-4);
 }
 .tt-rate-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) 0;
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-rate-row:last-child {
@@ -5942,7 +6463,7 @@ a.tt-btn {
 .tt-rate-dish {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   font-size: 14px;
   font-weight: 700;
   min-width: 0;
@@ -5955,14 +6476,14 @@ a.tt-btn {
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 18px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-4);
 }
 /* The score beside a dish on the menu. Muted — it informs, it doesn't sell. */
 .tt-rating-inline {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--tt-space-1);
   font-size: 12px;
   font-weight: 700;
   color: var(--tt-ink-2);
@@ -5978,15 +6499,15 @@ a.tt-btn {
    to one plate rather than to the deal as a whole. */
 .tt-combo-part {
   border-top: 1px solid var(--tt-line);
-  padding-top: 16px;
-  margin-top: 16px;
+  padding-top: var(--tt-space-4);
+  margin-top: var(--tt-space-4);
 }
 .tt-combo-part-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   font-size: 15px;
-  margin-bottom: 12px;
+  margin-bottom: var(--tt-space-3);
 }
 .tt-combo-part-emoji {
   font-size: 22px;
@@ -5998,13 +6519,13 @@ a.tt-btn {
 .tt-promo-callout {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex-wrap: wrap;
   background: color-mix(in srgb, var(--tt-sale) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--tt-sale) 25%, transparent);
   border-radius: var(--tt-radius-sm);
-  padding: 10px 12px;
-  margin-bottom: 16px;
+  padding: var(--tt-space-3) var(--tt-space-3);
+  margin-bottom: var(--tt-space-4);
   font-size: 13px;
   font-weight: 600;
   color: var(--tt-ink-2);
@@ -6033,8 +6554,8 @@ a.tt-btn {
 .tt-promo-warn {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  margin-top: 6px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-2);
   font-size: 12.5px;
   line-height: 1.4;
   color: var(--tt-warning);
@@ -6048,7 +6569,7 @@ a.tt-btn {
   font-family: var(--tt-serif, inherit);
   font-size: 18px;
   font-weight: 600;
-  margin: 0 0 14px;
+  margin: 0 0 var(--tt-space-4);
 }
 
 /* The "add" buttons that open a create dialog. They wrap rather than shrink on
@@ -6057,8 +6578,8 @@ a.tt-btn {
 .tt-promo-add {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 14px 0 16px;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-4) 0 var(--tt-space-4);
 }
 /* On a phone two filled buttons side by side eat nearly the whole row and read
    as one solid slab rather than two choices. Stacked and full width they stay
@@ -6083,8 +6604,8 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 5px;
-  margin-top: 3px;
+  gap: var(--tt-space-1) var(--tt-space-1);
+  margin-top: var(--tt-space-1);
   font-size: 12px;
   color: var(--tt-muted);
   min-width: 0;
@@ -6100,23 +6621,23 @@ a.tt-btn {
 .tt-sched-rules {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin: 14px 0 12px;
+  gap: var(--tt-space-3);
+  margin: var(--tt-space-4) 0 var(--tt-space-3);
 }
 .tt-sched-rule {
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius);
-  padding: 12px;
+  padding: var(--tt-space-3);
 }
 /* Days wrap rather than shrink, so no abbreviation is ever clipped. */
 .tt-sched-days {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-sched-day {
   min-width: 44px;
-  padding: 7px 10px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 999px;
   border: 1px solid var(--tt-line);
   background: var(--tt-white);
@@ -6133,13 +6654,13 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 10px;
+  gap: var(--tt-space-3);
+  margin-top: var(--tt-space-3);
 }
 .tt-sched-times {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-sched-times .tt-input {
   width: auto;
@@ -6157,8 +6678,8 @@ a.tt-btn {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 6px;
-  padding: 56px 24px 72px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-8) var(--tt-space-5) 72px; /* off-scale: room under the last line */
   max-width: 420px;
   margin: 0 auto;
 }
@@ -6179,7 +6700,7 @@ a.tt-btn {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  padding: 2px 7px;
+  padding: 2px var(--tt-space-2);
   border-radius: 999px;
 }
 .tt-sched-live {
@@ -6202,7 +6723,7 @@ a.tt-btn {
 /* Each header row keeps a little air between its two ends so a long table name
    and a code never touch on a narrow card. */
 .tt-order-head .tt-row {
-  gap: 10px;
+  gap: var(--tt-space-3);
   /* The card is 300px whatever the screen, so "Mesa 10 · ORD-6E13" and the
      time beside two status pills are both close to the edge of fitting. Let
      the row drop to a second line rather than break "01:48 PM" in half. */
@@ -6222,23 +6743,28 @@ a.tt-btn {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: var(--tt-space-2) var(--tt-space-3);
 }
 .tt-order-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--tt-space-2);
   margin-left: auto;
 }
 /* A kitchen ticket is 300px wide on every screen, so its buttons are the one
    place the standard small button is genuinely too wide to sit three abreast. */
 .tt-order-actions .tt-btn-sm {
-  padding: 8px 12px;
+  padding: var(--tt-space-2) var(--tt-space-3);
 }
+/* An order number is one token: it never breaks at its hyphen. In a row
+   beside a heading (the order dialog's "Para llevar"), the heading wraps
+   instead — at 360px "ORD-DDC7FB" split in two (CI dialogs, 2026-12-18). */
 .tt-order-code {
   font-size: 16px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: var(--tt-ink);
@@ -6253,10 +6779,10 @@ a.tt-btn {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(300px, 1fr);
-  gap: 16px;
+  gap: var(--tt-space-4);
   align-items: start;
   overflow-x: auto;
-  padding-bottom: 8px;
+  padding-bottom: var(--tt-space-2);
 }
 /* On a phone only one column is ever on screen, so 300px leaves 60 of the 361
    available doing nothing while the ticket inside cannot fit "Cancelar" beside
@@ -6273,13 +6799,13 @@ a.tt-btn {
 .tt-board-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--tt-space-3);
   min-width: 0;
 }
 .tt-board-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   padding: 0 2px;
 }
 .tt-board-head h3 {
@@ -6303,16 +6829,16 @@ a.tt-btn {
   color: var(--tt-muted);
   background: color-mix(in srgb, var(--tt-ink) 6%, transparent);
   border-radius: 999px;
-  padding: 1px 8px;
+  padding: 1px var(--tt-space-2);
 }
 .tt-board-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-board-empty {
   margin: 0;
-  padding: 18px 2px;
+  padding: var(--tt-space-4) 2px;
   font-size: 13px;
   color: var(--tt-muted);
   border: 1px dashed var(--tt-line);
@@ -6330,7 +6856,7 @@ a.tt-btn {
   bottom: calc(100% + 6px);
   z-index: 40;
   min-width: 190px;
-  padding: 6px;
+  padding: var(--tt-space-2);
   background: var(--tt-white);
   border: 1px solid var(--tt-line);
   border-radius: 12px;
@@ -6344,7 +6870,7 @@ a.tt-btn {
   font: inherit;
   font-size: 13px;
   color: var(--tt-ink);
-  padding: 8px 10px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border-radius: 8px;
   cursor: pointer;
 }
@@ -6358,7 +6884,7 @@ a.tt-btn {
    the pay buttons would be. */
 .tt-cart-register-note {
   margin: 0;
-  padding: 12px 14px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-accent-wash);
   color: var(--tt-ink);
@@ -6371,12 +6897,12 @@ a.tt-btn {
   z-index: 1;
   background: var(--tt-white);
   border-top: 1px solid var(--tt-line);
-  margin: 16px -20px -20px;
-  padding: 14px 20px calc(16px + env(safe-area-inset-bottom));
+  margin: var(--tt-space-4) calc(-1 * var(--tt-space-5)) calc(-1 * var(--tt-space-5));
+  padding: var(--tt-space-4) var(--tt-space-5) calc(16px + env(safe-area-inset-bottom));
 }
 .tt-modal .tt-cart-actions,
 .tt-detail-panel .tt-cart-actions {
-  margin-bottom: -24px;
+  margin-bottom: calc(-1 * var(--tt-space-5));
 }
 
 /* Kitchen note character count. */
@@ -6384,7 +6910,7 @@ a.tt-btn {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-note-count {
   font-size: 12px;
@@ -6413,13 +6939,13 @@ a.tt-btn {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 .tt-plan-name {
   font-size: 22px;
 }
 .tt-plan-state {
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   font-size: 13px;
   color: var(--tt-muted);
 }
@@ -6446,14 +6972,14 @@ a.tt-btn {
    left. Pulling the padding back lines the label up and leaves the target
    the size a thumb needs. */
 .tt-plan-manage {
-  margin-top: 12px;
-  margin-left: -24px;
+  margin-top: var(--tt-space-3);
+  margin-left: calc(-1 * var(--tt-space-5));
 }
 
 .tt-usage-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--tt-space-4);
 }
 .tt-usage-row {
   font-size: 14px;
@@ -6463,7 +6989,7 @@ a.tt-btn {
   font-weight: 600;
 }
 .tt-usage-bar {
-  margin-top: 6px;
+  margin-top: var(--tt-space-2);
   height: 6px;
   border-radius: 999px;
   background: var(--tt-cream);
@@ -6485,7 +7011,7 @@ a.tt-btn {
 .tt-tier-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
+  gap: var(--tt-space-3);
 }
 @media (min-width: 700px) {
   .tt-tier-grid {
@@ -6500,8 +7026,8 @@ a.tt-btn {
 .tt-tier {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-4);
   border: 1px solid var(--tt-cream);
   border-radius: 14px;
   background: var(--tt-white);
@@ -6516,7 +7042,7 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-tier-name {
   font-size: 17px;
@@ -6531,7 +7057,7 @@ a.tt-btn {
 .tt-tier-badge {
   font-size: 11px;
   font-weight: 700;
-  padding: 3px 8px;
+  padding: var(--tt-space-1) var(--tt-space-2);
   border-radius: 999px;
   background: color-mix(in srgb, var(--tt-accent) 12%, transparent);
   color: var(--tt-accent);
@@ -6552,11 +7078,11 @@ a.tt-btn {
 }
 .tt-tier-list {
   list-style: none;
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
   font-size: 13px;
   /* Pushes the button to the foot of every card, so a tier with fewer lines
      doesn't leave its button floating halfway up the row. */
@@ -6565,14 +7091,14 @@ a.tt-btn {
 .tt-tier-list li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-tier-list svg {
   color: var(--tt-accent);
   flex: none;
 }
 .tt-tier-note {
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   font-size: 12px;
 }
 
@@ -6583,13 +7109,13 @@ a.tt-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--tt-space-4);
   flex-wrap: wrap;
 }
 .tt-plan-lock-body {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--tt-space-3);
   min-width: 0;
 }
 .tt-plan-lock-body svg {
@@ -6604,11 +7130,11 @@ a.tt-btn {
 /* Under the switch it explains: the setting's own row, tinted, so a locked
    switch says what unlocks it right where the owner tried to flip it. */
 .tt-plan-lock-compact {
-  margin-top: 8px;
-  padding: 10px 12px;
+  margin-top: var(--tt-space-2);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-accent-wash);
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-plan-lock-compact .tt-plan-lock-body strong {
   font-size: 13px;
@@ -6638,10 +7164,12 @@ a.tt-btn {
   border-top: 0;
 }
 .tt-hist-entry > .tt-hist-row:has(+ [data-order-return]) {
-  padding-bottom: 4px;
+  padding-bottom: var(--tt-space-1);
 }
 .tt-hist-entry > [data-order-return] {
-  margin: 0 0 12px;
+  /* 8px under its row: flush against it, the button read as part of the row's
+     hit target rather than its own control (2026-12-10). */
+  margin: var(--tt-space-2) 0 var(--tt-space-3);
 }
 .tt-hist-row:hover {
   background: color-mix(in srgb, var(--tt-ink) 3%, transparent);
@@ -6683,7 +7211,7 @@ a.tt-btn {
    reference rather than pitch, but present, because leaving it out is what
    makes an owner feel they were not told everything. */
 .tt-tier-launch {
-  margin: -4px 0 0;
+  margin: calc(-1 * var(--tt-space-1)) 0 0;
   font-size: 12px;
 }
 .tt-tier-launch s {
@@ -6695,7 +7223,7 @@ a.tt-btn {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--tt-space-1);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -6714,18 +7242,18 @@ a.tt-btn {
 
 /* The promise sits above the buttons, not in the terms. */
 .tt-plan-anytime {
-  margin: 14px 0 0;
+  margin: var(--tt-space-4) 0 0;
   font-size: 13px;
   color: var(--tt-muted);
 }
 .tt-plan-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-3);
   /* Ghost buttons are labels with a tap target around them; pulling the first
      one's padding back lines it up with everything else in the card. */
-  margin-left: -16px;
+  margin-left: calc(-1 * var(--tt-space-4));
 }
 /* Leaving is a real option, not a dare — muted rather than alarming, and the
    dialog is where the consequences get spelled out. */
@@ -6742,7 +7270,7 @@ a.tt-btn {
 .tt-legal {
   max-width: 680px;
   margin: 0 auto;
-  padding: 48px 22px 80px;
+  padding: var(--tt-space-7) var(--tt-space-5) 80px; /* off-scale: room under the last line */
 }
 .tt-legal-title {
   margin: 0;
@@ -6750,25 +7278,25 @@ a.tt-btn {
   line-height: 1.15;
 }
 .tt-legal-intro {
-  margin: 10px 0 0;
+  margin: var(--tt-space-3) 0 0;
   color: var(--tt-muted);
   max-width: 62ch;
 }
 .tt-legal-clause {
-  margin-top: 32px;
+  margin-top: var(--tt-space-6);
 }
 .tt-legal-clause h2 {
-  margin: 0 0 8px;
+  margin: 0 0 var(--tt-space-2);
   font-size: 18px;
 }
 .tt-legal-clause p {
-  margin: 0 0 10px;
+  margin: 0 0 var(--tt-space-3);
   max-width: 66ch;
   line-height: 1.65;
 }
 .tt-legal-version {
-  margin-top: 40px;
-  padding-top: 16px;
+  margin-top: var(--tt-space-7);
+  padding-top: var(--tt-space-4);
   border-top: 1px solid var(--tt-line);
   font-size: 13px;
   color: var(--tt-muted);
@@ -6778,8 +7306,8 @@ a.tt-btn {
 .tt-legal-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 14px;
+  gap: var(--tt-space-4);
+  margin-top: var(--tt-space-4);
   font-size: 14px;
 }
 /* The app's own link colour. Left alone these came out browser-blue, which is
@@ -6791,8 +7319,8 @@ a.tt-btn {
 }
 .tt-signup-terms {
   align-items: flex-start;
-  gap: 10px;
-  margin-top: 4px;
+  gap: var(--tt-space-3);
+  margin-top: var(--tt-space-1);
   font-size: 13px;
   line-height: 1.5;
   text-align: left;
@@ -6817,8 +7345,8 @@ a.tt-btn {
 .tt-doc-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 4px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-1);
   border-top: 1px solid var(--tt-line);
   color: inherit;
   text-decoration: none;
@@ -6844,7 +7372,7 @@ a.tt-btn {
   letter-spacing: 0.06em;
 }
 .tt-doc-accepted {
-  margin: 12px 0 0;
+  margin: var(--tt-space-3) 0 0;
   font-size: 13px;
 }
 
@@ -6854,13 +7382,13 @@ a.tt-btn {
 .tt-user-plan {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3) var(--tt-space-4);
   font-size: 13px;
   text-decoration: none;
   color: inherit;
   border-bottom: 1px solid var(--tt-line);
-  margin-bottom: 4px;
+  margin-bottom: var(--tt-space-1);
 }
 a.tt-user-plan:hover {
   background: rgba(0, 0, 0, 0.04);
@@ -6870,7 +7398,7 @@ a.tt-user-plan:hover {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  padding: 3px 8px;
+  padding: var(--tt-space-1) var(--tt-space-2);
   border-radius: 999px;
   background: color-mix(in srgb, var(--tt-accent) 12%, transparent);
   color: var(--tt-accent);
@@ -6892,13 +7420,13 @@ a.tt-user-plan:hover {
 /* The promise under the field. Small, but it is the reason somebody types
    their address at all, so it sits where the typing happens. */
 .tt-receipt-promise {
-  margin: 8px 0 0;
+  margin: var(--tt-space-2) 0 0;
   font-size: 12px;
   line-height: 1.45;
   color: var(--tt-muted);
 }
 .tt-receipt-error {
-  margin: 10px 0 0;
+  margin: var(--tt-space-3) 0 0;
   font-size: 13px;
   color: var(--tt-danger);
 }
@@ -6906,8 +7434,8 @@ a.tt-user-plan:hover {
 /* Cancelling a debt: the amount reads like a total, because that is what the
    restaurant is about to lose. */
 .tt-writeoff-amount {
-  margin-top: 12px;
-  padding: 10px 12px;
+  margin-top: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-surface);
 }
@@ -6925,7 +7453,7 @@ a.tt-user-plan:hover {
 }
 .tt-table-state {
   display: inline-block;
-  padding: 2px 10px;
+  padding: 2px var(--tt-space-3);
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
@@ -6952,13 +7480,13 @@ a.tt-user-plan:hover {
 .tt-section-nav-inner {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--tt-space-1);
   /* The navbar above and the page below both widen .container to this, so the
      default 1100px left the sections floating 90px in from everything else. */
   max-width: 1360px;
   /* Each link carries its own 14px, so the row gives back that much: the first
      section then starts on the same line as the restaurant name above it. */
-  padding-left: 10px;
+  padding-left: var(--tt-space-3);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -6983,9 +7511,9 @@ a.tt-user-plan:hover {
 .tt-section-link {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex: 0 0 auto;
-  padding: 12px 14px;
+  padding: var(--tt-space-3) var(--tt-space-4);
   color: var(--tt-muted);
   font-size: 14px;
   font-weight: 600;
@@ -7032,15 +7560,15 @@ a.tt-user-plan:hover {
   .tt-section-nav-inner {
     gap: 2px;
     justify-content: flex-start;
-    padding-left: 4px;
-    padding-right: 4px;
+    padding-left: var(--tt-space-1);
+    padding-right: var(--tt-space-1);
   }
   .tt-section-link {
     flex: 1 0 auto;
     min-width: 64px;
     flex-direction: column;
-    gap: 3px;
-    padding: 8px 10px;
+    gap: var(--tt-space-1);
+    padding: var(--tt-space-2) var(--tt-space-3);
     font-size: 11px;
     letter-spacing: -0.01em;
     border-bottom: none;
@@ -7064,7 +7592,7 @@ a.tt-user-plan:hover {
      and only where the bar exists. The diner's menu renders through the same
      layout and was getting 64px of dead space under its cart. */
   body:has(.tt-section-nav) {
-    padding-bottom: 64px;
+    padding-bottom: var(--tt-space-8);
   }
 }
 
@@ -7093,7 +7621,7 @@ a.tt-user-plan:hover {
   .tt-prodform-actions .tt-bill-close {
     order: 3;
     margin-right: 0;
-    margin-top: 10px;
+    margin-top: var(--tt-space-3);
   }
 }
 
@@ -7102,7 +7630,7 @@ a.tt-user-plan:hover {
    colour and already on every tab, so it could not make one stand out. */
 .tt-nav-badge {
   min-width: 18px;
-  padding: 0 5px;
+  padding: 0 var(--tt-space-1);
   border-radius: 999px;
   background: color-mix(in srgb, var(--tt-sale) 13%, transparent);
   color: var(--tt-sale);
@@ -7123,7 +7651,7 @@ a.tt-user-plan:hover {
     position: absolute;
     top: 2px;
     left: 50%;
-    margin-left: 4px;
+    margin-left: var(--tt-space-1);
     background: var(--tt-sale);
     color: var(--tt-sale-ink);
   }
@@ -7133,8 +7661,8 @@ a.tt-user-plan:hover {
    not a discount but a price that does not rise, and that reads better said
    quietly. */
 .tt-founding {
-  margin: 0 0 16px;
-  padding: 10px 14px;
+  margin: 0 0 var(--tt-space-4);
+  padding: var(--tt-space-3) var(--tt-space-4);
   border: 1px solid var(--tt-line);
   border-left: 3px solid var(--tt-accent);
   border-radius: var(--tt-radius-sm);
@@ -7152,7 +7680,7 @@ a.tt-user-plan:hover {
 /* A group heading inside the open bills: the ones who asked for the bill
    first, the rest underneath. */
 .tt-bill-group {
-  margin: 14px 0 6px;
+  margin: var(--tt-space-4) 0 var(--tt-space-2);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -7166,7 +7694,7 @@ a.tt-user-plan:hover {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: var(--tt-space-2) var(--tt-space-3);
   flex: 1;
   min-width: 0;
   background: none;
@@ -7177,7 +7705,7 @@ a.tt-user-plan:hover {
   text-align: left;
   cursor: pointer;
 }
-.tt-bill-collect { flex: none; margin-left: 12px; }
+.tt-bill-collect { flex: none; margin-left: var(--tt-space-3); }
 
 /* What is already paid, on a bill that is still open.
    ---------------------------------------------------
@@ -7203,7 +7731,7 @@ a.tt-user-plan:hover {
 .tt-bill-settled .tt-mod-label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   /* The line wraps on a narrow screen rather than pushing the stamp out. */
   flex-wrap: wrap;
 }
@@ -7221,7 +7749,7 @@ a.tt-user-plan:hover {
   right: -2px;
   min-width: 17px;
   height: 17px;
-  padding: 0 4px;
+  padding: 0 var(--tt-space-1);
   border-radius: 9px;
   background: var(--tt-danger);
   color: var(--tt-white);
@@ -7256,8 +7784,8 @@ a.tt-user-plan:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-notif-readall {
@@ -7273,7 +7801,7 @@ a.tt-user-plan:hover {
 }
 .tt-notif-empty {
   margin: 0;
-  padding: 16px 12px;
+  padding: var(--tt-space-4) var(--tt-space-3);
   font-size: 13px;
 }
 .tt-notif-list {
@@ -7293,7 +7821,7 @@ a.tt-user-plan:hover {
   background: none;
   border: 0;
   border-bottom: 1px solid var(--tt-line);
-  padding: 10px 12px;
+  padding: var(--tt-space-3) var(--tt-space-3);
   cursor: pointer;
   font-size: 13px;
   line-height: 1.4;
@@ -7328,8 +7856,8 @@ a.tt-user-plan:hover {
 .tt-split-ask {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 14px 0 2px;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-4) 0 2px;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -7342,7 +7870,7 @@ a.tt-user-plan:hover {
    between them when the restaurant takes no cards): the two borders met with
    0px between them at 360px (dialogs sweep, 2026-11-11). */
 .tt-split + .tt-card {
-  margin-top: 12px;
+  margin-top: var(--tt-space-3);
 }
 .tt-split-ask input {
   width: 17px;
@@ -7360,11 +7888,16 @@ a.tt-user-plan:hover {
 .tt-split {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 14px;
-  padding: 12px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-4);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
+}
+/* The split button sits under the people picker: a field over a button keeps
+   12px (8px column gap + 4px), owner rule 2026-12-10. */
+.tt-split .tt-split-start {
+  margin-top: var(--tt-space-1);
 }
 .tt-split-hint {
   font-size: 12px;
@@ -7372,7 +7905,7 @@ a.tt-user-plan:hover {
 .tt-split-row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: var(--tt-space-2);
   flex-wrap: wrap;
 }
 /* The count is a small field beside a wide button: it is one or two digits,
@@ -7415,7 +7948,7 @@ a.tt-user-plan:hover {
 .tt-rewards-label {
   display: block;
   text-align: left;
-  margin: 16px 0 6px;
+  margin: var(--tt-space-4) 0 var(--tt-space-2);
 }
 .tt-rewards-code {
   text-align: center;
@@ -7428,14 +7961,14 @@ a.tt-user-plan:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: var(--tt-space-3);
   min-width: 0;
 }
 .tt-rewards-head {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-rewards-logo {
@@ -7453,7 +7986,7 @@ a.tt-user-plan:hover {
   overflow-wrap: anywhere;
 }
 .tt-rewards-count {
-  margin: 6px 0 0;
+  margin: var(--tt-space-2) 0 0;
   font-weight: 700;
   font-size: 18px;
   font-variant-numeric: tabular-nums;
@@ -7462,7 +7995,7 @@ a.tt-user-plan:hover {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   max-width: 280px;
 }
 .tt-rewards-dot {
@@ -7485,7 +8018,7 @@ a.tt-user-plan:hover {
    result and the manager's lookup read the same list. */
 .tt-ladder {
   list-style: none;
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   padding: 0;
   width: 100%;
   max-width: 360px;
@@ -7493,16 +8026,16 @@ a.tt-user-plan:hover {
   flex-direction: column;
   /* 8px, not 4: each step is its own bordered box, and at 4px the steps
      read as one box with stray lines (cards-touching, /rewards, 360px). */
-  gap: 8px;
+  gap: var(--tt-space-2);
   font-size: 13px;
   text-align: left;
 }
 .tt-ladder-step {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: var(--tt-space-3);
   align-items: baseline;
-  padding: 6px 10px;
+  padding: var(--tt-space-2) var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
 }
@@ -7535,7 +8068,7 @@ a.tt-user-plan:hover {
   text-decoration: line-through;
 }
 .tt-rewards-ready {
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   font-weight: 700;
   color: var(--tt-success);
 }
@@ -7545,29 +8078,29 @@ a.tt-user-plan:hover {
 }
 .tt-rewards-paused {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-warning-wash);
   color: var(--tt-warning);
   font-size: 13px;
 }
 .tt-rewards-meta {
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   font-size: 13px;
 }
 .tt-rewards-history {
   width: 100%;
   text-align: left;
   border-top: 1px solid var(--tt-line);
-  padding-top: 12px;
+  padding-top: var(--tt-space-3);
 }
 .tt-rewards-history-title {
   font-size: 14px;
-  margin: 0 0 6px;
+  margin: 0 0 var(--tt-space-2);
 }
 .tt-rewards-history ul {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--tt-space-4);
   font-size: 13px;
   color: var(--tt-muted);
 }
@@ -7586,7 +8119,7 @@ a.tt-user-plan:hover {
 .tt-scan-stage {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--tt-space-4);
   min-width: 0;
 }
 .tt-scan-stage > p {
@@ -7595,9 +8128,23 @@ a.tt-user-plan:hover {
 .tt-scan-stage > .tt-btn {
   align-self: flex-start;
 }
+/* The card-code row and the scan button under it on a bill: an outlined
+   ScanButton directly under the input read as touching at 360px (#774). */
+.tt-attach-code {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  /* The code field stacked over Escanear: 12px between a field and a button
+     (2026-12-10). */
+  gap: var(--tt-space-3);
+  min-width: 0;
+}
+.tt-attach-code > .tt-stamp-type-row {
+  align-self: stretch;
+}
 .tt-stamp-type-row {
   display: flex;
-  gap: 8px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-stamp-type-row .tt-input {
@@ -7611,7 +8158,7 @@ a.tt-user-plan:hover {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: var(--tt-space-3);
   text-align: center;
 }
 .tt-stamp-headline {
@@ -7625,13 +8172,13 @@ a.tt-user-plan:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 
 /* ── /dashboard/loyalty: the program and any card looked up ────────────── */
 .tt-loyalty-field {
   display: block;
-  margin: 16px 0 6px;
+  margin: var(--tt-space-4) 0 var(--tt-space-2);
 }
 /* The reward ladder as the owner edits it: visits, reward, remove — one row
    per reward. The visits column is narrow on purpose (two digits); the reward
@@ -7639,14 +8186,14 @@ a.tt-user-plan:hover {
 .tt-ladder-editor {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-ladder-head,
 .tt-ladder-row {
   display: grid;
   grid-template-columns: 80px minmax(0, 1fr) 40px;
-  gap: 8px;
+  gap: var(--tt-space-2);
   align-items: center;
 }
 .tt-ladder-head {
@@ -7662,18 +8209,22 @@ a.tt-user-plan:hover {
 }
 .tt-ladder-add {
   align-self: flex-start;
-  gap: 6px;
+  gap: var(--tt-space-2);
+  /* The editor's 8px gap plus 4px: 12px between the last row's inputs and
+     the button under them, while the rows keep their 8px rhythm. The
+     loading skeleton's button placeholder carries this class too. */
+  margin-top: var(--tt-space-1);
 }
 .tt-loyalty-card {
-  margin-top: 14px;
+  margin-top: var(--tt-space-4);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-loyalty-subhead {
   font-size: 14px;
-  margin: 10px 0 2px;
+  margin: var(--tt-space-3) 0 2px;
 }
 .tt-loyalty-list {
   list-style: none;
@@ -7685,9 +8236,9 @@ a.tt-user-plan:hover {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
   min-width: 0;
-  padding: 6px 0;
+  padding: var(--tt-space-2) 0;
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-loyalty-list li > span {
@@ -7701,8 +8252,8 @@ a.tt-user-plan:hover {
 .tt-loyalty-status {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 16px;
+  gap: var(--tt-space-1);
+  padding: var(--tt-space-3) var(--tt-space-4);
   border-radius: var(--tt-radius);
   font-size: 13px;
   min-width: 0;
@@ -7727,8 +8278,20 @@ a.tt-user-plan:hover {
 .tt-loyalty-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-3);
+}
+/* Stamps by hand: −3…+3 in one even row, at 360px too. */
+.tt-stamp-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--tt-space-2);
+}
+.tt-stamp-steps .tt-btn {
+  min-width: 0;
+  padding-inline: 0;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
 }
 .tt-loyalty-preview .tt-card-image {
   max-width: 240px;
@@ -7815,9 +8378,9 @@ a.tt-user-plan:hover {
 .tt-loyalty-offer {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 16px;
-  padding: 16px;
+  gap: var(--tt-space-3);
+  margin-top: var(--tt-space-4);
+  padding: var(--tt-space-4);
   min-width: 0;
 }
 .tt-loyalty-offer-sheet {
@@ -7829,13 +8392,13 @@ a.tt-user-plan:hover {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-card-download {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: var(--tt-space-3);
   text-align: center;
 }
 /* The picture, at a size a phone shows whole: 1080 × 1350, scaled down. */
@@ -7860,15 +8423,21 @@ a.tt-user-plan:hover {
   pointer-events: none;
 }
 .tt-rewards-forget {
-  margin-top: 14px;
+  margin-top: var(--tt-space-4);
   color: var(--tt-danger);
+}
+/* Where the diner cannot forget the card themselves: a plain note, not a
+   warning, so it is muted rather than painted the delete button's red. */
+.tt-rewards-note {
+  margin-top: var(--tt-space-4);
+  font-size: 13px;
 }
 /* The way back to the menu the diner came from, above the card. */
 .tt-rewards-back {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: var(--tt-space-2);
+  margin-bottom: var(--tt-space-3);
 }
 /* The program's rewards when they are not yet the card's: the next round's. */
 .tt-rewards-upcoming {
@@ -7876,8 +8445,8 @@ a.tt-user-plan:hover {
   max-width: 360px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
+  gap: var(--tt-space-2);
+  padding: var(--tt-space-3);
   border: 1px dashed var(--tt-line);
   border-radius: var(--tt-radius-sm);
   text-align: left;
@@ -7888,11 +8457,11 @@ a.tt-user-plan:hover {
 }
 /* The picture lists rewards the card no longer has: save it again. */
 .tt-rewards-resave {
-  margin-top: 16px;
+  margin-top: var(--tt-space-4);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-accent-wash);
 }
@@ -7900,8 +8469,20 @@ a.tt-user-plan:hover {
   margin: 0;
   font-size: 14px;
 }
+/* "Add to Apple Wallet" / "Add to Google Wallet": black, as both badges are. */
+.tt-wallet-buttons {
+  margin-top: var(--tt-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+}
+.tt-wallet-btn {
+  width: 100%;
+  background: var(--tt-ink);
+  color: var(--tt-white);
+}
 .tt-rewards-notice {
-  margin: 0 0 8px;
+  margin: 0 0 var(--tt-space-2);
   color: var(--tt-success);
   font-weight: 600;
 }
@@ -7914,6 +8495,19 @@ a.tt-user-plan:hover {
   color: var(--tt-warning);
   background: var(--tt-warning-wash);
 }
+/* An order-ahead pickup on the board: prepaid, handed over at the counter. */
+.tt-pickup-badge {
+  color: var(--tt-accent);
+  background: var(--tt-accent-wash);
+}
+.tt-order-pickup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tt-space-1) var(--tt-space-2);
+  margin-top: var(--tt-space-1);
+  min-width: 0;
+}
 .tt-account-list,
 .tt-account-picker-list {
   list-style: none;
@@ -7921,12 +8515,12 @@ a.tt-user-plan:hover {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-account-picker {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-account-row,
 .tt-account-pick {
@@ -7935,8 +8529,8 @@ a.tt-user-plan:hover {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 12px;
-  padding: 12px;
+  gap: var(--tt-space-1) var(--tt-space-3);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-white);
@@ -7980,12 +8574,12 @@ a.tt-user-plan:hover {
 .tt-account-settle-owed {
   font-weight: 700;
   font-size: 18px;
-  margin: 0 0 6px;
+  margin: 0 0 var(--tt-space-2);
   font-variant-numeric: tabular-nums;
 }
 .tt-account-settle-total {
   font-weight: 700;
-  margin: 12px 0;
+  margin: var(--tt-space-3) 0;
   font-variant-numeric: tabular-nums;
 }
 .tt-account-confirm p {
@@ -7994,10 +8588,10 @@ a.tt-user-plan:hover {
 .tt-account-qr {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: var(--tt-space-4);
   align-items: center;
-  margin: 16px 0;
-  padding: 12px;
+  margin: var(--tt-space-4) 0;
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
 }
@@ -8016,7 +8610,7 @@ a.tt-user-plan:hover {
   height: 100%;
 }
 .tt-account-limit {
-  margin-top: 12px;
+  margin-top: var(--tt-space-3);
 }
 .tt-account-limit .tt-input {
   flex: 1 1 auto;
@@ -8025,16 +8619,16 @@ a.tt-user-plan:hover {
 .tt-account-more {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-3);
 }
 
 /* The statement: days, and inside each the charges with their dishes. */
 .tt-statement {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin: 12px 0;
+  gap: var(--tt-space-4);
+  margin: var(--tt-space-3) 0;
   /* A list to check line by line, inside a card that centres its heading. */
   text-align: left;
 }
@@ -8044,11 +8638,11 @@ a.tt-user-plan:hover {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--tt-space-3);
   min-width: 0;
 }
 .tt-statement-day-head {
-  padding-bottom: 6px;
+  padding-bottom: var(--tt-space-2);
   border-bottom: 1px solid var(--tt-line);
   font-variant-numeric: tabular-nums;
 }
@@ -8056,7 +8650,7 @@ a.tt-user-plan:hover {
   text-transform: uppercase;
 }
 .tt-statement-charge {
-  padding: 8px 0;
+  padding: var(--tt-space-2) 0;
   border-bottom: 1px dashed var(--tt-line);
 }
 .tt-statement-charge-head {
@@ -8065,14 +8659,14 @@ a.tt-user-plan:hover {
 }
 .tt-statement-lines {
   list-style: none;
-  margin: 4px 0 0;
+  margin: var(--tt-space-1) 0 0;
   padding: 0;
   font-size: 14px;
   /* The gap lives here, on the parent: each line used to touch the next, and
      an emoji line painted 1px into its neighbour. */
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--tt-space-1);
 }
 .tt-statement-lines li > span:first-child {
   min-width: 0;
@@ -8085,28 +8679,28 @@ a.tt-user-plan:hover {
 .tt-statement-owed {
   font-size: 22px;
   font-weight: 700;
-  margin: 0 0 4px;
+  margin: 0 0 var(--tt-space-1);
   font-variant-numeric: tabular-nums;
 }
 .tt-statement-paid {
-  margin: 8px 0;
+  margin: var(--tt-space-2) 0;
   font-size: 14px;
 }
 .tt-statement-paid ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
+  margin: var(--tt-space-2) 0 0;
+  padding-left: var(--tt-space-4);
 }
 .tt-statement-actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 16px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-4);
 }
 .tt-statement-till {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: var(--tt-space-3);
   text-align: center;
 }
 .tt-statement-till p {
@@ -8115,8 +8709,8 @@ a.tt-user-plan:hover {
 .tt-statement-keep {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
+  gap: var(--tt-space-2);
+  margin-top: var(--tt-space-4);
 }
 
 /* A printed statement is the statement: no buttons, no way back. */
@@ -8135,8 +8729,8 @@ a.tt-user-plan:hover {
 .tt-costs-heading {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 8px;
+  gap: var(--tt-space-2);
+  margin: 0 0 var(--tt-space-2);
   font-size: 17px;
   min-width: 0;
 }
@@ -8149,7 +8743,7 @@ a.tt-user-plan:hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: var(--tt-space-3) var(--tt-space-4);
 }
 .tt-costs-start p {
   margin: 0;
@@ -8157,8 +8751,8 @@ a.tt-user-plan:hover {
   flex: 1 1 260px;
 }
 .tt-costs-warning {
-  margin: 10px 0 0;
-  padding: 10px 12px;
+  margin: var(--tt-space-3) 0 0;
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-warning-wash);
   color: var(--tt-warning);
@@ -8176,7 +8770,7 @@ a.tt-user-plan:hover {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-costs-rise-list li {
   display: flex;
@@ -8190,15 +8784,15 @@ a.tt-user-plan:hover {
   font-size: 13px;
 }
 .tt-costs-fee p {
-  margin: 0 0 6px;
+  margin: 0 0 var(--tt-space-2);
   font-size: 13px;
 }
 .tt-costs-fee-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
-  margin-top: 10px;
+  gap: var(--tt-space-3);
+  margin-top: var(--tt-space-3);
 }
 .tt-costs-fee-form .tt-field {
   flex: 0 1 260px;
@@ -8207,8 +8801,8 @@ a.tt-user-plan:hover {
 .tt-costs-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 10px 0;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0;
 }
 .tt-costs-filters .tt-input {
   flex: 1 1 200px;
@@ -8216,11 +8810,11 @@ a.tt-user-plan:hover {
 }
 .tt-costs-products {
   list-style: none;
-  margin: 10px 0 0;
+  margin: var(--tt-space-3) 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tt-space-2);
 }
 .tt-costs-product {
   width: 100%;
@@ -8228,8 +8822,8 @@ a.tt-user-plan:hover {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 2px 12px;
-  padding: 12px;
+  gap: 2px var(--tt-space-3);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-white);
@@ -8265,7 +8859,7 @@ a.tt-user-plan:hover {
 }
 .tt-costs-chip {
   font-size: 12px;
-  padding: 2px 8px;
+  padding: 2px var(--tt-space-2);
   border-radius: 999px;
   background: var(--tt-warning-wash);
   color: var(--tt-warning);
@@ -8275,8 +8869,8 @@ a.tt-user-plan:hover {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 4px 0 0;
-  padding: 10px 12px;
+  margin: var(--tt-space-1) 0 0;
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-surface);
   font-size: 14px;
@@ -8291,7 +8885,7 @@ a.tt-user-plan:hover {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 /* Ingredient across the top, then amount, choice and remove: four controls
    in one row leave the ingredient's name a few letters wide on a phone. */
@@ -8301,8 +8895,8 @@ a.tt-user-plan:hover {
   grid-template-areas:
     "ingredient ingredient ingredient"
     "quantity when remove";
-  gap: 6px;
-  padding-bottom: 8px;
+  gap: var(--tt-space-2);
+  padding-bottom: var(--tt-space-2);
   border-bottom: 1px solid var(--tt-line);
 }
 .tt-recipe-ingredient {
@@ -8313,7 +8907,7 @@ a.tt-user-plan:hover {
   grid-area: quantity;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-recipe-quantity .tt-input {
@@ -8339,7 +8933,7 @@ a.tt-user-plan:hover {
 .tt-costs-pack {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 7rem);
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-costs-archive {
   margin-left: auto;
@@ -8365,8 +8959,8 @@ a.tt-user-plan:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 2px 12px;
-  padding: 12px;
+  gap: 2px var(--tt-space-3);
+  padding: var(--tt-space-3);
   border: 1px solid var(--tt-line);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-white);
@@ -8395,10 +8989,10 @@ a.tt-user-plan:hover {
   align-self: center;
 }
 .tt-costs-supplier + .tt-costs-supplier {
-  margin-top: 16px;
+  margin-top: var(--tt-space-4);
 }
 .tt-costs-supplier .tt-section-head {
-  margin: 12px 0 0;
+  margin: var(--tt-space-3) 0 0;
 }
 .tt-costs-count-list,
 .tt-costs-count-results {
@@ -8407,13 +9001,13 @@ a.tt-user-plan:hover {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--tt-space-2);
 }
 .tt-costs-count-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 9rem);
   align-items: center;
-  gap: 10px;
+  gap: var(--tt-space-3);
 }
 .tt-costs-count-row > span:first-child {
   min-width: 0;
@@ -8423,7 +9017,7 @@ a.tt-user-plan:hover {
 .tt-costs-count-input {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tt-space-2);
   min-width: 0;
 }
 .tt-costs-count-input .tt-input {
@@ -8444,7 +9038,7 @@ a.tt-user-plan:hover {
 .tt-waste-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--tt-space-3);
   max-width: 560px;
 }
 .tt-waste-reasons {
@@ -8454,7 +9048,7 @@ a.tt-user-plan:hover {
   min-width: 0;
 }
 .tt-waste-reasons .tt-station-filter {
-  margin: 6px 0 0;
+  margin: var(--tt-space-2) 0 0;
 }
 
 /* ── The restaurant's own card terminal ──────────────────────────────────── */
@@ -8462,9 +9056,9 @@ a.tt-user-plan:hover {
 .tt-pos-terminal {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin: 0 0 12px;
-  padding: 12px;
+  gap: var(--tt-space-1);
+  margin: 0 0 var(--tt-space-3);
+  padding: var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-accent-wash);
 }
@@ -8478,7 +9072,7 @@ a.tt-user-plan:hover {
   color: var(--tt-accent);
 }
 .tt-pos-terminal .tt-field {
-  margin-top: 6px;
+  margin-top: var(--tt-space-2);
 }
 /* In analytics: a day per row, opening to its payments. */
 .tt-terminal-day {
@@ -8491,8 +9085,8 @@ a.tt-user-plan:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 2px 12px;
-  padding: 12px;
+  gap: 2px var(--tt-space-3);
+  padding: var(--tt-space-3);
   border: 0;
   background: transparent;
   color: var(--tt-ink);
@@ -8522,8 +9116,8 @@ a.tt-user-plan:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  padding: 0 12px 12px;
+  gap: var(--tt-space-3);
+  padding: 0 var(--tt-space-3) var(--tt-space-3);
 }
 .tt-terminal-payments {
   list-style: none;
@@ -8532,15 +9126,15 @@ a.tt-user-plan:hover {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--tt-space-1);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .tt-terminal-payments li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 12px;
-  padding: 6px 0;
+  gap: 0 var(--tt-space-3);
+  padding: var(--tt-space-2) 0;
   border-top: 1px solid var(--tt-line);
 }
 .tt-terminal-payments li > span:last-child {
@@ -8553,8 +9147,8 @@ a.tt-user-plan:hover {
 .tt-offline-till {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border-radius: var(--tt-radius-sm);
   background: var(--tt-warning-wash);
   color: var(--tt-warning);
@@ -8568,7 +9162,7 @@ a.tt-user-plan:hover {
 .tt-offline-till > div {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--tt-space-1);
   min-width: 0;
 }
 .tt-offline-till > svg {
@@ -8583,14 +9177,14 @@ a.tt-user-plan:hover {
 /* Who the diner is paying, and the short notice under a field that takes personal data. */
 .tt-place-identity,
 .tt-privacy-hint {
-  margin: 8px 0 0;
+  margin: var(--tt-space-2) 0 0;
   font-size: 12px;
   line-height: 1.4;
   color: var(--tt-muted);
   overflow-wrap: anywhere;
 }
 .tt-place-identity {
-  padding: 16px 0 96px;
+  padding: var(--tt-space-4) 0 96px; /* off-scale: room for the bottom bar */
   text-align: center;
 }
 .tt-place-identity a,
@@ -8601,35 +9195,381 @@ a.tt-user-plan:hover {
 
 /* The platform team's read-only view of a restaurant. */
 .tt-admin-view-note {
-  margin: 0 0 16px;
-  padding: 10px 12px;
+  margin: 0 0 var(--tt-space-4);
+  padding: var(--tt-space-3) var(--tt-space-3);
   border: 1px solid var(--tt-cream);
   border-radius: var(--tt-radius-sm);
   font-size: 13px;
 }
 .tt-admin-view-facts {
   list-style: none;
-  margin: 8px 0 0;
+  margin: var(--tt-space-2) 0 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: var(--tt-space-2) var(--tt-space-5);
   font-size: 14px;
 }
 .tt-admin-view-list {
   list-style: none;
-  margin: 8px 0 0;
+  margin: var(--tt-space-2) 0 0;
   padding: 0;
 }
 .tt-admin-view-list li {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 4px 12px;
-  padding: 8px 0;
+  gap: var(--tt-space-1) var(--tt-space-3);
+  padding: var(--tt-space-2) 0;
   border-top: 1px solid var(--tt-cream);
   font-size: 14px;
 }
 .tt-admin-view-list li:first-child { border-top: none; }
 .tt-admin-view-wrap { min-width: 0; overflow-wrap: anywhere; }
 
+
+/* Facturas inbox and request detail */
+.tt-facturas-shell {
+  max-width: 1100px;
+  margin-inline: auto;
+  padding-inline: var(--tt-space-5);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .tt-facturas-shell {
+    padding-inline: var(--tt-space-4);
+  }
+}
+.tt-facturas-shell > * + * {
+  margin-top: var(--tt-space-4);
+}
+.tt-facturas-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tt-space-2);
+}
+.tt-facturas-placeholder > span {
+  visibility: hidden;
+}
+.tt-facturas-stack,
+.tt-facturas-list,
+.tt-facturas-checklist {
+  display: grid;
+  gap: var(--tt-space-3);
+  align-items: start;
+}
+.tt-facturas-stack :is(.tt-btn, h2) {
+  justify-self: start;
+}
+.tt-facturas-list {
+  list-style: none;
+  padding: 0;
+}
+.tt-facturas-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--tt-space-2);
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius);
+  padding: var(--tt-space-3);
+}
+.tt-facturas-item time {
+  display: block;
+  color: var(--tt-muted);
+}
+.tt-facturas-data {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: var(--tt-space-3);
+}
+.tt-facturas-data dt {
+  font-weight: 600;
+}
+.tt-facturas-data dd {
+  margin: 0;
+}
+.tt-facturas-checklist {
+  min-inline-size: 0;
+  padding: var(--tt-space-3);
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius);
+}
+.tt-facturas-choice {
+  display: flex;
+  gap: var(--tt-space-2);
+  align-items: center;
+}
+.tt-facturas-event {
+  gap: var(--tt-space-1);
+}
+
+/* ── Former inline styles, batch 4 ────────────────────────────────────── */
+/* Loading skeletons */
+.tt-admin-skeleton-row {
+  display: flex;
+  gap: var(--tt-space-3);
+  align-items: center;
+  padding: var(--tt-space-3) var(--tt-space-1);
+}
+/* Sized in em so it takes the figure's own size at every width. */
+.tt-analytics-skeleton-figure {
+  width: 70%;
+  height: 1.1em;
+}
+.tt-analytics-skeleton-row {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--tt-space-2) var(--tt-space-1);
+}
+.tt-pos-skeleton-section + .tt-pos-skeleton-section {
+  margin-top: var(--tt-space-6);
+}
+.tt-profile-skeleton-card {
+  max-width: 520px;
+}
+.tt-qr-skeleton-url {
+  max-width: 100%;
+}
+.tt-form-skeleton-submit {
+  align-self: flex-end;
+}
+.tt-list-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tt-space-3);
+  padding: var(--tt-space-3) var(--tt-space-4);
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius);
+}
+
+/* Pages */
+.tt-auth-confirm-title {
+  margin: var(--tt-space-2) 0 var(--tt-space-1);
+}
+.tt-dashboard-no-restaurant {
+  padding: var(--tt-space-7);
+  font-family: system-ui;
+}
+.tt-landing-emoji {
+  font-size: 48px;
+}
+.tt-landing-hint {
+  font-size: 13px;
+  margin-top: var(--tt-space-5);
+}
+.tt-statement-title {
+  margin: var(--tt-space-1) 0 var(--tt-space-2);
+}
+.tt-factura-card {
+  max-width: 500px;
+  text-align: start;
+}
+.tt-factura-restaurant {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tt-factura-submit {
+  min-height: 44px;
+}
+
+/* Dashboard and shared components */
+.tt-admin-support-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tt-space-2);
+  margin: 6px 0 var(--tt-space-3); /* off-scale: the 6px this row had inline, kept as is */
+}
+.tt-admin-support-note-body {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.tt-admin-users-actions {
+  display: flex;
+  gap: 2px;
+}
+.tt-recipe-line-error {
+  grid-column: 1 / -1;
+}
+.tt-card-email-address {
+  overflow-wrap: anywhere;
+}
+.tt-coupons-search {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.tt-stock-email-recipients {
+  list-style: none;
+  padding: 0;
+}
+.tt-stock-email-address {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tt-support-limit-field {
+  width: 180px;
+}
+.tt-remove-staff-accounts {
+  list-style: none;
+  padding: 0;
+  margin: var(--tt-space-2) 0 0;
+}
+/* Beats `.tt-pos-cart > p`, which zeroes every paragraph in the panel. */
+.tt-pos-cart > .tt-pad-order-pays-later {
+  font-size: 12px;
+  margin: 0 0 var(--tt-space-3);
+}
+.tt-split-slot {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0;
+  overflow-wrap: anywhere;
+}
+/* Above an open modal, which the confirm can be raised from. */
+.tt-confirm-dialog-overlay {
+  z-index: 110;
+}
+
+/* ── Component rules moved out of inline styles (batch 3) ──────────────── */
+/* Sign-up, sign-up confirmation, admin two-step and rewards lookup cards. */
+.tt-signup-mark { font-size: 32px; }
+.tt-auth-foot { margin-top: var(--tt-space-5); }
+.tt-admin-mfa-qr {
+  display: grid;
+  justify-items: center;
+  gap: var(--tt-space-2);
+  margin: var(--tt-space-3) 0;
+}
+.tt-admin-mfa-secret { overflow-wrap: anywhere; }
+/* Admin user dialogs. The transfer row beats `.tt-modal .tt-prodform-actions`,
+   which the inline style used to override. */
+.tt-admin-create-restaurant-field { flex: 1.4; }
+.tt-admin-edit-role-field { width: 150px; }
+.tt-modal .tt-admin-edit-transfer {
+  justify-content: flex-start;
+  margin-top: var(--tt-space-3);
+}
+/* Settings cards. */
+.tt-tax-rate-field { width: 150px; }
+.tt-ticket-times-field { max-width: 200px; }
+.tt-ticket-font-options { display: grid; gap: var(--tt-space-3); }
+.tt-digest-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--tt-space-3);
+  display: grid;
+  gap: var(--tt-space-2);
+}
+.tt-digest-email { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+/* Staff and tables. */
+.tt-staff-role-field { max-width: 220px; }
+.tt-tables-empty-hint { max-width: 360px; }
+
+/* ── Utilities for local layout and typography overrides ──────────────── */
+/* Spacing */
+.tt-gap-2 { gap: var(--tt-space-2); }
+.tt-gap-3 { gap: var(--tt-space-3); }
+.tt-gap-4 { gap: var(--tt-space-4); }
+.tt-m-0 { margin: 0; }
+.tt-m-1-0 { margin: var(--tt-space-1) 0; }
+.tt-m-center { margin: 0 auto; }
+.tt-mb-0 { margin-bottom: 0; }
+.tt-mb-1 { margin-bottom: var(--tt-space-1); }
+.tt-mb-2 { margin-bottom: var(--tt-space-2); }
+.tt-mb-3 { margin-bottom: var(--tt-space-3); }
+.tt-mb-4 { margin-bottom: var(--tt-space-4); }
+.tt-mb-5 { margin-bottom: var(--tt-space-5); }
+.tt-ml-2 { margin-left: var(--tt-space-2); }
+.tt-ml-auto { margin-left: auto; }
+/* Match the specificity of the dashboard, add button and dialog defaults. */
+.tt-mt-0,
+.tt-dash > .container > .tt-mt-0 { margin-top: 0; }
+.tt-mt-1 { margin-top: var(--tt-space-1); }
+.tt-mt-2 { margin-top: var(--tt-space-2); }
+.tt-mt-3,
+.tt-section > .tt-add-more.tt-mt-3 { margin-top: var(--tt-space-3); }
+.tt-mt-4,
+.tt-modal .tt-prodform-actions.tt-mt-4 { margin-top: var(--tt-space-4); }
+.tt-p-2-0 { padding: var(--tt-space-2) 0; }
+.tt-p-2-3 { padding: var(--tt-space-2) var(--tt-space-3); }
+.tt-p-4 { padding: var(--tt-space-4); }
+.tt-p-4-3 { padding: var(--tt-space-4) var(--tt-space-3); }
+.tt-p-5 { padding: var(--tt-space-5); }
+.tt-pl-4 { padding-left: var(--tt-space-4); }
+.tt-product-field-hint-margin { margin: calc(-1 * var(--tt-space-1)) 0 0 var(--tt-space-5); }
+
+/* Layout */
+.tt-block { display: block; }
+.tt-contents { display: contents; }
+.tt-diet-icon-width { width: 74px; }
+.tt-fieldset-reset { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
+.tt-flex { display: flex; }
+.tt-flex-1 { flex: 1; }
+.tt-flex-auto-size { flex: 0 0 auto; }
+.tt-flex-col { flex-direction: column; }
+.tt-flex-none { flex: none; }
+.tt-flex-wrap { flex-wrap: wrap; }
+.tt-hidden { display: none; }
+.tt-items-baseline { align-items: baseline; }
+.tt-items-center { align-items: center; }
+.tt-items-start { align-items: flex-start; }
+.tt-justify-between { justify-content: space-between; }
+.tt-justify-center { justify-content: center; }
+.tt-justify-end { justify-content: flex-end; }
+.tt-list-reset { list-style: none; margin: 0; padding: 0; }
+.tt-menu-hint-width { max-width: 360px; }
+.tt-menu-number-width { width: 110px; }
+.tt-menu-skeleton-subtitle-height { height: 18px; }
+.tt-min-w-0 { min-width: 0; }
+.tt-modifier-kind-width { width: 130px; }
+.tt-object-cover { object-fit: cover; }
+.tt-resize-y { resize: vertical; }
+.tt-self-center { align-self: center; }
+.tt-self-start { align-self: flex-start; }
+.tt-tracker-skeleton-back { position: absolute; top: var(--tt-space-4); left: var(--tt-space-4); }
+.tt-w-full { width: 100%; }
+.tt-write-off-note-height { min-height: 72px; }
+
+/* Typography */
+.tt-checkout-hint-icon { vertical-align: -1px; }
+.tt-dish-description-leading { line-height: 1.6; }
+.tt-italic { font-style: italic; }
+/* The diner's note: a pencil glyph, not an emoji, held to the first line when
+   a long note wraps. */
+.tt-order-note { display: flex; align-items: flex-start; gap: var(--tt-space-1); }
+.tt-order-note > svg { flex: none; margin-top: 1px; }
+.tt-rating-cell { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--tt-space-1); }
+.tt-support-record-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tt-text-11 { font-size: 11px; }
+.tt-text-12 { font-size: 12px; }
+.tt-text-13 { font-size: 13px; }
+.tt-text-14 { font-size: 14px; }
+.tt-text-15 { font-size: 15px; }
+.tt-text-16 { font-size: 16px; }
+.tt-text-18 { font-size: 18px; }
+.tt-text-20 { font-size: 20px; }
+.tt-text-22 { font-size: 22px; }
+.tt-text-24 { font-size: 24px; }
+.tt-text-center { text-align: center; }
+.tt-text-success { color: var(--tt-success); }
+.tt-weight-400 { font-weight: 400; }
+.tt-weight-600 { font-weight: 600; }
+.tt-weight-700 { font-weight: 700; }
+
+/* Safari on iPhone and iPad zooms the whole page into any field whose text is
+   under 16px, and leaves it zoomed after the keyboard closes. Every text
+   field, select and textarea is 16px on phones and tablets (and on any touch
+   screen), so focusing one never moves the page. `:is()` takes the weight of
+   its strongest selector, so this beats the scoped `.x .tt-input` sizes
+   without !important. Pinch-zoom stays on: the fix is the size, never
+   `maximum-scale`. */
+@media (max-width: 1024px), (pointer: coarse) {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), select, textarea) {
+    font-size: 16px;
+  }
+}

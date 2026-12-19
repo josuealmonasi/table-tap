@@ -3,12 +3,11 @@ import { headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { requireManager } from "@/lib/page-guard";
 import { qrSvg } from "@/lib/qr";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
-import TablesPanel, { type TableWithQr } from "@/components/dashboard/tables/TablesPanel";
-import { tableStatuses } from "@/lib/table-status";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import TablesPanel, { type TableWithQr } from "@/components/dashboard/tables/TablesPanel.react-component";
+import { readTableStatuses } from "@/lib/read-table-statuses";
 import { can, cheapestWith } from "@/lib/plan";
 import { allPlans, getPlan } from "@/lib/plan-server";
-import type { Order } from "@/lib/types";
 import type { RestaurantTable } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -27,27 +26,16 @@ export default async function TablesPage() {
   const tablesAllowed = plan ? can(plan.limits, "dineIn") : false;
   const tablesUnlockWith = cheapestWith(catalog, "dineIn", plan?.limits)?.plan ?? "servicio";
 
-  const [tablesRes, openOrdersRes] = await Promise.all([
+  const [tablesRes, statuses] = await Promise.all([
     supabase
       .from("restaurant_tables")
       .select("*")
       .eq("restaurant_id", r.id)
       .order("label"),
-    // Whether each table is free is derived from what is still owed on it,
-    // rather than a flag somebody has to remember to clear.
-    supabase
-      .from("orders")
-      .select("id, table_id, total, currency, paid, written_off, status, created_at")
-      .eq("restaurant_id", r.id)
-      .eq("paid", false)
-      .is("account_id", null)
-      .eq("written_off", false),
+    readTableStatuses(supabase, r.id),
   ]);
-  // Unwrapped: a failed read here showed no tables, or every table free
-  // because nothing unpaid could be read. The error screen offers a retry.
   const tables = unwrap(tablesRes, "the tables");
-  const openOrders = unwrap(openOrdersRes, "what the tables owe");
-  const tableList = (tables as RestaurantTable[]) ?? [];
+  const tableList = (tables as (RestaurantTable & { qr_key?: string | null })[]) ?? [];
 
   // Absolute base URL so scanned QRs reach the deployed site (dev: localhost).
   const h = await headers();
@@ -61,7 +49,9 @@ export default async function TablesPage() {
 
   const tableQrs: TableWithQr[] = await Promise.all(
     tableList.map(async table => {
-      const url = `${origin}/r/${r.id}/t/${table.id}`;
+      // The key lets a phone that has not been let in yet call the waiter.
+      // Renaming the table rotates it, and this QR changes with it.
+      const url = `${origin}/r/${r.id}/t/${table.id}${table.qr_key ? `?k=${table.qr_key}` : ""}`;
       return { table, qr: { url, svg: await qrSvg(url) } };
     }),
   );
@@ -73,7 +63,7 @@ export default async function TablesPage() {
         restaurantName={r.name}
         fastFood={fastFood}
         tables={tableQrs}
-        statuses={Object.fromEntries(tableStatuses((openOrders as Order[]) ?? []))}
+        statuses={statuses}
         currency={r.currency}
         tablesAllowed={tablesAllowed}
         tablesUnlockWith={tablesUnlockWith}

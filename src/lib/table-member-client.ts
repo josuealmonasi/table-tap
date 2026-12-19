@@ -1,6 +1,6 @@
 "use client";
 
-import { membershipDeadline } from "@/lib/membership-read";
+import { membershipDeadline, membershipRead } from "@/lib/membership-read";
 import type { JoinState } from "@/lib/table-membership";
 import type { PendingPhone } from "@/lib/table-member-requests";
 
@@ -9,6 +9,13 @@ export interface PhoneMembership extends JoinState {
   /** Null is a failed secondary read; older replies may omit this field. */
   pending?: PendingPhone[] | null;
 }
+
+export async function readPhoneMembership(restaurantId: string, tableId: string, signal: AbortSignal): Promise<PhoneMembership> {
+  const params = new URLSearchParams({ restaurantId, tableId, admission: "1" });
+  const state = await membershipRead<PhoneMembership | { status: "join" }>(`/api/table-membership?${params}`, { signal });
+  return state.status === "join" ? requestPhoneMembership(restaurantId, tableId, signal) : state;
+}
+
 let reading: Promise<void> = Promise.resolve();
 
 /**
@@ -16,13 +23,13 @@ let reading: Promise<void> = Promise.resolve();
  * could erase the credential whose order just reached the kitchen. Serialize
  * within this page, and across tabs where the browser provides Web Locks.
  */
-export function requestPhoneMembership(restaurantId: string, tableId: string, signal?: AbortSignal): Promise<PhoneMembership> {
+export function requestPhoneMembership(restaurantId: string, tableId: string, signal?: AbortSignal, code?: string): Promise<PhoneMembership> {
   async function read(signal: AbortSignal): Promise<PhoneMembership> {
     try {
       const res = await fetch("/api/table-membership", {
         signal,
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ restaurantId, tableId }),
+        method: "POST", headers: { "Content-Type": "application/json", ...(code ? { "X-Table-Admission": "code" } : {}) },
+        body: JSON.stringify({ restaurantId, tableId, code }),
       });
       if (res.status === 429) {
         const refusal = await res.json() as Partial<JoinState>;

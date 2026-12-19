@@ -88,7 +88,7 @@ it("the current finish cannot record manual coverage without resolving an unknow
   // An unknown POST is still the same request. A different refund succeeding
   // must not be treated as proof that this request has finished.
   expect(ledger.attempts.get("d1")?.provider_status).toBeUndefined();
-  const { data: recorded } = await db.rpc("finish_refund_due_attempt_v2", {
+  const { data: recorded } = await db.rpc("finish_refund_due_attempt_v3", {
     p_restaurant: "r1", p_due: "d1", p_attempt: attempt.id, p_actor: "manager",
     p_refunds: [{ id: "re_manual", amount_cents: 4000 }], p_status: "succeeded",
   });

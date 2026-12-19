@@ -63,3 +63,15 @@ describe("only the server credential proves admission", () => {
     await expect(tableMember(req(), "r", "t")).rejects.toThrow();
   });
 });
+
+it("keeps provisional admission out of the shared and historical bill after checkout abandonment", async () => {
+  const member = db.rows.table_session_members[0];
+  member.auto_approved = true;
+  expect(await tableMember(req(), "r", "t")).toBeNull();
+  expect(await tableMember(req(), "r", "t", "current", true)).toBeNull();
+  expect(await tableMember(req(), "r", "t", "current", true, true)).toMatchObject({
+    id: "member", provisional: true,
+  });
+  member.auto_approved = false;
+  expect(await tableMember(req(), "r", "t")).toMatchObject({ id: "member", provisional: false });
+});

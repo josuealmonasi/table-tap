@@ -26,6 +26,10 @@ export interface CheckoutBody {
    * split seat. Absent from a waiter's order and when storage is switched off.
    */
   diner?: string;
+  /** Order ahead: collected at the counter, prepaid online, as soon as it is ready. */
+  fulfilment?: "standard" | "pickup";
+  /** Who collects a pickup. Required with `fulfilment: "pickup"`, ignored otherwise. */
+  pickup?: { name?: string; email?: string; phone?: string };
 }
 
 /**

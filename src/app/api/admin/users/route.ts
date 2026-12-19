@@ -2,33 +2,36 @@ import { requestLocale } from "@/lib/i18n";
 import { auditedAdminAction, type AdminAuditContext } from "@/lib/admin-audit";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { jsonBody } from "@/lib/json-body";
 import { passwordTooShort } from "@/lib/password";
+import { cleanRestaurantName, RESTAURANT_NAME_MAX } from "@/lib/restaurant-name";
 import { getPlatformAdmin } from "@/lib/admin";
+import { adminForbidden } from "@/lib/admin-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logUserChange } from "@/lib/user-log";
+import { isStaffOwnerCap, MAX_STAFF_OWNERS, staffOwnerCapResponse } from "@/lib/staff-owner-cap";
 
 export const runtime = "nodejs";
 
 const ROLES: readonly string[] = ["admin", "owner", "manager", "waiter", "cashier", "kitchen"];
-const MAX_OWNERS = 3;
 
 // POST /api/admin/users — a platform admin creates any kind of login:
 // another admin, a founding owner (with a new restaurant), or a team member
-// (owner/manager/kitchen) of an existing restaurant.
+// (owner/manager/kitchen) of an existing restaurant. A new admin has no
+// second factor yet: with ADMIN_MFA_REQUIRED=1 their first sign-in lands on
+// /dashboard/admin/mfa, and no admin page or action opens until they enrol.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function createUser(req: NextRequest, audit: AdminAuditContext) {
+async function createUser(req: NextRequest, audit: AdminAuditContext<{
+  email?: string;
+  password?: string;
+  role?: string;
+  restaurantId?: string;
+  restaurantName?: string;
+}>) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
-  const body = await jsonBody<{
-    email?: string;
-    password?: string;
-    role?: string;
-    restaurantId?: string;
-    restaurantName?: string;
-  }>(req);
+  const { body } = audit;
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { email, password, role, restaurantId, restaurantName } = body;
   if (typeof email !== "string" || !/^\S+@\S+\.\S+$/.test(email)) {
@@ -47,6 +50,11 @@ async function createUser(req: NextRequest, audit: AdminAuditContext) {
   ) {
     return await apiError("apiErr.pickRestaurant", 400);
   }
+  // Checked before the login exists, so a name the database refuses never
+  // leaves a login with no restaurant.
+  if (role === "owner" && !restaurantId && !cleanRestaurantName(restaurantName)) {
+    return await apiError("apiErr.restaurantNameLength", 400, { n: RESTAURANT_NAME_MAX });
+  }
 
   const db = createAdminClient();
 
@@ -62,8 +70,8 @@ async function createUser(req: NextRequest, audit: AdminAuditContext) {
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", restaurantId)
       .eq("role", "owner");
-    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_OWNERS) {
-      return await apiError("apiErr.ownerCap", 409, { n: MAX_OWNERS });
+    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_STAFF_OWNERS) {
+      return await staffOwnerCapResponse();
     }
   }
 
@@ -113,6 +121,10 @@ async function createUser(req: NextRequest, audit: AdminAuditContext) {
         email,
         role,
       });
+      if (isStaffOwnerCap(error)) {
+        await db.auth.admin.deleteUser(created.user.id);
+        return await staffOwnerCapResponse();
+      }
       if (error) throw error;
       await logUserChange(restaurantId ?? "", admin.email, "created", role ?? "", email);
     }
@@ -127,17 +139,16 @@ async function createUser(req: NextRequest, audit: AdminAuditContext) {
 // PATCH /api/admin/users — a platform admin edits a login: name, email, a
 // password reset (sets a NEW one; the old is never readable), and — for team
 // members — the role. Founding-owner and admin roles can't be changed here.
-async function updateUser(req: NextRequest) {
+async function updateUser(_req: NextRequest, { body }: AdminAuditContext<{
+  userId?: string;
+  fullName?: string;
+  email?: string;
+  password?: string;
+  role?: string;
+}>) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
-  const body = await jsonBody<{
-    userId?: string;
-    fullName?: string;
-    email?: string;
-    password?: string;
-    role?: string;
-  }>(req);
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { userId, fullName, email, password, role } = body;
   if (!userId) return await apiError("apiErr.invalidRequest", 400);
@@ -174,8 +185,8 @@ async function updateUser(req: NextRequest) {
       .select("id", { count: "exact", head: true })
       .eq("restaurant_id", member.restaurant_id)
       .eq("role", "owner");
-    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_OWNERS) {
-      return await apiError("apiErr.ownerCap", 409, { n: MAX_OWNERS });
+    if ((r?.owner_id ? 1 : 0) + (count ?? 0) >= MAX_STAFF_OWNERS) {
+      return await staffOwnerCapResponse();
     }
   }
 
@@ -207,6 +218,7 @@ async function updateUser(req: NextRequest) {
     if (role !== undefined && role !== member.role) changes.role = role;
     if (Object.keys(changes).length > 0) {
       const { error } = await db.from("staff").update(changes).eq("id", member.id);
+      if (isStaffOwnerCap(error)) return await staffOwnerCapResponse();
       if (error) return await apiError("apiErr.staffRow", 500);
     }
     await logUserChange(
@@ -226,11 +238,10 @@ async function updateUser(req: NextRequest) {
 
 // DELETE /api/admin/users — a platform admin removes any login. Founding
 // owners must have their restaurant deleted (or transferred) first.
-async function deleteUser(req: NextRequest) {
+async function deleteUser(_req: NextRequest, { body }: AdminAuditContext) {
   const admin = await getPlatformAdmin();
-  if (!admin) return await apiError("apiErr.forbidden", 403);
+  if (!admin) return await adminForbidden();
 
-  const body = await jsonBody<{ userId?: string }>(req);
   if (!body) return await apiError("apiErr.invalidRequest", 400);
   const { userId } = body;
   // Shape-checked before it reaches Postgres: a malformed id threw inside the

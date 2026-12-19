@@ -52,6 +52,22 @@ export interface DisputeCurrencySummary {
   net: number;
   exposure: number;
 }
+/** Saldo top-ups whose money Stripe pulled back, in pesos, as they stand now
+ * (Saldo, PR 5c): not limited to a period, and beside the Stripe movements,
+ * never added to them. */
+export interface SaldoClawbacks {
+  disputed: number;
+  /** Of what is disputed, what is frozen on the customers' balances. */
+  frozen: number;
+  /** Returned by hand in Stripe's dashboard. */
+  refunded: number;
+  debited: number;
+  /** Already spent: the restaurant bears it if the dispute is lost. */
+  openShortfall: number;
+  /** Already spent when the money left: the restaurant bore it. */
+  shortfall: number;
+  review: number;
+}
 export interface DisputeReport {
   currencies: DisputeCurrencySummary[];
   pending: number;
@@ -59,6 +75,7 @@ export interface DisputeReport {
   review: number;
   won: number;
   lost: number;
+  saldo?: SaldoClawbacks | null;
 }
 export interface DisputeHistory extends DisputeCase {
   shared: boolean;

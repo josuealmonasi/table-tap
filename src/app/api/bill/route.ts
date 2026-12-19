@@ -5,9 +5,10 @@ import { apiError } from "@/lib/api-error";
 import { clientKey, forTheRoom, isRateLimited } from "@/lib/rate-limit";
 import { BILL_POLL_MS, perMinute } from "@/lib/poll";
 import { fetchTableBill } from "@/lib/bill-data";
-import { staffOpenedBill } from "@/lib/table-session";
-import { tableParty } from "@/lib/table-party-server";
-import { splitInProgress } from "@/lib/split-service";
+import { readBillFlagOrders } from "@/lib/bill-flag-orders";
+import { staffOpenedBillForOrders } from "@/lib/table-session";
+import { tablePartyFromRows } from "@/lib/table-party-server";
+import { currentSplit, splitInProgressForOrders } from "@/lib/split-service";
 
 export const dynamic = "force-dynamic";
 
@@ -45,13 +46,23 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // opened this bill and is settling it in person. The routes that charge
     // refuse it as well — this only keeps the screen from promising something
     // the system will turn down.
-    const [orders, staffBill, party, dividing] = await Promise.all([
-      fetchTableBill(restaurantId, tableId, "diner", member.sessionId, member),
-      staffOpenedBill(restaurantId, tableId, member.sessionId),
-      member.legacyOrderIds ? Promise.resolve(0) : tableParty(restaurantId, tableId, member.sessionId),
-      splitInProgress(restaurantId, tableId, member.sessionId),
+    const unpaid = readBillFlagOrders(restaurantId, tableId, member.sessionId);
+    const bill = fetchTableBill(restaurantId, tableId, "diner", member.sessionId, member);
+    const splitSession = req.nextUrl.searchParams.get("splitSessionId");
+    // The bill can include historical or legacy orders. Split access still needs a live member.
+    const splitState = member.live && splitSession === member.sessionId
+      ? currentSplit(member.sessionId, member.id, restaurantId, tableId,
+        (req.nextUrl.searchParams.get("splitOwn") ?? "").split(",").map(id => id.trim()).filter(Boolean), member, bill)
+        .then(split => ({ split, diner: member.id }), () => undefined)
+      : undefined;
+    const [orders, staffBill, party, dividing, split] = await Promise.all([
+      bill,
+      unpaid.then(rows => staffOpenedBillForOrders(restaurantId, rows)),
+      unpaid.then(rows => member.legacyOrderIds ? 0 : tablePartyFromRows(rows)),
+      unpaid.then(rows => splitInProgressForOrders(restaurantId, rows)),
+      splitState,
     ]);
-    return NextResponse.json({ orders, staffBill, party, dividing });
+    return NextResponse.json({ orders, staffBill, party, dividing, splitState: split });
   } catch (error) {
     if (error instanceof PaymentAttributionRequired) return await apiError("apiErr.attributionRequired", 409);
     return await apiError("apiErr.ordersLoad", 500);

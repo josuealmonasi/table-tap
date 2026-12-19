@@ -44,7 +44,7 @@ describe("a table is one bill and a to-go order is its own", () => {
       order({ id: "b2222222-2222-4222-8222-222222222222" }),
     ]);
     expect(bills).toHaveLength(2);
-    expect(bills.map(b => b.code)).toEqual(["ORD-A111", "ORD-B222"]);
+    expect(bills.map(b => b.code)).toEqual(["ORD-A11111", "ORD-B22222"]);
   });
 
   it("shows the longest wait first, because that is the one being asked about", () => {
@@ -52,7 +52,7 @@ describe("a table is one bill and a to-go order is its own", () => {
       order({ id: "a1111111-1111-4111-8111-111111111111", created_at: "2026-09-18T12:00:00.000Z" }),
       order({ id: "b2222222-2222-4222-8222-222222222222", created_at: "2026-09-18T09:00:00.000Z" }),
     ]);
-    expect(bills[0].code).toBe("ORD-B222");
+    expect(bills[0].code).toBe("ORD-B22222");
   });
 
   it("dates a table by its FIRST order, not whichever arrived last", () => {

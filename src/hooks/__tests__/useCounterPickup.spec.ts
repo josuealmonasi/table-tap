@@ -8,15 +8,17 @@ const state = vi.hoisted(() => ({ orders: [] as Order[], toast: vi.fn() }));
 // the observable result: a refused handover must still be ready to collect.
 vi.mock("react", () => ({
   useEffect: vi.fn(),
-  useState: (initial: Order[]) => {
-    state.orders = initial;
-    return [initial, (next: (previous: Order[]) => Order[]) => {
-      state.orders = next(state.orders);
+  useRef: (value: unknown) => ({ current: value }),
+  useCallback: (fn: unknown) => fn,
+  useState: (initial: { restaurantId: string; orders: Order[] }) => {
+    state.orders = initial.orders;
+    return [initial, (next: (previous: typeof initial) => typeof initial) => {
+      state.orders = next({ ...initial, orders: state.orders }).orders;
     }];
   },
 }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => state.toast }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 
 import { useCounterPickup } from "@/hooks/useCounterPickup";
@@ -47,7 +49,7 @@ describe("handing a counter order over", () => {
     expect(state.orders.map(o => o.id)).toEqual(["two"]);
     expect(state.toast).toHaveBeenCalledExactlyOnceWith("pos.pickedUp");
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({
-      id: "one", status: "completed", from: "ready",
+      id: "one", status: "completed", from: "ready", revision: 0,
     });
   });
 

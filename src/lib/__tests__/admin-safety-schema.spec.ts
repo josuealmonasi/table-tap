@@ -4,6 +4,60 @@ import { expect, it } from "vitest";
 const sql = readFileSync("supabase/schema.sql", "utf8");
 const drop = readFileSync("supabase/drop.sql", "utf8");
 const body = sql.split("create or replace function public.admin_delete_restaurant(")[1]?.split("$$;")[0] ?? "";
+
+it("checks this restaurant's completed, unpaid and unwritten-off non-account orders under the deletion locks", () => {
+  const debt = /if exists \(select 1 from orders where restaurant_id = p_restaurant and account_id is null\s+and status = 'completed' and not paid and not written_off\) then\s+return jsonb_build_object\('outcome', 'ordersOwed'\)/;
+  expect(body).toMatch(debt);
+  expect(body.search(debt)).toBeGreaterThan(body.indexOf("for update"));
+  expect(body.search(debt)).toBeLessThan(body.indexOf("if p_check_only"));
+});
+
+it("protects collectible non-account bills at both stages of restaurant closure", () => {
+  const close = sql.split("create or replace function public.admin_close_restaurant_v2(")[1]?.split("$$;")[0] ?? "";
+  expect(close).toMatch(/lock_restaurant_money\(p_restaurant\)[\s\S]+token = p_token[\s\S]+for update;[\s\S]+from public\.restaurants where id = p_restaurant for update;/);
+  const debt = /from public\.orders where restaurant_id = p_restaurant and account_id is null\s+and not paid and not written_off and status not in \('cancelled', 'pending_payment'\)\) then\s+return jsonb_build_object\('outcome', 'ordersOwed'\)/;
+  expect(close).toMatch(debt);
+  expect(close.search(debt)).toBeGreaterThan(close.lastIndexOf("for update;"));
+  for (const checkOnly of [true, false]) {
+    const call = close.indexOf(`public.admin_delete_restaurant(p_restaurant, ${checkOnly})`);
+    expect(call).toBeGreaterThan(close.search(debt));
+  }
+  const signature = "public.admin_close_restaurant_v2(uuid, uuid, boolean)";
+  expect(sql).toContain(`revoke all on function ${signature} from public, anon, authenticated;`);
+  expect(sql).toContain(`grant execute on function ${signature} to service_role;`);
+  expect(drop).toContain(`drop function if exists ${signature};`);
+});
+
+it("saves final locked staff outside the cascade and hard-deletes only logins still orphaned at cleanup", () => {
+  const capture = body.slice(body.indexOf("update restaurant_billing_operations set state"));
+  expect(capture).toMatch(/'deleted_staff_ids'[\s\S]+s\.restaurant_id = p_restaurant and s\.role <> 'owner'/);
+  expect(capture).toContain("not exists (select 1 from restaurants r where r.owner_id = s.user_id)");
+  expect(capture).toMatch(/for update of s[\s\S]+delete from restaurants/);
+  const cleanup = sql.split("create or replace function public.admin_cleanup_restaurant_logins_v1(")[1].split("$$;")[0];
+  expect(cleanup).toMatch(/select state->'deleted_staff_ids'[\s\S]+token = p_token[\s\S]+if not found or exists/);
+  expect(cleanup).toMatch(/from auth\.users[\s\S]+order by id for update;[\s\S]+delete from auth\.users u/);
+  expect(cleanup).toContain("not exists (select 1 from public.restaurants r where r.owner_id = u.id)");
+  expect(cleanup).toContain("not exists (select 1 from public.staff s where s.user_id = u.id)");
+  expect(cleanup).toMatch(/delete from auth\.users[\s\S]+set state = \(state - 'staff_ids'\)/);
+});
+
+it("starts closing under the money lock and blocks inserts while letting retained offline receipts settle", () => {
+  const close = sql.split("create or replace function public.admin_close_restaurant_v1(")[1].split("$$;")[0];
+  expect(close).toMatch(/lock_restaurant_money\(p_restaurant\)[\s\S]+token = p_token[\s\S]+for update/);
+  expect(close).toMatch(/admin_delete_restaurant\(p_restaurant, true\)[\s\S]+->>'outcome' = 'ready'[\s\S]+closing_at = coalesce\(closing_at, clock_timestamp\(\)\)/);
+  expect(close).toMatch(/closing_at is null[\s\S]+admin_delete_restaurant\(p_restaurant, false\)/);
+  const guard = sql.split("create or replace function public.guard_order_during_restaurant_closure(")[1].split("$$;")[0];
+  expect(guard).toMatch(/closing_at[\s\S]+where id = new\.restaurant_id for key share/);
+  expect(guard).toMatch(/current_setting\('tabletap\.offline_queue_writer', true\) = new\.pos_ref::text[\s\S]+q\.restaurant_id = new\.restaurant_id and q\.pos_ref = new\.pos_ref[\s\S]+q\.approved_at is null and q\.resolved_at is null/);
+  expect(guard).toContain("errcode = 'PT423'");
+  expect(sql).toContain("create trigger a_guard_order_during_restaurant_closure before insert on orders");
+  for (const signature of ["admin_close_restaurant_v1(uuid, uuid, boolean)", "admin_cleanup_restaurant_logins_v1(uuid, uuid)"]) {
+    expect(sql).toContain("revoke all on function public." + signature + " from public, anon, authenticated;");
+    expect(sql).toContain("grant execute on function public." + signature + " to service_role;");
+    expect(drop).toContain("drop function if exists public." + signature + ";");
+  }
+});
+
 it("blocks only unresolved money and copies settled accounting before the cascade", () => {
   expect(body.indexOf("lock_restaurant_money(p_restaurant)")).toBeLessThan(body.indexOf("for update"));
   for (const table of ["refund_operations", "refunds_due", "refund_attempts", "refund_due_attempts",
@@ -86,16 +140,43 @@ const NOT_BOOKS: Record<string, string> = {
   promotions: "an offer's terms; what it took off is on the orders", promotion_items: "an offer's terms",
   coupons: "a code's terms; each use is in coupon_redemptions", loyalty_programs: "the card's terms",
   loyalty_cards: "a diner's card; rewards given are in loyalty_redemptions", loyalty_visits: "stamps, no money",
+  loyalty_adjustments: "stamps added or taken back by hand, no money",
   restaurant_tables: "the floor plan", staff: "logins, removed with the restaurant",
   dish_ratings: "diner opinions", notifications: "the bell", print_jobs: "printer queue",
   kitchen_tickets: "a projection of orders", kitchen_requests: "a projection of service requests",
   plan_price_notices: "notice delivery queue, not money collected or owed",
   service_requests: "calls for a waiter", ticket_email_outbox: "email delivery, holds diner addresses",
   stock_reservations: "in-flight stock holds", fee_reconcile_queue: "work queue; deletion waits for it to empty",
+  unmatched_refund_notices: "work notice; settlement turns it into a fee_reconcile_queue row",
+  saldo_charge_reads: "work queue; deletion waits for it to empty, and what it finds is in saldo_clawbacks",
+  refund_due_reviews: "a flag for a person; the due and its coverage are the books",
+  table_admission_codes: "one-time credentials for live sittings",
+  order_catalog_revisions: "the current menu revision, generated by catalog edits",
+  menu_stockouts: "when a menu item sold out, for the daily digest",
   ingredients: "inventory catalogue", ingredient_prices: "inventory catalogue", recipe_lines: "inventory catalogue",
   ingredient_counts: "stock counts", ingredient_movements: "stock movements", ingredient_consumption: "stock use",
   waste_entries: "stock written off, not money collected or owed",
   restaurant_admin_notes: "the platform team's support notes, not money collected or owed",
+  digest_staff_stops: "mailbox opt-outs for the daily digest",
+  daily_digest_batches: "email delivery state for the daily digest",
+  stock_email_recipients: "inventory mail contact addresses deleted with the restaurant",
+  stock_email_sends: "inventory mail delivery bookkeeping deleted with the restaurant",
+  order_takers: "who rang each order, for the ticket; deleted with the restaurant",
+  stock_email_deliveries: "accepted inventory mail addresses deleted with the restaurant",
+  digest_recipients: "outside contact addresses for the daily digest; deleted with the restaurant (privacy notice)",
+  cash_withdrawal_retired_refs: "retry references of removed withdrawals; the removal itself is in user_logs",
+  cfdi_requests: "CFDI requests; the restaurant keeps the issued facturas in its own SAT records",
+  cfdi_claims: "which orders a factura request covers, not money",
+  cfdi_request_private: "a customer's fiscal identity, purged 90 days after resolution anyway",
+  cfdi_files: "metadata of uploaded factura documents, not money",
+  cfdi_events: "a factura request's history, deleted with the request",
+  order_pickups: "a pickup's progress; its money is on the order and its payments",
+  order_pickup_private: "who collects a pickup, purged 30 days after it is resolved anyway",
+  restaurant_pickup_settings: "the order-ahead switch and preparation time, not money",
+  pickup_ready_jobs: "whether a pickup's ready email went out; no contact, deleted with the pickup",
+  wallet_passes: "a card's wallet pass token hash, deleted with the card",
+  wallet_registrations: "iPhones registered for a pass's updates, deleted with the pass",
+  saldo_settings: "the saldo switch and its caps, not money; who changed them is in saldo_audit",
 };
 
 it("bg8: archives every cascading table that is not named as outside the books", () => {
@@ -112,4 +193,36 @@ it("bg8: archives every cascading table that is not named as outside the books",
   // Every archive runs before the cascade.
   const cascade = body.indexOf("delete from restaurants");
   for (const t of tables.filter(t => !NOT_BOOKS[t])) expect(body.indexOf(`'${t}'`)).toBeLessThan(cascade);
+});
+
+const latestFunction = (name: string) => sql.slice(sql.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+it("keeps unapproved cash and unfinished fee shares before deletion, then archives approved receipts", () => {
+  const body = latestFunction("admin_delete_restaurant");
+  expect(body).toContain("from offline_sale_queue where restaurant_id = p_restaurant and approved_at is null");
+  expect(body).toContain("'outcome', 'offlineSale'");
+  expect(body).toContain("'outcome', 'refundFee'");
+  expect(body).toContain("fee_reconciled_at is null");
+  expect(body).toContain("f.refunded_cents <");
+  expect(body).toContain("round(");
+  expect(body).toContain("d.fee_request->>'amount'");
+  expect(body).toContain("'offline_sale_queue', q.pos_ref, to_jsonb(q)");
+  expect(body.indexOf("'outcome', 'refundFee'")).toBeLessThan(body.indexOf("if p_check_only"));
+});
+
+it("a saved provider fee request blocks deletion even beside a fee ledger row", () => {
+  // A MX$100 charge refunded in full outside the app: MX$3 of fee to return,
+  // a local share that rounds to zero, and a fee row with charge_cents > 0.
+  const body = latestFunction("admin_delete_restaurant");
+  expect(body).not.toContain("f.charge_cents > 0 or f.refunded_cents = f.cents");
+  expect(body).toMatch(/coalesce\(\(d\.fee_request->>'amount'\)::numeric, 0\) > 0[\s\S]*and f\.refunded_cents = f\.cents\)/);
+});
+
+const firstFunction = (name: string) => sql.slice(sql.indexOf(`create or replace function public.${name}(`)).split(/\n\$\$;|\nend \$\$;|\nend; \$\$;/)[0];
+
+it("a restaurant whose customers still owe on accounts is not deleted, and the admin is told why", () => {
+  const del = firstFunction("admin_delete_restaurant");
+  expect(del.indexOf("'accountsOwed'")).toBeGreaterThan(-1);
+  expect(del.indexOf("'accountsOwed'")).toBeLessThan(del.indexOf("'ready'"));
+  expect(readFileSync("src/app/api/admin/restaurants/route.ts", "utf8")).toContain('accountsOwed: "apiErr.restaurantDeleteAccountsOwed"');
 });

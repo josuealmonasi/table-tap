@@ -20,12 +20,19 @@ export async function recoverProduction(env = process.env, send = fetch) {
     redirect: "error", signal: AbortSignal.timeout(75_000) });
   if (!response.ok) throw new Error(`Production recovery returned HTTP ${response.status}.`);
   const answer = await response.json().catch(() => null);
-  for (const name of ["stock", "refunds", "fees", "subscriptions", "disputes", "accounting", "price_notices"]) {
+  if (answer?.skipped === "database_healthy" && answer.scheduler?.ok === true) return;
+  let needsReview = 0;
+  let unfinished = false;
+  for (const name of ["stock", "refunds", "fees", "subscriptions", "disputes", "accounting", "price_notices", "daily_digest", "checkouts"]) {
     const job = answer?.jobs?.[name];
+    const reviewCount = job?.needs_review;
+    if (Number.isSafeInteger(reviewCount) && reviewCount > 0) needsReview += reviewCount;
     if (!job || job.failed !== 0 || job.observation_failed || !Number.isInteger(job.pending) || job.pending < 0) {
-      throw new Error("Production recovery reported unfinished checks; inspect the protected recovery logs.");
+      unfinished = true;
     }
   }
+  if (needsReview > 0) console.log(`Production recovery has ${needsReview} rows awaiting review (needs_review).`);
+  if (unfinished) throw new Error("Production recovery reported unfinished checks; inspect the protected recovery logs.");
   // The ticket-email drain runs in the same request: a ticket that failed for
   // good, expired unsent, or could not be attempted fails the job too.
   const tickets = answer?.tickets;

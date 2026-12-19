@@ -24,6 +24,7 @@ import { DEV_URL } from "./dev-url.mjs";
 import { everyLogin } from "./logins.mjs";
 import { sessionCookieHeader } from "./session-cookie.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
 refuseProduction("rls", "it plants rows, and asks for writes on a real restaurant that must be refused");
 process.loadEnvFile(join(process.cwd(), ".env.development.local"));
@@ -60,15 +61,29 @@ for (const table of [
   "coupons", "coupon_redemptions", "staff", "user_logs", "profiles",
   "plan_price_changes", "plan_price_notices", "platform_admins", "platform_admin_audit", "restaurant_admin_notes", "trial_rfcs", "webhook_heartbeats", "restaurant_accounting_records", "terms_acceptances", "rate_limits", "restaurant_tables",
   "icon_groups", "icon_group_items",
-  "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "ticket_email_outbox", "recovery_nonces", "recovery_runs",
+  "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments", "ticket_email_outbox", "recovery_nonces", "recovery_runs", "cron_token_claims", "digest_recipients",
+  "stock_email_recipients", "stock_email_sends", "stock_email_deliveries", "order_takers",
+  // Wallet passes: token hashes and iPhones' push tokens, for the routes only.
+  "wallet_passes", "wallet_registrations",
+  // A customer's RFC and fiscal name, and the factura files: read only through the routes.
+  "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations",
+  // Order ahead: who collects a pickup, its progress and the switch.
+  "order_pickups", "order_pickup_private", "restaurant_pickup_settings", "pickup_ready_jobs",
+  // Saldo: prepaid balances, their journal and who approved what. Server only.
+  "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
+  "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_lot_returns", "saldo_audit", "saldo_fundings", "saldo_refund_obligations", "saldo_quotes",
+  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads", "saldo_card_requests",
+  "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
+  "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
   // A customer's name and what they owe: read only through the routes.
-  "customer_accounts", "account_checkouts", "account_movements", "diner_checkouts", "table_session_members",
+  "customer_accounts", "account_checkouts", "account_movements", "diner_checkouts", "table_session_members", "table_admission_codes",
   // The drawer's shifts and what was taken out of it; the restaurant's costs.
-  "cash_shifts", "cash_movements", "ingredients", "ingredient_prices", "recipe_lines",
+  "cash_shifts", "cash_movements", "cash_withdrawal_retired_refs", "ingredients", "ingredient_prices", "recipe_lines",
   "waste_entries", "ingredient_purchases", "ingredient_counts", "ingredient_consumption", "ingredient_movements",
   // The ledger and everything around it, the bell, the kitchen's paper, a
   // table's division, and what the routes keep for themselves.
-  "offline_sale_queue", "held_cash_receipts", "held_sale_resolutions", "payment_allocations", "order_adjustments", "refund_operations", "refund_allocations", "refund_attempts", "refund_due_attempts", "refund_failures", "refund_fee_epochs", "fee_returns", "fee_reconcile_queue", "refund_due_coverage",
+  "order_catalog_revisions",
+  "offline_sale_queue", "held_cash_receipts", "held_sale_resolutions", "payment_allocations", "order_adjustments", "refund_operations", "refund_allocations", "refund_attempts", "refund_due_attempts", "refund_failures", "refund_fee_epochs", "fee_returns", "fee_reconcile_queue", "refund_due_coverage", "refund_due_reviews", "unmatched_refund_notices",
   "stripe_disputes", "stripe_dispute_movements", "stripe_dispute_events",
   "payments", "refunds_due", "notifications", "print_jobs", "bill_splits", "bill_split_claims", "bill_split_slots", "bill_split_checkout_slots",
   "service_requests", "dish_ratings", "plan_limits", "stock_reservations",
@@ -114,9 +129,31 @@ for (const [fn, args] of [
   // A card is stamped and redeemed by staff through a route that checks who
   // they are. Called from a phone, either would be a free visit or a free meal.
   ["loyalty_stamp", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon" }],
+  ["loyalty_stamp_v2", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon", p_order: null }],
+  // Answers a card's ticket address: the server's sender only.
+  ["ticket_email_address_for_send", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_claim: crypto.randomUUID(), p_ids: [crypto.randomUUID()] }],
   ["loyalty_redeem", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon" }],
+  // Support's capped money writers (sweep-support 1-4): server only.
+  ["support_may_decide_v1", { p_restaurant: crypto.randomUUID(), p_actor_user: crypto.randomUUID(), p_amount: 1, p_currency: "MXN" }],
+  ["approve_discount_request_support_v1", { p_request: crypto.randomUUID(), p_restaurant: crypto.randomUUID(), p_actor: "anon", p_amount: 1, p_actor_user: crypto.randomUUID() }],
+  ["start_refund_attempt_support_v1", { p_restaurant: crypto.randomUUID(), p_operation: crypto.randomUUID(), p_actor_user: crypto.randomUUID() }],
+  ["start_refund_due_attempt_support_v1", { p_restaurant: crypto.randomUUID(), p_due: crypto.randomUUID(), p_refundable_cents: 1, p_refund_ids: [], p_actor_user: crypto.randomUUID() }],
+  ["reconcile_refund_due_send_support_v1", { p_restaurant: crypto.randomUUID(), p_due: crypto.randomUUID(), p_attempt: crypto.randomUUID(), p_actor: "anon", p_new: [], p_refundable_cents: 1, p_refund_ids: [], p_actor_user: crypto.randomUUID() }],
+  ["prepare_order_refund_manager_v1", { p_restaurant: crypto.randomUUID(), p_order: crypto.randomUUID(), p_actor: "anon", p_legacy_demand: [], p_expected_paid: false, p_expected_account: null, p_expected_hold: null, p_expected_checkout: null, p_actor_user: crypto.randomUUID() }],
   ["loyalty_redeem_once", { p_restaurant: crypto.randomUUID(), p_code: "0000000000AA", p_actor: "anon", p_step: 2, p_round: 0, p_request_key: crypto.randomUUID() }],
   ["loyalty_progress", { p_card: crypto.randomUUID() }],
+  // Loyalty QR credential (2026-12-09): the by-card writers, issuance and the
+  // manual reissue. Reissue and the inner redeem answer no API role at all.
+  ["loyalty_issue_card", { p_restaurant: crypto.randomUUID(), p_goal: 8, p_steps: null, p_owner_hash: null }],
+  ["loyalty_reissue_card", { p_card: crypto.randomUUID(), p_restaurant: crypto.randomUUID() }],
+  ["loyalty_stamp_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_order: null }],
+  ["loyalty_redeem_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_step: 2 }],
+  ["loyalty_redeem_once_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_step: 2, p_round: 0, p_request_key: crypto.randomUUID() }],
+  ["loyalty_adjust_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon", p_delta: 1, p_reason: "probe" }],
+  ["set_card_email_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_email: null, p_actor: "anon", p_notice: "v", p_owner_hash: null, p_token_hash: null }],
+  ["attach_loyalty_card_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_order: crypto.randomUUID(), p_session: null, p_actor: "anon", p_staff: true, p_current_card: null }],
+  ["loyalty_delete_card_by_card", { p_restaurant: crypto.randomUUID(), p_card: crypto.randomUUID(), p_actor: "anon" }],
+  ["loyalty_owner_write_by_card", { p_card: crypto.randomUUID(), p_owner_hash: "x", p_remove: false }],
 ]) {
   const { error } = await anon.rpc(fn, args);
   if (error) ok(`anon cannot call ${fn}()`);
@@ -184,6 +221,12 @@ if (signIn.error || !mine || !theirs) {
       await asUser.from(table).select("id").eq("restaurant_id", theirs.id).limit(1),
     );
   }
+  for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"],
+    ["cfdi_requests", "id"], ["cfdi_claims", "order_id"], ["cfdi_request_private", "rfc"], ["cfdi_files", "id"], ["cfdi_events", "id"], ["cfdi_purge_queue", "object_key"], ["cfdi_upload_reservations", "object_key"],
+    ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"], ["pickup_ready_jobs", "order_id"],
+    ["wallet_passes", "apple_token_hash"], ["wallet_registrations", "push_token"]]) {
+    verdict(`${mine.name} cannot read ${table} with a signed-in session`, await asUser.from(table).select(key).limit(1));
+  }
   // And must not be able to write into their tables either.
   const { error: wErr } = await asUser
     .from("restaurant_tables")
@@ -202,6 +245,9 @@ for (const [method, path, body] of [
   ["POST", "/api/bill/write-off/approve", { requestId: crypto.randomUUID(), approve: true }],
   ["POST", "/api/table-payment", { tableId: crypto.randomUUID(), settlement: "cash" }],
   ["POST", "/api/settings", { name: "hacked" }],
+  ["POST", "/api/saldo/refund/read", {}],
+  ["POST", "/api/saldo/card/find", { proof: "folio", value: "1" }],
+  ["POST", "/api/saldo/card/decide", { requestId: crypto.randomUUID(), approve: true }],
   ["POST", "/api/menu/duplicate", {}],
   ["POST", "/api/coupons", { code: "AAA-BBB", kind: "percent", value: 10 }],
   ["POST", "/api/staff", { email: "x@y.z", role: "owner" }],
@@ -286,8 +332,15 @@ if (!signIn.error && theirs) {
     if (error) throw new Error(`payments read: ${error.message}`);
     return data;
   };
-  const collect = table => call("POST", "/api/table-payment",
-    { tableId: table, settlement: "cash", expected: 200, currency: "MXN", ref: crypto.randomUUID() });
+  // With the table's own order ids, as the dialog sends them (sweep-bills 1):
+  // the attempt on another restaurant's table is then refused for the table,
+  // not for a missing list.
+  const collect = async table => {
+    const { data, error } = await admin.from("orders").select("id").eq("table_id", table).eq("paid", false);
+    if (error) throw new Error(`fixture orders: ${error.message}`);
+    return call("POST", "/api/table-payment",
+      { tableId: table, settlement: "cash", expected: 200, currency: "MXN", ref: crypto.randomUUID(), orderIds: data.map(o => o.id) });
+  };
   const since = new Date().toISOString();
   try {
     const ours = await collectable(mine.id, `rls-collect-own-${Date.now()}`);
@@ -646,7 +699,7 @@ if (!signIn.error && theirs) {
     "discount_requests", "dish_ratings", "icon_groups", "menu_items", "menus", "notifications",
     "kitchen_tickets", "kitchen_requests", "orders", "payments", "print_jobs", "promotions", "restaurant_tables", "service_requests",
     "staff", "table_sessions", "user_logs", "write_off_requests",
-    "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions",
+    "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments",
     "customer_accounts", "account_checkouts", "diner_checkouts", "table_session_members",
     "stripe_disputes", "stripe_dispute_movements", "stripe_dispute_events",
     "cash_shifts", "cash_movements", "ingredients", "ingredient_prices", "recipe_lines",
@@ -951,6 +1004,30 @@ if (!signIn.error && theirs) {
   }
   // Whatever happened above, nothing of this is left behind.
   await admin.from("orders").delete().eq("note", PROBE);
+}
+
+// Support reads its queue and its ten-row history through scoped server
+// readers. A signed-in Support session reading these tables directly got raw
+// order notes, provider references, the whole payments ledger and the kitchen's
+// tickets and calls (sweep-support 5, 2026-12-05).
+{
+  const support = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error: supportErr } = await support.auth.signInWithPassword({ email: DEMO_SUPPORT_EMAIL, password: demo });
+  const home = restaurants.find(r => r.name === "Demo Bistro");
+  if (supportErr || !home) bad(`the Support read checks did not run — ${supportErr?.message ?? "no Demo Bistro"}`);
+  else {
+    for (const table of ["orders", "payments", "kitchen_tickets", "kitchen_requests"]) {
+      const { count } = await admin.from(table).select("*", { count: "exact", head: true }).eq("restaurant_id", home.id);
+      const { data, error } = await support.from(table).select("*").eq("restaurant_id", home.id).limit(1);
+      // The seed always has orders and payments; an empty one means this check proved nothing.
+      if (!count && (table === "orders" || table === "payments")) bad(`Support ${table} check had no rows to hide — seed is missing them`);
+      else if (!count) console.log(`  note     Support ${table}: none on dev to hide`);
+      else if (error || !data?.length) ok(`Support cannot read its own restaurant's ${table} directly (${count} exist)`);
+      else bad(`Support read its restaurant's ${table} directly`);
+    }
+    await support.auth.signOut();
+  }
 }
 
 if (fixture) await fixture.remove();

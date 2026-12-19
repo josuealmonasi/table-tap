@@ -104,7 +104,7 @@ export interface TableBill {
  * screen instead of copying the rule out — which is how the two come to
  * disagree about what a table owes.
  */
-type OrderState = Pick<Order, "paid" | "written_off" | "status" | "account_id">;
+type OrderState = Pick<Order, "paid" | "written_off" | "status" | "account_id" | "fulfilment">;
 
 /**
  * Orders still owed for.
@@ -115,7 +115,8 @@ type OrderState = Pick<Order, "paid" | "written_off" | "status" | "account_id">;
  */
 export function unpaidOrders<T extends OrderState>(orders: T[]): T[] {
   // An account's orders are owed by the account: never on the table's bill.
-  return orders.filter(o => !o.paid && !o.written_off && !o.account_id && o.status !== "cancelled");
+  // A pickup is paid online before it is made; it is never owed in person.
+  return orders.filter(o => !o.paid && !o.written_off && !o.account_id && o.fulfilment !== "pickup" && o.status !== "cancelled");
 }
 
 /**

@@ -69,13 +69,27 @@ export async function ticketPlace(db: Db, restaurantId: string, t: T): Promise<T
   };
 }
 
+/** The issuer lines under the name, in the order the 80 mm PDF prints them. */
+export function ticketHeaderLines(place: Pick<TicketPlace, "legalName" | "addressLines" | "phone" | "rfc" | "regime">): string[] {
+  return [
+    ...(place.legalName ? [place.legalName] : []),
+    ...(place.addressLines ?? []),
+    ...(place.phone ? [place.phone] : []),
+    ...(place.rfc ? [`RFC ${place.rfc}`] : []),
+    ...(place.regime ? [place.regime] : []),
+  ];
+}
+
 /** The ticket's fixed words in the reader's language. */
 export function ticketText(t: T): TicketText {
   return {
-    folio: t("saleTicket.folio"), table: label => t("saleTicket.table", { label }),
+    heading: t("saleTicket.heading"), folio: t("saleTicket.folio"),
+    sessionId: t("saleTicket.sessionId"), orderedAt: t("saleTicket.orderedAt"), printedAt: t("saleTicket.printedAt"),
+    taker: kind => t(kind === "waiter" ? "saleTicket.waiter" : "saleTicket.cashier"),
     header: { qty: t("saleTicket.qty"), item: t("saleTicket.item"), price: t("saleTicket.price"), amount: t("saleTicket.amount") },
     articles: n => t("saleTicket.articles", { n }),
-    payMethod: m => t(m === "cash" ? "saleTicket.paidCash" : m === "card" || m === "terminal" ? "saleTicket.paidCard" : "saleTicket.paidOther"),
+    payMethod: m => t(m === "cash" ? "saleTicket.paidCash" : m === "card" || m === "terminal" ? "saleTicket.paidCard"
+      : m === "saldo" ? "saleTicket.paidSaldo" : "saleTicket.paidOther"),
     loyaltyTitle: t("saleTicket.loyaltyTitle"),
     loyaltyLine: l => t("saleTicket.loyaltyLine", { last4: l.last4, progress: l.progress, goal: l.goal }),
     vatIncluded: rate => t("saleTicket.vatIncluded", { rate }),

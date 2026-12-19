@@ -144,3 +144,12 @@ it("keeps activation separate from schema application and retains PR 1 drop pari
   }
   expect(drop).toContain("drop table if exists account_movements cascade;");
 });
+
+const latestFunction = (name: string) => schema.slice(schema.lastIndexOf(`create or replace function public.${name}(`)).split("$$;")[0];
+
+it("account sales compare the saved account and request before answering with a ticket", () => {
+  const body = latestFunction("ring_pos_account_v2");
+  expect(body).toContain("request_scope");
+  expect(body).toContain("is distinct from p_account");
+  expect(body.indexOf("request_scope")).toBeLessThan(body.indexOf("return v_ticket"));
+});

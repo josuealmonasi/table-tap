@@ -7,11 +7,11 @@
 // ============================================================================
 import type { createAdminClient } from "@/lib/supabase/admin";
 import type { Mail } from "@/lib/mail";
-import { buildReceipt, receiptModel } from "@/lib/receipt";
+import { buildReceipt } from "@/lib/receipt";
 import { readOrderReceipt } from "@/lib/receipt-source";
-import { ticketPdf } from "@/lib/ticket-pdf";
-import { ticketPlace, ticketText } from "@/lib/ticket-place";
-import { ticketLoyalty } from "@/lib/ticket-loyalty";
+import { ticketPdfFile, ticketSite } from "@/lib/ticket-pdf-response";
+import { receiptFacturaUrl } from "@/lib/receipt-factura";
+import { ticketHeaderLines, ticketPlace } from "@/lib/ticket-place";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { DEFAULT_LOCALE, messagesFor, translate } from "@/lib/i18n";
 import { ticketMail as cardTicketText } from "@/lib/ticket-mail";
@@ -27,11 +27,6 @@ export interface StoredTicketMail {
   attachments: { filename: string; content: string }[];
 }
 
-function siteOrigin(): string {
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  return process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-}
-
 /** Render one group's email: the receipt, the 80 mm PDF and the stop link. */
 export async function renderTicketMail(
   db: ReturnType<typeof createAdminClient>, restaurantId: string, orderIds: string[], stopSecret: string,
@@ -41,11 +36,13 @@ export async function renderTicketMail(
   const t = (key: string, vars?: Record<string, string | number>) => translate(messages, key, vars);
   const where = { name: place?.name ?? "TableTap", timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE, locale: "es-MX" };
   const source = await readOrderReceipt(db, orderIds, true, orderIds);
-  const receipt = buildReceipt(source.orders, where, t, source.payment);
-  const model = receiptModel(source.orders, where, t, source.payment);
-  const site = siteOrigin();
-  const pdf = await ticketPdf(model, await ticketPlace(db, restaurantId, t), ticketText(t), ticketLoyalty(source, t),
-    new URL(`/dashboard/bills?order=${orderIds[0]}`, site).toString());
+  const issuer = await ticketPlace(db, restaurantId, t);
+  const printedAt = new Date();
+  const site = ticketSite();
+  const receipt = buildReceipt(source.orders, {
+    ...where, header: ticketHeaderLines(issuer), facturaUrl: receiptFacturaUrl(source, site),
+  }, t, source.payment, printedAt);
+  const pdf = await ticketPdfFile(db, restaurantId, source, where, t, site, issuer, printedAt);
   const stop = new URL(`/tickets/stop?t=${stopSecret}`, site).toString();
   const footer = t("cardEmail.footer", { restaurant: where.name });
   // The receipt's own footer promises the address is not kept; this one is
@@ -54,7 +51,7 @@ export async function renderTicketMail(
   return {
     fromName: where.name, subject: receipt.subject,
     ...mail,
-    attachments: [{ filename: `ticket-${model.code}.pdf`, content: Buffer.from(pdf).toString("base64") }],
+    attachments: [{ filename: pdf.filename, content: pdf.content.toString("base64") }],
     headers: { "List-Unsubscribe": `<${stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
   };
 }

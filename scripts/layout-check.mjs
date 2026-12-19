@@ -20,6 +20,7 @@ import { pageInScope, reportScope } from "./gate-scope.mjs";
 import { browserConcurrency, phaseTimings, runBrowserJobs } from "./browser-jobs.mjs";
 import { crewCookies, isolateMember } from "./browser-fixtures.mjs";
 import { layoutFixtures } from "./layout-fixtures.mjs";
+import { lendCardAccount } from "./lent-stripe-account.mjs";
 import { assertAuditControl, look } from "./browser-audit.mjs";
 import { navigate, trackData } from "./browser-ready.mjs";
 import { dinerVisit, teamVisit } from "./layout-visits.mjs";
@@ -63,6 +64,8 @@ const SIZES = [
 ];
 
 const jobs = [];
+/** Flows that need card payments, run after the rest with a lent fake account. */
+const cardJobs = [];
 for (const size of SIZES) {
   const options = { viewport: { width: size.width, height: size.height }, locale: "es-MX" };
   // ── The diner ─────────────────────────────────────────────────────────────
@@ -70,8 +73,9 @@ for (const size of SIZES) {
   // and the cart broke once over a label that did not fit. The dashboard is
   // checked in Spanish only, which is where the team works.
   for (const lang of ["es", "en"]) for (const flow of DINER) {
-    if (!pageInScope(flow.at ?? "/r/_/t/_")) continue;
-    jobs.push({ id: `${size.width}px · diner ${lang} · ${flow.name}`, diner: true,
+    if (!pageInScope(flow.at?.replace(":restaurantId", fixtures.r.id) ?? "/r/_/t/_")) continue;
+    (flow.cardReader ? cardJobs : jobs).push({ id: `${size.width}px · diner ${lang} · ${flow.name}`, diner: true,
+      skip: flow.cardReader && prod ? "needs a lent card account; development only" : undefined,
       options: { ...options, locale: lang === "es" ? "es-MX" : "en-US" },
       run: job => dinerVisit(job, { lang, flow, base: BASE, ...fixtures }),
     });
@@ -89,7 +93,7 @@ for (const size of SIZES) {
     skip: !fixtures.card && prod ? "no card to show yet" : undefined,
     run: async ({ tab, log, phase }) => {
       if (!fixtures.card) throw new Error("the seed has no card with a reward spent");
-      await navigate(tab, `${BASE}/rewards?c=${fixtures.card.code}`, phase, trackData(tab));
+      await navigate(tab, `${BASE}/rewards#c=${fixtures.card.code}`, phase, trackData(tab));
       await tab.waitForSelector(".tt-rewards", { timeout: 30000 });
       return { failures: await look(tab, "signed out · /rewards (a card)", phase, log), audits: 1 };
     },
@@ -139,10 +143,19 @@ console.log(`\nLayout — ${prod ? "production" : "development"}; ${concurrency}
 let result;
 try {
   await assertAuditControl(browser);
-  result = await runBrowserJobs(browser, jobs, { concurrency, timings, server, prepare: async (ctx, job) => {
+  const run = list => runBrowserJobs(browser, list, { concurrency, timings, server, prepare: async (ctx, job) => {
     await isolateMember(ctx, admin, BASE, job.diner, prod);
     if (prod) await holdWrites(ctx, held);
   } });
+  result = await run(jobs);
+  if (cardJobs.length) {
+    let putBack = async () => {};
+    if (!prod) { putBack = await lendCardAccount(admin, fixtures.r.id); }
+    try {
+      const cards = await run(cardJobs);
+      result = { failures: result.failures + cards.failures, records: [...result.records, ...cards.records] };
+    } finally { await putBack(); }
+  }
 } finally { await deadline(10000, () => browser.close(), undefined, 5000, "browser close"); }
 let failed = result.failures;
 /** Dialogs that needed a fresh load to open — said at the end, not hidden. */

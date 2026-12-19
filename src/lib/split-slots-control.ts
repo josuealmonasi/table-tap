@@ -6,6 +6,7 @@ import { isDinerCurrency } from "@/lib/diner-currency";
 import { isTableLimited } from "@/lib/rate-limit";
 import { readSlotSplit, splitActor } from "@/lib/split-slots-access";
 import { splitRpc, splitResponse } from "@/lib/split-slots-rpc";
+import { MAX_SHARES, MIN_SHARES } from "@/lib/split-shares";
 import { splitCents, splitRevision, splitScope, splitUuid, type SplitScope } from "@/lib/split-slots";
 
 interface ControlBody extends Partial<SplitScope> {
@@ -17,7 +18,7 @@ export async function controlSplit(req: NextRequest, action: "start" | "resize" 
   if (await isTableLimited(req, `split-${action}`, body.tableId, 20)) {
     return await apiError("apiErr.tooManyAttempts", 429);
   }
-  if (action !== "cancel" && (!Number.isInteger(body.shares) || Number(body.shares) < 2 || Number(body.shares) > 20)) {
+  if (action !== "cancel" && (!Number.isInteger(body.shares) || Number(body.shares) < MIN_SHARES || Number(body.shares) > MAX_SHARES)) {
     return await apiError("apiErr.splitPeople", 400);
   }
   try {

@@ -11,6 +11,16 @@ export function dinerCases(fx) {
       path: `/api/bill?restaurantId=${r}&tableId=${table.id}`, expect: [200] },
     { name: "GET  /api/order-status", as: "diner", method: "GET",
       path: `/api/order-status?id=${paidOrder}`, expect: [200] },
+    { name: "GET /api/order-status (seeded pickup tracker)", as: "diner", method: "GET",
+      path: f => `/api/order-status?id=${f.pickupOrderId}`,
+      arrange: async f => {
+        const { data, error } = await f.admin.from("order_pickups").select("order_id")
+          .eq("restaurant_id", r).eq("status", "ready").limit(1).single();
+        if (error) throw new Error(`could not find seeded ready pickup: ${error.message}`);
+        f.pickupOrderId = data.order_id;
+      },
+      expect: [200], check: d => d.fulfilment === "pickup" && d.pickup?.status === "ready"
+        || `tracker did not project the ready pickup: ${JSON.stringify(d.pickup)}` },
     // A room behind one address, which is what a restaurant's Wi-Fi is. The
     // limit was 120 a minute, sized for one phone; thirty diners on the menu
     // used it up, and every tracker in the room froze. 130 asks first, then
@@ -33,7 +43,16 @@ export function dinerCases(fx) {
       },
       expect: [200] },
     { name: "POST /api/service-requests", as: "diner", method: "POST", path: "/api/service-requests",
-      body: { restaurantId: r, tableId: table.id, kind: "waiter" }, expect: [200] },
+      body: { restaurantId: r, tableId: table.id, kind: "waiter", qrKey: table.qr_key ?? undefined }, expect: [200] },
+    // A QR printed before the table was renamed carries the old key. A phone
+    // not let in must not summon staff with it (Codex review bl40, finding 3).
+    { name: "POST /api/service-requests (a stale QR key)", as: "diner", method: "POST", path: "/api/service-requests",
+      body: { restaurantId: r, tableId: table.id, kind: "waiter", qrKey: "0".repeat(32) },
+      // A phone that was never let in: an admitted guest needs no key, so the
+      // diner's own cookie would turn this into a (duplicate) call.
+      headers: { cookie: "" },
+      expect: table.qr_key ? [403] : [200],
+      ...(table.qr_key ? { expectError: /ya no corresponde|no longer matches/i } : {}) },
     { name: "PATCH /api/service-requests (kitchen answers a call without a table id)", as: "kitchen",
       method: "PATCH", path: "/api/service-requests",
       arrange: async f => {

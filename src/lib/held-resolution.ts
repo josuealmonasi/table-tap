@@ -11,6 +11,8 @@ export interface HeldResolutionDetails {
   paymentId?: string;
   cashReceiptId?: string;
   payoutId?: string;
+  /** The matching withdrawals the form listed when the manager chose to record a new one. */
+  seenPayoutIds?: string[];
 }
 
 export interface HeldResolutionBody extends HeldResolutionDetails { restaurantId: string; posRef: string }
@@ -27,7 +29,7 @@ export interface HeldResolution {
 }
 
 const uuid = (v: unknown): boolean => typeof v === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
-const fields = new Set(["restaurantId", "posRef", "disposition", "reason", "collector", "amount", "currency", "collectedAt", "paymentId", "cashReceiptId", "payoutId"]);
+const fields = new Set(["restaurantId", "posRef", "disposition", "reason", "collector", "amount", "currency", "collectedAt", "paymentId", "cashReceiptId", "payoutId", "seenPayoutIds"]);
 
 function isoTimestamp(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) return false;
@@ -48,7 +50,10 @@ export function validResolution(body: Record<string, unknown> | null): body is H
     && Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-7
     && (body.currency === "MXN" || body.currency === "USD")
     && isoTimestamp(collectedAt)
-    && ["paymentId", "cashReceiptId", "payoutId"].every(k => body[k] === undefined || uuid(body[k]));
+    && ["paymentId", "cashReceiptId", "payoutId"].every(k => body[k] === undefined || uuid(body[k]))
+    && (body.seenPayoutIds === undefined || (Array.isArray(body.seenPayoutIds) && body.seenPayoutIds.length <= 100 && body.seenPayoutIds.every(uuid)))
+    // Cash handed back links no payment and no other receipt (reviewbills2).
+    && (body.disposition !== "returned_cash" || (body.paymentId === undefined && body.cashReceiptId === undefined));
 }
 
 /** SQL decides under the money lock; do not turn its refusals into a generic failure. */
@@ -66,6 +71,7 @@ export const RESOLUTION_ERRORS: Record<string, [string, number]> = {
   "matching cash receipt required": ["heldResolveReceipt", 400],
   "open shift required": ["heldResolveOpenShift", 409],
   "matching recorded payout required": ["heldResolvePayout", 400],
+  "payout choice needed": ["heldResolvePayoutChoice", 409],
   "unexpected payout": ["heldResolveUnexpectedPayout", 400],
   "foreign returned cash takes no payout": ["heldResolveForeignPayout", 400],
   "no_cash takes no amount and no links": ["heldResolveNoCash", 400],

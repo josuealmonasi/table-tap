@@ -1,20 +1,18 @@
 import { readDisputeReport } from "@/lib/disputes/read";
 import { reportDiscounts } from "@/lib/report-discounts";
 import { withReturnComponents } from "@/lib/return-components";
-import { createClient } from "@/lib/supabase/server";
 import { getLocale } from "@/lib/i18n/server";
 import { dateLocale } from "@/lib/format";
 import { requireManager } from "@/lib/page-guard";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
+import { readAnalyticsOrders, readCortePayments } from "@/lib/analytics-read";
 import {
   computeAnalytics,
   normalisePeriod,
   periodRange,
-  type AnalyticsOrder,
 } from "@/lib/analytics";
-import AnalyticsView, { type RatedDish } from "@/components/dashboard/analytics/AnalyticsView";
+import AnalyticsView, { type RatedDish } from "@/components/dashboard/analytics/AnalyticsView.react-component";
 import { saleReturnSummary } from "@/lib/refunds/reporting";
-import { returnedAdjustments } from "@/lib/refunds/adjustments";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { unwrap } from "@/lib/ordering-data";
 import { getPlan } from "@/lib/plan-server";
@@ -24,13 +22,15 @@ import { readLoyaltyStats } from "@/lib/loyalty/analytics-read";
 import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { startOfLocalDay, startOfNextLocalDay } from "@/lib/day-window";
 import { otherCurrencyTakings } from "@/lib/other-currency-takings";
-import { corteFrom, type CortePayment } from "@/lib/corte";
-import { corteLogs, type CorteLog } from "@/lib/corte-log";
+import { corteFrom } from "@/lib/corte";
+import { readCorteAdjustments } from "@/lib/corte-adjustments";
 import { todaysShiftViews } from "@/lib/cash-shift-server";
 import { readTerminalReport } from "@/lib/terminal-report";
+import { readSaldoBalanceReport, reportMonths } from "@/lib/saldo/balance-report";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 import { everyRow } from "@/lib/paged";
 import { OFFLINE_MAX_AGE_DAYS } from "@/lib/offline-sale";
-import type { OfflineSaleRow } from "@/components/dashboard/analytics/OfflineSalesCard";
+import type { OfflineSaleRow } from "@/components/dashboard/analytics/OfflineSalesCard.react-component";
 
 /** How long a sale rung offline stays in the review after the last day it could arrive. */
 const OFFLINE_REVIEW_DAYS = 14;
@@ -44,13 +44,14 @@ export default async function AnalyticsPage({
 }: {
   searchParams: Promise<{ period?: string }>;
 }) {
-  const supabase = await createClient();
   const membership = await requireManager();
 
   const period = normalisePeriod((await searchParams).period);
   // The restaurant's own calendar, not the host's — see lib/day-window.
   const timeZone = membership.restaurant.timezone ?? DEFAULT_TIME_ZONE;
-  const { start, end } = periodRange(period, new Date(), timeZone);
+  const now = new Date();
+  const { start, end } = periodRange(period, now, timeZone);
+  const admin = createAdminClient();
 
   // Unwrapped, like every read on this page: a failed read taken as empty
   // told the owner they had sold nothing and the drawer held nothing. The error
@@ -58,19 +59,11 @@ export default async function AnalyticsPage({
   // Every row of the period: one read stops at the server's row cap without
   // saying so, and a month of a busy café read at once is its first thousand
   // orders. A failed page throws to the error screen, like any failed read.
-  const rows = await everyRow<AnalyticsOrder & { id: string; currency: string }>((a, b) => supabase
-    .from("orders")
-    .select("id, currency, total, service_fee, tip, created_at, items")
-    .eq("restaurant_id", membership.restaurant.id).eq("currency", membership.restaurant.currency)
-    .eq("paid", true)
-    .neq("status", "cancelled")
-    .gte("created_at", start.toISOString())
-    .lt("created_at", end.toISOString())
-    .order("id").range(a, b), "the period's sales");
+  const rows = await readAnalyticsOrders(admin, membership.restaurant.id, membership.restaurant.currency, start.toISOString(), end.toISOString());
 
-  const returnSummary = await saleReturnSummary(createAdminClient(), membership.restaurant.id, membership.restaurant.currency, start.toISOString(), end.toISOString());
+  const returnSummary = await saleReturnSummary(admin, membership.restaurant.id, membership.restaurant.currency, start.toISOString(), end.toISOString());
   const locale = await getLocale();
-  const data = computeAnalytics(await withReturnComponents(createAdminClient(), membership.restaurant.id, rows), period, timeZone, new Date(), locale);
+  const data = computeAnalytics(await withReturnComponents(admin, membership.restaurant.id, rows), period, timeZone, now, locale);
 
   // The register close is always TODAY, whatever period the charts are showing.
   // A corte is the thing somebody signs at the end of a shift; a corte "for the
@@ -83,26 +76,16 @@ export default async function AnalyticsPage({
   //
   // Both read with the secret key: neither is readable from a browser and both
   // stay that way, and this page is already manager-gated.
-  const dayStart = startOfLocalDay(new Date(), timeZone);
-  const admin = createAdminClient();
+  const dayStart = startOfLocalDay(now, timeZone);
+  const dayEnd = startOfNextLocalDay(now, timeZone);
   const since = dayStart.toISOString();
+  const until = dayEnd.toISOString();
 
-  const [paidRows, givenUp, owedRows, returns, chargedRows, otherCurrencies, discounted] = await Promise.all([
-    everyRow<CortePayment>((a, b) => admin
-      .from("payments")
-      .select("actor_email, amount, method")
-      .eq("restaurant_id", membership.restaurant.id).eq("currency", membership.restaurant.currency)
-      .gte("created_at", since)
-      .order("id").range(a, b), "today's takings"),
-    everyRow<CorteLog>((a, b) => admin
-      .from("user_logs")
-      .select("entity, action, detail")
-      .eq("restaurant_id", membership.restaurant.id)
-      // "refunded" is money handed back after it arrived. It comes out of the
-      // drawer of whoever took it, which is why the corte needs to see it.
-      .in("action", ["written_off", "refunded"])
-      .gte("created_at", since)
-      .order("id").range(a, b), "today's write-offs and refunds"),
+  const [paidRows, adjustments, owedRows, chargedRows, otherCurrencies, discounted] = await Promise.all([
+    readCortePayments(admin, membership.restaurant.id, membership.restaurant.currency, since, until),
+    // Write-offs, logged refunds and completed returns: the reader the daily
+    // digest shares, so its cash and card lines match this corte.
+    readCorteAdjustments(admin, membership.restaurant.id, membership.restaurant.currency, since, until),
     // What customers owe on their accounts right now, however old, in this
     // currency only. An old MX$100 debt cannot become US$100 after settings change.
     everyRow<{ total: number }>((a, b) => admin
@@ -113,33 +96,33 @@ export default async function AnalyticsPage({
       .eq("paid", false).eq("written_off", false)
       .neq("status", "cancelled")
       .order("id").range(a, b), "what customer accounts owe"),
-    returnedAdjustments(membership.restaurant.id, since, undefined, membership.restaurant.currency),
     // Food put on a customer's account today: out of the kitchen, owed, and in
     // nobody's drawer. Read from the orders the charge stamped, not from its
     // log line, which a failed insert loses for good (sweep 8, finding 6).
+    // A charge cancelled or written off since is not owed, as `owedRows` says.
     everyRow<{ total: number }>((a, b) => admin
       .from("orders")
       .select("total")
       .eq("restaurant_id", membership.restaurant.id).eq("currency", membership.restaurant.currency)
       .not("account_id", "is", null)
-      .gte("charged_at", since)
+      .neq("status", "cancelled").eq("written_off", false)
+      .gte("charged_at", since).lt("charged_at", until)
       .order("id").range(a, b), "today's account charges"),
-    otherCurrencyTakings(membership.restaurant.id, membership.restaurant.currency, since),
-    reportDiscounts(admin, membership.restaurant.id, membership.restaurant.currency, since, startOfNextLocalDay(dayStart, timeZone).toISOString()),
+    otherCurrencyTakings(membership.restaurant.id, membership.restaurant.currency, since, until, { exclusiveEnd: true }),
+    reportDiscounts(admin, membership.restaurant.id, membership.restaurant.currency, since, until),
   ]);
-  const log = corteLogs(givenUp, membership.restaurant.currency);
   const corte = {
-    ...corteFrom(paidRows, [...log.verified, ...returns]),
+    ...corteFrom(paidRows, adjustments.verified),
     otherCurrencies,
     discounted,
     onAccount: Math.round(chargedRows.reduce((s, o) => s + Number(o.total), 0) * 100) / 100,
     accountsOwed: Math.round(owedRows.reduce((s, o) => s + Number(o.total), 0) * 100) / 100,
-    unverifiedAdjustments: log.unverified,
+    unverifiedAdjustments: adjustments.unverified,
   };
   // The drawer it is counted against, shift by shift: today's, and the one
   // still open. A failed read throws to the error screen — a drawer shown as
   // empty would be a wrong number to count to.
-  const shifts = await todaysShiftViews(membership.restaurant.id, dayStart);
+  const shifts = await todaysShiftViews(membership.restaurant.id, dayStart, dayEnd, now);
   // In the owner's language: the day is words, and "martes 23 de septiembre"
   // above an English corte is a Spanish sentence on an English page.
   const dayLabel = new Intl.DateTimeFormat(dateLocale(locale), {
@@ -148,7 +131,7 @@ export default async function AnalyticsPage({
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date());
+  }).format(now);
 
   // What people thought of the dishes. The function aggregates per dish; the
   // names come from the menu, to avoid running the same query twice.
@@ -196,13 +179,18 @@ export default async function AnalyticsPage({
   // The restaurant's own card terminal, on a tier with the till: what it took
   // and what the bank should deposit. A failed read throws to the error
   // screen, like the corte — a deposit shown as missing is a wrong number.
-  const terminal = plan && can(plan.limits, "pos") ? await readTerminalReport(membership.restaurant.id, timeZone, membership.restaurant.currency) : null;
+  const terminal = plan && can(plan.limits, "pos") ? await readTerminalReport(membership.restaurant.id, timeZone, membership.restaurant.currency, now) : null;
+  // What customers hold in prepaid balance, over the charts' period. Any account
+  // keeps it here: the debt outlives the switch and the plan.
+  const saldo = await staffCanOfferSaldo(membership.restaurant.id, membership.restaurant.currency, plan?.limits ?? null)
+    ? { report: await readSaldoBalanceReport(admin, membership.restaurant.id, start, end), months: reportMonths(now, timeZone) }
+    : null;
   // The till's sales rung without a connection, so a manager sees every one
   // whose amount the menu would not have charged. Over the whole window a
   // held sale can still arrive in, plus two weeks to see it: a sale sent 20
   // days late is dated 20 days ago, and a 14-day window by that date hid it
   // the moment it arrived. Every flagged one, paged — never the newest 200.
-  const offlineSince = new Date(Date.now() - (OFFLINE_MAX_AGE_DAYS + OFFLINE_REVIEW_DAYS) * 86_400_000).toISOString();
+  const offlineSince = new Date(now.getTime() - (OFFLINE_MAX_AGE_DAYS + OFFLINE_REVIEW_DAYS) * 86_400_000).toISOString();
   const [offlineCountRes, offlineFlagged] = await Promise.all([
     admin.from("orders").select("id", { count: "exact", head: true })
       .eq("restaurant_id", membership.restaurant.id).eq("currency", membership.restaurant.currency).not("offline_at", "is", null).gte("offline_at", offlineSince),
@@ -231,6 +219,7 @@ export default async function AnalyticsPage({
       dayLabel={dayLabel}
       loyalty={loyalty}
       terminal={terminal}
+      saldo={saldo}
       offlineCount={offlineCountRes.count ?? 0}
       offlineDays={OFFLINE_MAX_AGE_DAYS + OFFLINE_REVIEW_DAYS}
       offlineSales={offlineFlagged

@@ -33,7 +33,7 @@ describe("audit #648: the database's five-minute recovery job", () => {
   const job = tail.slice(tail.indexOf("$job$"), tail.lastIndexOf("$job$"));
 
   it("installs pg_cron and pg_net, and replaces the job by its fixed name", () => {
-    expect(tail).toContain("create extension if not exists pg_net;");
+    expect(tail).toContain("create extension if not exists pg_net with schema extensions;");
     expect(tail.indexOf("perform cron.unschedule('tabletap-recover')")).toBeLessThan(tail.indexOf("select cron.schedule('tabletap-recover', '*/5 * * * *'"));
     expect(drop).toContain("perform cron.unschedule('tabletap-recover');");
   });

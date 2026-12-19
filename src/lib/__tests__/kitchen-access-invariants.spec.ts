@@ -26,7 +26,7 @@ it("the kitchen's published rows have an explicit money-free structure", () => {
   expect(schema).toContain("alter table kitchen_tickets enable row level security");
   expect(schema).toContain("grant select on kitchen_tickets to authenticated");
   expect(schema).toContain("alter publication supabase_realtime add table kitchen_tickets");
-  expect(policy("kitchen_tickets")).toMatch(/using \(restaurant_id = any \(array\(\s*select r.id from public\.restaurants r where public\.works_at\(r.id\)\s*\)\)\);/);
+  expect(policy("kitchen_tickets")).toMatch(/using \(restaurant_id = any \(array\(\s*select r.id from public\.restaurants r\s+where public\.has_role\(r.id, array\['manager', 'waiter', 'cashier', 'kitchen'\]\)\s*\)\)\);/);
   const project = schema.split("create or replace function public.kitchen_items(")[1]?.split("$$;")[0];
   expect(project).toBeDefined();
   expect(project).toContain("kitchen_items(line->'extras')");
@@ -53,7 +53,7 @@ it("every remaining money store denies the kitchen through policies or grants", 
     "refund_attempts", "refund_due_attempts", "cash_shifts", "cash_movements", "terminal_deposits", "platform_fees",
     "offline_sale_queue", "customer_accounts", "account_checkouts", "ingredients", "ingredient_prices", "recipe_lines",
     "waste_entries", "ingredient_purchases", "ingredient_counts", "restaurant_billing_operations",
-    "restaurant_subscription_prices", "print_jobs", "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions"]) {
+    "restaurant_subscription_prices", "print_jobs", "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments"]) {
     const rights = [...schema.matchAll(/(?:revoke|grant)\s+[^;]+;/g)].map(m => m[0])
       .filter(s => new RegExp(`on (?:public\\.)?[^;]*\\b${table}\\b[^;]* (?:from|to) [^;]*\\bauthenticated\\b`).test(s));
     expect(rights.length, table).toBeGreaterThan(0);

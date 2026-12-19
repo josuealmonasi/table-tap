@@ -3,10 +3,14 @@ import { stripe } from "@/lib/stripe";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { logEvent } from "@/lib/activity-log";
 import { logDetail } from "@/lib/log-detail";
-import { refundMadeFor, fullyReturnedCharge, chargeRefundState, refusedAsTooLarge, type RefundCoverage } from "@/lib/refunds/due-provider";
+import { fullyReturnedCharge, chargeRefundState, refusedAsTooLarge, type RefundCoverage } from "@/lib/refunds/due-provider";
 import { reconcileDueFee, verifyDueCurrency } from "@/lib/refunds/due-recovery";
+import { guardRefundSend, type DueAttempt } from "@/lib/refunds/due-send-guard";
 
 type Db = ReturnType<typeof createAdminClient>;
+
+/** Reopenings for refunds made by hand mid-send before the request gives up and the next click reads again. */
+const MAX_SEND_PASSES = 3;
 
 /** A card payment that arrived for a bill already collected, as Cuentas lists it. */
 export interface RefundDueRow {
@@ -63,7 +67,16 @@ export async function refundDue(
   id: string,
   actor: string,
   client: Stripe = stripe,
+  /** The decider's user id: every attempt goes through the database's role and limit check (sweep-support 1, 4). */
+  supportUser?: string,
+  /** Fee recovery only: never refunds a customer, and stops if the due has reopened (review845 finding 1). */
+  feeOnly = false,
 ): Promise<RefundAnswer> {
+  const startAttempt = (refundableCents: number, refundIds: string[]) => supportUser
+    ? db.rpc("start_refund_due_attempt_support_v1", {
+      p_restaurant: restaurantId, p_due: id, p_refundable_cents: refundableCents, p_refund_ids: refundIds, p_actor_user: supportUser })
+    : db.rpc("start_refund_due_attempt_v3", {
+      p_restaurant: restaurantId, p_due: id, p_refundable_cents: refundableCents, p_refund_ids: refundIds });
   const { data: due } = await db
     .from("refunds_due")
     .select("id, stripe_payment_intent, stripe_account_id, amount, currency, table_label, refunded_at, fee_reconciled_at")
@@ -72,6 +85,8 @@ export async function refundDue(
     .maybeSingle();
   if (!due) return { ok: false, error: "apiErr.refundNotFound", status: 404 };
   if (due.refunded_at && due.fee_reconciled_at) return { ok: false, error: "apiErr.alreadyRefunded", status: 409 };
+  // Fee recovery never refunds a customer: a due reopened since the list was read waits for a person.
+  if (!due.refunded_at && feeOnly) return { ok: false, error: "apiErr.refundPending", status: 409 };
 
   let currency = due.currency as string | null;
   if (due.refunded_at) {
@@ -108,54 +123,67 @@ export async function refundDue(
     console.error("refund due: could not read the charge", err);
     return { ok: false, error: "apiErr.refundDueFailed", status: 502 };
   }
+  // Refunds made by hand covered the whole due: our fee is all that is left.
+  const coveredByHand = async (marked: boolean): Promise<RefundAnswer> => {
+    const returned = await reconcileDueFee(db, restaurantId, id, found, client);
+    if (marked) {
+      await logEvent({
+        restaurantId, actor, entity: "bill", action: "refunded",
+        detail: refundDueLogDetail(Number(due.amount), (due.table_label as string | null) ?? null, currency),
+      });
+    }
+    return { ok: true, amount: Number(due.amount), alreadyInStripe: true, ...(!returned && { feePending: true }) };
+  };
   if (charge.manual.length > 0) {
     const { data: recorded, error } = await db.rpc("record_refund_due_coverage_v1", {
       p_restaurant: restaurantId, p_due: id, p_actor: actor, p_refunds: charge.manual,
     });
     if (error) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
-    if (recorded?.outcome === "completed") {
-      const returned = await reconcileDueFee(db, restaurantId, id, found, client);
-      if (recorded.marked === true) {
-        await logEvent({
-          restaurantId, actor, entity: "bill", action: "refunded",
-          detail: refundDueLogDetail(Number(due.amount), (due.table_label as string | null) ?? null, currency),
-        });
-      }
-      return { ok: true, amount: Number(due.amount), alreadyInStripe: true, ...(!returned && { feePending: true }) };
-    }
+    if (recorded?.outcome === "completed") return coveredByHand(recorded.marked === true);
   }
 
   // An attempt in flight is resumed as it is; a new one is capped at what the
-  // charge still has refundable, and never edited afterwards.
-  const prepared = await db.rpc("start_refund_due_attempt_v2", {
-    p_restaurant: restaurantId, p_due: id, p_refundable_cents: charge.refundableCents,
-  });
+  // charge still has refundable, and never edited afterwards. It freezes the
+  // refunds the charge has now, so one made later stops its send.
+  const prepared = await startAttempt(charge.refundableCents, charge.ids);
   if (prepared.error) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
+  if (prepared.data?.outcome === "over_limit") return { ok: false, error: "apiErr.supportOverLimit", status: 403 };
   if (!prepared.data) return { ok: false, error: "apiErr.refundNeedsStripe", status: 409 };
   if (prepared.data.outcome === "none") return { ok: false, error: "apiErr.refundPending", status: 409 };
-  let attempt = prepared.data;
+  let attempt = prepared.data as DueAttempt;
   // An attempt is sent on the account it was frozen with.
   stripeAccount = attempt.stripe_account_id as string;
 
   let coverage: RefundCoverage[] | null = null;
   let alreadyInStripe = false;
   let amount = 0;
-  // At most one replacement: only Stripe's own "more than is left" refusal
-  // retires an attempt, and the new one is capped at what Stripe says is left.
+  // At most one replacement for Stripe's own "more than is left" refusal,
+  // capped at what Stripe says is left; and a few for refunds made by hand
+  // while we were deciding, each reopened for only what is still owed.
+  let replaced = false;
   for (let pass = 0; ; pass++) {
   amount = Number(attempt.amount);
   const cents = Math.round(amount * 100);
   try {
-    const refund = (attempt.stripe_refund_id
-      ? await client.refunds.retrieve(attempt.stripe_refund_id, { stripeAccount })
-      : await refundMadeFor(client, intent, stripeAccount, id, attempt.id, attempt.attempt_no)) ?? await client.refunds.create(
+    let refund: Stripe.Refund | null = attempt.stripe_refund_id ? await client.refunds.retrieve(attempt.stripe_refund_id, { stripeAccount }) : null;
+    if (!refund) {
+      // Read the charge again right before sending (bl43 finding 1).
+      const guard = await guardRefundSend(db, client, { restaurantId, dueId: id, actor, actorUser: supportUser, intent, attempt });
+      if (guard.kind === "own") refund = guard.refund;
+      else if (guard.kind === "completed") return coveredByHand(guard.marked);
+      else if (guard.kind === "retry" && pass < MAX_SEND_PASSES) { attempt = guard.attempt; continue; }
+      else if (guard.kind === "failed") return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
+      else if (guard.kind === "over_limit") return { ok: false, error: "apiErr.supportOverLimit", status: 403 };
+      else if (guard.kind !== "send") return { ok: false, error: "apiErr.refundPending", status: 409 };
+    }
+    refund ??= await client.refunds.create(
       { payment_intent: intent, amount: cents, refund_application_fee: true, metadata: { refund_due: id, refund_due_attempt: attempt.id } },
       { idempotencyKey: attempt.idempotency_key, stripeAccount },
     );
     if (refund.status !== "succeeded") {
       // Keep the provider id so a pending attempt is retrieved on retry.
-      // The v2 finish stores coverage only for a succeeded status.
-      const { error } = await db.rpc("finish_refund_due_attempt_v2", { p_restaurant: restaurantId, p_due: id,
+      // The finisher stores coverage only for a succeeded status.
+      const { error } = await db.rpc("finish_refund_due_attempt_v3", { p_restaurant: restaurantId, p_due: id,
         p_attempt: attempt.id, p_actor: actor, p_refunds: [{ id: refund.id, amount_cents: refund.amount }], p_status: refund.status ?? "pending" });
       if (error) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
     }
@@ -164,19 +192,20 @@ export async function refundDue(
     break;
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? err.code : undefined;
-    if (pass === 0 && refusedAsTooLarge(err)) {
+    if (!replaced && refusedAsTooLarge(err)) {
       // Nothing was created: retire this attempt and open one for what is left.
-      const { error: retireError } = await db.rpc("finish_refund_due_attempt_v2", { p_restaurant: restaurantId, p_due: id,
+      replaced = true;
+      const { error: retireError } = await db.rpc("finish_refund_due_attempt_v3", { p_restaurant: restaurantId, p_due: id,
         p_attempt: attempt.id, p_actor: actor, p_refunds: [], p_status: "failed" });
       if (retireError) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
       const fresh = await chargeRefundState(client, intent, stripeAccount).catch(() => null);
       if (!fresh) return { ok: false, error: "apiErr.refundDueFailed", status: 502 };
-      const { data: next, error: nextError } = await db.rpc("start_refund_due_attempt_v2", {
-        p_restaurant: restaurantId, p_due: id, p_refundable_cents: fresh.refundableCents,
-      });
+      // The replacement freezes the charge as read now; the guard rereads it before its POST.
+      const { data: next, error: nextError } = await startAttempt(fresh.refundableCents, fresh.ids);
       if (nextError) return { ok: false, error: "apiErr.refundDueFailed", status: 503 };
+      if (next?.outcome === "over_limit") return { ok: false, error: "apiErr.supportOverLimit", status: 403 };
       if (!next || next.outcome === "none") return { ok: false, error: "apiErr.refundPending", status: 409 };
-      attempt = next;
+      attempt = next as DueAttempt;
       continue;
     }
     // The other click, still being answered: its refund is the one.
@@ -198,7 +227,7 @@ export async function refundDue(
 
   // Only the request that writes the row says so in the log, so a retry that
   // found the refund already made does not log it twice.
-  const { data: marked, error: writeError } = await db.rpc("finish_refund_due_attempt_v2", {
+  const { data: marked, error: writeError } = await db.rpc("finish_refund_due_attempt_v3", {
     p_restaurant: restaurantId, p_due: id, p_attempt: attempt.id, p_actor: actor,
     p_refunds: coverage, p_status: "succeeded",
   });

@@ -17,7 +17,11 @@ it("E7 expiry and confirmation address only their checkout's coupon reservation"
   expect(read("src/lib/checkout-abandon.ts")).toContain("finishDinerCheckout(session, false)");
   expect(fn("abandon_checkout")).toContain("checkout_attempt_id is null");
   const cart = read("src/app/api/checkout/route.ts").split("const cur =")[1];
-  expect(cart.indexOf("await logCheckoutCoupon(")).toBeLessThan(cart.indexOf("await openCardSession("));
+  expect(cart.indexOf("await writeCardOpening(")).toBeLessThan(cart.indexOf("await openCardSession("));
+  expect(fn("create_pay_now_order_v1")).toContain("amount, checkout_attempt_id");
+  expect(fn("abandon_pay_now_order_v1").indexOf("finish_diner_checkout")).toBeLessThan(
+    fn("abandon_pay_now_order_v1").indexOf("abandon_checkout("),
+  );
 });
 it("E8 all pooled payment paths use the same fee-independent checkout exclusion", () => {
   for (const kind of ["bill", "split", "account"]) {
@@ -27,6 +31,14 @@ it("E8 all pooled payment paths use the same fee-independent checkout exclusion"
   expect(fn("diner_checkout_open")).toContain("order_ids &&");
   expect(sql).toContain("idempotency_key text");
   expect(fn("diner_checkout_open")).toContain("payable_order_ids <@ v_new.order_ids");
+});
+it("a whole-bill checkout checks the locked split with the money lock held before claiming its coupon", () => {
+  const bill = read("src/app/api/bill/pay/route.ts");
+  expect(bill).toContain("wholeBillSessionId: member.sessionId");
+  expect(read("src/lib/diner-attempt.ts")).toContain('checkoutPageRpc("diner_bill_checkout_open_v1"');
+  const opener = fn("diner_bill_checkout_open_v1");
+  expect(opener).toMatch(/lock_restaurant_money[\s\S]*s.status = 'locked'[\s\S]*s.order_ids &&[\s\S]*raise exception 'checkout_split_locked'[\s\S]*return public.diner_checkout_open/);
+  expect(fn("diner_checkout_open")).toContain("public.redeem_coupon(");
 });
 it("E9 freezes the split's food principal separately from tips", () => {
   expect(fn("join_bill_split_v2")).toContain("food_principal");
@@ -54,4 +66,11 @@ it("E11 display and payment use one validated sitting, including old debt", () =
   expect(bill).toContain('fetchTableBill(restaurantId, tableId, "diner", member.sessionId, member)');
   expect(bill).not.toContain('.gte("created_at", billWindowStart()');
   expect(read("src/hooks/useBillPayment.ts").split('fetch("/api/bill/pay"')[1]).toMatch(/sessionId/);
+});
+it("keeps payer identity in the persisted checkout and scopes retries to that payer", () => {
+  const bill = read("src/app/api/bill/pay/route.ts");
+  expect(bill).toContain('member.id ? `:${member.id}`');
+  expect(bill).toContain("payerMemberId: member.id");
+  expect(fn("diner_checkout_open")).toMatch(/insert into diner_checkouts \([^)]*payer_member_id\)/);
+  expect(fn("diner_checkout_open")).toContain("v_new.payer_member_id");
 });

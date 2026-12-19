@@ -76,7 +76,9 @@ describe("a column exists before the grant that names it", () => {
     expect(sql).toMatch(/create trigger return_order_stock after update or delete on orders/);
     expect(sql).toContain("perform release_stock_reservation(old.restaurant_id, old.stock_reservation_id)");
     expect(sql).toContain("perform release_stock_reservation(new.restaurant_id, new.stock_reservation_id)");
-    expect(read("src/lib/checkout-abandon.ts")).toContain('rpc("abandon_checkout"');
+    expect(read("src/lib/checkout-abandon.ts")).toContain("retirePayNowAttempt(null, orderId, session.id)");
+    expect(read("src/lib/checkout/paynow-attempt.ts")).toContain('rpc("abandon_pay_now_order_v1"');
+    expect(sql).toContain("perform public.abandon_checkout(p_order, true, '[]'::jsonb);");
   });
 
   it("creates every granted column earlier in schema.sql than its grant", () => {
@@ -207,10 +209,11 @@ describe("staff write only the columns their screens write", () => {
     expect(grant).toBeGreaterThan(revoke);
   });
 
-  it("matches a duplicate call within its own restaurant", () => {
-    const route = read("src/app/api/service-requests/route.ts");
-    const lookup = route.slice(route.indexOf('.from("service_requests")'), route.indexOf(".limit(1)"));
-    expect(lookup).toContain('.eq("restaurant_id", restaurantId)');
+  it("matches a duplicate call within its own restaurant, table and sitting", () => {
+    const fn = schema.slice(schema.indexOf("create or replace function public.raise_service_request_v1"));
+    const lookup = fn.slice(fn.indexOf("select id into v_id from service_requests"), fn.indexOf("limit 1"));
+    expect(lookup).toContain("where restaurant_id = p_restaurant and table_id = p_table and kind = p_kind");
+    expect(lookup).toContain("session_id is not distinct from p_session");
   });
 });
 
@@ -335,5 +338,237 @@ describe("a query names only columns its table has", () => {
     }
     expect(checked, "the parser stopped finding queries").toBeGreaterThan(2000);
     expect([...new Set(missing)]).toEqual([]);
+  });
+});
+
+describe("the printed loyalty code is a credential", () => {
+  // Loyalty QR credential (2026-12-09): a PostgREST filter or RPC argument
+  // carrying the plaintext code ends up in request logs. The app looks a card
+  // up by its keyed digest and writes through the *_by_card functions.
+  const byCode = ["loyalty_stamp", "loyalty_stamp_v2", "loyalty_redeem", "loyalty_redeem_once", "loyalty_adjust_v1",
+    "attach_loyalty_card_v1", "attach_loyalty_card_v2", "set_card_email", "set_card_email_v2", "loyalty_delete_card"];
+
+  it("calls no loyalty function that takes the printed code", () => {
+    const calls = sources.flatMap(file => [...read(file).matchAll(/\.rpc\(\s*"(\w+)"/g)]
+      .filter(m => byCode.includes(m[1])).map(m => `${file}: ${m[1]}`));
+    expect(calls).toEqual([]);
+  });
+
+  it("never filters loyalty_cards by its code column", () => {
+    const hits = sources.filter(file => {
+      const src = read(file);
+      return /\.from\("loyalty_cards"\)/.test(src) && /\.(eq|in|ilike|like|match)\(\s*"code"/.test(src);
+    });
+    expect(hits).toEqual([]);
+  });
+});
+
+describe("order ahead keeps its data on the server and its rules in the database", () => {
+  const section = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 1 of 6"));
+  const PICKUP_TABLES = ["restaurant_pickup_settings", "order_pickups", "order_pickup_private"];
+
+  it("enables RLS on every pickup table and grants it to the server key only", () => {
+    expect(section.length).toBeGreaterThan(1000);
+    for (const t of PICKUP_TABLES) {
+      expect(section).toContain(`alter table public.${t} enable row level security;`);
+      expect(section).toContain(`revoke all on ${t} from anon, authenticated, public;`);
+      expect(section).toContain(`grant select, insert, update, delete on public.${t} to service_role;`);
+      expect(schema).not.toMatch(new RegExp(`grant [^;]* on (public\\.)?${t} to (anon|authenticated)`));
+    }
+  });
+
+  it("ties every pickup row to an order of its own restaurant that is a pickup", () => {
+    expect(section).toContain("create unique index if not exists orders_restaurant_fulfilment on orders(restaurant_id, id, fulfilment);");
+    expect(section).toContain("references orders(restaurant_id, id, fulfilment) on delete cascade");
+    expect(section).toContain("fulfilment    text not null default 'pickup' check (fulfilment = 'pickup')");
+    expect(section).toContain("references order_pickups(restaurant_id, order_id) on delete cascade");
+  });
+
+  it("gives a pickup no table, label, sitting or account, and never lets it be owed", () => {
+    expect(section).toContain("(table_id is null and table_label is null and session_id is null and account_id is null)");
+    expect(section).toContain("(not written_off and (paid or status in ('pending_payment', 'cancelled')))");
+    expect(section).toContain("create or replace trigger keep_order_fulfilment before update of fulfilment on orders");
+  });
+
+  it("adds fulfilment before the first function that names it, defaulting every old row to standard", () => {
+    const column = schema.indexOf("alter table orders add column if not exists fulfilment text not null default 'standard'");
+    expect(column).toBeGreaterThan(0);
+    const firstUse = schema.search(/fulfilment = 'standard'/);
+    expect(column).toBeLessThan(firstUse);
+  });
+
+  it("starts every restaurant switched off with a 20-minute preparation time, on Servicio, Casa and Grupo", () => {
+    expect(section).toContain("enabled       boolean not null default false");
+    expect(section).toContain("prep_minutes  int not null default 20");
+    expect(section).toContain("update plan_limits set allows_pickup = (plan in ('servicio', 'casa', 'grupo'))");
+    const available = section.split("create or replace function public.pickup_available_v1(")[1].split("$$;")[0];
+    expect(available).toContain("public.effective_restaurant_plan(p_restaurant)");
+    expect(available).toContain("coalesce(");
+  });
+
+  it("makes every pickup function a definer with an empty search path, for the server only", () => {
+    for (const [name, args] of [["pickup_available_v1", "uuid"], ["pickup_contact_v1", "uuid, uuid, uuid"]]) {
+      expect(section.split(`create or replace function public.${name}(`)[1].split("$$;")[0]).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+    }
+  });
+});
+
+describe("order ahead's checkout asks one evaluator twice and confirms with the payment", () => {
+  const section = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 2 of 6"));
+  const body = (name: string) => section.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+  const drop = read("supabase/drop.sql");
+  const FUNCTIONS = [
+    ["pickup_intake_v1", "uuid"],
+    ["create_pickup_order_v2", "uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb, text"],
+  ];
+
+  it("makes every new function a server-only definer with an empty search path, dropped by drop.sql", () => {
+    expect(section.length).toBeGreaterThan(1000);
+    for (const [name, args] of FUNCTIONS) {
+      expect(body(name)).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+    expect(body("confirm_pickup_payment_v1")).toContain("security definer set search_path = ''");
+    expect(drop).toContain("drop trigger if exists confirm_pickup_payment on orders;");
+  });
+
+  it("checks the intake in the route and again under the money lock in the writer", () => {
+    // Two places that must agree: the route refuses early, the writer refuses
+    // what changed since. Both ask pickup_intake_v1, never a copy of it.
+    const route = read("src/app/api/checkout/route.ts");
+    expect(route).toMatch(/await pickupIntake\(supabase, restaurantId\)/);
+    expect(read("src/lib/checkout/pickup.ts")).toContain('rpc("pickup_intake_v1"');
+    const writer = body("create_pickup_order_v2");
+    expect(writer.indexOf("public.lock_restaurant_money(p_restaurant)"))
+      .toBeLessThan(writer.indexOf("public.pickup_intake_v1(p_restaurant)"));
+    expect(writer).toContain("p.status = 'awaiting_payment') >= 20");
+    // And one client's share of them, on the limiter's own key.
+    expect(writer).toContain("p.status = 'awaiting_payment' and p.client_key = p_client) >= 2");
+    expect(read("src/app/api/checkout/route.ts")).toContain("pickupClientKey(req, restaurantId)");
+    expect(read("src/lib/rate-limit.ts")).toMatch(/isRateLimited\(`pickup:\$\{pickupClientKey\(req, restaurantId\)\}`/);
+  });
+
+  it("retires the first pickup writer, which had no client cap, and keeps contacts out of the retry scope", () => {
+    expect(body("create_pickup_order_v1")).toContain("raise exception 'pickup_writer_retired'");
+    expect(body("create_pickup_order_v1")).not.toContain("insert into");
+    expect(drop).toContain("drop function if exists public.create_pickup_order_v1(uuid, jsonb, jsonb, jsonb, jsonb, boolean, int, text, jsonb);");
+    // request_scope is readable by staff and outlives the contact's purge.
+    const route = read("src/app/api/checkout/route.ts");
+    const scope = route.slice(route.indexOf("const cardMode"), route.indexOf("const cardScope"));
+    expect(scope).toContain("PICKUP_SCOPE");
+    expect(scope).not.toMatch(/pickup\.(name|email|phone)|pickupContact|body\.pickup/);
+  });
+
+  it("writes a pickup with no table, sitting or account, paid online on the restaurant's own account", () => {
+    const writer = body("create_pickup_order_v2");
+    expect(writer).toContain("'pickup', null, null,\n      null, null,");
+    expect(writer).toContain("v_order.total <= 0");
+    expect(writer).toContain("v_attempt.stripe_account_id is distinct from v_account");
+    expect(read("src/lib/checkout/paynow-opening-write.ts")).toContain('rpc("create_pickup_order_v2"');
+  });
+
+  it("confirms the pickup in the transaction that marks its order paid", () => {
+    expect(section).toContain("create or replace trigger confirm_pickup_payment after update of paid on orders");
+    expect(section).toContain("when (new.fulfilment = 'pickup' and new.paid and not old.paid)");
+    expect(body("confirm_pickup_payment_v1")).toContain("p.status = 'awaiting_payment'");
+  });
+
+  it("needs live hours for the switch to be on", () => {
+    expect(section).toContain("add constraint restaurant_pickup_settings_hours_live check (not enabled");
+    expect(read("src/lib/pickup-settings.ts")).toContain("hasLiveSchedule(hours)");
+  });
+});
+
+describe("order ahead's handoff and no-show decide one order at a time, by the counter", () => {
+  const section = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 4 of 6"));
+  const body = (name: string) => section.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+  const drop = read("supabase/drop.sql");
+  const FUNCTIONS = [
+    ["hand_over_pickup_v1", "uuid, uuid, text, text"],
+    ["resolve_pickup_no_show_v1", "uuid, uuid, text, uuid, text, text, uuid"],
+    ["pickup_staff_role_v1", "uuid, uuid"],
+  ];
+
+  it("makes every new function a server-only definer with an empty search path, dropped by drop.sql", () => {
+    expect(section.length).toBeGreaterThan(1000);
+    for (const [name, args] of FUNCTIONS) {
+      expect(body(name)).toContain("security definer set search_path = ''");
+      expect(section).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(section).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+    for (const name of ["guard_pickup_completion_v1", "sync_pickup_status_v1", "assign_pickup_ref_v1", "sync_kitchen_ticket_v3"]) {
+      expect(body(name)).toContain("security definer set search_path = ''");
+      expect(drop).toContain(`drop function if exists public.${name}();`);
+    }
+  });
+
+  it("takes the money lock, then the role, then the order row, as every cancellation and return does", () => {
+    for (const name of ["hand_over_pickup_v1", "resolve_pickup_no_show_v1"]) {
+      const fn = body(name);
+      const lock = fn.indexOf("public.lock_restaurant_money(p_restaurant)");
+      expect(lock).toBeGreaterThan(0);
+      expect(lock).toBeLessThan(fn.indexOf("public.pickup_staff_role_v1("));
+      expect(fn.indexOf("public.pickup_staff_role_v1(")).toBeLessThan(fn.indexOf("for update"));
+    }
+    expect(body("hand_over_pickup_v1")).toContain("v_role not in ('owner', 'manager', 'cashier')");
+    expect(body("resolve_pickup_no_show_v1")).toContain("v_role not in ('owner', 'manager')");
+    expect(body("resolve_pickup_no_show_v1")).toContain("greatest(p.promised_at, p.ready_at) + interval '30 minutes'");
+    // The grace the screen offers is the one the database enforces.
+    expect(read("src/lib/pickup-desk.ts")).toContain("NO_SHOW_GRACE_MINUTES = 30");
+  });
+
+  it("completes a pickup only through its handoff or its no-show", () => {
+    expect(section).toContain("create or replace trigger guard_pickup_completion before update of status on orders");
+    expect(body("guard_pickup_completion_v1")).toContain("current_setting('tabletap.pickup_writer', true)");
+    // complete_when_paid sets the status itself, which a column trigger never sees.
+    const paid = schema.split("create or replace function public.complete_when_paid()")[1].split("end; $$;")[0];
+    expect(paid).toContain("new.fulfilment = 'standard'");
+    // A no-show refund is a return, which never restocks; never a cancellation.
+    const noShow = body("resolve_pickup_no_show_v1");
+    expect(noShow).toContain("public.return_on_order_v1(");
+    expect(noShow).not.toMatch(/prepare_order_refund|cancel_order/);
+  });
+
+  it("feeds the pass only paid pickups, with the reference and the promise and never the contact", () => {
+    const sync = body("sync_kitchen_ticket_v3");
+    expect(sync).toContain("if not new.paid and not exists");
+    expect(sync).not.toMatch(/order_pickup_private|email|phone/);
+    expect(section).toContain("for each row execute function public.sync_kitchen_ticket_v3();");
+  });
+
+  it("queues the ready email where the pickup becomes ready, and purges the contact on a clock", () => {
+    const ready = schema.slice(schema.indexOf("-- Order ahead (pickup), PR 5 of 6"));
+    const fn = (name: string) => ready.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+    expect(ready).toContain("alter table public.pickup_ready_jobs enable row level security;");
+    expect(ready).toContain("revoke all on pickup_ready_jobs from anon, authenticated, public;");
+    expect(schema).not.toMatch(/grant [^;]* on (public\.)?pickup_ready_jobs to (anon|authenticated)/);
+    expect(ready).toContain("unique (restaurant_id, order_id, channel)");
+    expect(ready).toContain("check (idempotency_key = 'pickup-ready-' || order_id::text)");
+    // On order_pickups, so every path that makes a pickup ready enqueues.
+    expect(ready).toContain("create or replace trigger enqueue_pickup_ready after insert or update of status on order_pickups");
+    expect(fn("enqueue_pickup_ready_v1")).toContain("v.email is not null");
+    expect(fn("claim_pickup_ready_jobs_v1")).toContain("interval '23 hours'");
+    expect(fn("arm_pickup_contact_purge_v1")).toContain("interval '30 days'");
+    for (const hold of ["refund_operations", "refunds_due", "stripe_disputes"]) expect(fn("purge_pickup_contacts_v1")).toContain(hold);
+    for (const [name, args] of [["claim_pickup_ready_jobs_v1", "int, int"], ["finish_pickup_ready_job_v1", "uuid, uuid, text, int, text"],
+      ["pickup_ready_due_v1", ""], ["purge_pickup_contacts_v1", ""]]) {
+      expect(fn(name)).toContain("security definer set search_path = ''");
+      expect(ready).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated;`);
+      expect(ready).toContain(`grant execute on function public.${name}(${args}) to service_role;`);
+      expect(drop).toContain(`drop function if exists public.${name}(${args});`);
+    }
+    expect(drop).toContain("drop table if exists pickup_ready_jobs cascade;");
+  });
+
+  it("refuses a pickup by name on every standard-only money path", () => {
+    for (const name of ["account_charge_v2", "write_off_orders", "write_off_remainder_v1", "approve_write_off_request_v2"]) {
+      const fn = schema.split(`create or replace function public.${name}(`)[1].split("$$;")[0];
+      expect(fn, name).toContain("fulfilment <> 'standard'");
+    }
   });
 });

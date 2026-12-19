@@ -1,6 +1,6 @@
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton.react-component";
 import { navItemsFor } from "@/lib/nav";
-import Breadcrumb from "@/components/layout/Breadcrumb";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 
 export default function DashboardLoading() {
   return (
@@ -11,20 +11,18 @@ export default function DashboardLoading() {
         </header>
 
         <div
-          className="tt-section"
-          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          className="tt-section tt-flex tt-flex-col tt-gap-3"
         >
           <Skeleton width={120} height={18} />
           <Skeleton width="100%" height={44} radius={12} />
           <Skeleton width="100%" height={44} radius={12} />
         </div>
 
-        <div className="tt-tiles" style={{ marginTop: 16 }}>
+        <div className="tt-tiles tt-mt-4">
           {Array.from({ length: navItemsFor("owner").length }).map((_, i) => (
             <div
               key={i}
-              className="tt-skel-tile"
-              style={{ display: "flex", flexDirection: "column", gap: 8 }}
+              className="tt-skel-tile tt-flex tt-flex-col tt-gap-2"
             >
               <Skeleton width={34} height={34} radius={8} />
               <Skeleton width="50%" height={16} />

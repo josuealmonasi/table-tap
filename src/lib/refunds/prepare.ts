@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import type { Actor } from "@/lib/api-guard";
+import { saldoRefusal } from "@/lib/saldo/refusal";
+import { spendRefusal } from "@/lib/saldo/route-refusal";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export interface ReturnRequest {
@@ -37,6 +39,7 @@ export async function prepareReturn(body: ReturnRequest, actor: Actor): Promise<
     p_expected_total_cents: expected.totalCents, p_expected_tip_cents: expected.tipCents,
     p_expected_service_cents: expected.serviceCents,
   });
+  if (saldoRefusal(error) === "return_unmatched") return await spendRefusal("return_unmatched");
   if (error || !data) return await apiError("apiErr.verifyOrders", 503);
   if (data.outcome === "prepared") return NextResponse.json(data);
   if (data.outcome === "invalid") return await apiError("apiErr.invalidRequest", 400);

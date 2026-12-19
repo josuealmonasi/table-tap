@@ -34,6 +34,7 @@ export async function moveRestaurantPlan(
   plan: string,
   adminEmail: string,
   client: Stripe = stripe,
+  options?: { endsAt?: string; billing: "free" | "test" },
 ): Promise<PlanMoveAnswer> {
   const { data: tier } = await db.from("plan_limits").select("plan").eq("plan", plan).maybeSingle();
   if (!tier) return { ok: false, error: "apiErr.planUnknown", status: 400 };
@@ -71,9 +72,13 @@ export async function moveRestaurantPlan(
     .from("restaurants")
     .update({
       plan,
-      plan_status: "active",
-      trial_ends_at: null,
+      // A date makes it the app's own trial until then: the only end date that
+      // is enforced (readPlan and the database both drop it to Carta after).
+      plan_status: options?.endsAt && plan !== "carta" ? "trialing" : "active",
+      trial_ends_at: plan !== "carta" ? options?.endsAt ?? null : null,
       plan_ends_at: null,
+      plan_period_ends_at: null,
+      subscribed_price: null,
       stripe_subscription_id: null,
       subscription_sync_revision: revision + 1,
       // A free move ends any emailed pay link for an earlier assignment.
@@ -94,7 +99,7 @@ export async function moveRestaurantPlan(
     actor: adminEmail,
     entity: "settings",
     action: "updated",
-    detail: logDetail({ plan: `${from}→${plan}`, by: "platform_admin" }),
+    detail: logDetail({ plan: `${from}→${plan}`, by: "platform_admin", billing: options?.billing, extend_until: options?.endsAt }),
   });
   return { ok: true, from, to: plan };
 }

@@ -1,8 +1,8 @@
 import { requireManager } from "@/lib/page-guard";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { can, cheapestWith } from "@/lib/plan";
 import { allPlans, getPlan } from "@/lib/plan-server";
-import PromotionsPanel from "@/components/dashboard/promotions/PromotionsPanel";
+import PromotionsPanel from "@/components/dashboard/promotions/PromotionsPanel.react-component";
 
 export const dynamic = "force-dynamic";
 

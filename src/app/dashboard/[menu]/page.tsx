@@ -4,8 +4,8 @@ import { can } from "@/lib/plan";
 import { getPlan } from "@/lib/plan-server";
 import { createClient } from "@/lib/supabase/server";
 import { getMembership, MANAGES } from "@/lib/membership";
-import MenuEditor from "@/components/dashboard/menu/MenuEditor";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import MenuEditor from "@/components/dashboard/menu/MenuEditor.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { menuSlug } from "@/lib/slug";
 import type { Menu } from "@/lib/types";
 import type { StoredIconGroup } from "@/lib/icon-groups";
@@ -76,6 +76,7 @@ export default async function MenuEditorPage({
         iconGroups={(iconGroups as StoredIconGroup[]) ?? []}
         dietaryTags={(dietary as StoredDietaryTag[]) ?? []}
         inventoryAllowed={inventoryAllowed}
+        costsAllowed={plan ? can(plan.limits, "costs") : false}
       />
     </ConfirmProvider>
   );

@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from "next/server";
 const state = vi.hoisted(() => ({ results: [] as object[], queries: [] as ReturnType<typeof query>[] }));
 function query() {
   const q = {
-    maybeSingle: async () => ({ data: { timezone: "Asia/Tokyo" }, error: null }),
     select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(),
     not: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
     or: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(),
@@ -12,7 +11,10 @@ function query() {
   };
   state.queries.push(q); return q;
 }
-vi.mock("@/lib/api-guard", () => ({ actingManager: async () => ({ restaurantId: "r1" }) }));
+vi.mock("@/lib/api-guard", () => ({
+  actingManager: async () => ({ restaurantId: "r1" }),
+  actingManagerWithRestaurant: async () => ({ actor: { restaurantId: "r1" }, restaurant: { timezone: "Asia/Tokyo" } }),
+}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => query() }) }));
 vi.mock("@/lib/api-error", () => ({ apiError: async (error: string, status: number) => NextResponse.json({ error }, { status }) }));
 import { GET, POST } from "@/app/api/notifications/route";
@@ -58,7 +60,7 @@ it("finishes the unread page before continuing into read history", async () => {
   expect(result.notifications).toHaveLength(50);
   expect(result.notifications[0].id).toBe(notice(99).id);
   expect(result.nextCursor).toBe(`r|${notice(2).created_at}|${notice(2).id}`);
-  expect(state.queries[3].not).toHaveBeenCalledWith("read_at", "is", null);
+  expect(state.queries[2].not).toHaveBeenCalledWith("read_at", "is", null);
 });
 it("continues read history without replaying unread entries", async () => {
   state.results.push({ data: [{ ...notice(1), read_at: "2026-10-29T13:00:00Z" }], error: null }, { count: 1, error: null });

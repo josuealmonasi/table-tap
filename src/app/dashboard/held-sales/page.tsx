@@ -1,9 +1,9 @@
 import { requireMembership } from "@/lib/page-guard";
 import { MANAGES, TAKES_COUNTER_ORDERS } from "@/lib/membership";
 import { redirect } from "next/navigation";
-import UploadHeldSales from "@/components/dashboard/pos/UploadHeldSales";
-import Breadcrumb from "@/components/layout/Breadcrumb";
-import HeldSales from "@/components/dashboard/pos/HeldSales";
+import UploadHeldSales from "@/components/dashboard/pos/UploadHeldSales.react-component";
+import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import HeldSales from "@/components/dashboard/pos/HeldSales.react-component";
 
 export const dynamic = "force-dynamic";
 

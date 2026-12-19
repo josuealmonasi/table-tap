@@ -27,6 +27,7 @@ export function chargeFixture(currency: string) {
     calls.push(name);
     if (name === "refund_fee_epoch") return { data: revision, error: null };
     if (name === "enqueue_fee_reconcile") { generation = ++revision; return { data: generation, error: null }; }
+    if (name === "saldo_queue_charge_read_v1") return { data: null, error: null }; // an order's charge, not a top-up's
     if (name === "ack_fee_reconcile") {
       const same = generation === a.p_generation;
       if (same) generation = null;

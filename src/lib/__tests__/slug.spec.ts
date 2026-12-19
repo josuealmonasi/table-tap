@@ -30,3 +30,8 @@ describe("menuSlug", () => {
     expect(menuSlug("🍔🍟")).toBe("menu");
   });
 });
+
+it("keeps a menu named Facturas reachable beside the fixed invoice route", () => {
+  expect(menuSlug("Facturas")).toBe("~facturas");
+  expect(menuSlug("Facturas Menu")).toBe("facturas-menu");
+});

@@ -39,6 +39,7 @@ export function loadWorker(stores = new Map<string, Map<string, Response>>()) {
     },
   };
   const scope = {
+    location: { origin: "https://x.dev" },
     addEventListener: (type: string, fn: Handler) => handlers.set(type, fn),
     skipWaiting: vi.fn(),
     clients: { claim: vi.fn() },

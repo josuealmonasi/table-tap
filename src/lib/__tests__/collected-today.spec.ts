@@ -10,6 +10,7 @@ function query(table: string) {
     select: () => q,
     eq: (k: string, v: unknown) => { filters.push(r => r[k] === v); return q; },
     is: (k: string, v: unknown) => { filters.push(r => (r[k] ?? null) === v); return q; },
+    in: (k: string, values: unknown[]) => { filters.push(r => values.includes(r[k])); return q; },
     gte: (k: string, v: string) => { filters.push(r => String(r[k]) >= v); return q; },
     lte: (k: string, v: string) => { filters.push(r => String(r[k]) <= v); return q; },
     order: () => q,
@@ -19,8 +20,8 @@ function query(table: string) {
   };
   return q;
 }
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, rpc: (_name: string, args: { p_restaurant: string; p_currency: string | null }) =>
-  query("refund_operations").eq("restaurant_id", args.p_restaurant).eq("currency", args.p_currency).eq("status", "succeeded") }) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, rpc: (_name: string, args: { p_restaurant: string }) =>
+  query("refund_operations").eq("restaurant_id", args.p_restaurant).eq("status", "succeeded") }) }));
 const { collectedToday } = await import("@/lib/collected-today");
 
 const midnight = new Date("2026-10-27T06:00:00.000Z");
@@ -51,7 +52,7 @@ it.each(["MXN", "USD"])("%s: takes off what went back, once, and not a duplicate
   state.rows.payments = [at(currency, { actor_email: "cajero@x", amount: 200, method: "cash" }),
     at(currency, { actor_email: null, amount: 100, method: "card" })];
   state.rows.user_logs = [
-    refundLog(currency, { amount: "30", method: "cash", collector: "cajero@x" }),
+    { ...refundLog(currency, { amount: "30", method: "cash", collector: "cajero@x" }), id: "l" },
     refundLog(currency, { amount: "20", method: "card" }),  // a diner's card, out of no drawer
     { ...refundLog(currency, { amount: "500", why: "paid_twice" }), entity: "bill" }, // never entered takings
     { ...refundLog(currency, { amount: "500", method: "cash", collector: "cajero@x" }), created_at: yesterday },
@@ -59,8 +60,8 @@ it.each(["MXN", "USD"])("%s: takes off what went back, once, and not a duplicate
   state.rows.refund_operations = [
     at(currency, { id: "return", amount_cents: 1000, succeeded_at: today, status: "succeeded", source: "cash", amount: 10, payout_actor: "cajero@x", completed_at: today, historical_log_id: null }),
     at(currency, { status: "pending", source: "cash", amount: 500, payout_actor: "cajero@x", completed_at: today, historical_log_id: null }),
-    // Already counted through its original log line: never twice.
-    at(currency, { status: "succeeded", source: "cash", amount: 500, payout_actor: "cajero@x", completed_at: today, historical_log_id: "l" }),
+    at(currency, { id: "imported", amount_cents: 3000, succeeded_at: today, status: "succeeded", source: "cash",
+      payout_actor: "cajero@x", historical_log_id: "l" }),
   ];
   expect(await collectedToday("r", currency, midnight)).toBe(240);
 });

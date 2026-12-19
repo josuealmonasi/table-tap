@@ -1,15 +1,16 @@
+import { FACTURAS_PATH, isFacturasOnlyRole } from "@/lib/facturas-access";
 import { redirect } from "next/navigation";
 import { getMembership, MANAGES } from "@/lib/membership";
-import { getPlatformAdmin } from "@/lib/admin";
-import DashboardHome from "@/components/dashboard/DashboardHome";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { getPlatformAdmin, pendingPlatformAdmin } from "@/lib/admin";
+import DashboardHome from "@/components/dashboard/DashboardHome.react-component";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import { getLocale } from "@/lib/i18n/server";
 import { messagesFor, translate } from "@/lib/i18n";
 import { currentUser } from "@/lib/current-user";
 import { allPlans, getPlan } from "@/lib/plan-server";
 import { can, cheapestWith } from "@/lib/plan";
 import { restaurantSetup } from "@/lib/setup-steps-server";
-import TrialWelcome from "@/components/dashboard/plan/TrialWelcome";
+import TrialWelcome from "@/components/dashboard/plan/TrialWelcome.react-component";
 import { trialNotice } from "@/lib/trial-notice";
 
 export const dynamic = "force-dynamic";
@@ -21,14 +22,16 @@ export default async function DashboardPage() {
   if (!user) redirect("/login");
 
   if (await getPlatformAdmin()) redirect("/dashboard/admin");
+  if (await pendingPlatformAdmin()) redirect("/dashboard/admin/mfa");
 
   const membership = await getMembership();
+  if (isFacturasOnlyRole(membership?.role)) redirect(FACTURAS_PATH);
   if (membership && !MANAGES(membership.role)) redirect("/dashboard/orders");
 
   if (!membership) {
     const m = messagesFor(await getLocale());
     return (
-      <div style={{ padding: 40, fontFamily: "system-ui" }}>
+      <div className="tt-dashboard-no-restaurant">
         <h2>{translate(m, "landing.noRestaurant")}</h2>
         <p className="tt-muted">
           {translate(m, "landing.noRestaurantMsg", { email: user.email ?? "" })}
@@ -49,7 +52,7 @@ export default async function DashboardPage() {
   const trial = membership.role === "owner" ? trialNotice(membership.restaurant) : null;
   return (
     <ConfirmProvider>
-      {trial && <TrialWelcome restaurantId={membership.restaurant.id} notice={trial} />}
+      {trial && !trial.assignment && <TrialWelcome restaurantId={membership.restaurant.id} notice={trial} />}
       <DashboardHome
         restaurant={membership.restaurant}
         role={membership.role}

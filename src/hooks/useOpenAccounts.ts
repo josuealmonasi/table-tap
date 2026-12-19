@@ -10,6 +10,8 @@ export interface AccountListItem {
   email: string | null;
   code: string;
   credit_limit: number;
+  /** The currency the ceiling was approved in; null when nobody confirmed one. */
+  credit_currency?: string | null;
   status: "open" | "closed";
   opened_by: string;
   opened_at: string;
@@ -19,6 +21,8 @@ export interface AccountListItem {
   lastChargeAt: string | null;
   checkout_until: string | null;
   payingOnline?: boolean;
+  /** The ceiling's currency as the database decides it; null = refused until a manager sets the limit. */
+  limitCurrency?: string | null;
 }
 
 /**

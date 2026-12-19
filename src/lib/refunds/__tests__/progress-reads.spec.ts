@@ -31,7 +31,10 @@ beforeEach(() => {
     const rows = table === "refund_operations" ? operations
       : table === "order_adjustments" ? operations.map((o, i) => ({ id: o.adjustment_id, order_id: `order-${i}`, kind: "return" }))
         : operations.map((_, i) => ({ id: `order-${i}`, table_label: `${i}` }));
+    let cursor = false;
     const q = { select: () => q, eq: () => q, neq: () => q, in: () => q, order: () => q,
+      or: () => { cursor = true; return q; },
+      limit: async () => ({ data: cursor ? [] : rows, error: null }),
       range: async (start: number) => ({ data: start === 0 ? rows : [], error: null }) };
     return q;
   });

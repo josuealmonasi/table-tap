@@ -24,6 +24,7 @@ market is Mexico — prices in MXN, interface in Spanish with English alongside.
 | **Kitchen** | `/dashboard/orders` | live preparation tickets and waiter calls, with no amounts, payment state or customer receipts |
 | **Waiter** | orders + open bills + the pad | take the order, carry it out, collect in parts, ask for a discount or a write-off |
 | **Cashier** | orders + open bills | take money at the till, see their own takings |
+| **Support** | `/dashboard/support` only | decide discounts and card refunds up to the owner's limit, in arrival order |
 | **Manager** | most of the dashboard | the menu, promotions, approvals, the daily count |
 | **Owner** | all of it | plan, billing, staff, Stripe, settings |
 | **Platform admin** | `/dashboard/admin` | every restaurant and login, ours alone |
@@ -51,20 +52,22 @@ the restaurant. A dialog asks how the tier is paid (`billing`):
   nothing is charged or credited today, the period already paid stays as paid,
   and the next invoice is at the new price. The tier changes at once
   (`applySubscription`). Refused for an overdue subscription (settle first),
-  one already set to end (there is no next bill), and a non-monthly one
-  (Stripe would bill at once); under the same billing lock as the owner's own
-  checkout.
+  one already set to end, a non-monthly one, or a price change on classic
+  billing mode. Flexible billing bases later credits on what Stripe billed.
+  The change runs under the same billing lock as the owner's checkout.
 - `payment_link` — no subscription. The tier starts now as the app's own trial
   ending on a pay-by date (default 7 days, at most 60), so whatever ends trials
   drops an unpaid one to Carta. Assigning runs under the billing lock and
   closes any Checkout the owner left open. The owner gets an email linking to
   `GET /api/billing/assigned?plan=<tier>&a=<assignment id>`, which opens
   Stripe Checkout only for that exact assignment, checked again inside the
-  billing lock (`assertStillAssigned`): same tier and `tier_assignment_id`,
-  unpaid, not expired, nothing live (Grupo included, though it is not self-serve); anything
-  else lands on the Plan screen. Signed out, sign-in returns to the link
-  (`/login?next=`, that link shape only). Paying replaces the trial with the
-  subscription.
+  billing lock: same tier and `tier_assignment_id`, unpaid, before the
+  deadline, and without a live subscription. Checkout from the link or the
+  Plan screen carries the assignment ID and expires by its pay-by time.
+  With fewer than 30 minutes left, the owner is told to ask for a new pay-by
+  date. A stale link lands on the Plan screen. Signed out, sign-in returns
+  to the link (`/login?next=`, that link shape only). Paying replaces the
+  trial with the subscription.
 - `free` — the original assignment (`moveRestaurantPlan`), under the billing
   lock after closing open Checkouts: `active`, trial and assignment id cleared,
   nothing charged; refused while a live subscription would write
@@ -93,11 +96,67 @@ line reads "Suspendido · <reason>".
 A platform admin can also **extend or end a trial** (`PATCH
 /api/admin/restaurants/trial { id, endsAt | null }`): extend to a date at most
 90 days out, or end it now, which drops to Carta exactly as an expired trial
-does. Refused for a restaurant paying through Stripe or not on a trial.
+does. Refused for a restaurant paying through Stripe or not on a trial. It runs
+under the restaurant billing lock: ending or shortening a tier assignment first
+expires every open Checkout bound to it (`tier_assignment_id`), and a checkout
+already paid but not yet synced refuses the change. A subscription from an
+ended or replaced assignment's Checkout grants no tier. A lift (`DELETE
+/api/admin/restaurants/suspend { id, suspendedAt }`) clears only the suspension
+the admin saw; a newer one answers 409 and asks to reload.
+
+**Support's queue (backlog 114).** A Support login sees one screen,
+`/dashboard/support` ("Solicitudes"), and is sent there from `/dashboard/orders`.
+It lists every request waiting for a decision — a waiter's pending discount, a
+card payment owed back (`refundsDue`), an order refund still to finish
+(`orderRefunds`) — oldest first, the id breaking ties, never re-sorted.
+`supportDecision` mirrors `actingDecider`: an amount above
+`restaurants.support_limit` is a manager's, and so is any return that is not a
+card refund (cash goes back from a drawer Support does not work; a refund under
+review is a manager's). Those rows stay in the line, disabled, saying who
+decides, so the queue never looks shorter than it is. The buttons call the same
+routes the owner's screens do, which enforce the limit again, and the database
+decides last: Support's writes go through `approve_discount_request_support_v1`,
+`start_refund_attempt_support_v1` and `start_refund_due_attempt_support_v1`,
+which check `support_may_decide_v1` under the money lock with the restaurant
+row held `FOR SHARE` (a limit the owner lowers binds an approval in flight).
+The amount counted is the whole bill (every discount already on the same
+sitting) or the whole return (every card of it), and only in the restaurant's
+currency; anything else answers `over_limit` and waits for a manager.
+Below the queue Support reads, and cannot change, the ten newest orders,
+payments, returns and disputes, and its own entries in the activity log —
+never the rest of the log, which carries hires and role changes. These are read
+on the server with the admin client, scoped to the restaurant (and to Support's
+own email for the log), so no RLS policy is widened for the role.
+The owner adds a Support login on the staff screen like any other role (backlog
+116). Support has seats of its own — `plan_limits.max_support`: Carta, Caja and
+Servicio 1, Casa 2, Grupo 3 — counted apart from the team's `max_staff`, so a
+full team never blocks Support and Support never takes a waiter's seat. The
+invite and a role change into or out of Support check that pool in the route
+(`supportSeatBlocks`), and the insert/update trigger refuses it again. The staff
+screen shows "Soporte: N de M", the plan screen counts it as its own row and
+every plan card lists it. The limit per request is Settings → "Límite de
+Soporte" (`restaurants.support_limit`, default MX$1,000, 0 to 1,000,000),
+owner only: a manager decides above it, so a manager setting it would set their
+own workload. The platform console does not create Support logins.
+
+**Stamps by hand (backlog 115).** Owner, manager or Support may add or take
+back one to three stamps on a card with a reason (3–120 characters), from the
+card lookup (`/api/loyalty/adjust`, guard `actingCardKeeper`). Support sees the
+lookup on its own screen, only while the program runs, with no stamp-against-a-
+sale, redeem, undo, email or delete — those stay the floor's and the managers'.
+Each change is a signed row in `loyalty_adjustments` (delta, reason, actor) and
+a `loyalty.adjusted` line in the activity log; `loyalty_progress()` counts it,
+so the diner's card, the lookup and a redemption all agree. `loyalty_adjust_v1`
+locks the card and refuses to go below zero (`belowZero`) or past the card's
+goal (`aboveGoal`: a full card waits for its reward). The form disables a step
+the card cannot take, and the lookup lists the adjustments under the visits.
 
 **Support tools** live in each restaurant's usage dialog: private notes by the
 platform team (`restaurant_admin_notes`, author and time, never shown to the
-restaurant; `GET/POST /api/admin/restaurants/notes`), and a button that emails
+restaurant; `GET/POST /api/admin/restaurants/notes`). Reads are audited as
+`restaurant.view` and return 404 with a refused audit outcome if the restaurant
+is missing. Writes are audited as `restaurant.note`. Both record the restaurant
+ID without the note text. The dialog also has a button that emails
 the owner the standard password-reset link (`POST
 /api/admin/restaurants/owner-reset`, audited `restaurant.owner_reset`). The admin
 never sees or sets a password.
@@ -134,8 +193,9 @@ with money outstanding stays available for its team to finish refunds.
 Platform actions have a separate append-only `platform_admin_audit` stream:
 actor and target identities, action, outcome and allowlisted before/after facts.
 It covers login creation, updates (including founding-owner password resets),
-platform admin creation/deletion, restaurant deletion and plan moves. Passwords
-are never copied; only set/reset flags are recorded. A durable start precedes
+platform admin creation/deletion, restaurant deletion and plan moves. The audit
+represents password changes with set/reset flags. The audit wrapper and
+the handler use the same parsed request body. A durable start precedes
 writes and a result shares its attempt ID. Missing results mean unresolved work,
 not a promise to retry safely. No actor or target FK can cascade this history.
 RLS denies clients and only the service can insert/read; mutation and truncation
@@ -143,11 +203,52 @@ are refused. `GET /api/admin/audit` checks platform membership and returns
 uncached keyset pages of 100. The API checks intentionally retain their genuine
 admin audit events after removing disposable business fixtures.
 
+**Restaurant deletion.** The platform admin starts deletion under the
+restaurant's money lock. Outstanding refunds, provider work, account debt,
+or collectible bills block deletion. An unpaid table or counter order still
+counts while it is received, preparing, ready, or completed. Cancelled,
+written-off, and pending-payment orders are excluded from that bill check.
+When the checks pass, the restaurant enters Closing before Stripe
+cancellation. New orders and subscriptions are refused, and existing bills,
+refunds and held receipts can still be resolved. If the final locked check
+finds new evidence that needs attention, the admin console keeps showing
+Closing so staff can resolve it and the admin can retry. The final transaction
+archives the books and saves the staff cleanup list before deleting live data.
+Auth cleanup uses the saved list and preserves logins that still belong to a
+restaurant or the platform admin team.
+
+**Two-step verification for the platform admin.** `/dashboard/admin/mfa`
+enrols an authenticator app (TOTP, Supabase MFA) and later asks for its code.
+The admin guard reads the assurance claim from the exact access token that
+Supabase Auth verified for the user.
+Once enrolled, `getPlatformAdmin()` answers null for a session that has not
+entered the code (token `aal` below `aal2`), so every admin page sends it to the
+code and every admin API answers 403; the page offers sign-out, never a dead
+end. Until enrolled nothing changes except a banner on the console. `pnpm roles`
+accepts "asked for the code" as the console's guard and checks the API refuses.
+
+**Requiring two-step for every admin (`ADMIN_MFA_REQUIRED`).** A server-only
+switch, off by default. Off, an admin who never enrolled keeps full access with
+the password alone (the nudge banner asks them to enrol). With
+`ADMIN_MFA_REQUIRED=1`, `getPlatformAdmin()` treats "not enrolled" like "code
+not entered": every admin API answers 403 with `apiErr.adminMfaRequired` (ES/EN,
+naming `/dashboard/admin/mfa`; non-admins still get the plain "forbidden"), and
+every admin page redirects to `/dashboard/admin/mfa`, which stays open in enrol
+mode. A verified (aal2) admin is unaffected. `POST /api/admin/users` still
+creates admins; the new admin enrols on first sign-in before anything else
+opens. The console shows the switch's state ("Dos pasos: obligatorio /
+opcional"). To turn it on: once the owner's factor is enrolled and verified
+(they can sign in with the code), set `ADMIN_MFA_REQUIRED=1` in Vercel
+production and redeploy. Check: `admin-mfa-required.spec.ts`.
+
 **Owner transfer.** From a team member's edit dialog, a platform admin can make
 that login the restaurant's owner (`POST /api/admin/restaurants/owner`,
 `admin_transfer_ownership`). Only someone already on that restaurant's team
 qualifies; the row is locked, their staff row is removed (an owner's role comes
-from `restaurants.owner_id`), and the former owner stays on as a manager. It is
+from `restaurants.owner_id`), and the former owner stays on as a manager. The staff row's removal is the
+eligibility check, so a member removed at the same moment is refused
+(`not_on_team`), never made owner. A former owner who also owns another
+restaurant is refused (`owns_another`): one login is one restaurant. It is
 audited as `restaurant.owner_transfer` (before: `owner_id`; requested:
 `new_owner_id`) and written in the restaurant's log. Co-owners qualify too.
 
@@ -157,20 +258,34 @@ dish counts, tables, team and the last 15 orders, read with the service key
 (`readOwnerView`). It is read only — the loader never writes and the screen has
 no control — and not an impersonation: the owner's own screens read under the
 signed-in login's RLS, which a platform admin is not part of, and widening that
-was refused. Every visit writes `restaurant.view` to `platform_admin_audit`
-before anything is read; if that write fails the view is not shown.
+was refused. An authorized visit with a valid restaurant ID records a
+`restaurant.view` attempt in `platform_admin_audit` before the restaurant
+lookup. The result uses the same attempt ID and records a missing restaurant
+as refused. If an audit write fails, the page withholds the result.
 
 ## Auth emails
 
-Supabase sends the sign-up confirmation, staff invitation, password reset and
-email-change emails, from `no-reply@tabletap.shop` through Resend. Their
-templates live in `docs/auth-email-templates/` and are pasted into the
+Supabase sends legacy sign-up confirmations, password resets and email-change
+emails from `no-reply@tabletap.shop` through Resend. Its legacy staff invitation
+links still work. The Supabase email templates live in
+`docs/auth-email-templates/` and are pasted into the
 Supabase dashboard. Each is written in Spanish and English, switched on
 `user_metadata.locale`, which signup, staff invites and admin-created logins
 save from the request's language cookie (`requestLocale`); without it,
 Spanish. Links go to `tabletap.shop/auth/confirm`, never to the Supabase host.
-That page only shows a button that POSTs the token to `/auth/callback`, so a
-mail scanner that opens the link cannot spend it. The POST is accepted only from our own pages
+The token and type travel in the link fragment. The browser clears it and
+shows a button that POSTs the token to `/auth/callback`, so a mail scanner
+that opens the link cannot spend it. Older email links with query tokens
+redirect to a fragment on the confirmation page, whether they first land on
+the confirmation page or the callback. The callback still exchanges PKCE
+authorization codes when the browser opens it.
+
+New staff invitations, self-serve signup confirmations and existing-account
+notices use the app's shared Resend sender. Staff invitations use the inviter's
+language and a one-time Supabase recovery token bound to the reserved Auth
+user. The app verifies the live staff membership and the token's user before
+saving a session for password setup. See the self-serve signup flow below.
+The POST is accepted only from our own pages
 (`sameSitePost`), so another site cannot sign a visitor into its account.
 
 ## The free trial, told
@@ -181,12 +296,17 @@ a welcome dialog the first time they reach the dashboard (remembered per
 restaurant on that device), and a banner on every dashboard screen with the
 days left and a link to Plan, which takes the warning look in the last 7
 days (`trialNotice`). Staff see neither: only the owner can choose a plan.
+An admin-assigned tier awaiting payment (`tier_assignment_id`) is not a free
+trial: its banner says when to pay, with "Pagar ahora" on the same link the
+assignment email carries, and no welcome is shown.
 Three days before the end, the recovery job `trial_reminders` emails the owner
 once (Spanish or English by `user_metadata.locale`): the date, that they then
 move to Carta keeping their menu, tables and orders, and a link to Plan. It
 reads the service-only view `trial_reminders_due` and records the reminded end
 date in `restaurants.trial_reminded_for`, so an extended trial is reminded again
-and none twice; the mail's idempotency key is that date too.
+and none twice; the mail's idempotency key is that date too. The job claims the
+end date before sending only if the restaurant is still on that free trial,
+and releases the claim only if the mail provider definitely refused the send.
 
 **One free trial per RFC.** Once a restaurant that had a trial saves an RFC,
 it is recorded in `trial_rfcs` (service-only, no FK: it outlives the
@@ -197,10 +317,52 @@ told. A paying restaurant or an admin pay-by window is never touched. The RFC
 stays non-unique: one owner's second location keeps working, without a free
 month. The terms (2026-11-18) and the privacy notice say so.
 
+## The daily sales digest
+
+At 7:00 a.m. in each restaurant's timezone, the recovery job emails the previous
+local calendar day's digest if there were sales. Owners receive it by default.
+Managers can opt in. The profile switch sets the login's `user_metadata.digest`
+boolean, and the email uses that login's saved `user_metadata.locale` with a
+Spanish fallback. The signed footer link opens a stop button. Mail providers
+can also POST the one-click unsubscribe form. Eligible staff and confirmed
+outside recipients share one copy per normalized mailbox at each restaurant.
+Both kinds of stop link stop that mailbox's staff delivery and remove its
+outside-recipient entry for that restaurant. Opting in from the profile clears
+the restaurant's staff stop and renews the staff link version. An outside
+address can subscribe again through a fresh confirmation.
+
+Sales, average ticket, tips, and the top three dishes by quantity use Analytics'
+paid, non-cancelled order reader. Both book a tab's sale and tip on the local
+day of its allocated collection payment. An older paid tab without a verifiable
+allocation keeps the order's original date, as ordinary sales do. The digest
+compares sales with the same weekday one week earlier and breaks out table and
+to-go orders. Card and cash
+use the register's gross payment ledger for the day. Discounts use Analytics'
+promotion and redemption reader, and refunds use successful return and
+cancellation events from the same refund ledger. Items needing attention include
+pending discount and write-off requests, undecided offline sales, customers
+who owe money on open accounts, and refunds due to customers. Accounts uses
+saved currencies, which the digest lists separately. The stock section uses
+transitions to zero recorded during that local day, even with bell alerts off.
+
+The service-only recovery views find new reports and pending batches. A
+conditional write to `restaurants.digest_sent_for` claims the day and snapshots
+its normalized mailbox keys. The job rechecks eligibility just before every
+Resend submission. Each accepted or uncertain batch keeps its claim, and a
+definitively refused batch stays pending for the original report day.
+
 ## The two ways in
 
-- **A table QR** → `/r/<restaurantId>/t/<tableId>`. The order knows its table,
-  the bill can stay open, and a waiter collects at the end.
+- **A table QR** → `/r/<restaurantId>/t/<tableId>?k=<qr_key>`. The order knows
+  its table, the bill can stay open, and a waiter collects at the end. The key
+  (`restaurant_tables.qr_key`) lets a phone not yet let in call the waiter;
+  renaming or moving the table rotates it, and the dashboard's QR changes with
+  it. Tables created before keys existed have none, and their printed QRs keep
+  calling the waiter until the table is renamed.
+  In Mesas, owners and managers can copy the exact QR URL from the table's
+  NFC action and follow the guide to write and lock an NTAG213 or NTAG215
+  sticker, keeping the printed QR as a fallback. If the QR URL changes,
+  replace any locked sticker with one written using the new URL.
 - **The general QR** → `/r/<restaurantId>`. No table: the diner pays online, or
   walks to the till with a code. Counter orders can carry a name so the cashier
   can call it out.
@@ -217,8 +379,15 @@ stored in `table_session_members`, with RLS enabled and all public and
 signed-in client access revoked. The server's service role alone reads it.
 
 An empty table stays empty while someone browses. The first phone to order
-opens the sitting and becomes approved in the same database transaction,
-under the physical table's lock. Another phone, including one returning from
+opens the sitting in one database transaction, under the physical table's
+lock. It is approved there only when that order is paid by card; a pay-later
+order at an empty table leaves it pending like any other phone, so a saved
+photo of the QR cannot send unpaid food to the kitchen from anywhere. A card
+order can still be abandoned on Stripe's page, so the phone let in that way is
+marked `auto_approved` (`request_table_member_v4`): it may place pay-later
+orders only once the sitting has a paid order, and is refused with 409
+(`apiErr.payLaterNeedsStaff`) until then. A phone it admits inherits the mark;
+a staff decision clears it (`decide_table_member_v2`). Another phone, including one returning from
 an earlier party, is pending. It can browse and call the waiter, but cannot
 read the shared bill, order onto it, divide it, request collection or claim
 the table's visit card. It sees its phone code and a waiting message.
@@ -252,7 +421,18 @@ the verified member id; a browser-supplied `diner` never proves identity.
 At most five new phones may wait for approval in a sitting. The table lock
 serializes admission; existing pending, approved and rejected phones keep
 their rows and polling. A sixth phone gets a 429 asking it to speak to the
-waiter, with no pending row. Approving or rejecting a phone frees a place.
+waiter, with no pending row. Approving or rejecting a phone frees a place, and
+so does leaving: a waiting phone refreshes `seen_at` on every poll, and one
+unseen for `PENDING_PHONE_MINUTES` (ten) is hidden from the lists and purged
+by the next admission at that table (`request_table_member_v3`).
+
+A call for the waiter, the bill or collection (`/api/service-requests`) is
+written by `raise_service_request_v1`, which checks for an open call and
+inserts under the table's lock, so two taps make one alert. The call records
+the sitting of the phone that raised it (`service_requests.session_id`), and
+only an approved phone of the LIVE sitting (open, under eight hours) may ask
+for the bill or collection; a pending phone may call the waiter only with the
+table's current QR key. Duplicates are matched within that sitting.
 
 Membership ends with the sitting. An approved phone retains read/payment
 access to its own closed sitting's orders without an age cutoff, never the
@@ -281,9 +461,17 @@ the member that actually ordered; counter tracker capabilities stay as before.
      connected account** with our `application_fee_amount`
 4. Stripe → `POST /api/webhooks/stripe`, signature-verified → the order becomes
    `paid` + `received`. An expired session hands back the stock and the coupon.
+   If the webhook never arrives, the `checkouts` recovery job reads the session
+   from Stripe after two minutes and settles or abandons it the same way.
 5. The diner watches `/order/<orderId>` — the id is the capability; no login.
    Public status replies and server-rendered tracker data exclude the diner's
    name. The device keeps no name per order, so the tracker shows none.
+   Until the payment is recorded the tracker says "Confirmando tu pago…" and
+   never shows the pay QR; the receipt dialog waits (`/api/receipt` answers
+   409 `settling`, never 404) and asks again every two seconds for a minute.
+   A paid order shows "Pagado", "Total pagado" and "Ver ticket", which opens
+   the receipt dialog. Only an order still owed (pay later, at the till, or a
+   divided bill with parts outstanding) shows the code to collect.
 6. The board advances it; each change reaches the diner's tracker.
 
 Where the plan allows it, food can leave **before** it is paid for: at a table
@@ -300,6 +488,14 @@ payment or ordering at the register. Referenced checkouts count under the
 restaurant's money lock after checking for a saved retry; older clients with
 no reference count immediately before their insert, so that abuse ceiling
 allows a small concurrent overshoot. Table orders and card checkouts are exempt.
+
+A table has its own ceiling: a sitting with 15 unpaid diner orders refuses
+another pay-later diner order with 409 (`apiErr.tablePayLaterFull`); waiter
+rounds and card orders do not count and are not refused. Every diner order at
+a table is written under its sitting's share lock (`create_diner_order_v1`,
+`create_diner_order_intent_v1`), together with the pay-later rules, so one
+landing just after the cashier closed the bill is refused with 409
+(`apiErr.tableBillClosedScan`, "scan again") and its stock and coupon go back.
 
 ## Order status
 
@@ -343,6 +539,23 @@ the route also refuses them. Refreshed order/ticket snapshots repair missed
 inserts, stages, station changes and completions. The page stamps the start of
 its read; rows received afterwards and pending optimistic or queued moves win
 over that snapshot, so a slow refresh cannot erase newer work.
+
+Finding a sale by its ticket code: `ORD-xxxxxx` is the first six hex
+characters of the order id (four until 2026-12-02), built only by `orderCode`
+in `src/lib/order-code.ts`; the kitchen's `kitchen_tickets.code` is filled by
+SQL at the same length. Search takes either length, with or without `ORD-`, in
+any case, as an id prefix: old four-character tickets still find their order.
+When a code matches more than one order, Cuentas and history list every match
+with its full code and table, and the person picks; nothing opens the first
+match by itself. On Cuentas it matches any order on
+an open bill, a table's included. In Pedidos history a code search covers every
+status, and open rows are labelled "not closed yet". Split-share and
+part-payment receipts print `PAY-xxxxxxxx`, the payment's code. Both search
+boxes resolve it through `GET /api/orders/by-payment`, which reads the
+member's own restaurant's ledger and returns order ids only. A ticket's QR
+(`/dashboard/bills?order=<uuid>`) opened signed out comes back to that order
+after sign-in; `safeLoginNext` allows that exact pattern and the billing link,
+nothing else.
 
 An order paid for while it is `ready` ("Listos") moves to `completed` by
 itself, whichever way the money came (card, cash, the till, a split's last
@@ -390,7 +603,10 @@ dishes on a bill the restaurant has just cancelled.
   `grupo`. Each row carries the ceilings (tables, staff, menus, items) and the
   feature flags: dine-in, menu schedules, deferred payment, promotions,
   coupons, staff discounts, inventory, the counter till, waiter service, the
-  visit card, ordering from the diner's phone, and the kitchen board.
+  visit card, ordering from the diner's phone, the kitchen board, and order
+  ahead (`allows_pickup`: Servicio, Casa and Grupo; not Carta or Caja), and
+  Saldo, the prepaid balance (`allows_saldo`: Servicio, Casa and Grupo; see
+  "Saldo" below).
   `can(limits, feature)` is the only way to ask; the last two read as on unless
   a row says otherwise, because every tier before Caja had them.
 - **Caja is the register on its own.** Cash or the restaurant's own card
@@ -425,6 +641,13 @@ dishes on a bill the restaurant has just cancelled.
   switch alone (`openMenuIds` takes `{ schedules }`, which every caller must
   decide), and the schedule button opens the plan lock instead of the editor,
   with a way to remove hours saved on a tier that had them.
+- Online order writers check the priced menu revision, current menu hours and
+  dish availability in the order transaction. A pay-later coupon commits with
+  its order and redemption. Whole-bill checkout excludes locked splits and
+  spreads coupon cents over dishes, preserving service and gratuities.
+- Removing a dish pauses its combos. A manager reviews and saves each affected
+  combo before resuming it. Bundle and tier prices use positive whole cents.
+  A buy-N deal must charge for at least one unit and fewer than N.
 - **Trials.** Signing up opens thirty days of `servicio` with `plan_status`
   'trialing' and a `trial_ends_at`. Nothing runs at night to end it: `getPlan`
   drops a lapsed trial to `carta` the first time anybody asks, and changes the
@@ -437,6 +660,12 @@ dishes on a bill the restaurant has just cancelled.
   reads every insert into `restaurants`.
 - **Entitlements at the write boundary.** Tables, menus, counted dishes and
   invited staff share a restaurant row lock before a ceiling count and insert.
+  Owner invitations and promotions also count the founding owner and reserved
+  owner seats under that lock, up to three owners in total. Staff invitations,
+  role changes and removals recheck the acting owner's authority in the write
+  transaction. Staff removal deletes the Auth login and cascades the membership.
+  The removal dialog requires a successful preview before confirming the
+  removal and any chosen printer or customer-account link resets.
   Dish conversions and restaurant moves check the destination's ceiling too;
   ordinary edits and server stock changes do not allocate another place.
   Frozen restaurants cannot insert, edit or delete menus, dishes or tables
@@ -447,14 +676,24 @@ dishes on a bill the restaurant has just cancelled.
   each issued Stripe Price's tier, including past founding prices. Checkout
   registers generated Prices before offering a URL or changing a subscription.
   Sync resolves the actual subscription item Price and reports stale metadata;
-  unknown Prices are retried for reconciliation without replacing entitlements.
+  an unknown Price locks the restaurant to Carta and logs an error until the
+  Price is registered, then recovery restores the tier. Prices issued before
+  the registry existed are found by
+  `scripts/register-subscription-prices.mjs`, which only reads: it prints the
+  SQL to register each Price whose subscription metadata plan and Product name
+  agree, for a person to review and run.
+  Reopening Checkout requires the session to have the same currency and
+  recurring Price as the current server-side quote. A mismatched session
+  expires before its replacement opens.
   The plan screen lets an owner subscribe to the tier of their local trial.
 - **Reporting history stays readable on every tier.** The plan cards promise
   no reporting lookback window. The unused `analytics_days` and `log_days`
   columns are removed; changing plans does not hide analytics or activity logs.
 - **Founding price**: the first restaurants on a paid tier keep the price they
   came in at. `claim_founding_price` serialises the assignment with an advisory
-  lock so two simultaneous subscribers cannot take the same place. The limit counts the
+  lock so two simultaneous subscribers cannot take the same place; under the
+  lock it re-reads the restaurant, so a restaurant that already holds a place
+  gets that number back instead of a second one. The limit counts the
   places held, not the highest number, so a place given back by a test account
   is free again; numbers keep rising and still record arrival order.
 - **Coupons and promotions** are reserved and released like stock, for the same
@@ -676,12 +915,26 @@ dishes on a bill the restaurant has just cancelled.
   in `fee_reconcile_queue` before the webhook answers. An ack removes only the
   generation it reconciled. This is how a refund the restaurant made by hand in
   Stripe gets our fee share back automatically, as the terms promise.
+  A refund event for a charge no local record explains yet (its checkout's
+  completion webhook still on the way) is kept in `unmatched_refund_notices`
+  by account, livemode and PaymentIntent. When verified checkout settlement
+  binds that intent (`verifyDinerCheckout` → `adoptSettledIntent`,
+  `adopt_settled_intent_v1`), the notice becomes a `fee_reconcile_queue` row.
   An absent Stripe application fee stays pending when our fee ledger or saved
   checkout proves a positive fee; only local zero-fee evidence permits zero
   verification. The platform webhook also enqueues `application_fee.created`,
   resolving its charge on the original connected account before acknowledging.
   Duplicate-charge refunds record every contributing refund in
   `refund_due_coverage`, and complete only when the active ones pay it all.
+  Each attempt freezes the charge's live refund ids when its amount is
+  decided (`refund_due_attempts.charge_refund_ids`, `start_refund_due_attempt_v3`).
+  Right before every refund POST the charge is listed again
+  (`src/lib/refunds/due-send-guard.ts`); a refund made by hand since then goes
+  to `reconcile_refund_due_send_v1`, which holds while it is pending, counts
+  it once it succeeded, retires the unsent attempt and reopens one (new
+  idempotency key) for only what is still owed. If the diner is still owed
+  and the charge has nothing refundable left, the due stays open and a row in
+  `refund_due_reviews` asks a person to look.
   Its exact fee request
   is saved before Stripe is called and provider
   metadata recovers lost responses after idempotency expires. The obligation
@@ -787,8 +1040,26 @@ dishes on a bill the restaurant has just cancelled.
   creation and withdrawal deletion share the restaurant money lock and check
   the exact open shift inside the transaction that writes the change.
   Online receipts are dated after their money lock, so a collection waiting
-  behind a close is dated after that close. Offline receipts retain the date
-  the cash was taken. Closing rechecks unapproved offline cash under the same
+  behind a close is dated after that close. A till cash sale is also bound to
+  the shift open when the route received it (`payments.cash_shift_id`, set
+  once by `ring_pos_sale_v3`): it counts in that shift whatever its date, and
+  one posted after that shift closed shows on the shift's record as cash that
+  arrived after the count, never in the next shift. A cash sale the till holds
+  offline saves the shift the till had open (`cashShiftId`), and
+  `record_offline_sale_v3` binds it there under the money lock if that shift
+  is the restaurant's, in the sale's currency, and still open. One whose shift
+  closed before it arrived waits in Held sales (`apiErr.offlineShiftClosed`),
+  where the manager confirms the shift — the one it was taken in, if the sale's
+  time falls inside it, or the open one. Bound receipts count by when the
+  server wrote them (`recorded_at`), so a fast device clock cannot push one
+  past its shift's close. Unbound receipts (older rows, offline receipts from
+  older tills, sales with no shift open) count by their date. Offline
+  receipts retain the date the cash was taken. An offline receipt is posted
+  automatically only if the menu's pricing (`offline_pricing_revision_v1`) is
+  unchanged under the money lock since the route compared it; otherwise it
+  waits in Held sales. An opening carries the dialog's reference
+  (`open_cash_shift_v2`), so a retry returns the shift it opened. A close
+  retry is answered with its saved, signed result before the held-cash check. Closing rechecks unapproved offline cash under the same
   lock as queue submission and refuses to sign until it is reviewed. A
   difference ("Sobrante" / "Faltante") is
   explained once, by the closer or a manager. Withdrawals (`cash_movements`)
@@ -800,7 +1071,32 @@ dishes on a bill the restaurant has just cancelled.
   purpose. The shift block, closed record and printed handover show the tips
   inside cash sales (`tips`) and, when positive, tips paid out (`tips_out`) below
   that line. Payouts are already part of withdrawals: expected cash remains
-  opening + net cash sales − all withdrawals, regardless of purpose.
+  opening + net cash sales − all approved withdrawals, regardless of purpose.
+  **Approval (2026-11-25):** a withdrawal recorded by anyone but the owner or a
+  manager (in practice, the cashier at the till) is saved `pending`
+  (`cash_movements.status`; the role comes from the route, `p_role`, and any
+  role but owner/manager is pending). It does not reduce expected cash until a
+  manager approves it on the Caja block, which lists it with who, when, amount
+  and note and offers "Aprobar" / "Rechazar" behind a confirmation
+  (`PATCH /api/cash-drawer`, `review_cash_withdrawal`, recording `reviewed_by`
+  and `reviewed_at`). A rejected withdrawal stays on record and never counts;
+  the cash, if missing, shows as the close's difference. The Caja sum shows
+  pending withdrawals on their own line, not subtracted. The close refuses
+  while any withdrawal is pending (`pending_withdrawals`), with one message for
+  the cashier (call a manager) and one for the manager. A returned-cash
+  resolution links only an approved withdrawal. Owners' and managers' own
+  withdrawals are approved at once, as before.
+  **Cap:** no writer accepts a withdrawal that would take expected cash below
+  zero, counting withdrawals still pending (`check_cash_withdrawal_room`,
+  under the money lock after the open shift is locked; errcode `PT422`,
+  answered 409 "mayor que el efectivo que debe haber en caja"). An approval
+  re-checks against the drawer as it stands, counting only approved ones.
+  **Retired references:** removing a withdrawal written with a retry
+  reference stores that reference in `cash_withdrawal_retired_refs` in the
+  same transaction; a late retry of that request answers `removed` (the till
+  says a manager removed it) instead of writing the cash again. The deployed
+  six- and seven-argument writers remain as delegates that record approved,
+  under the same cap, for the deploy window.
   **Schema handoff:** `supabase/PROPOSAL-tips-out.sql` proposes the column and
   RPC changes; Claude must incorporate them into `schema.sql` and `drop.sql`
   and apply them before deploying the route's `p_purpose` argument.
@@ -890,6 +1186,8 @@ Every table has RLS enabled, in groups:
   `dietary_tags`, `icon_groups`, `icon_group_items`
 - **Selling** — `orders`, `payments`, `table_sessions`, `table_session_members`, `restaurant_tables`,
   `service_requests`, `dish_ratings`, `bill_splits`, `bill_split_claims`
+- **Order ahead** — `order_pickups`, `order_pickup_private`,
+  `restaurant_pickup_settings`, `pickup_ready_jobs` (server-only; see "Order ahead (pickup)")
 - **The pass** — `kitchen_tickets`, `kitchen_requests` (safe live projections)
 - **Paper** — `print_jobs`
 - **Offers** — `promotions`, `promotion_items`, `coupons`, `coupon_redemptions`
@@ -1017,6 +1315,13 @@ with a QR staff can scan, receipts by email, dish ratings, "lo de siempre", the
 visit card and its page, a customer account's statement (`/cuenta/<code>`) to
 check and pay, a scan button for TableTap's own codes, ES/EN.
 
+Staff never receive every customer account's link at once: the account list
+carries no codes, one account's link comes with its statement when someone
+opens it (logged as `account`/`opened`), and a scanned card is resolved by the
+server. Removing a login, the owner may also reset the kitchen printer's link
+(on by default for a manager or owner) and the links of the accounts that
+person opened; the new printer link and account codes are shown once.
+
 Restaurant: multiple menus with schedules, full menu editing, dietary tags and
 icon groups, tables with printable QR codes, the orders board, open bills,
 discounts and write-offs with approval, promotions and coupons, inventory with
@@ -1081,7 +1386,9 @@ The menu editor's "Importar desde una hoja de cálculo" reads a CSV in the
 browser (`src/lib/csv.ts`: commas or the semicolons Spanish Excel writes,
 quotes, CRLF, a byte order mark) and plans it (`src/lib/menu-import.ts`):
 headers in Spanish or English, only name and price required, prices read as
-people type them. Before anything is written it shows what will be added,
+people type them. A file can have up to 2 MB and 1,000 product rows.
+Category names can have 60 characters and emojis can have 16. Before
+anything is written it shows what will be added,
 the sections it will make, and every line that will not go in and why. The
 write is the editor's own, through the dashboard's Supabase client like
 adding a product: the missing sections, then every product in one insert, so
@@ -1108,9 +1415,10 @@ business's profit.
 - **Ingredients** are bought in packs and used in units: a 1 kg bag at
   MX$380 is MX$0.38 a gram. The pack's size may be typed in kg or l and is
   stored in g, ml or pieces; what one unit costs is a generated column
-  (`pack_price / pack_size`), never typed. A unit is fixed once the
-  ingredient exists — 18 in a recipe means 18 g. Removing one archives it
-  (`archive_ingredient`), and takes it out of every recipe in the same
+  (`pack_price / pack_size`), never typed. An unused ingredient's unit can be
+  corrected along with its pack. Recipe or inventory references and price
+  history beyond the initial price fix the unit for subsequent edits.
+  Removing one archives it (`archive_ingredient`) and takes it out of every recipe in the same
   transaction: a recipe counting an ingredient nobody buys is a made-up cost.
 - **Costs keep their currency.** `ingredients`, `ingredient_prices`,
   `ingredient_purchases` and `waste_entries` carry the currency they were typed
@@ -1131,6 +1439,16 @@ business's profit.
   dishes inside it. A recipe is replaced whole (`replace_recipe`), and a
   trigger refuses a line joining a product and an ingredient of different
   restaurants, whoever writes it.
+  The recipe editor can create an ingredient on the current line from its
+  name, fixed unit, pack size and pack price. An empty ingredient list opens
+  the same form and selects the result on the first line. The ingredient is
+  saved immediately. The recipe is saved separately. Owners and managers on
+  Casa and Grupo can also open this editor from the product dialog in **Menú**.
+  Creating a product there offers to add its recipe once, with an option to
+  dismiss the prompt.
+  From Menú the editor reads `GET /api/costs/recipe?item=` (owner and manager,
+  Costs plans only, the product scoped to the caller's restaurant) and saves
+  with the same `PUT` as Costos.
 - **One unit's margin** is costed with the first option of each single
   choice, which is how a menu lists its default. **The last 30 days** are
   costed from what was actually sold, choices and extras included, with an
@@ -1178,41 +1496,59 @@ on the costs screen, and one screen for the whole team:
   barista who spilled the milk, the cook whose plate came back — as an
   ingredient (in kg, l or pieces) or a product (whole ones), with a reason:
   went off, not sold, made wrong, eaten by the staff. Its cost is fixed when
-  it is recorded, at that day's prices; a product with no recipe has none. A
-  product whose stock is counted loses the units in the same transaction
-  (`record_waste`): an unsold croissant in the bin must not stay on the menu.
+  it is recorded, from the same recipe snapshot as its ingredient movement.
+  A product whose stock is counted can lose only the units available under
+  its dish lock. Removing a dish from the menu preserves its recorded waste
+  and ingredient movement.
   The team sees what it recorded today; what it cost is the owner's and the
   managers', on the Merma tab, by reason. Recording waste returns no cost
   to the staff's browser. A manager can take back an
   entry made by mistake (the stock is not given back — it is corrected on the
   menu, where it is kept).
-- **A delivery** (`record_purchase`) adds what came in, and the price per
+- **A delivery** adds what came in, and the price per
   pack it came at becomes the ingredient's price — so a supplier's rise is
   noticed where it happens, and the price trigger keeps it for the margins.
+  The pack size the form showed rides with it and is compared under the
+  ingredient row lock; changed meanwhile, the delivery is refused and the
+  manager is asked to reload. A delivery in a new currency stamps that
+  currency even when the pack price has the same number. Ingredient edits
+  compare changed pack fields against the values shown when the editor opened.
 - **A count** of the shelf is blind, like the drawer's: the counter sees the
   names and empty boxes, the expected figures are worked out at the moment
   the count lands and kept beside it, and only then shown. An ingredient's
   first count has nothing to compare with. `record_ingredient_counts` writes
   the expected figure, count and serial movement cutoff in one transaction.
-  Sales, deliveries, waste and corrections use the same restaurant lock.
+  Sales, deliveries, waste and corrections use the same ingredient movement
+  lock. New count, delivery and waste writes check the plan under a restaurant
+  row lock. Each form keeps its saved request on the browser per restaurant
+  and staff account until it is acknowledged or discarded.
 - **What the shelf should hold** is each ingredient's last count, plus the
   deliveries since, less what the orders made since and the waste since took
   (`src/lib/costs/stock.ts`). Each sale and waste entry freezes its ingredient
   quantities in server-only `ingredient_consumption`; later recipe edits or
   removals never change them. `ingredient_movements` records their signed
-  quantities and any later corrections. An order takes ingredients when it
+  quantities and any later corrections. A correction of a waste or purchase
+  record takes that record's place among counts (`count_position`), so
+  deleting a pre-count entry does not move post-count stock. An order takes ingredients when it
   reaches a made state whether or not it is paid yet — the food was made.
   A pending checkout accepted after a count moves that count even if the
-  checkout started earlier. Never counted, the answer is unknown rather than
-  zero. New counts use a serial cutoff; older counts retain their date boundary.
+  checkout started earlier. A completed offline sale moves ingredients at
+  its confirmed sale time, so a later physical count already covers it.
+  Interrupted sales awaiting preparation move ingredients when recovered.
+  Offline ingredient costs are unknown when there is no trusted sale-time
+  valuation. Never counted, the shelf estimate is unknown. New counts use a serial cutoff; older counts retain their date boundary.
   The upgrade freezes legacy rows using the recipe still available then; it
   cannot recover recipes already overwritten before the upgrade.
-- **What to buy**: what a day took over the last 14 days, times the
+- **What to buy**: what a day needed over the last 14 days, times the
   supplier's delivery days plus the days the restaurant buys for (7 unless it
   says otherwise), less what the shelf should hold, rounded up to whole packs
   and grouped by supplier, each list ready to copy into a message. One that
   runs out before a delivery ordered today would arrive says "Pídelo hoy"; one
-  never counted is listed as though the shelf were empty, and says so.
+  never counted is listed as though the shelf were empty, and says so. Sales,
+  kitchen mistakes and staff meals count as need. What spoiled or went unsold
+  does not, because buying for it again repeats the loss; each line shows it as
+  a share of all that left the shelf. It still lowers what the shelf should
+  hold. A returned dish was already counted by its sale.
 
 The tables are server-only — revoked from `anon` and `authenticated`, read and
 written with the secret key scoped to the restaurant — and every read the
@@ -1254,7 +1590,9 @@ audit counts, and print navigation/readiness/audit/auth worker seconds plus wall
 time. Readiness observes route/content, completed data, absent skeletons, fonts,
 images and stable geometry; dialog no-ops retain bounded observation windows.
 Each visit bounds context/page creation, preparation, auth, navigation, readiness,
-audit and close, including individual readiness samples. Failed cleanup stops the
+audit and close, including individual readiness samples (a sample that has
+started gets at least 2 s to answer, so the last one in a window is not cut off
+by what remains of it). Failed cleanup stops the
 pool; unreported visits fail explicitly. A 90-minute watchdog covers the whole
 script, including setup, the overlap control, final fingerprints and shutdown.
 Development pools pause admission while the target port is unreachable, share a
@@ -1305,7 +1643,10 @@ with other-currency takings and never added to the drawer's expected count.
 Returned cash in the drawer currency is received the same way, in the shift
 that collected it, and requires a recorded withdrawal in the open shift (where
 the cash left the drawer) whose purpose is not tips and that backs no other
-resolution; once linked
+resolution. With none chosen, saving records that withdrawal and the receipt
+together (`resolve_held_return_v1`) and checks the drawer once, after both: a
+withdrawal recorded first could not see the held cash and was refused by an
+empty drawer (sweep-bills 2). Once linked
 it cannot be removed, and the drawer shows why instead of "Quitar". Foreign
 returned cash takes no withdrawal or new receipt. While any cash sale from any
 till waits for review, the till disables "Cerrar caja" and says a manager must
@@ -1496,6 +1837,9 @@ to know what should reach the bank and when.
   was reconciled is kept. Calculation and insertion share the restaurant
   money lock with settlement. New marks save exact payment and return IDs,
   the cutoff time and fee rate; old marks retain their timestamp rule.
+  A payment a signed deposit holds stays on that deposit's day, even after
+  the restaurant's time zone changes, and no deposit signs a payment another
+  one holds.
   Returns after sign-off carry to the next unsigned day with net sales. If
   none exists yet, each return owns its own day (the next unsigned calendar
   day if its day is already signed) as a return-only bank movement. The bank
@@ -1516,6 +1860,9 @@ to know what should reach the bank and when.
 Sending the amount to the terminal itself waits for a provider choice.
 
 ## Tickets on paper
+
+The customer sales ticket shows the sale type, a short sitting ID when present, the order and print times in the restaurant's time zone, and the total with its currency code.
+It also names who served the sale: "Mesero" for a table's round (the waiter who rang it), "Cajero" for a counter sale (who rang it at the till), by the login's profile name and never its address; no profile name, no line. Who rang each order is kept in `order_takers` (server-only, insert-only, deleted with the restaurant).
 
 Two printers, two different documents, two different ways of reaching them.
 
@@ -1568,7 +1915,23 @@ from table 6 still has to be carried to table 6, so a QR order is unchanged.
 
 ### The customer's ticket as an 80 mm PDF (2026-11-11)
 
-The order dialog's "Ticket (PDF)" asks `/api/orders/print` for `format: "pdf"`
+**Every printed ticket is this PDF (owner, 2026-12-04).** The till's print
+(at the till or from "Charged"), the order dialog's "Print receipt", a split
+part's print and the diner's own "Print or save" all ask for `format: "pdf"`
+(`src/lib/ticket-print.ts`; the diner through `/api/receipt` with
+`delivery: "print"`) and show it in the window opened during the tap. The page
+never calls `print()` on that window: it shares the page's event loop, and the
+print dialog froze the screen behind it — a diner saw "Preparando recibo…"
+until the hidden dialog closed. The viewer prints or saves it. Only a sale
+still held on the device (no server yet) prints its local HTML. Every receipt
+email — the diner's, the till's and the card's — carries the same PDF
+attached (`ticketPdfFile` in `src/lib/ticket-pdf-response.ts`), best effort:
+a PDF that cannot be drawn never holds back the email. The email's body is
+the same slip in HTML (`buildReceipt`): a narrow white ticket in a typewriter
+face, centred name and legal header (`ticketHeaderLines`, the PDF's order),
+dashed rules, the total and its included IVA.
+
+The PDF is asked from `/api/orders/print` with `format: "pdf"`
 (front of house only, the caller's restaurant, like the HTML receipt) and opens
 a PDF shaped like thermal paper: 80 mm wide, the page cut to the ticket's
 length (`src/lib/ticket-pdf.ts`), the columns laid out by the font's own
@@ -1655,7 +2018,14 @@ minute, then 10, then an hour before it is claimed again, and the fourth
 failure, or a refusal no retry changes, finishes it as `failed` with
 `failure_reason`; fresh tickets are claimed before retries. The email is
 rendered once and kept on its rows (`mail_body`) until the batch finishes,
-so a retry resends the identical body under the same idempotency key. A sale
+so a retry resends the identical body under the same idempotency key. Each
+row records its settlement when queued (`group_key`: card, sitting or sale,
+address generation) and a claim takes every waiting row of a settlement
+together, so one payment is one email whatever the claim size. Right before
+the provider call the sender reads the address again under the card's share
+lock (`ticket_email_address_for_send`), which also confirms its claim and
+renews the lease: an address removed or changed while the PDF rendered is not
+sent to (review 2026-11-25). A sale
 closed by forgiving a walkout queues no ticket and stamps no visit (owner's
 decision, 2026-11-12). Orders of one card
 and one sitting claimed together are one email: the receipt, the 80 mm PDF
@@ -1866,6 +2236,11 @@ the next ticket. A successful DELETE closes only that token after it was
 fetched, so a late confirmation cannot close a reprint. Printers must support
 echoing the advertised job token on GET and DELETE.
 
+A failed DELETE keeps the ticket pending. After every three consecutive
+failures the ticket goes to the back of its restaurant's queue, allowing
+newer tickets to print first. A successful confirmation or a manual reprint
+clears the failure count.
+
 A restaurant with no printer address is told so rather than having a job queued
 for a machine that will never ask for it.
 
@@ -2053,17 +2428,54 @@ visit is a card, a day and the member of staff who scanned it, and a reward is
 the step it was, the visits it used and what it said at the time. No name,
 email or phone.
 
-- **The code** is twelve Crockford base32 characters — 60 random bits, no I, L,
-  O or U — printed as `K7QM-3XW9-TB4R` and carried by the card's QR as a link to
-  `/rewards?c=…`, so a diner can point their own camera at their card.
-  `loyalty_cards.code` holds the rule as a check constraint and
-  `src/lib/loyalty/code.ts` makes codes by it; a test compares the two.
+- **The code** of a card issued now is 32 hex digits — 128 random bits —
+  generated inside Postgres by `loyalty_issue_card` (the route never sends
+  one). Cards printed before keep their twelve Crockford base32 characters
+  (60 bits, no I, L, O or U, printed as `K7QM-3XW9-TB4R`); both shapes are the
+  `loyalty_cards_code_check` constraint and `src/lib/loyalty/code.ts` parses
+  them. The QR is a link to `/rewards#c=…`, so a diner can point their own
+  camera at their card; old `?c=` links still redirect.
+- **Lookup is by digest, writes by id.** `loyalty_cards.credential_digest` is
+  HMAC-SHA256 of `loyalty-code|<code>`, keyed with the Vault secret
+  `loyalty_credential_key`, which must hold the same text as the app's
+  `LOYALTY_CREDENTIAL_KEY` (at least 32 characters); the `loyalty_card_digest`
+  trigger fills it on every insert and code change, and a card cannot be
+  inserted without the secret. Routes filter by the digest and call the
+  `*_by_card` functions (`loyalty_stamp_by_card`, `loyalty_redeem_once_by_card`,
+  `loyalty_adjust_by_card`, `attach_loyalty_card_by_card`,
+  `set_card_email_by_card`, `loyalty_delete_card_by_card`,
+  `loyalty_owner_write_by_card`), each scoped to the restaurant. The by-code
+  functions stay in the schema for rollout only; an invariant fails if the app
+  calls one. `loyalty_reissue_card(card, restaurant)` gives a card a new code;
+  no API role can call it — it is run by hand from the SQL editor after the
+  holder is verified.
+- **Retained copies are redacted.** `queue_offline_sale` turns a legacy
+  `loyaltyCode` into the card's id before storing; `redact_accounting_loyalty`
+  strips loyalty fields from accounting copies of held receipts and replaces a
+  `card=XXXX` code fragment in activity lines with `redacted=true`. The
+  schema's one-time rewrites (digest backfill, held-receipt scrub, log and
+  accounting redaction, plaintext `card-email:` limiter buckets) each match
+  only rows still holding a credential, so a re-run is a no-op.
+  Treat the complete code and its QR as a bearer credential. A loyalty
+  attachment, card row ID or last four characters grants no Saldo spending
+  authority. This change hardens existing loyalty cards before Saldo funding.
 - **Progress is counted, never stored**: visits minus the visits rewards used,
   by `loyalty_progress()`. A counter beside the rows would be a second record.
 - **One visit per card per day**, in the restaurant's time zone — a unique key,
   so a double tap, two waiters or a race add nothing. `loyalty_stamp()` locks
   the card and refuses when the program is off or the plan does not include
   loyalty, as well as the route refusing it.
+- **A stamp stands on a sale** (review 2026-11-25): `POST /api/loyalty/stamp`
+  takes `{ code, saleId }`. A waiter or cashier must name a paid sale;
+  `loyalty_stamp_v2` locks it before the card and refuses (409) one that is not
+  this restaurant's or not paid (cancelled, written off), was not paid today in
+  the restaurant's zone (created today, or a payment of it or its sitting
+  today), or already stands behind another card's stamp (the card it carried
+  when paid, or `loyalty_visits.order_id`, unique). The till passes the sale it
+  just charged; a waiter with no sale is told a manager can stamp. An owner or
+  manager may stamp with no sale: an override, logged with `override=no_sale`
+  and noted beside the button. `loyalty_stamp()` keeps its signature for the
+  rollout.
 - **Presented before payment** (owner request, 2026-11-11): front-of-house
   staff (owner, manager, cashier, waiter) may attach a scanned or typed bearer
   code to an unpaid sale or an open sitting through `POST /api/loyalty/attach`.
@@ -2119,7 +2531,9 @@ email or phone.
   walking towards. `/rewards` says so: rewards the program has that the card
   does not yet are listed as the next round's, and a card whose own ladder
   moved on after its diner last saved the picture of it (`ladder_at` after
-  `saved_at`) asks for the picture to be saved again. The page links back to
+  `saved_at`) asks for the picture to be saved again. Only the phone holding
+  the card's key records a save or sees its masked ticket address; a copied
+  code still shows the card. The page links back to
   the menu the diner came from (`back`, accepted only as `/r/…`) or to the
   card's restaurant, and shows the card's shape while it looks it up.
 - **A reward is spent once**, under the same card lock, by
@@ -2149,11 +2563,29 @@ their camera opens the card's QR link with it filled in. It shows the visits,
 what is left and for what, every reward on the ladder and whether it is
 redeemed, ready or how far off (`LadderSteps`, the same list the staff see), the
 last visit and the rewards spent — what the card
-itself would show, never who stamped it or the card's row id. `GET
-/api/rewards` answers it, public and limited to ten looks a minute per address:
-a code is the only key a card has. The page is `noindex`, since a code in its
-address is the card. "What the card needs next" is one function, `nextStep()`,
-so this page and the staff scanner cannot word it differently.
+itself would show, without staff identities or the card's row ID. Lookup has
+a room-sized rate limit. Owner writes have a separate room budget and a per-card
+budget after verifying the owner's cookie; a failed limiter refuses the request.
+A short-lived, HttpOnly view handle lets the browser reopen the same card on
+refresh or Back. The device's “My card” uses a longer-lived HttpOnly handle.
+Browser storage remembers only that a device card was saved. Legacy saved
+codes are exchanged for the handle when the diner next opens them.
+
+New images, replacements and in-app links carry the credential in a fragment.
+Legacy printed links keep working through a browser-bound redirect; their first
+request still carries the old query at the hosting edge. Before lookup the
+browser clears the credential from the current history entry. Rewards and
+loyalty routes use `Cache-Control: private, no-store` and
+`Referrer-Policy: no-referrer`. The rewards page is `noindex`.
+
+Staff card and email lookups send the presented code in a JSON body. The server
+resolves it by keyed digest and sends card IDs to the database writers. The till
+retains a restaurant-scoped attachment that cannot redeem rewards. Recovery
+keeps the same sale reference, and queue responses and accounting copies omit
+the loyalty attachment. Routine screens, receipts and audit events use a label
+derived from the card's independent row ID. Card issuance uses 128 random bits.
+Before funding, verify redaction in the hosting and database logs and drains, and
+reissue any card whose previous exposure cannot be ruled out.
 
 **"Sellar tarjeta"** is the staff side, on Cuentas and at the till, for the
 owner, a manager, a waiter or a cashier — never the kitchen. One dialog: the
@@ -2234,12 +2666,17 @@ menu streams, so the skeleton holds the row and the list does not jump.
 restaurant's mark and name on the accent, a line per reward, the QR (smaller as
 the ladder grows, never under the rewards), the code in groups of four — because the phone has the emoji a restaurant uses as
 its mark and a server has no emoji font. The QR library stays on the server:
-`POST /api/loyalty/card` and `GET /api/rewards` send the QR as a grid of modules
+`POST /api/loyalty/card` and `POST /api/rewards` send the QR as a grid of modules
 (`qrGrid()`) and the canvas paints the squares. `/rewards` can draw the card
-again for a diner who lost the picture, and delete it: the code is the card's
-only key, so whoever holds it may end it, visits and rewards with it — the
-privacy notice's promise of cancellation, kept without asking for a name the
-card never had.
+again for a diner who lost the picture. Deleting a card with its visits and
+rewards requires the printed code and the phone's deletion key. Card creation
+sets per-card HttpOnly cookies whose names use a hash of the card code, and
+stores the deletion key's SHA-256 hash on the card. A valid legacy owner
+cookie is migrated on lookup or save. Saving the picture again renews the
+owner cookies when the key matches the card. Guests with an
+older card or without the key can ask the restaurant to delete it. An owner or
+manager can delete a card of their own restaurant from the dashboard card
+lookup, which records the deletion in the activity log in the same transaction.
 
 The privacy notice says what the card keeps (a random code, the days it was
 stamped and by whom, the rewards spent), what the phone keeps, for how long,
@@ -2255,6 +2692,99 @@ restaurant that runs one: cards made, visits stamped, cards that came back
 cause), rewards spent, and the stamps each person gave, most first, which is
 where a stamp with nothing sold behind it would show. Counted by
 `loyaltyStats()` from the rows, read with the secret key like the corte.
+
+### Wallet passes (built 2026-12-10, off until configured)
+
+"Agregar a Apple Wallet" / "Agregar a Google Wallet" beside the card's picture
+on `/rewards`. Built and shipped dark: the owner turns it on by adding the
+accounts' credentials (`docs/wallet-setup.md`). Two gates, both required:
+
+- **Credentials** (`src/lib/loyalty/wallet/config.ts`). Apple needs
+  `APPLE_TEAM_ID`, `APPLE_PASS_TYPE_ID`, `APPLE_PASS_P12` (base64 .p12),
+  `APPLE_PASS_P12_PASSWORD`, `APPLE_WWDR_PEM` (PEM or base64) and
+  `WALLET_TOKEN_SECRET` (32+ characters); Google needs
+  `GOOGLE_WALLET_ISSUER_ID` and `GOOGLE_WALLET_SA_JSON` (JSON or base64).
+  A wallet with any of its variables missing is unconfigured: no button, no
+  Lealtad switch, and every one of its routes answers 404 before reading the
+  database. Asked without the database, so an unconfigured deployment never
+  reads the new column.
+- **The restaurant**: a plan with the visit card, the program running, and
+  Lealtad's "Tarjeta en Wallet" switch (`loyalty_programs.wallet_enabled`,
+  default false; `POST /api/loyalty/wallet`, owner or manager). The switch is
+  shown only when a wallet is configured and a program exists.
+
+iPhones see Apple, Android sees Google, a computer both. The image stays.
+
+**The pass** is another drawer of `cardFace()`: visits `n / goal`, the next
+reward, the card's label (`cardLabel`), the ladder and a privacy line on the
+back. The serial is the card's row id. The barcode carries the same
+`/rewards#c=<code>` link as the printed card, so every scanner keeps working;
+the code is in the barcode payload and nowhere else — not in visible text
+(Apple `altText` and Google `alternateText` are the label), not in a URL, not
+in a log or an error body. The wallet routes find the card by its HttpOnly
+handle (`?view=` with the rewards page's view cookie, or `?device=`), never by
+a code; a failure while configured sends a navigating phone back to
+`/rewards?wallet=failed`.
+
+- **Apple** (`GET /api/rewards/wallet/apple`): a storeCard `.pkpass` — pass.json,
+  the app icon as icon and logo, manifest.json of SHA-1s and a detached
+  PKCS#7 signature with the Pass Type ID certificate plus the WWDR
+  intermediate (`node-forge`, BSD-3-Clause; the zip is a stored-only writer
+  in `zip.ts`). `webServiceURL` is `<site>/api/passkit`; the web service is
+  `/api/passkit/v1/devices/{device}/registrations/{passType}[/{serial}]`
+  (POST register, DELETE unregister, GET serials updated since a tag),
+  `/api/passkit/v1/passes/{passType}/{serial}` (latest pass) and
+  `/api/passkit/v1/log`. The authentication token is stable across re-adds of
+  the same code; only its SHA-256 is stored (see below).
+- **Google** (`GET /api/rewards/wallet/google`): the service account writes
+  the restaurant's loyalty class (`<issuer>.tabletap-r-<restaurant>`) and the
+  card's object (`<issuer>.tabletap-c-<card>-g<generation>`) first, then
+  redirects to the save link, whose JWT names the object by id only and
+  expires five minutes after it is made (`iat`, `exp`): the redirect lands in
+  browser history.
+
+**A new code revokes every wallet copy.** The Apple token is
+HMAC(`WALLET_TOKEN_SECRET`, card id + `credential_digest`), so it belongs to
+one code generation; every pass fetch and registration recomputes it from the
+card's current digest and compares the stored hash too. On any code change
+(`loyalty_reissue_card`, the remedy for a stolen code) the
+`wallet_pass_touch` trigger calls `wallet_pass_revoke_v1`: the card's
+`wallet_registrations` are deleted, `apple_token_hash` is cleared (old passes
+get 401 and are never pushed again), the current generation is queued in
+`google_retired`, and `generation` moves on. The hook then rewrites each
+retired Google object as `INACTIVE` with no barcode; the new code is written
+to no existing copy — the diner adds the card again. `wallet_pass_issue_v1`
+takes the digest the route read and refuses a stale one.
+
+**The switch is not a revocation.** Turning "Tarjeta en Wallet" off (or losing
+the plan) hides the button and refuses new passes, but passes already in
+phones keep updating while the wallet is configured: the card is still
+valid. To cut off one card, reissue its code. The serials list
+(`GET …/registrations/{passType}`) carries no token, per Apple's spec, so it
+is rate limited per address and per device library id.
+
+**Updates.** `wallet_passes` (one row per card ever added: Apple token hash,
+whether a Google object exists, locale, `changed_at`, `pushed_at`) and
+`wallet_registrations` (device id, APNs push token; at most ten per pass) are
+server-only, RLS on, deleted with the card and the restaurant. Triggers on
+`loyalty_visits`, `loyalty_redemptions`, `loyalty_adjustments` and
+`loyalty_cards` (code, goal, steps, round) move `changed_at` and clear
+`pushed_at` in the same transaction, whatever path made the change.
+`walletCardChanged()` — called after a stamp, a redemption, an adjustment and
+a stamp taken back — pushes that card and up to ten other pending passes of
+the restaurant, after the response: an empty APNs push per device (certificate
+auth with the Pass Type ID certificate, topic = Pass Type ID; 410 forgets the
+device) and a PUT of the Google object. Unconfigured it returns before any
+query; a failed push is logged and never fails the stamp. A stamp made by a
+payment or a code reissued from the SQL editor is marked pending and pushed
+with the restaurant's next staff change (a scheduled flush is not wired yet);
+a reissue needs no push to be safe, since the revocation happens in SQL.
+
+Functions: `wallet_pass_issue_v1`, `wallet_register_device_v1`,
+`wallet_unregister_device_v1`, `wallet_updated_serials_v1`,
+`wallet_pass_revoke_v1`, and the trigger helpers `wallet_pass_touch_v1` /
+`_child_v1` / `_card_v1`; contracts in
+`scripts/sql-contracts/wallet.mjs`.
 
 ## Debt currency and reviewed collections (S21)
 
@@ -2292,8 +2822,15 @@ lean on who is trusted with what:
   not, and neither is its page: an account opened on a paid tier still owes
   after a move down, and money owed is always collectable.
 - **A ceiling on every account**, set by whoever opens it
-  (`customer_accounts.credit_limit`). Only a manager or owner moves it, never
-  below what is already owed, and every change is logged.
+  (`customer_accounts.credit_limit`), in the currency the form named
+  (`credit_currency`, sent with the request). Only a manager or owner moves it,
+  never below what is already owed, and every change is logged.
+  `account_set_limit_v1` stores a new ceiling only in the currency the account
+  owes in, or the restaurant's when it owes nothing; a screen that showed
+  another currency reviews again. A legacy ceiling with no currency and no
+  charge history is refused on the next charge (`account_charge_v3`,
+  `ring_pos_account_v3`) until a manager saves it again: it never inherits the
+  menu's current currency.
 - **Account boundaries are checked at the write too.** Table discounts,
   write-offs and their approval requests exclude account orders, even when an
   order kept its table ID. Waived orders never enter account balances or
@@ -2318,9 +2855,12 @@ lean on who is trusted with what:
   "En cuenta", not "No pagado".
 - **Paid whole, any day.** In person: the Accounts page (or the customer's QR,
   scanned there) → "Cobrar", with the same tip chips as the cart, cash or
-  card, through `account_settle()` — one payment row with `account_id` for the
-  whole balance, the tip on the latest order, the orders marked paid, a
-  retried tap answered as the same payment. Online: the statement's "Pagar en
+  card, through `account_settle_reviewed_v1()` — one payment row with
+  `account_id` for the whole balance, the tip on the latest order, the orders
+  marked paid. The request must carry a nonblank `ref` (one per review, kept
+  across retries) and the unpaid order ids the screen showed: a retried tap is
+  answered as the same payment, and the same total over different orders is
+  refused (`orders_changed`). Online: the statement's "Pagar en
   línea" opens `account_checkout_open()`, which snapshots exactly the orders
   owed and holds that debt against another collection until Stripe confirms
   expiry or its verified webhook records payment. The hold names its checkout
@@ -2721,8 +3261,10 @@ settlement reduces totals and writes receipts atomically, once. Concurrently
 collected food cannot be discounted again. The redemption records the discount
 actually used, and any charge not used by the surviving debt is a separate
 refund liability. Receipts cannot exceed the verified charge. Confirmation and
-expiry affect only that attempt's reservation. A pay-now reservation is logged
-before its Stripe page exists and bound to the durable checkout.
+expiry affect only that attempt's reservation. Pay-now checkout commits the
+pending order, coupon and frozen opening attempt together before contacting
+Stripe. A verified completed single-order session with both totals zero goes
+to the kitchen without a payment entry or platform fee.
 
 Fee caps use remaining food principal, including service but excluding existing
 and newly added tips. Splits freeze `food_principal` with their order IDs and
@@ -2829,7 +3371,8 @@ completed refunds whose rounded fee share remains owed. Approved offline queue
 rows survive deletion with the accounting books. Reference purchases save the
 original pack count, compare ingredient/packs/total before replay, and write
 one paid log transactionally through the additive `record_purchase_once_v2`
-RPC (the old route and signature remain deployable); other referenced cost and drawer writes compare
+RPC, reached through `record_purchase_once_v3`, which answers a saved retry
+before comparing the form's pack size (the old signatures remain deployable); other referenced cost and drawer writes compare
 the complete original request too. Legacy references without enough evidence
 are refused for review. Ingredient movement writers lock movement before any
 ingredient row lock or foreign-key insert; product locks still come first as
@@ -2950,9 +3493,15 @@ Order responses carry `version: { adjustmentIds: [...] }`; a reissue supplies
 that version. Empty means the original bill, so later forgiveness cannot change
 its financial values. Omitted means the current statement. Unknown version IDs
 and inconsistent or failed financial reads do not issue a receipt. The prompt
-shares its issued version across email and print. No new table, expiry or
-payment/sign-out restriction is introduced; the version selects saved financial
-facts rather than storing full historical HTML or customer email.
+shares its issued version across email and print. The version selects saved
+financial facts.
+
+Table receipt requests require staff membership in the order's restaurant or
+the approved phone that placed the order or paid for it. A whole-bill card
+checkout records its payer before opening the page. The diner bill keeps the
+shared outstanding orders and shows paid orders only to the phone that placed
+or paid for them. Receipt limits use canonical UUIDs and charge each order
+once per request.
 
 `POST /api/receipt` also accepts `paymentId` for a model-2 slot collection. It
 reads the immutable payment and its paid slots, verifies their restaurant,
@@ -2963,9 +3512,9 @@ currency and time, without reading today's order totals. Both receipt components
 accept that payment identity. The menu remembers the selected parts only when
 checkout returns a card URL, then resolves their payment after Stripe returns,
 including late confirmation. Approved phones poll `/api/receipt/payments` for
-their sitting, including after it closes. A new staff collection offers its
-payment receipt while other parts remain unpaid. The first successful read
-sets a baseline; old payments are not offered on a first visit. Each payment
+their own payments in that sitting, including after it closes. Staff can
+issue a receipt for a part collected in person. The first successful read
+sets a baseline so only new payments are offered on a first visit. Each payment
 is offered once per tab. Simultaneous payments wait their turn, and unshown
 receipts survive a refresh. Failed reads preserve the previous observation.
 The bill sheet and tracker wait while a receipt is open. Receipt memory never
@@ -3172,6 +3721,16 @@ Six isolated jobs use the admin client and the existing locked writers:
   was deleted more than ten years ago and no longer exists. The archive records
   when the accounting copy was made in the deletion transaction. This job runs
   alongside the other jobs within its own time budget.
+- Checkouts retry eligible diner checkouts still `open` more than two minutes
+  after it was made from Stripe, on the connected account it was saved under.
+  A complete, paid session or verified no-cost single order settles through
+  the webhook's own `settleCheckout`. An expired one is given back through
+  `abandonCheckout`. An unbound pay-now attempt replays its frozen key and
+  parameters. After its fixed expiry, an exhaustive provider history read
+  with no matching page frees it. These paths are safe beside a late webhook. A session still open
+  or complete-but-unpaid waits for the next run. This runs alongside the other
+  jobs: production once received no Connect webhook at all, and a diner who
+  had paid online was shown "No encontrado" and a pay QR (2026-12-01).
 - Stock calls `recover_stock_reservations` across restaurants. SQL keeps its
   one-hour grace period, checks that no order owns the reservation, and releases
   at most one orphan per call, at most ten calls per invocation.
@@ -3180,6 +3739,9 @@ Six isolated jobs use the admin client and the existing locked writers:
   currency and exact amount must match before the existing finish functions
   record the result. Recovery never starts an attempt or creates a refund.
   Successful evidence enqueues the existing fee reconciliation path.
+- Checkout and saved refund recovery set aside a row on its third consecutive
+  failure. The run reports it in `needs_review`, and later scheduled runs skip
+  it. An attempt that returns without throwing clears the failure streak.
 - Fees drain the existing charge queue through the same frozen-account lookup,
   generation checks and provider requests as Bills.
 - Linked subscriptions for locally locked or past-due restaurants are read
@@ -3190,6 +3752,12 @@ Six isolated jobs use the admin client and the existing locked writers:
   same way the webhook would. A failed Stripe read changes nothing. Paid
   tiers with no stored period end (synced before the column existed) are read
   once, a page per run, to store it.
+  Paid access follows settled invoice lines for the current tier and service
+  period. Subscription and invoice events refresh that evidence. Stripe trials
+  and renewal grace remain available. A bounded pass also checks completed
+  subscription Checkouts for known customers with no linked subscription. It
+  verifies the customer, restaurant, payment and any tier assignment before
+  linking the contract through the same transition.
   Recovery cannot relink a subscription that an admin has since replaced.
 - Dispute events still pending or in error are refreshed; after ten failed
   attempts an event moves to `review`, which recovery no longer polls and
@@ -3222,10 +3790,10 @@ invocation, including unchanged sales, payment and stock records. Set
 `CRON_SECRET` in the dev server environment for that authorized case. Cron
 setup follows [Vercel's authorization contract](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs).
 
-## Legal texts (13 Nov 2026)
+## Legal texts (13 Nov 2026, updated 19 Dec 2026)
 
 The terms and the privacy notice (`src/lib/legal/*.json`, version
-`2026-11-13`) were reviewed against the LFPDPPP of 20 March 2025 (authority:
+`2026-12-19`) were reviewed against the LFPDPPP of 20 March 2025 (authority:
 Secretaría Anticorrupción y Buen Gobierno), the LFPC, the Código de Comercio and
 the Código Civil Federal. What they now say the app does: the restaurant is the
 merchant of record and bears chargebacks; our per-order fee is flat, capped at
@@ -3234,7 +3802,9 @@ not on a chargeback; published prices are what is charged, IVA included; the
 restaurant is the data controller for diners, customer accounts and staff, and
 TableTap the processor with Supabase (Oregon), Vercel (Portland), Resend and
 Stripe as sub-processors; the deletion archive is kept blocked for ten years
-and then deleted (no purge job yet). Placeholders for the legal identity are
+and then deleted (`purge_expired_accounting_records`). Since 19 Dec they also
+cover factura requests (fiscal data and files deleted 90 days after the
+request is resolved), pickup contacts and Saldo. Placeholders for the legal identity are
 listed in `docs/before-launch.md` §6. Gaps between these texts and the code are
 in `loop/reviews/legal-review-20261113.md` (tabletap-release checkout).
 
@@ -3249,17 +3819,59 @@ Restaurant deletion archives it with the accounting records for ten years.
 The acceptance previously stored on each restaurant is backfilled without
 guessing its user or text hash. Current acceptance fields remain on the restaurant.
 
-Self-serve signup creates an unconfirmed auth user and a restaurant with
-`owner_signup_pending = true`. The verification screen offers resend and sign-in;
-it does not sign the owner in with the password just chosen. The server callback
-accepts the email token hash or a PKCE code and opens `/signup/complete`.
-`complete_owner_signup_v1` checks `auth.users.email_confirmed_at` and the address
-recorded with terms acceptance under the pending restaurant lock. Only then does
-it clear pending and start the existing 30-day Servicio trial. Repeated completion
-does not extend the trial; existing owners and staff pass through unchanged.
-A mail failure keeps the pending account available for resend. Supabase must have
-email confirmation enabled, a server-side token-hash confirmation template and
-the callback URL allowed. No SQL or Auth configuration has been applied by this fix.
+Self-serve signup collects the restaurant name, email and terms acceptance.
+For a new address it stores a server-only `pending_signups` row with hashes of
+the normalized address and confirmation token. The payload holds the signup
+details and terms version and hash. The row expires after 24 hours, and an
+hourly job clears expired rows. The request creates no Auth user or restaurant.
+
+Resend sends the confirmation email in the signup language from the shared
+TableTap sender. Requests for addresses already registered receive sign-in and
+password-reset links by email. Both cases return the same HTTP 200 response,
+independent of mail delivery. The verification screen can resend a live
+signup link using its original deadline. Signup and resend each allow five
+requests per IP per minute.
+
+The confirmation link carries the token in its fragment. The page asks the
+owner to choose a password and spends the token on submit. Auth creation,
+restaurant and terms provisioning, trial activation, and consumption of the
+pending signup commit together. The email is confirmed, and the 30-day
+Servicio trial begins when the restaurant opens. The owner can then sign in.
+Existing in-flight Supabase confirmation links and `/signup/complete` still
+work for signups from before this flow. Auth resends a legacy signup link
+only for an unconfirmed login linked to a pending owner signup with the
+same address. Disable **Allow new users to sign up** in hosted Supabase Auth.
+TableTap creates owners and staff through the server's Auth admin API.
+
+The restaurant name is 1 to 80 characters after trimming, at signup, on the
+settings rename and on admin-created founding owners (`RESTAURANT_NAME_MAX`);
+the database's `restaurants_name_length` trigger enforces it on inserts and
+name changes. Existing longer names remain usable on other updates. If a
+pending signup already has a longer name, the verified link accepts a
+corrected name along with the new password in the same provisioning transaction.
+An unconfirmed login that nothing vouches for (never confirmed or invited, no
+staff seat, no owned restaurant, not a platform admin, older than a minute) is
+what public signup used to leave behind. Signup request and confirmation
+release it through `release_stale_signup_login_v2` under a lock on the address.
+Staff creation marks the login in Auth app metadata immediately. The
+reservation protects it for 24 hours while the seat commits, and the seat
+and Auth invitation then protect it independently.
+Signup and resend share one mail ceiling per inbox (one per 10 minutes, three
+a day). The inbox is the canonical form of the address (`canonicalInbox`:
+lowercased, `+tag` removed, Gmail dots removed and googlemail mapped to gmail,
+domain in punycode). Resend checks eligibility for the exact address before
+charging the shared inbox. Mail is stored and sent to the address as typed.
+
+Password recovery goes through `POST /api/password-reset { email }`, never the
+browser's Supabase client: Supabase rate-limits and mails only existing
+addresses, so its answers told a script which addresses have accounts. The
+route allows five requests per IP per minute. Each well-formed request within
+that limit receives the same `200 { ok: true }`. After the response, it finds
+the exact address before charging its separate canonical inbox budget and
+uses the server client to send the standard Auth reset email. When a recovery
+or invite link is verified, the callback binds the reset page to the user and
+session from that link. `POST /api/password-reset/confirm` compares that
+binding with the authenticated request session before updating the password.
 
 Mixed-station combos keep one priced line and one bill. Each component stores its
 verified preparation facts; the board, detail, paper and station-ready writer use
@@ -3321,6 +3933,11 @@ the original connected account; out-of-order event payloads never establish
 status or money. Each provider balance transaction is recorded once, with its
 signed principal, fee, net, currency, fee details and provider date. Provider
 transaction identity and monetary evidence cannot be overwritten by a retry.
+A dispute that arrives before its checkout settled matches no sale and is kept
+as review with its event done; when settlement binds the PaymentIntent
+(`adopt_settled_intent_v1`), the latest event of every review dispute on the
+same account, livemode and intent goes back to `pending`, so the worker
+re-reads it and puts its money in the restaurant's books.
 
 `stripe_disputes`, `stripe_dispute_movements` and `stripe_dispute_events` have
 RLS, service-only access, composite tenant references and Stripe identities
@@ -3486,14 +4103,19 @@ effective client/service roles alongside catalog privileges.
 
 ## Visit-card ticket email screens (11 November 2026)
 
-A diner can optionally link an email while making their visit card or later
-from `/rewards`. Each link or replacement asks for explicit consent and links
-to the privacy notice. There is no confirmation-link step. The diner's own
-card read supplies their full `email`; the staff-only card-email read supplies
-the server's role-filtered address (masked for waiter/cashier, full for
-owner/manager). Staff can change or remove it after scanning, stamping,
-looking up or attaching a card. The same address can be saved on several cards
-without identifying any other card.
+A diner can optionally request to link an email while making a visit card.
+Later changes and removal from `/rewards` require the phone's card-owner
+secret. Front-of-house staff can still make changes after scanning, stamping,
+looking up or attaching a card in their restaurant. Each staff change is
+recorded in the activity log.
+
+Each link or replacement asks for explicit consent and links to the privacy
+notice. A new address receives one confirmation email per pending request.
+The link lasts seven days and requires a button press from the opened page.
+The previous active address keeps receiving tickets until confirmation. Removing
+the email from the card also cancels its pending request. Card reads report
+the active address, masked for diners and waiter/cashier and full for owner
+and manager. Cards can independently link the same address.
 A bill need not expose the full bearer code: staff can scan the card to edit.
 
 An attached card's email makes tickets automatic. The till and whole-table
@@ -3515,12 +4137,9 @@ to that public link; it removes the same saved address and consent. Page loads d
 nothing, so mail scanners cannot unsubscribe a diner by opening a link. Missing links and failed requests have distinct
 messages. All new copy is available in Spanish and English.
 
-These client screens consume the card-email server contract implemented in
-parallel. In particular, `/api/rewards` must return the bearer's full `email`,
-and `/api/loyalty/attach` should include the role-filtered `card.email` for an
-immediate collection notice. An absent projection remains unread in the UI;
-it does not claim the card has no email. Server grants, consent enforcement
-and delivery are outside this client change.
+The card-email and attach endpoints report the active address for collection.
+An absent projection remains unread in the UI. Pending addresses stay out of
+the ticket outbox.
 
 ### Second-pass collection consistency (2026-11-13)
 
@@ -3550,7 +4169,9 @@ the preview and `/api/split/pay` use the same capped amount. The server refuses
 percentage requests before reserving a fee and retains support for zero-tip
 payment. A retry reuses its original checkout only when its saved tip and total
 match the current exact choice. Saved-principal legacy splits and model-2 slots
-retain percentage tipping. This fallback changes no historical rows or schema.
+retain percentage tipping. New locks save `food_tip_principal` by summing the
+food still owed on each frozen order after collections, and the preview and
+payment route use it for percentage tips when present.
 
 ### Listbox rows in browser audits
 
@@ -3592,14 +4213,21 @@ A platform admin can schedule a positive plan price at least 30 full days ahead.
 
 **Price changes, end to end.** The recovery job `price_notices` emails each
 queued owner (Spanish; current price, new price, the date), saving the exact
-message before sending so a retry sends the same one. `price_moves` then moves
+message and claiming it against the current owner before sending. A definite
+refusal allows a new message for a new owner. An uncertain delivery retains
+the same recipient and key for retries within the provider's deduplication
+window. Ownership changes and older uncertain sends require reconciliation.
+`price_moves` then moves
 each notified subscriber through a Stripe **subscription schedule**: today's
 price until the first renewal on or after the later of the effective date and
 30 days after the notice was sent, then the new price with no proration.
 Stripe bills it at that renewal, whenever the job runs; nobody pays a new
 price without a month's notice. Subscriptions set to end, non-monthly, or
-already on a schedule are skipped with the reason recorded; overdue ones are
-retried later. Founding-price restaurants are never queued, so never moved.
+already on another schedule are skipped with the reason recorded. The worker
+rechecks the live tier and founding eligibility under the billing claim and
+resumes an interrupted TableTap schedule. An owner who changes tier confirms
+the displayed price and supersedes the previous tier's pending move. Overdue
+subscriptions are retried later.
 `price_catalogue` changes the plan's catalogue price for new subscriptions
 once, at the effective date. The admin panel's "Precios de los planes" section lists each paid plan's
 price and any scheduled change (with owners told of queued), and schedules a
@@ -3618,8 +4246,9 @@ Each Stripe webhook endpoint (platform and connect) also has a tile: when it
 last accepted a signed event, red if it never has or has accepted none for 7
 days. The last refusal and its reason (no secret, invalid signature) show
 beside it but never turn it red, since anyone can send one; refusals are
-written at most once a minute per server. `readStripeEvent` records both in
-`webhook_heartbeats` (service-only); a failed record never stops the event.
+written at most once per minute per endpoint on each server.
+`readStripeEvent` records both in `webhook_heartbeats` (service-only) after
+the webhook responds, with a short write deadline.
 A failed health read shows "unavailable" instead of taking the console down.
 
 ### Database behavior probes
@@ -3634,3 +4263,1097 @@ cannot connect or never starts fails the gate, and the runner ends with one
 money path. The journal race and RLS before/after equivalence probes stay
 separate: the first commits fixtures, the second needs a baseline from before
 the schema change.
+
+## Daily digest: extra recipients (25 November 2026)
+
+Besides the owner (and managers who opt in), the owner can send the daily
+digest to up to five outside addresses from Settings → "Resumen diario por
+correo" (owner only; managers neither see nor change them). Adding an address
+sends one confirmation email; nothing else goes to it until its holder presses
+"Sí, quiero recibirlo" on `/digest/confirm` (link valid 7 days, resendable).
+Every digest carries that address's own stop link (`/digest/stop`, a button,
+so mail scanners change nothing). Unconfirmed addresses are deleted after 7
+days by an hourly pg_cron job. Stored in `digest_recipients` (server only; the
+confirm token is kept hashed; the limit is counted under the restaurant's row
+lock in `add_digest_recipient_v2`, which also rechecks the caller's owner or
+co-owner role under the same lock used for ownership transfers). Confirmed
+addresses receive the digest in the owner's saved language under the same
+daily claim, even when the owner has opted out. A mail client can also submit
+the one-click unsubscribe form for that address. Privacy notice version
+2026-11-25.
+
+### Diner admission and preparation cycles
+
+The first phone to start a card checkout at an empty table is provisional. It
+can follow its own order and get its receipt. Staff approval or a verified
+positive payment on that phone's own order grants shared sitting access and
+permits pay-later orders. In the waiter pad, front of house can issue a
+one-use code that expires after five minutes and admits a diner directly to
+that sitting, including when the public waiting queue is full.
+
+A sitting stays open while a pay-now order remains unresolved. Both age-based
+openers serialize with order creation on that sitting. Order-board and pickup
+moves compare the status and preparation revision together. Sending a ticket
+back starts a new revision so a handoff queued in an earlier cycle cannot
+finish it.
+
+## Low-inventory email (backlog 117)
+
+Owners and managers can turn on a separate inventory email in Settings. It
+starts off. They choose products, ingredients, low stock or all tracked
+inventory, a local send hour (07:00 by default), and days of the week (every
+day by default). An enabled schedule needs at least one selected section
+included in the plan. A downgrade that leaves no eligible section pauses
+delivery. A locked subscription pauses delivery and lets the owner turn
+the email off while keeping the saved schedule.
+
+The list holds up to ten active addresses. Enabling with no recipient records
+adds the verified owner's address, which is confirmed at once because it
+already receives the account's mail. Every other address, team logins
+included, confirms from its mailbox within seven days: Auth's verified flag is
+no proof of the mailbox, since a platform admin can create a login already
+marked verified. Unsubscribing or removing an address keeps a stopped record
+and frees its slot. Re-adding a stopped address or an expired invitation sends
+a fresh confirmation link and gives the address a new unsubscribe token, so an
+old forwarded report cannot stop the new subscription. Adding an address holds
+the adder's staff row until the insert commits, so a demotion in between makes
+the add refuse.
+
+Products qualify as low at or below the restaurant's stock threshold. Product
+use is the past 14 days of paid, noncancelled orders, kitchen mistakes and
+staff meals. Ingredients use the stock screen's purchase suggestions and the
+same use. Neither counts what spoiled or went unsold. Each section ranks items by estimated days remaining
+and gives a buy-by date one day before projected depletion, rounded down and
+clamped to today. Days remaining are clamped at zero even if an estimate shows
+a negative balance. An ingredient without a count shows an unknown balance.
+Items unused in the past 14 days appear last.
+
+Recovery checks for due schedules and retryable claims on each idle probe.
+Yesterday's failed or stale claim is retryable before 03:00 restaurant time.
+Recovery skips suspended restaurants, rechecks settings, plan entitlements
+and mailbox confirmation before each send, and verifies that each
+login-confirmed mailbox still belongs to the current owner or team member.
+Each provider acceptance is recorded by restaurant, local report date and
+lowercase address. Retries skip addresses already recorded and reuse the
+same provider key for each outstanding mailbox. Low-stock-only reports with
+nothing to report are suppressed. Both the confirmation and stop pages require
+a POST. Each message also carries a one-click unsubscribe for its own address.
+
+## Facturas (CFDI requests)
+
+TableTap collects factura requests and hands the documents back; it does not
+stamp CFDIs. The restaurant issues the factura in its own SAT or PAC system,
+uploads the PDF and XML, and the records support delivery to the customer.
+Available on every plan. PR 1 added the schema and RPCs. PR 2 added the
+public intake, ticket links and form. PR 3 adds staff processing, document
+uploads, monthly CSV and scheduled storage deletion. Customer email delivery
+is separate integration work.
+
+`POST /api/facturas/requests` accepts a restaurant id, fiscal details,
+locale, and either a signed `ticketToken` or a typed purchase reference.
+Manual submissions receive a generic acknowledgment. Ticket replays also
+receive that acknowledgment by default. The intake form opts into the claimed
+status when submitting a verified ticket. `POST /api/facturas/resolve` accepts the signed ticket token and
+returns the restaurant name, printed folio, local settlement date, order
+total, currency, and whether the online window is open. Only the server
+signs tokens, which bind one restaurant and the receipt's ordered order ids.
+Both routes are rate limited and send private, non-cacheable responses.
+
+Paid receipts link to `/r/[restaurantId]/factura` from the diner receipt
+prompt, PDF, and email. The signed link resolves the purchase before showing
+fiscal fields. Split receipts and offline copies use manual intake, which
+accepts the receipt folio, local purchase date, total, and currency.
+
+Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
+is server-only: RLS on, revoked from `anon` and `authenticated`, every child
+row tied to its restaurant by a tenant-qualified foreign key.
+
+- `cfdi_requests`: source (`ticket` from a ticket link, `manual` typed by
+  the customer from the restaurant QR, `assisted` recorded by staff), status,
+  a hand-typed purchase reference (folio, date, amount, currency — required
+  for `manual`), rejection reason, folio fiscal (`cfdi_uuid`, unique per
+  restaurant), locale, and `needs_review` when staff must decide.
+- `cfdi_claims`: which orders a request covers. `order_id` is unique, so an
+  order belongs to at most one open or issued request.
+- `cfdi_request_private`: the customer's RFC, legal name, fiscal CP,
+  régimen, uso CFDI and optional email, in a row of its own so it can be purged.
+- `cfdi_files`: the uploaded PDF (≤ 5 MiB) and XML (≤ 1 MiB), one of each,
+  by derived storage key, SHA-256, upload ID and, for the XML, the folio
+  fiscal its timbre carries (`stamp_uuid`). The server key may read it; every
+  write goes through `cfdi_record_file_v1`.
+- `cfdi_events`: who did what and when; no personal data.
+- `cfdi_purge_queue`: storage keys of purged documents waiting to be deleted.
+- `cfdi_upload_reservations`: keys handed out for uploads not finalized yet,
+  with an expiry. No foreign keys and no access for any key.
+
+Statuses: `new → in_progress → issued`, and `rejected` from either open
+state with a reason the customer reads. `issued` needs both files uploaded
+through the finalizer and the folio fiscal, which must match the XML's timbre
+(`stamp_mismatch` otherwise). A rejection deletes the request's claims, so the
+customer can send a new request for the same purchase. Both resolved states
+are final. The stored values are English; the UI shows them as Nueva / En
+proceso / Emitida / Rechazada (the i18n keys come with PR 2 and 3).
+
+Who may submit. A `ticket` request is trusted with the order set it names
+because the route (PR 2a) accepts only a signed ticket link and passes exactly
+its orders; the database cannot tell a guessed order id from a real receipt.
+A `manual` request is the customer typing folio, date, amount and currency.
+An `assisted` request takes the signed-in staff login, and `cfdi_submit_v1`
+checks inside the transaction that it may manage facturas (`forbidden`
+otherwise), because assisted requests skip the cutoff.
+
+`cfdi_submit_v1` locks the orders and checks that every one exists, belongs
+to the restaurant, is settled (paid, not written off, not cancelled, not a
+pending till sale, total above zero) and is not already claimed, so two submits
+for one sale cannot both succeed (`claimed`). Online intake for a purchase
+closes at local midnight on the first day of the next month
+(`restaurants.timezone`), read with `clock_timestamp()` so a submit that waited
+on a lock across midnight sees the new month. The month comes from the ledger
+alone (`cfdi_sale_month_v1`): every payment attributable to the orders, by
+allocation or by the payment's own order. When an order has no attributable
+payment (pooled legacy account collections) or the payments fall in more than
+one local month (installments, or orders paid in different months), nothing is
+guessed: the request is recorded with `needs_review` and staff decide. A typed
+request is filtered by the month of its typed date. Staff (`assisted`) may
+record a request after the cutoff.
+
+A typed request reserves nothing until staff match it (`cfdi_match_v1`): the
+orders go through the same lock and unique claim as a ticket, and a customer's
+typed request sent after the real sale's month closed answers `closed`. A
+request with no claimed orders cannot be issued (`unmatched`).
+
+`cfdi_transition_v1` locks the request and rechecks inside that lock that
+the caller is the owner or a staff `owner`, `manager` or `contador`, holding
+their staff row for share (`cfdi_may_manage_v1`). Issuing locks the claimed
+orders and checks them again. A sale
+cancelled, written off or returned to zero since the request answers
+`sale_changed` and flags the request for review. A folio fiscal already on
+another request answers `uuid_taken`, decided by the unique index so two
+concurrent issues cannot both pass. Every function locks the restaurant row
+first, then the request, the staff row and the orders, the order
+`admin_delete_restaurant` uses.
+
+`cfdi_files` keys are derived from the restaurant, request, kind and upload ID.
+A CHECK binds each row to its own tenant's object and also accepts legacy keys.
+An upload is two calls to `cfdi_record_file_v1` around the storage write: the
+first reserves a fresh key for 15 minutes (or answers `stored` when the same
+file is already recorded); the second, under the request's lock, checks the
+reservation is live and the object is in the bucket, writes the row and
+releases the reservation. Only an `in_progress` request takes files, a
+recorded file is never swapped for a different one (`file_conflict`), and a
+refusal after the upload expires the reservation so the purge removes the
+object. Legacy rows (no upload ID, written before PDF/XML validation) do not
+count towards issuing; uploading again replaces them once and queues the
+legacy key.
+Resolving a request sets `purge_after` to 90 days later. `cfdi_purge_v1` deletes the fiscal data
+whose time is up, marks the request's files `purged_at`, and queues their
+storage keys in `cfdi_purge_queue` (no foreign keys, so a pending deletion
+outlives the request) for the server to delete from the bucket; the request,
+its claims and its history stay, with a `purged` event. `cfdi_events` is
+append-only through the functions: the server key may only read it.
+
+**Contador role and stored documents (PR 3 schema).** `contador` is a staff
+role that the staff dashboard limits to invoices. `cfdi_may_manage_v1` admits
+it and `works_at` excludes it. Issued PDF and XML files live in the private
+`cfdi-files` bucket, accessible by the server key. The 90-day purge and
+restaurant deletion queue registered files and both legacy keys; expired
+upload reservations also enter the queue. The daily Vercel cron calls
+`cfdi_purge_v1` and deletes queued objects through the Storage API before
+marking their entries complete.
+
+### Staff dashboard
+
+Owners and managers open Facturas from the dashboard on every plan. The
+planned accountant login (`contador`) opens the same screen and can export
+its CSV. Its drawer and dashboard home lead to Facturas, and the ordinary
+operational page and API guards exclude it. The staff picker continues to
+offer the roles supported by the current database. Staff reads and writes
+take the restaurant and user from the verified session. They require
+`cfdi_may_manage_v1` and scope every query by that restaurant. Staff API
+requests are rate limited per restaurant and user. Invoice detail and order
+search share a separate allowance. Refused API callers have an IP quota.
+
+The inbox filters requests by status and flags those requiring review. The
+detail shows fiscal identity while retained, the submitted reference,
+matched orders and the latest request events first. A staff member can search
+for settled orders using printed order or payment codes and select which
+orders to match. The match RPC checks the real purchase and the cutoff.
+Start, issue and reject use the transition RPC. Rejections require a reason.
+Issuing requires both validated documents, matched orders and a fiscal UUID
+that matches the stamp in the uploaded XML.
+
+Staff upload each file separately during processing. The private
+`cfdi-files` bucket stores each upload under its own derived key. The server
+checks the PDF header, trailer and cross-reference section, parses the CFDI
+XML with document types disabled, and records SHA-256 and byte count. Each
+upload reserves cleanup before sending bytes. Finalization locks the request
+and rechecks staff authority and processing status. Identical retries succeed
+for a registered upload. Different bytes require a new request after a validated
+upload is registered. In-progress legacy uploads require revalidation. The
+file route returns 413 above 5 MiB for PDFs or 1 MiB for XML. On Vercel, the
+full PDF limit requires the larger project request allowance.
+
+The CSV lists requests received in the restaurant's current calendar month,
+across all statuses. It includes the shopper's reported sale reference,
+workflow status, fiscal UUID and the retained RFC and legal name. Purged
+identity fields are blank. Responses are private and non-cacheable. Free
+text that starts with a spreadsheet formula prefix after Unicode normalization
+receives a visible `_ ` prefix in the CSV.
+
+## Order ahead (pickup)
+
+A customer orders from the restaurant's link, pays online, and collects at
+the counter as soon as the food is ready. Owner decisions (2026-12-09):
+Servicio, Casa and Grupo only (`plan_limits.allows_pickup`, `can(limits,
+"pickup")`); prepaid online only; ASAP only, 20 minutes' preparation by
+default; the ready notice is the tracker page plus an optional email (no
+SMS); after a 30-minute grace a manager decides any no-show refund. It ships
+in six PRs. PR 1 (data, entitlement, compatibility) adds nothing a customer
+can reach in production: public intake stays off through PR 5, and every normal
+restaurant starts switched off. The PR 6 development mock seed is the explicit
+gate fixture exception described below.
+
+Data model (`supabase/schema.sql`, section "Order ahead (pickup), PR 1 of 6").
+Every new table is server-only: RLS on, revoked from `anon` and
+`authenticated`, granted to `service_role`.
+
+- `orders.fulfilment`: `standard` (default, every existing row) or `pickup`.
+  It never changes (`keep_order_fulfilment` trigger). A pickup has no table,
+  table label, sitting or account (`orders_pickup_shape`), and is prepaid:
+  never written off, and paid whenever it is live, i.e. not `pending_payment`
+  or `cancelled` (`orders_pickup_prepaid`).
+- `order_pickups`: the pickup's progress, no personal data — status
+  (`awaiting_payment → confirmed → ready → picked_up`, or `no_show`,
+  `cancelled`), the frozen `prep_minutes` and `promised_at`, and when each
+  step happened. Its key `(restaurant_id, order_id, fulfilment)` references
+  `orders`, so it can only hang from a pickup order of its own restaurant.
+- `order_pickup_private`: the customer's name, optional email and optional
+  phone, in its own row to be purged 30 days after resolution
+  (`purge_after`). Read through `pickup_contact_v1(restaurant, user, order)`,
+  which answers only the owner, a manager or a cashier of that restaurant.
+- `restaurant_pickup_settings`: `enabled` (false) and `prep_minutes` (20,
+  5–120). No row means off. `pickup_available_v1(restaurant)` is the tier
+  flag (an expired trial counts as Carta) and the switch together; the
+  checkout PR adds pause, hours, a serving menu and Connect at write time.
+
+Compatibility. A pickup has no table, so it looks like a counter order to
+every reader that asks only for `table_id is null`. Because it is prepaid,
+every reader of debt — open bills, counter and table collection, bill
+discounts, write-offs, account debt, the pay-later quota
+(`counter_pay_later_full`) — already leaves it out by asking for unpaid,
+live orders, and the database refuses a pickup that would be anything else.
+The counter readers also exclude it by name (`fulfilment <> 'pickup'` in
+`fetchCounterBill`, `readDiscountableBill`, `/api/table-payment`,
+`/api/bill/write-off`, the open-bills screen and `unpaidOrders`), and the
+till's settlement (`settle_orders_v2`) refuses it with `not_owed`. Its
+payment is a card payment like any other: revenue, the ledger
+reconciliation and receipts count it. Walk-ins and orders whose table was
+deleted are `standard` and behave as before.
+
+Checkout and settlement (PR 2; section "Order ahead (pickup), PR 2 of 6").
+The customer, settings and tracker screens are PR 3 (below).
+
+- Settings. `POST /api/settings` takes `pickup_enabled`, `pickup_prep_minutes`
+  (clamped to 5–120) and `pickup_hours` (the menu-schedule shape, in the
+  restaurant's time zone) and saves them in `restaurant_pickup_settings`
+  (`src/lib/pickup-settings.ts`). The owner sets all three; a manager may
+  switch it and change the time, not the hours. Switching on needs the tier,
+  live hours and card payments; switching off needs nothing. The database
+  refuses `enabled` without live hours (`restaurant_pickup_settings_hours_live`).
+  Unlike a menu, no hours means closed.
+- Intake. `pickup_intake_v1(restaurant)` answers null when a pickup can be
+  taken now, or `off` (tier, switch, hours or card payments), `paused`
+  (orders paused, suspended or closing) or `closed` (outside the hours, by
+  the same evaluator as menu hours). The checkout route asks it before
+  reserving anything; the writer asks it again under the money lock.
+- Checkout. `POST /api/checkout` with `fulfilment: "pickup"` and `pickup:
+  { name, email?, phone? }`. Refused with a table, with pay later, without a
+  name or with an email or phone that is not real (`src/lib/checkout/pickup.ts`),
+  and with a restaurant id that is not a hyphenated UUID; the canonical
+  lower-case id is used from then on, so another spelling never opens another
+  allowance. Ten attempts per address per restaurant in ten minutes (fails
+  closed). It prices like any card order and refuses a total of zero;
+  Stripe's cancel URL adds `&pickup=1`. Settlement tells a pickup by its
+  order's `fulfilment`, never by Stripe metadata. The retry scope adds only
+  `pickup:asap`, never who collects it (`orders.request_scope` is readable by
+  staff and outlives the purge); a retry naming somebody else is refused
+  against `order_pickup_private`. `create_pickup_order_v2` writes, under the
+  money lock, the pending order (fulfilment `pickup`, no table, sitting or
+  account, `customer_name` = the pickup name, as counter orders keep it), its
+  stock and coupon, the frozen Stripe request on the restaurant's own
+  connected account, the `order_pickups` row (`awaiting_payment`, the
+  preparation time, promised now + that time, and `client_key`, the pickup
+  limiter's keyed hash of address and restaurant) and the contact. At most 2
+  pickups per client and 20 per restaurant await payment at once (owner
+  2026-12-10). `create_pickup_order_v1`, which had no client cap, reached dev
+  before review and now refuses to run.
+- Settlement. The payment is the single-order card payment every counter card
+  order uses (`settle_single_card_order_v1`): one card payment against the
+  order, `paid = true`, status `received`. Marking it paid confirms the pickup
+  in the same transaction (`confirm_pickup_payment` trigger): `confirmed`,
+  and the promise moves to payment + preparation time if that is later.
+  Webhook and recovery replays change nothing. An open page is honoured even
+  if pickup was switched off since. Expiry deletes the pending order
+  (`abandon_pay_now_order_v1`), and its pickup and contact rows go with it.
+- Money. `pnpm money` checks that every pickup order has its progress row,
+  that `awaiting_payment` means an unpaid pending order and every later state
+  a paid one, and that every paid pickup is covered by a card payment of its
+  own (`scripts/money-pickup.mjs`). Every reader of `orders.paid` sees a paid
+  pickup exactly as a paid counter card order: revenue, receipts and the
+  ledger count it, and no bill, split, account or collection path reaches it.
+
+Customer and settings screens (PR 3; no schema).
+
+- Settings. `PickupCard` ("Recoger en el local") in Settings → Operación,
+  read from `restaurant_pickup_settings` by the settings page (no row = off,
+  20 minutes, no hours). The owner switches it, sets the preparation time
+  (saved when the field is left, 5–120) and edits the hours with the menu's
+  `ScheduleDialog`; a manager sees the switch and the time, and the hours
+  read-only (the route refuses `pickup_hours` from a manager with
+  `settingNotAllowed`). Off the tier the card shows `PlanLock` ("Pedir para
+  recoger viene con …") and only a switch left on can be turned off. Every
+  refusal (`pickupNeedsHours`, `pickupNeedsCard`, the plan) is the route's
+  own message, and the switch goes back.
+- Entry. Only `/r/[restaurantId]` asks `loadPickupOffer`
+  (`src/lib/pickup-offer.ts`: `pickup_intake_v1` null, then the prep minutes
+  and hours); a table QR, found or not, never offers pickup, and neither does
+  Caja's read-only menu. A failed read hides the choice. The cart then shows
+  "¿Cómo lo quieres?" — "Aquí en el local" (chosen) or "Para recoger"
+  (`PickupChoice`). Choosing pickup asks a required name ("Nombre de quien
+  recoge"), shows the pickup hours, "Listo aproximadamente a las …" (now +
+  prep, the restaurant's clock), the optional email and phone with the
+  `pickupReady.*` hints, the no-show notice (30 minutes after it is ready,
+  then the restaurant decides any refund) and the 30-day deletion line
+  (`PickupDetails`). Only the card button remains: no counter, no pay later.
+- Request. `useCheckout` sends `fulfilment: "pickup"`, `pickup: { name,
+  email?, phone? }`, `tableId: null`, `payLater: false` and no
+  `customerName`. Email and phone stay in memory (`usePickupMode`): never in
+  storage or the address; the name is remembered as a counter order's is.
+- Return. Stripe's cancel URL carries `&pickup=1`; the menu reopens the cart
+  in pickup mode only while pickup is still open (`returnsToPickup`), then
+  takes the parameter out of the address.
+- Checks. `pickup-mode.spec.ts`, `useCheckout-pickup.spec.ts`,
+  `cart-pickup.react-component.spec.tsx`, `pickup-role-split.spec.ts`. The PR 6
+  development mock seed enables all-day pickup with the default 20-minute
+  preparation time. The demo has no card processor, so `pickup_intake_v1` still
+  answers off; `layout`, `promises` and `api` lend it a fake account for the
+  checks that need intake open and take it back. Production mock seeding keeps
+  pickup off. Two paid, card-backed demo pickups (ready and picked up)
+  have obviously fake private contacts; the ready progress row is inserted
+  before its private contact, so it cannot enqueue a demo ready email.
+
+Kitchen, handoff and no-shows (PR 4; section "Order ahead (pickup), PR 4 of 6").
+Production intake stays off through PR 5.
+
+- Handoff reference. Every `order_pickups` row gets `handoff_ref`, five
+  characters from `ACDEFHJKMNPRTUVWXY34679` (`assign_pickup_ref` trigger),
+  unique among the restaurant's unresolved pickups (`order_pickups_active_ref`).
+  It is random, not derived from the order id, which is the customer's tracker
+  credential. The tracker (PR 3) shows it; the counter matches it.
+- The pass. `kitchen_tickets` carries `fulfilment`, `pickup_ref` and
+  `pickup_promised_at` (`sync_kitchen_ticket_v3`, which replaces v2 on the
+  `orders_sync_kitchen_ticket` trigger). An unpaid pickup never gets a ticket
+  (and `orders_pickup_prepaid` already keeps one out of the live statuses).
+  The board card says "Para recoger", the reference and "Para las HH:MM" on the
+  kitchen's feed; the staff feed (`orders`) has only the label. A ready pickup
+  card offers no "Entregado": it reads "Se entrega en caja". The printed kitchen
+  ticket prints "Para recoger · ref · name" and "Para las HH:MM", never a contact.
+- Status. `sync_pickup_status` follows the order: `ready` when the order is
+  ready (the board, or the last station through `mark_station_ready_v2`), back
+  to `confirmed` (ready_at cleared) when a plate is sent back, `cancelled` when
+  the order is cancelled (its refund is the cancellation's, through
+  `prepare_order_refund_manager_v1`). Completion is written only by the two
+  functions below: `guard_pickup_completion` refuses `status = 'completed'` on a
+  pickup unless the transaction names it in `tabletap.pickup_writer`, so the
+  board's PATCH (which also answers `apiErr.pickupHandoffOnly` first), a
+  waiter's delivery and `complete_when_paid` (now standard orders only) never
+  complete one. A return on a picked-up pickup leaves its status alone; the
+  refund is in `order_adjustments`.
+- Handoff. `POST /api/pickups { ref }` (owner, manager, cashier:
+  `actingCounter`) calls `hand_over_pickup_v1(restaurant, user, actor, ref)`:
+  money lock, the role reread (`pickup_staff_role_v1`, restaurant row FOR
+  SHARE), then the order and pickup rows FOR UPDATE — the order every
+  cancellation and return takes, so a handoff and a refund never both win.
+  Only a paid, ready pickup: `picked_up`, `picked_up_at`, `picked_up_by`, the
+  order `completed`, a `picked_up` user log. A repeat answers `handed` with
+  `replay: true`; a cancelled one `inactive`, a no-show `resolved`, one still
+  cooking `not_ready`, an unknown reference 404. No plan check.
+- No-show. `POST /api/pickups/no-show { orderId, decision: refund|keep,
+  reason, ref }` (owner or manager) calls `resolve_pickup_no_show_v1`: same
+  locks; only a paid, ready pickup, 30 minutes after the later of
+  `promised_at` and `ready_at` (`early` with `dueAt` before). The order is
+  completed and the decision recorded apart from the status
+  (`no_show_by`, `no_show_decision`, `no_show_reason`, `no_show_at`,
+  `no_show_adjustment`; constraints `order_pickups_no_show_decided` and
+  `_refund`). A refund is a full `return_on_order_v1` (reason `no_show: …`,
+  `ref` as its operation reference, so a retry is the same request): the
+  Connect refund obligations every return creates, sent by the route with
+  `executeOrderRefund`; one Stripe could not finish stays in Pedidos' returns.
+  A return never restocks, so the prepared food stays consumed (a
+  cancellation, by contrast, gives reserved stock back). The same decision
+  again replays; the other one answers `decided`.
+- The desk (`PickupDesk`). Paid pickups being made or ready, from
+  `GET /api/pickups` (server-only table; polled every 15 s): reference, name,
+  status, "Para las HH:MM", items, "Entregar" on a ready one, and for an owner
+  or manager "No se presentó" once the grace is over (dialog: keep or refund,
+  a required reason). Shown on the till (also when the subscription is locked
+  or the tier has no till) and on the board for owner, manager and cashier.
+  On a tier without the board (Caja) the board stays open while a paid pickup
+  is live, so accepted orders are still made. History labels a pickup and how
+  it ended (`GET /api/pickups?orders=`).
+- The till's counter strip (`useCounterPickup`, `/dashboard/pos`) and the
+  waiter's ready strip (`readyToDeliver`) leave pickups out on purpose: a
+  pickup is handed over at the desk by reference, and their "handed over" is a
+  board completion the database refuses for a pickup. The waiter's ready badge
+  counts standard orders only.
+- Standard-only money paths refuse a pickup by name instead of the raw
+  `orders_pickup_*` check violation: `account_charge_v2` (so v1 and v3) and
+  `write_off_orders` answer `{outcome: 'pickup'}`, `write_off_remainder_v1`
+  the same, `approve_write_off_request_v2` `'pickup'`; the routes answer 409
+  `apiErr.pickupNotOwed`.
+
+Ready email and contact purge (PR 5; section "Order ahead (pickup), PR 5 of 6").
+Production intake stays off through PR 5.
+
+- The job. `pickup_ready_jobs` (server-only, RLS on, no anon/authenticated
+  access): one row per order and channel (`email`), with `status` (`pending`,
+  `sending`, `sent`, `failed`, `uncertain`, `skipped`), `attempts` (at most 6),
+  `next_attempt_at`, a lease (`lease_token`, `lease_until`),
+  `first_attempt_at`, `outcome_unknown` and `last_error` (a status or code,
+  never provider text). It holds no contact. `idempotency_key` is
+  `pickup-ready-<order_id>`, checked by the table. The `enqueue_pickup_ready`
+  trigger on `order_pickups` inserts it in the transaction that makes the pickup
+  ready (the board or the last station), only when the private row has an email;
+  `on conflict do nothing`, so a plate sent back and readied again queues nothing new.
+- The worker. `/api/cron/recover` runs `recoverPickupReady`
+  (`src/lib/recovery/pickup-ready.ts`) alongside the other jobs, and the idle
+  probe runs everything when `pickup_ready_due_v1()` says a notice is due.
+  `claim_pickup_ready_jobs_v1(limit, lease_seconds)` locks due jobs (`skip
+  locked`) and answers the address and locale from the private row, the
+  restaurant's name and the handoff reference. A pickup sent back keeps its job
+  waiting; a resolved pickup or a purged contact finishes it `skipped`; an
+  expired lease counts as an unknown outcome. The send goes through `sendMail`
+  with the job's key and `throwOnUncertainDelivery`; then
+  `finish_pickup_ready_job_v1(job, lease, outcome, retry_seconds, error)`, only
+  by the lease that claimed it: `sent`, `retry` (Resend refused and said so,
+  e.g. 429; backoff 1, 2, 4, 8, 16 minutes), `unknown` (a 5xx, a 409, a dropped
+  reply: retried with the same key, which Resend deduplicates for 24 hours) or
+  `failed` (a refusal no retry fixes). An unknown outcome 23 hours after the
+  first attempt, or after six attempts, is `uncertain` and never sent again; the
+  pickup desk shows "No sabemos si el aviso llegó" on that row. Without
+  `RESEND_API_KEY` nothing is claimed, so no attempt is spent. The tracker never
+  depends on the email.
+- The email (`src/lib/recovery/pickup-ready-mail.ts`, `pickupReady.*` keys):
+  "Tu pedido {ref} está listo para recoger", the restaurant's name, a link to
+  `/order/<id>`, in the customer's language (`order_pickup_private.locale`,
+  written by `create_pickup_order_v2` from the checkout's locale), Spanish
+  otherwise. The sender's name is the restaurant's.
+- The purge. Resolving a pickup (handed over, no-show, cancelled) sets
+  `purge_after` to 30 days later (`arm_pickup_contact_purge` trigger; pickups
+  resolved earlier were back-filled from their resolution). Each recovery run
+  calls `purge_pickup_contacts_v1()`: it deletes the private row (name, email,
+  phone, locale) and clears `orders.customer_name` (and so the pass's copy), at
+  most 500 a run, but holds an order while a refund operation on it has not
+  succeeded, a duplicate charge listing it is not returned (`refunds_due`), a
+  dispute on it is open, or its notice is being sent.
+- Copy. The `pickupReady.*` keys also hold the checkout's words for the
+  optional email and phone and the 30-day deletion, shown by the cart's
+  `PickupDetails` (PR 3). The privacy notice describes pickup contacts since
+  version 2026-12-18 (`privacy-es.json`: the data, who sees it, the
+  ready-notice purpose, the email provider and the 30-day deletion with its
+  holds).
+- Checks. `scripts/sql-contracts/pickup-ready.mjs` (one job across ready twice,
+  none without email, claim/lease/reclaim and the stable key, retry and fail,
+  uncertain after the window, cross-tenant, the purge and its holds);
+  `src/lib/recovery/__tests__/pickup-ready.spec.ts` (Resend mocked).
+
+Notes for later PRs.
+
+- PR 6 gate coverage: `demo-coverage.spec.ts` now requires seed data for
+  `restaurant_pickup_settings`, `order_pickups` and `order_pickup_private`;
+  `pickup_ready_jobs` remains intentionally unseeded because a ready email job
+  is delivery work. `layout-paths.mjs` opens the cart's pickup choice and routes
+  the tracker through a ready pickup, while the existing owner/manager board
+  and cashier till paths render the seeded desk. `promise-cases.mjs` checks an
+  open choice, no choice while paused or outside pickup hours, owner hours
+  editing, and the manager's read-only hours. `api-cases/pickup.mjs` checks
+  settings, checkout and desk routes with named refusals; `api-cases/diner.mjs`
+  checks the pickup tracker projection. `pnpm money` reconciles the seeded
+  pickups against their card payments.
+- Covered by `pnpm api`: a locally signed Connect completion event settles a
+  saved pickup attempt through the kitchen and cashier handoff, including
+  duplicate delivery and refused account, amount and signature variants. Not
+  covered: Stripe's own hosted page, real capture, and a real no-show refund.
+- Done (2026-12-18): the privacy notice's pickup paragraph and its PDFs.
+
+## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
+
+**The owner's switch and the pilot (2026-12-19).** Ajustes has a Saldo card for
+the owner: the switch, and every limit. `POST /api/saldo/settings` saves them
+with `saldo_configure_v1`. Switching on needs the restaurant's id in the
+server-only `SALDO_PILOT_RESTAURANTS` (comma-separated ids; unset, or with
+anything in it that is not an id, it allows nobody), besides the plan and MXN
+the database checks. The card is absent outside the pilot, unless Saldo is on:
+switching off never needs the list. Nobody is on it until Stripe and an
+accountant have signed off in writing.
+
+Saldo is a prepaid balance in MXN that the issuing restaurant accepts for its
+own sales. The restaurant receives the money and owes the balance. This PR is
+the ledger only: no top-up, no spending, no screen. PR 3 (loads) and PR 4
+(spend) call the primitives below; PR 5 adds returns and the money
+reconciliation; PR 6 adds terms, reporting and the switch on screen. Build
+plan: `loop/codex/saldoplan-answer.md`.
+
+**Off by default, twice.** The tier must carry it (`plan_limits.allows_saldo`:
+Servicio, Casa and Grupo; `can(limits, "saldo")`) and the owner must switch it
+on (`saldo_settings.enabled`, no row = off). `saldo_available_v1` also needs
+the subscription not locked, the restaurant not closing and its currency MXN.
+Only new value asks: a downgrade, a lock or switching off stops loads and
+bonus, never spending what a customer already holds.
+
+**Money.** Integer centavos, MXN only. No expiry, no fees, no transfers, no
+cash-out, spendable only at the issuing restaurant (Grupo too: per
+restaurant). The balance is never stored: it is the sum of `saldo_entries`,
+an append-only journal (`load`, `bonus`, `spend`, and `return` since PR 5a,
+which refills the lots a sale drew). Every load or bonus opens a
+funding lot (`saldo_lots`, `paid` or `bonus`); every spend draws from lots
+(`saldo_lot_draws`), **bonus first**, oldest first, and records its paid and
+bonus parts on the entry. Available = posted − active, unexpired holds
+(`saldo_holds`). A pending load (`saldo_load_reservations`) reserves cap
+headroom until it posts, is cancelled, or expires.
+
+**The card is the credential.** An account (`saldo_accounts`) belongs to one
+restaurant and one loyalty card; the card's printed QR is a bearer credential
+(owner decision 2026-12-08). Holds and spends take the keyed digest of the QR
+shown and compare it with the card's current `credential_digest` under the
+lock, with the card row held FOR SHARE, so a reissue that commits first
+revokes the old code for that write too. Deleting the card unlinks it (the
+foreign key sets `card_id` null) and keeps every money row. Deleting a card
+or a restaurant is refused by trigger while a balance, a pending load (even
+expired: a late capture may arrive) or a live hold remains;
+`admin_delete_restaurant` answers `saldo` for it and archives the saldo
+tables with the other books. The two routes that delete a card — the manager's
+`DELETE /api/loyalty/lookup` and the diner's `DELETE /api/rewards` — answer
+that refusal with a 409 and a message for each (`saldoBlocksCardDelete`,
+`src/lib/saldo/delete-refusal.ts`), not a 500.
+
+**Caps**, checked under the lock when a load is reserved, counting other
+pending loads. Stored per restaurant in `saldo_settings`; the per-card caps
+may be lowered but never raised past the pilot's.
+
+| Cap | Default | Column |
+| --- | --- | --- |
+| One load | MX$1,000 | `max_load_cents` (≤ 100000) |
+| Posted + pending balance | MX$2,000 | `max_balance_cents` (≤ 200000) |
+| Gross loads per card, rolling 24 h (posted by posting time + pending) | MX$2,000 | `max_card_loads_24h_cents` (≤ 200000) |
+| Restaurant's outstanding saldo + pending | MX$50,000 | `venue_max_exposure_cents` |
+| Restaurant's loads, rolling 24 h | MX$20,000 | `venue_max_loads_24h_cents` |
+| One cashier's till loads, rolling 24 h | MX$5,000 and 20 loads | `cashier_max_loads_24h_cents`, `_count` |
+
+Bonus credit counts toward the balance and venue exposure caps, not the 24-hour
+load caps (it is not money in). A reservation that is still live held its room,
+so it posts even if the rolling, exposure or cashier caps were lowered since;
+only the balance cap is always checked. Posting one that has **expired**
+re-checks the balance, the rolling card, venue and cashier caps and the venue
+exposure as of the posting time, counting posted loads and other live
+reservations, because it no longer held its headroom (Codex review of #887). On
+captured online money a refusal there becomes the load's one refund obligation
+(PR 3).
+
+**Lost card.** A manager or owner freezes the account
+(`saldo_freeze_v1`). A frozen account refuses loads, bonus, holds and spends;
+holds can still be released and an already-reserved load can still post (its
+money was received). A card that turns up is unfrozen, which needs a second, different manager or
+owner (one person alone could thaw a card its customer reported lost); one that does not is
+reissued with `saldo_reissue_card_v1`: the account must be frozen, two
+different people approve (each a manager or owner), and a funding-evidence
+reference is recorded. The card keeps its id and gets a new random code, so
+the old QR (and its Wallet pass) stops working in the same transaction; the
+journal, lots and 24-hour history are untouched; the account is active again.
+
+**Every write** is a SECURITY DEFINER function with an empty search path,
+service_role only, that takes `lock_restaurant_money` first and is scoped by
+restaurant. Each is idempotent on a client key (8–200 characters): the same
+key with the same details answers the first result (`replayed: true`), with
+other details it is refused. A source (`source_type`, `source_ref`) credits
+or debits once per kind, a reservation posts once and a hold is captured once.
+The tables have RLS on, no policies, and service_role may only read them; the
+journal, lots, draws, audit and terms are immutable by trigger. Staff
+decisions (configure, freeze, unfreeze, reissue) write `saldo_audit`, with the
+second approver for unfreeze and reissue; money
+movements carry their actor on the entry, and till loads their cashier.
+Refusals raise `saldo_refused:<code>`; `src/lib/saldo/refusal.ts` lists them
+and a spec keeps the two lists equal.
+
+| Primitive | For |
+| --- | --- |
+| `saldo_available_v1(restaurant)` | may new value be issued here now |
+| `saldo_balance_v1(restaurant, account)` | posted, paid, bonus, held, pending, available |
+| `saldo_open_account_v1(restaurant, card)` | one account per card |
+| `saldo_accept_terms_v1(restaurant, account, version, text_hash, key)` | needed before any load |
+| `saldo_reserve_load_v1(restaurant, account, amount, channel, cashier, expires_at, key)` | PR 3, before the money is taken; `channel` online, cash or terminal; a till load names its cashier; ≤ 24 h |
+| `saldo_post_load_v1(restaurant, reservation, source_type, source_ref, actor, key)` | PR 3, once the money is proven |
+| `saldo_cancel_load_v1(restaurant, reservation, reason)` | PR 3, money that will not come |
+| `saldo_post_bonus_v1(restaurant, account, amount, source_type, source_ref, actor, key)` | promotion credit |
+| `saldo_place_hold_v1(restaurant, account, digest, amount, expires_at, source_type, source_ref, key)` | PR 4, mixed tender; ≤ 2 h |
+| `saldo_release_hold_v1(restaurant, hold)` | PR 4 |
+| `saldo_debit_v1(restaurant, account, digest, amount, hold, source_type, source_ref, actor, key)` | PR 4, one debit per sale |
+| `saldo_freeze_v1(restaurant, account, actor_user, reason, key)` | lost card |
+| `saldo_unfreeze_v1(restaurant, account, actor_user, approver_user, reason, key)` | card found, second approver |
+| `saldo_reissue_card_v1(restaurant, account, actor_user, approver_user, evidence_ref, reason, key)` | lost card, second approver |
+| `saldo_configure_v1(restaurant, owner_user, enabled, caps, key)` | the switch and caps, owner only |
+
+The TypeScript adapters are in `src/lib/saldo/` (`ledger.ts`, `controls.ts`).
+Checked by `pnpm sql` (`scripts/sql-contracts/saldo*.mjs`: caps, bonus-first,
+holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
+`pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
+drew its amount, journal = lots per account and kind, holds ≤ balance).
+Spending is PR 4, returned sales PR 5a, refunded top-ups PR 5b and money Stripe
+pulls back PR 5c, below, with the balance report by date.
+
+## Saldo: loading online and at the till (PR 3 of 6)
+
+How money comes in. A **funding** (`saldo_fundings`) is one load's evidence
+and receipt: the reservation that held its cap headroom, its rail
+(`stripe_checkout`, `cash`, `terminal`), that rail's unique reference
+(`source_ref`: the Checkout session, the cash funding's own id, the terminal
+voucher; unique per restaurant and rail), and once credited its journal entry
+(`source_type` `saldo_funding`, `source_ref` the funding id) and its own
+receipt folio (`folio`, per restaurant). Loads stay outside `orders` and
+`payments`: a top-up is a liability, never a sale. Fundings and refund
+obligations only move forward, by trigger.
+
+**The customer's screen (2026-12-19).** `/rewards` shows a card's balance, its
+last receipt number and a top-up form (`SaldoBalance`, read by `cardSaldo`). The
+form appears only where a top-up would be accepted; a balance shows even after
+the switch is off. A frozen card shows no receipt number, because that number is
+what proves the balance when a card is lost. The tab keeps the request's key and
+the page's 15-minute card handle, never the code: cancelling and trying again
+reopens the same Stripe page, and the way back reopens the same card. The page
+says the payment was received, never that the balance is there: only the webhook
+or recovery credits it.
+
+**The till's screen (2026-12-19).** Cuentas has a top-up card for owner, manager
+and cashier (`SaldoLoadCard`, `SaldoLoadDialog`), shown only where
+`saldo_available_v1` answers true: after the switch is off, old balances can
+still be spent and refunded but not topped up. The customer's acceptance is a
+box the cashier ticks under the full terms, and the version shown is the one
+sent. The request holds the card's code, so it is never stored: while an answer
+is missing the window stays open and only the same request, under the same key,
+can be sent again.
+
+**Online** (`POST /api/saldo/load { restaurantId, code, amountCents,
+termsVersion, key }`, a diner). The card's code is the credential, read from
+the body only and digested at once. Refused unless saldo is available here
+(tier + switch, `saldo_available_v1`) and the restaurant can take cards. The
+route records the terms version and the hash of their text
+(`src/lib/legal/saldo-terms.ts`, published at `/terminos/saldo`; a lawyer has
+not reviewed them yet), reserves the load under every cap
+(`saldo_open_online_load_v1`, reservation 2 h), and saves the exact Checkout
+request with the attempt. The page is a **direct charge on the restaurant's
+connected account** in MXN, no TableTap fee, opened under the idempotency key
+`saldo-load-<funding>` and bound to the attempt
+(`saldo_bind_online_load_v1`) before its URL is answered. Nothing is credited
+there. The signed Connect webhook (`checkout.session.completed`) or the
+recovery job credits it with `saldo_credit_online_load_v1`, which compares
+account, mode, session, currency, amount and payment intent with the saved
+attempt and writes nothing if one differs (`funding_mismatch`). A duplicate
+delivery answers the first outcome. `checkout.session.expired` cancels the
+reservation (`saldo_expire_online_load_v1`). A capture that cannot be credited
+(over the balance cap when it posts, over a rolling or exposure cap when its
+reservation had expired, or its reservation already cancelled) becomes **one refund obligation** (`saldo_refund_obligations`, unique per
+funding), sent at once on the same charge and account
+(`src/lib/saldo/refund-obligation.ts`, idempotency key
+`saldo-refund-<funding>`) and recorded with
+`saldo_finish_refund_obligation_v1`; recovery retries it. If Stripe fails or
+cancels that refund later (`refund.failed`, or `refund.updated` to failed), the
+Connect webhook moves the obligation to `failed`, even from `refunded`
+(`saldo_fail_refund_obligation_v1`, which matches account, mode, refund and
+amount). Failed obligations are counted with the cases to review in the
+platform health panel and the recovery result. A posted load on a
+frozen account or after saldo is switched off still credits: the money was
+received. Top-up sessions never reach the order paths, and their refunds queue
+no fee reconciliation. Recovery (`src/lib/recovery/saldo-loads.ts`, job
+`saldo_loads`) reads pending attempts older than two minutes from Stripe,
+replays an unbound attempt's frozen request to get its session back, and
+sends due obligations; three permanent failures leave a row for review. The
+count is `recovery_failures`, the only column of either table the server's role
+may update directly.
+
+**Till** (`POST /api/saldo/till-load { code, amountCents, rail, terminalRef?,
+termsVersion, key }`, owner, manager or cashier). `saldo_till_load_v1` writes
+the evidence and the credit in one transaction. Cash needs an open shift in
+MXN and counts in the drawer as money in, never as a sale (`cash_shift_totals`
+→ `saldoLoads`, included in `expected`; the open shift and the printed close
+show it as its own line when there was any). A terminal load names its voucher
+reference, used once per restaurant. The cashier is re-read under the lock and
+the cashier caps apply; the route checks the role before it reads the card, so
+any other login opens no account and records no terms. Online only: a body carrying the offline till's
+`offline` field is refused (`refusal: "offline"`).
+
+Both routes are rate limited **fail-closed** (`onError: "refuse"`) and answer a
+refusal as `{ error, refusal }` (`src/lib/saldo/route-refusal.ts`). Top-up
+promotions (bonus credit on a load) are not part of this PR. Checked by
+`pnpm sql` (`scripts/sql-contracts/saldo-loads.mjs`: credit once on replay,
+mismatched facts refused, expiry cancels the reservation, an uncreditable
+capture is one obligation, cash needs an open MXN shift, a terminal reference
+is used once, frozen/off/downgrade refuse new loads, cross-tenant, written
+once), `pnpm money` (`scripts/money-saldo-loads.mjs`: every load entry has one
+credited funding of its amount, every credited funding its evidence, every cash
+load sits in its open MXN shift, a closed shift's expected cash includes them
+(`scripts/money-shifts.mjs`), every funding owed back has one obligation,
+every reservation agrees with its funding) and `pnpm api`
+(`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
+leaves journal rows that cannot be deleted). A failed refund
+obligation is settled as PR 5b describes, below.
+
+### Paying with the balance (PR 4 of 6, 2026-12-18)
+
+`saldo` is a tender in `payments`. A saldo payment is in MXN, carries no tip,
+processor, voucher, drawer or customer account (`payments_saldo_shape`), is
+allocated to its orders like any receipt, and has exactly one debit in the
+journal: `saldo_entries.source_type = 'payment'`, `source_ref` the payment's id.
+`saldo_check_payment_link` checks both directions at commit. Staff screens
+offer the shared spend flow described below.
+
+**Staff spend in two steps.** `POST /api/saldo/quote { code, key, maxCents?,
+posRef, items, tipPct?, tipAmount? }` (owner, manager, cashier) or `{ code, key,
+maxCents?, tableId, orderIds, tipCents? }` (also waiters) freezes what is owed
+(`saldo_quotes`) and holds the balance for 15 minutes. The amount is the
+database's, from the live orders or the priced cart; the caller sends only a
+ceiling. Saldo pays food and service, as much as it has; tips and the rest go to
+cash or the restaurant's terminal. A counter sale is then rung by
+`POST /api/pos/order` with `saldoQuote` and the other tender's `method`
+(`"saldo"` when there is none), through `ring_pos_saldo_sale_v1`; a bill, whole
+or the orders one person pays for, by `POST /api/saldo/collect { quoteId,
+method?, terminalRef?, skipTicketEmail? }` (`saldo_settle_quote_v1`). Payments,
+allocations, debits, the other tender and the paid orders are one transaction
+under `lock_restaurant_money`. Any change since the quote refuses it whole
+(`quote_stale`, `order`) and writes nothing. When the hold has lapsed, a late
+collection settles only if the balance is still there (`hold_expired`
+otherwise): the bill then stays owed whole, and what a terminal already took is
+recorded as an ordinary partial collection. A quote ends after two hours. A
+newer quote of the same card for the same sale replaces the older one, and
+`POST /api/saldo/cancel { quoteId }` gives the held part back.
+The staff screens share one quote dialog (`useSaldoSpend`). It scans or accepts
+the card code, shows what the balance covers and what is left, then records the
+rest as cash or the restaurant's terminal payment. The till submits the same
+`posRef` and quote to `/api/pos/order`; bills submit the quote to
+`/api/saldo/collect`. The code stays in component memory.
+
+A collection, once sent, ends only as recorded or refused. While its answer is
+lost the tender cannot change, "try again" repeats the same request, and
+leaving asks `/api/saldo/cancel` first: under the money lock that either gives
+the quote back, so it can never be collected, or answers `quote_settled`, and
+the dialog then repeats the request to finish the sale. With no answer the
+dialog stays open. After an unanswered send, only a refusal that names the
+quote counts as one (`spendOutcome`); a rate limit or a closed kitchen does
+not. The till keeps the quote's id on the device (`tt-pos-cart:<id>:saldo`,
+never the card's code) from before the send until it is resolved. A reload asks
+the same question and charges nothing until it is answered
+(`useSaldoRecovery`): a collected cart is cleared, any other is charged again.
+A refusal after a terminal charge says what to do with it: a partial payment on
+a bill, a cancelled terminal charge at the till, which has no bill. The
+confirmation says what is left on the card, except on a replayed till sale,
+whose stored ticket does not carry it.
+
+The button is decided on the server: it is shown for MXN when the plan carries
+Saldo and its owner switch is on, or when this restaurant already has an
+account. Account data and the account count are not sent to the browser.
+Counter staff who can ring sales see it at the till; all roles that can settle
+bills, including waiters, may see it on bills. Offline and non-MXN screens do
+not offer it. Open-account charges remain refused.
+While a bill's quote is open and inside its 15 minutes no card page opens on
+those orders (`saldo_block_checkout_v1`, `checkout_scope_busy`), so a diner
+cannot pay by card what staff are collecting. A repeated collection with another
+terminal voucher is refused (`key_reused`): it may be a second charge.
+
+**A diner pays in one step**: `POST /api/saldo/pay { restaurantId, tableId,
+sessionId?, orderIds, code, maxCents, key }`, whole orders of their own table,
+under the same rules as `/api/bill/pay` (at the table, no waiter's bill, nobody
+dividing). The table bill offers it under the card button only where the shared
+server-side visibility rule permits Saldo and the bill is in pesos, with no tip,
+coupon or division. Its window shows the exact amount and one button that names
+it. A balance that does not cover the orders is `online_mixed`: the screen offers
+card, or asking staff to take the rest in cash. A bill with a tip is
+`tip_tender`, and the screen says why Saldo is not offered.
+
+An attempt with no answer stays on the phone (`tt-saldo-pay:<restaurant>:<table>`:
+key, order ids and ceiling, never the card code). Until it ends, the card button
+is disabled and only the same attempt can be sent again; the server answers the
+saved result. It ends with an answer, or when the bill owes none of its orders,
+so the next party at the table never inherits it.
+
+The card code is filled in from the visit card the phone keeps, read through
+`/api/rewards` and held in memory; otherwise the diner scans or types it.
+
+**Refused by name**: open accounts (`on_account`), pickup (`pickup`, still paid
+online when ordering), a divided bill somebody paid into (`split`), an open card
+page (`paying`), another currency, unattributed old money (`review`), the rest
+on an online card (`online_mixed`), offline sales (`offline`) and a frozen card.
+Spending never asks whether saldo is on: a switch off or a downgrade stops
+loads, not what a customer holds. No manager approves a spend (owner's
+decision). The order's visit counts for the card it already had, else for the
+one that paid.
+
+**The code** is read from the body of quote and pay only, after the role and a
+fail-closed limiter, digested at once and never logged; the sale itself carries
+the quote's id, so nothing the till saves holds it. Reissuing the card revokes
+an open quote.
+
+**What reads it.** The drawer and the terminal deposit ledger count cash and
+card only, so a sale paid with Saldo moves neither. `Till.saldo` and `Corte.onlineSaldo`
+keep it apart from cash and card and inside the sales total; loads are not in
+any of them. It costs no payment fee. The daily email and the admin usage show
+it on its own line when there was any. The register close has a Saldo column on
+a day with any, a return's negative figure included. Checked by `pnpm sql`
+(`scripts/sql-contracts/saldo-spend.mjs`), `pnpm money`
+(`scripts/money-saldo-spend.mjs`) and `pnpm api`
+(`scripts/api-cases/saldo-spend.mjs`).
+
+### Giving back a sale paid with saldo (PR 5a, 2026-12-18)
+
+Cancelling an order (`prepare_order_refund`) or returning part or all of a
+completed one (`return_on_order_v1`) puts the saldo share back on the account
+that paid. It is never cash and never a card return. The refund operation has
+its own source, `saldo`, and is finished in the transaction that creates it, so
+nobody confirms it; the other tender's part waits for a person as always.
+
+**The credit** (`saldo_return_operation_v1`, internal) is a new journal entry of
+kind `return` that names the spend it gives back (`spend_entry_id`) and the
+refund allocation it pays (`source_ref`). The spend is never edited. The value
+goes back to the lots that sale drew, in the reverse of the order it drew them:
+paid newest first, then bonus newest first (`saldo_lot_returns`), so the
+customer gets paid value back before promotional value. Never more than the
+sale drew and has not had back. `saldo_check_return_link` checks at commit, from
+the refund, the entry and its lots, that a refund of saldo money and its credit
+exist together; a writer that forgets one fails whole.
+
+**A partial return of a mixed sale** splits food and service in the proportion
+each tender paid, on the running total. With S paid in saldo out of P, after R
+has been returned in all, saldo has had `round(S × R / P)` back (half a centavo
+up), and this return gives the difference; the rest goes to the other receipts
+in their usual order, tips last and only from them. Example: MX$40 saldo and
+MX$60 cash, returned as 33.33, 33.33 and 33.34, gives saldo 13.33, 13.33 and
+13.34, and cash 20.00 each time. The proportion turns no saldo into cash and
+keeps no cash the customer is owed, the drawer gives back only its own share,
+and any sequence of returns ends at the same centavo. A sale without saldo keeps
+its old plan: oldest receipt first.
+
+**It never asks** whether the account may receive it. A balance may pass its
+maximum this way: the cap limits new loads and bonuses, which stay refused
+until it is spent down. A frozen account receives the value and cannot spend it
+until it is unfrozen or its card reissued. A reissued card keeps its account.
+When the loyalty card was deleted, the value stays on the account, which blocks
+deleting the restaurant; no path links another card to it yet. Saldo does not
+expire. A switch off or a downgrade changes nothing.
+
+**Refused by name**: only `return_unmatched`, saldo money whose own spend, lots
+or credit cannot be matched exactly. Nothing is written then.
+
+**What reads it.** `order_return_events_v1` (both forms) reports it with source
+`saldo`. The corte takes it off the collector's saldo column, or off saldo paid
+from a phone, never off cash or card; the drawer and the terminal ledger read
+only their own sources. Receipts name it "Saldo del cliente". Checked by `pnpm
+sql` (`saldo-returns.mjs`, `saldo-returns-safety.mjs`) and `pnpm money`
+(`money-saldo-returns.mjs`).
+
+### Refunding a top-up, and settling a refund that failed (PR 5b, 2026-12-18)
+
+On Cuentas, owner and manager only, while Saldo is on or any of its money is
+still owed. The customer's card code (typed or scanned) lists its balance and
+newest 100 top-ups with what is left of each; one window gives back part or all
+the way it came in. Money still owed is listed without a card, because the card
+may be gone and the debt is not. A debt can be settled only once Stripe has
+failed: while it may still pay, the list says so and offers nothing.
+
+`POST /api/saldo/refund/read` serves both lists. The code travels in the body and
+is never stored. What is left is worked out as `saldo_refund_load_v1` does, and
+never above the available balance. A failed read is an error, never "nothing
+owed". A refund with no answer is kept on the device per restaurant and login,
+without the code, and only that same request can be sent again until it is
+answered. One Stripe is still processing has been answered, and blocks nothing.
+
+A manager or the owner, checked again in SQL, gives back money a customer loaded.
+
+**What can be refunded** is what is left of that one top-up: its paid lot's
+value not spent, returned sales included, and never more than the available
+balance, so a live hold counts. In parts or whole, as many times as there is
+value left. Bonus value is never paid out. A bonus is not linked to the top-up
+it came with, so refunding the top-up leaves the bonus on the balance to spend.
+
+**The balance goes down first.** `saldo_refund_load_v1` writes, in one
+transaction under the money lock, the journal entry (kind `refund`), its draw on
+that lot and the refund (`saldo_refunds`); `saldo_check_refund_link` checks at
+commit that they exist together. From then on it is money owed, not balance. A
+Stripe failure never credits it again: the refund is `failed` and still owed,
+which blocks deleting the card or the restaurant.
+
+**It goes back the way it came.** Online: a Stripe refund of the same charge, on
+the saved account and mode (`saldo_refund_attempts`, each with its own
+idempotency key). Cash: out of the open MXN shift, never more than the drawer
+holds. Terminal: the return's reference, used once per restaurant. Cash and
+terminal are `succeeded` at once (`saldo_refund_payouts`, written once).
+
+**It never asks** whether the account is frozen, its card was deleted, saldo was
+switched off, the plan changed or a cap is exceeded.
+
+**A refund that failed**, of a top-up or of a captured load owed back (PR 3), is
+settled one way (`saldo_settle_refund_v1`): `retry` opens a new attempt, `cash`
+and `terminal` record what a person handed back. Only after Stripe said the last
+try failed or was canceled. While an answer is unknown both are refused
+(`refund_unknown`), and once paid both are (`refund_settled`). An obligation
+being tried again is `retrying`; a late event of its first try changes nothing.
+A refund Stripe reports failed after it had succeeded is owed again.
+
+**Routes**: `POST /api/saldo/refund { fundingId, amountCents, terminalRef?, key }`
+and `POST /api/saldo/refund/settle { kind: "refund" | "obligation", id, action,
+terminalRef?, key }`. Both are rate limited fail-closed and answer refusals as
+`{ error, refusal }`. Stripe is asked after the transaction; whatever it did not
+answer is sent again by the recovery job, which first looks on the charge for a
+refund naming the attempt, so a late retry never refunds twice. The Connect
+webhook records Stripe's later answers. Every fact (account, mode, charge,
+currency, amount, refund) must match the attempt. Failed refunds and stuck
+attempts count in the platform admin's review.
+
+**A refund or dispute made in Stripe's dashboard** names no attempt, so it is
+never matched to one; it is taken from the top-up by itself (PR 5c, below). A
+refund of ours Stripe refuses to create (the charge was already refunded there)
+stays `pending`, reaches review after three failures, and cannot be paid by
+hand: the customer may already have the money.
+
+**What reads it.** `cash_shift_totals` takes cash refunds off the drawer of the
+shift that paid them (`saldoRefunds`, its own line on the open shift and the
+printed close); no sale, return or sales total moves. Checked by `pnpm sql`
+(`saldo-refunds.mjs`, `saldo-refunds-settle.mjs`), `pnpm money`
+(`money-saldo-refunds.mjs`: each refund is one debit and one draw on its own
+lot, settled once) and `pnpm api` (`saldo-refunds.mjs`, refusals only). Still to
+come: the liability rollforward.
+
+**The restaurant's terminal.** `terminal_deposit_ledger_v1` holds Saldo's
+terminal money beside the card sales, because the bank deposits them together: a
+terminal top-up is a receipt on its day, marked "balance top-up" in the report,
+with the terminal's fee; one given back there is its return, and gives the fee
+back only on the same day. An online top-up given back on the terminal has no
+charge there, so the bank's debit is counted whole, in no day's sales. A top-up
+never takes a reference a return used, nor the reverse. Checked by `pnpm sql`
+(`saldo-terminal.mjs`) and by `pnpm money`, which rebuilds the same rows from the
+raw tables.
+
+### Money Stripe pulls back from a top-up (PR 5c, 2026-12-19)
+
+Two things take money out of an online top-up's charge without a refund of
+ours: a dispute, and a refund made by hand in Stripe's dashboard. Each is one
+row of `saldo_clawbacks` (one per dispute, one per Stripe refund id), whose
+amount is split between what was left of THAT top-up and what was not (the
+**shortfall**, which the restaurant bears). The sale a spent top-up paid stays
+paid. Other top-ups and bonus value are never touched.
+
+**A dispute** runs through the pipeline in "Disputes": re-read from Stripe with
+all its balance transactions, never taken from the event.
+`finish_stripe_dispute_event` applies it in the transaction that writes its
+evidence (`saldo_apply_dispute_snapshot_v1`):
+
+- open: what is left is frozen. It stays on the balance but cannot be spent,
+  held or refunded (`disputed_cents`; available = posted - held - disputed).
+  Live holds that no longer fit are released, newest first, and settling their
+  quote answers `insufficient`.
+- an inquiry (`warning_*`, `prevented`) freezes nothing unless Stripe took money.
+- won: released, once the money is back. Until then it stays frozen.
+- lost: what is frozen is debited, once, when the MXN principal withdrawn equals
+  the disputed amount. Less evidence stays frozen and debits nothing.
+- a currency or amount that does not fit the top-up, a principal that does not
+  add up, or an inquiry closed without the money back: `review`. All that is
+  left is frozen, nothing is debited, and the platform admin's count includes it.
+
+**A dashboard refund** debits what is left up to its amount as soon as Stripe
+lists it (pending counts: the customer is being paid). Failed or canceled puts
+back exactly what it took and is final. Any refund event on a top-up's charge
+queues a reading (`saldo_charge_reads`) before Stripe hears 200; the reading
+lists every refund of the charge and records those that are not ours. The
+database decides which are: by the Stripe ids our refunds recorded, never by
+metadata alone, which anyone with the dashboard can write. One that names a
+refund of ours still without an id, for this top-up and amount, debits nothing
+and keeps the charge queued until it has one. A failed reading is retried by the
+recovery job, and after three failures waits in the platform admin's count.
+
+**One value, one taker.** Refunds of ours, dashboard refunds and disputes draw
+from the same lot under the restaurant's money lock, then the account, then the
+lot. Value that comes back to the lot (a returned sale, a released dispute, a
+failed refund) first covers the shortfalls of that top-up, oldest first: a
+customer the bank repaid does not also get the balance back. While a dispute is
+open a top-up cannot be refunded, nor a failed refund of it settled
+(`disputed`); after, a failed refund is refused if the charge already gave that
+much back (`charge_returned`), and is no longer owed when it gave back all.
+
+**Any order.** A dispute or refund heard of before the top-up was credited is
+adopted in the transaction that credits it (`saldo_adopt_charge_v1`). A top-up
+never credited has no balance: its case is recorded with nothing frozen, debited
+or short.
+
+**The journal** gains `clawback` (a debit, paid value only, one draw on the
+top-up's lot) and `clawback_reversal` (gives those draws back through
+`saldo_lot_returns`), source `saldo_clawback`, ref `<clawback id>:<n>`.
+`saldo_check_clawback` checks at commit that they net to what the row debited.
+
+None of it asks whether saldo is on, the plan carries it, the account is frozen
+or the card still exists. An open case or an unread charge blocks deleting the
+restaurant, not the card. Analytics and Costs show the figures under
+Chargebacks, as they stand now and apart from the Stripe movements, which
+already include the money. Checked by `pnpm sql` (`saldo-disputes.mjs`,
+`saldo-disputes-order.mjs`, `saldo-dashboard-refunds.mjs`) and `pnpm money`
+(`money-saldo-clawbacks.mjs`).
+
+Known limits: value is frozen once Stripe has been read, so while Stripe cannot
+be read (the event waits, and is set aside after ten failures) it can still be
+spent; what is spent then becomes shortfall.
+
+### Cases only a person can settle (PR 6, 2026-12-19)
+
+The platform admin sees a list while there is any: chargebacks in `review`, and
+charges the recovery job could not read three times. `PATCH
+/api/admin/restaurants/saldo-cases` settles the first or retries the second, and
+is in the platform audit (`restaurant.saldo_case`). Settling needs a reason and
+has two answers (`saldo_resolve_clawback_v1`): **taken** debits what was frozen
+and leaves the rest as the restaurant's shortfall; **returned** unfreezes it.
+The request carries a fingerprint of the dispute's status, amount and movements
+as the admin saw them, and is refused if Stripe has reported anything since. The
+same facts never reopen a settled case; new ones follow the rules above. Checked
+by `pnpm sql` (`saldo-stuck.mjs`).
+
+### What the restaurant owes, by date (PR 5c, 2026-12-19)
+
+`saldo_balance_report_v1(restaurant, from, to)` reads the journal once: the
+opening balance, every movement per local day (top-ups, bonus, purchases,
+returned purchases, refunds, what Stripe took back, net of what it gave back)
+and the closing balance. Opening plus movements is closing, and the server
+refuses to show a report where it is not. `owed_now_cents` is apart, and as of
+now whatever the period (a refund's past states are not kept): refunds and
+uncredited top-ups that have not reached the customer. An entry kind
+added later is counted with what Stripe took back until it has its own column.
+
+Analytics shows it for the period of the charts, to owners and managers, while
+the restaurant has any Saldo account, whatever the switch or the plan say.
+`GET /api/saldo/report?month=YYYY-MM` is one month as a CSV, day by day with a
+running balance, for the accountant. It is separate from the invoice export: a
+top-up is not a sale. Checked by `pnpm sql` (`saldo-report.mjs`).
+
+### A lost Saldo card (2026-12-19)
+
+Cuentas has a lost-card block for owner and manager, wherever top-ups can be
+given back. The customer has no code, so the balance is found by a top-up's
+receipt number or terminal voucher (or by the card, if it was read).
+
+1. **Freeze** (`POST /api/saldo/card/freeze`): one person, at once.
+2. **Ask** (`POST /api/saldo/card/request`): the same card again, or a new one
+   backed by that top-up. One pending request per balance (`saldo_card_requests`).
+3. **Decide** (`POST /api/saldo/card/decide`): a different owner or manager, from
+   their own login. SQL refuses the person who asked, who can only withdraw it. A
+   restaurant with a single owner or manager therefore cannot reissue a card.
+
+Approving a new card replaces the code in the same transaction, so the old card
+and any phone that saved it stop working; the balance and its history stay. The
+new card is shown only to whoever approved it, for 15 minutes, and its code is
+never logged. `saldo_audit` keeps both people, the receipt and the reason. What
+waits for a second person counts in the Cuentas badge of everyone who may
+approve it.

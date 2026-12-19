@@ -10,6 +10,7 @@ export type WriteOffOutcome =
   | { outcome: "split" }
   | { outcome: "paying" }
   | { outcome: "nothing" }
+  | { outcome: "pickup" }
   | { outcome: "failed" };
 
 /**
@@ -50,7 +51,7 @@ export async function applyWriteOff({
   if (error || !data) return { outcome: "failed" };
   const result = data as { outcome: string; amount?: number; paid?: number; orderIds?: string[]; sessions?: string[] };
   if (result.outcome === "part_paid") return { outcome: "part_paid", paid: Number(result.paid) };
-  if (result.outcome === "split" || result.outcome === "paying") return { outcome: result.outcome };
+  if (result.outcome === "split" || result.outcome === "paying" || result.outcome === "pickup") return { outcome: result.outcome };
   if (result.outcome !== "written_off") return { outcome: "nothing" };
 
   // A table whose debt was cancelled is clear: nobody owes anything on it any

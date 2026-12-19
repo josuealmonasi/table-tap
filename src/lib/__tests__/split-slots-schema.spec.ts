@@ -38,6 +38,15 @@ it("slots exist at once, add up to the frozen debt, and the fee is capped at 5% 
   expect(start).toContain("if v_debt.debt_cents <> p_expected_cents then");
 });
 
+it("both split locks save a nullable, nonnegative food-only tip base for the frozen orders", () => {
+  expect(sql).toMatch(/alter table bill_splits add column if not exists food_tip_principal numeric\s+check \(food_tip_principal is null or food_tip_principal >= 0\);/);
+  expect(body("join_bill_split_v2")).toMatch(/update bill_splits set status = 'locked',[\s\S]*?food_tip_principal = public\.split_food_tip_principal\(p_restaurant, v_order_ids\),\s+order_ids = v_order_ids/);
+  expect(body("start_bill_split_v2")).toMatch(/insert into bill_splits \([\s\S]*?order_ids, food_principal, food_tip_principal,[\s\S]*?v_debt\.order_ids, v_debt\.food_cents \/ 100\.0,\s+public\.split_food_tip_principal\(p_restaurant, v_debt\.order_ids\)/);
+  const principal = body("split_food_tip_principal");
+  expect(principal).toContain("public.retained_order_coverage(p_restaurant, o.id)");
+  expect(principal).toContain("where o.restaurant_id = p_restaurant and o.id = any(p_orders)");
+});
+
 it("N freezes at the first attempt; a stale revision changes nothing", () => {
   for (const name of ["resize_bill_split_v2", "cancel_bill_split_v2"]) {
     expect(body(name), name).toContain("v_split.first_payment_attempt_at is not null");
@@ -66,7 +75,7 @@ it("money is allocated at once, and the close never invents a pay method", () =>
 });
 
 it("split audit #1: no discount or write-off lowers orders a live split has frozen, and settlement never raises on them", () => {
-  for (const name of ["apply_bill_discount", "approve_discount_request_v2", "write_off_orders", "approve_write_off_request_v2"]) {
+  for (const name of ["apply_bill_discount_v2", "approve_discount_request_v3", "write_off_orders", "approve_write_off_request_v2"]) {
     expect(body(name), name).toMatch(/b\.status = 'locked'\s+and b\.order_ids && /);
   }
   // A charge the frozen orders can no longer take is owed back, recorded.
@@ -80,4 +89,15 @@ it("split audit #3: retiring a refused attempt frees its slots, coupon and fee i
   expect(retire).toContain("perform public.finish_diner_checkout(p_checkout, false);");
   expect(sql).toContain("revoke all on function public.retire_split_attempt_v1(uuid, uuid) from public, anon, authenticated;");
   expect(drop).toContain("drop function if exists public.retire_split_attempt_v1(uuid, uuid);");
+});
+
+const firstFunction = (name: string) => sql.slice(sql.indexOf(`create or replace function public.${name}(`)).split(/\n\$\$;|\nend \$\$;|\nend; \$\$;/)[0];
+
+it("a split share's page opens only while the split is locked and its orders unsettled, after the orders are locked", () => {
+  const open = firstFunction("diner_checkout_open");
+  const lock = open.indexOf("perform 1 from orders where id = any(v_new.order_ids) order by id for update;");
+  const guard = open.indexOf("and restaurant_id = v_new.restaurant_id and status = 'locked'");
+  expect(lock).toBeGreaterThan(-1);
+  expect(guard).toBeGreaterThan(lock);
+  expect(open).toContain("if exists (select 1 from orders where id = any(v_new.order_ids) and (paid or written_off)) then");
 });

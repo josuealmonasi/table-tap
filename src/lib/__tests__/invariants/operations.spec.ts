@@ -25,7 +25,7 @@ describe("the ratings threshold is one number", () => {
     const { MIN_RATINGS_TO_SHOW } = await import("@/lib/ratings");
     const sql = read("supabase/schema.sql");
     const fn = sql.slice(sql.indexOf("function public.dish_rating_stats"));
-    const having = /having count\(\*\) >= (\d+)/.exec(fn.slice(0, 800));
+    const having = /having count\(\*\) >= (\d+)/.exec(fn.split("$$;")[0]);
 
     expect(having, "dish_rating_stats no longer withholds thin averages").toBeTruthy();
     expect(Number(having![1]), "the SQL threshold and the constant disagree").toBe(
@@ -173,15 +173,19 @@ describe("the stamp button and the stamp are one decision", () => {
     // "Sellar tarjeta" on a restaurant whose program is off, or whose plan
     // lacks the card, would be a button into "the visit card is switched off".
     // The screens and the route ask the same function, or they drift.
-    for (const page of ["src/app/dashboard/bills/page.tsx", "src/app/dashboard/pos/page.tsx"]) {
-      expect(read(page), `${page} decides the scanner by itself`).toMatch(/loyalty=\{await loyaltyOn\(/);
+    expect(read("src/app/dashboard/bills/page.tsx")).toMatch(/loyalty=\{await loyaltyOn\(/);
+    for (const screen of ["pos", "table-order"]) {
+      expect(read(`src/app/dashboard/${screen}/page.tsx`)).toContain("loyalty={data.staffLoyalty}");
     }
+    expect(read("src/lib/ordering-data.ts")).toMatch(/staffLoyalty = includeSoldOut \? await loyaltyOn\(/);
     expect(read("src/app/api/loyalty/stamp/route.ts"), "the stamp route no longer asks loyaltyOn").toMatch(/await loyaltyOn\(/);
     // …and the diner's offer: a card is offered only where the route will make one.
-    expect(read("src/lib/menu-shell.ts"), "the diner's offer decides by itself").toMatch(/await loyaltyOn\(/);
+    expect(read("src/lib/menu-shell.ts"), "the diner's offer decides by itself").toMatch(/cache\(activeProgramOf\)/);
+    expect(read("src/lib/loyalty/server.ts"), "loyaltyOn no longer uses the shared program decision")
+      .toMatch(/function loyaltyOn\([^\n]*\n\s*return \(await activeProgramOf\(/);
     expect(read("src/lib/ordering-data.ts"), "the menu builds its offer some other way").toMatch(/await offeredProgram\(/);
     expect(read("src/app/api/loyalty/card/route.ts"), "the card route no longer asks loyaltyOn").toMatch(/await loyaltyOn\(/);
-    for (const screen of ["src/components/dashboard/BillsPanel.tsx", "src/components/dashboard/pos/PosScreen.tsx"]) {
+    for (const screen of ["src/components/dashboard/BillsPanel.react-component.tsx", "src/components/dashboard/pos/PosScreen.react-component.tsx"]) {
       expect(read(screen), `${screen} shows the scanner without being told to`).toMatch(/\{loyalty &&[^}]*<StampCard/);
     }
   });
@@ -247,7 +251,9 @@ describe("a tier without the feature takes nothing off a sale", () => {
     expect(bare, "a sale path that reads promotions without asking the plan").toEqual([]);
 
     const onSale = sources.filter(f => /\bpromotionsOnSale\(/.test(read(f)) && f !== "src/lib/promotions-on-sale.ts");
-    expect(onSale.length, "the scan found no sale path").toBeGreaterThanOrEqual(4);
+    // Checkout, the waiter round and the till read them through the one order guard.
+    expect(onSale, "the order guard no longer reads promotions through promotionsOnSale").toContain("src/lib/order-guard.ts");
+    expect(onSale.length, "the scan found no sale path").toBeGreaterThanOrEqual(3);
 
     // A coupon read straight from the table is one findCoupon never saw.
     const direct = sources.filter(f =>
@@ -297,7 +303,7 @@ describe("a visit card is made only from inside the restaurant", () => {
     // It used to take the restaurant's id alone — printed on every QR — so
     // anybody could fill an owner's program with cards nobody carries.
     const route = read("src/app/api/loyalty/card/route.ts");
-    const insert = route.indexOf('.from("loyalty_cards").insert(');
+    const insert = route.indexOf('.rpc("loyalty_issue_card",');
     expect(insert, "the card route no longer makes cards where this looks").toBeGreaterThan(-1);
     for (const step of ["readVisitPass(restaurantId, body?.pass)", "`loyalty-pass:${pass.nonce}`", "placeLimit(restaurantId, pass.place)"]) {
       const at = route.indexOf(step);
@@ -312,7 +318,7 @@ describe("a visit card is made only from inside the restaurant", () => {
     expect(read("src/app/api/table-membership/route.ts")).toContain('state.status === "approved"');
     expect(read("src/app/api/table-membership/route.ts")).toContain('issueVisitPass(restaurantId, { table: tableId, session: state.sessionId })');
     expect(read("src/app/order/[orderId]/page.tsx")).toMatch(/offerAt\(data\.loyalty, \{ order: /);
-    expect(read("src/components/customer/LoyaltyOffer.tsx")).toMatch(/pass: offer\.pass/);
+    expect(read("src/components/customer/LoyaltyOffer.react-component.tsx")).toMatch(/pass: offer\.pass/);
   });
 });
 

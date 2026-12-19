@@ -2,16 +2,18 @@ import { everyRow } from "@/lib/paged";
 import type { RestaurantBilling } from "@/lib/admin-billing-summary";
 import { everyLogin } from "@/lib/logins";
 import { redirect } from "next/navigation";
-import { getPlatformAdmin } from "@/lib/admin";
+import { adminMfaRequired, getPlatformAdmin, pendingPlatformAdmin, platformAdminMfa } from "@/lib/admin";
+import AdminMfaNudge from "@/components/dashboard/admin/AdminMfaNudge.react-component";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { allPlans } from "@/lib/plan-server";
 import { readPlatformHealth } from "@/lib/admin-health";
+import { readStuckCases } from "@/lib/saldo/stuck-cases";
 import { adminPlanPrices } from "@/lib/admin-prices";
-import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import AdminPanel, {
   type AdminRestaurantRow,
   type AdminUserRow,
-} from "@/components/dashboard/admin/AdminPanel";
+} from "@/components/dashboard/admin/AdminPanel.react-component";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +21,8 @@ export const dynamic = "force-dynamic";
 // Guarded by platform_admins (server-only table); everyone else bounces.
 export default async function AdminPage() {
   const admin = await getPlatformAdmin();
-  if (!admin) redirect("/dashboard");
+  if (!admin) redirect((await pendingPlatformAdmin()) ? "/dashboard/admin/mfa" : "/dashboard");
+  const mfaOn = (await platformAdminMfa()) === "verified";
 
   const db = createAdminClient();
   // Every row of each, paged: these grow with the platform, and a read that
@@ -30,7 +33,7 @@ export default async function AdminPage() {
   const [restaurants, staff, admins, profiles, logins] = await Promise.all([
     everyRow<{ id: string; name: string; logo: string | null; owner_id: string | null; created_at: string } & RestaurantBilling>(
       (a, b) => db.from("restaurants")
-        .select("id, name, logo, owner_id, created_at, plan, plan_status, stripe_subscription_id, subscribed_price, trial_ends_at, plan_ends_at, plan_period_ends_at, suspended_at, suspended_reason")
+        .select("id, name, logo, owner_id, created_at, plan, plan_status, stripe_subscription_id, subscribed_price, trial_ends_at, plan_ends_at, plan_period_ends_at, suspended_at, suspended_reason, closing_at")
         .order("created_at").order("id").range(a, b),
       "the restaurants",
     ),
@@ -81,9 +84,11 @@ export default async function AdminPage() {
     })
     .sort((a, b) => a.email.localeCompare(b.email));
 
+  // The logins the row lists when opened, founding owner included: counting
+  // staff rows alone left out an owner with none and disagreed with the list.
   const staffCounts = new Map<string, number>();
-  for (const s of staff) {
-    staffCounts.set(s.restaurant_id, (staffCounts.get(s.restaurant_id) ?? 0) + 1);
+  for (const u of userRows) {
+    if (u.restaurant_id) staffCounts.set(u.restaurant_id, (staffCounts.get(u.restaurant_id) ?? 0) + 1);
   }
   const restaurantRows: AdminRestaurantRow[] = restaurants.map(r => ({
     id: r.id,
@@ -96,7 +101,7 @@ export default async function AdminPage() {
       plan: r.plan, plan_status: r.plan_status, stripe_subscription_id: r.stripe_subscription_id,
       subscribed_price: r.subscribed_price === null ? null : Number(r.subscribed_price),
       trial_ends_at: r.trial_ends_at, plan_ends_at: r.plan_ends_at, plan_period_ends_at: r.plan_period_ends_at,
-      suspended_at: r.suspended_at, suspended_reason: r.suspended_reason,
+      suspended_at: r.suspended_at, suspended_reason: r.suspended_reason, closing_at: r.closing_at,
     },
     created_at: r.created_at,
   }));
@@ -105,6 +110,7 @@ export default async function AdminPage() {
 
   return (
     <ConfirmProvider>
+      {!mfaOn && <AdminMfaNudge required={adminMfaRequired()} />}
       <AdminPanel
         adminUserId={admin.userId}
         restaurants={restaurantRows}
@@ -113,6 +119,7 @@ export default async function AdminPage() {
         plans={(await allPlans()).map(p => p.plan)}
         // One failed count must not take the console down with it.
         health={await readPlatformHealth().catch(err => { console.error("admin health", err); return null; })}
+        saldoCases={await readStuckCases(createAdminClient()).catch(err => { console.error("admin saldo cases", err); return null; })}
         prices={await adminPlanPrices()}
       />
     </ConfirmProvider>
