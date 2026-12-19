@@ -4957,8 +4957,7 @@ load sits in its open MXN shift, a closed shift's expected cash includes them
 (`scripts/money-shifts.mjs`), every funding owed back has one obligation,
 every reservation agrees with its funding) and `pnpm api`
 (`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
-leaves journal rows that cannot be deleted). Still to read Saldo (PR 5/6): the
-till's day totals, the register close screen, analytics and exports. A failed refund
+leaves journal rows that cannot be deleted). A failed refund
 obligation is settled as PR 5b describes, below.
 
 ### Paying with the balance (PR 4 of 6, 2026-12-18)
@@ -5059,8 +5058,8 @@ an open quote.
 card only, so a sale paid with Saldo moves neither. `Till.saldo` and `Corte.onlineSaldo`
 keep it apart from cash and card and inside the sales total; loads are not in
 any of them. It costs no payment fee. The daily email and the admin usage show
-it on its own line when there was any. The register close's table still has only
-cash and card columns (PR 6). Checked by `pnpm sql`
+it on its own line when there was any. The register close has a Saldo column on
+a day with any, a return's negative figure included. Checked by `pnpm sql`
 (`scripts/sql-contracts/saldo-spend.mjs`), `pnpm money`
 (`scripts/money-saldo-spend.mjs`) and `pnpm api`
 (`scripts/api-cases/saldo-spend.mjs`).
