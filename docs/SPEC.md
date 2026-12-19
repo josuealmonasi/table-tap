@@ -4959,8 +4959,8 @@ every reservation agrees with its funding) and `pnpm api`
 (`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
 leaves journal rows that cannot be deleted). Still to read Saldo (PR 5/6): the
 till's day totals, the register close screen, analytics and exports. Left for
-PR 5c: terminal loads in the terminal deposit ledger, refunds of a top-up made
-by hand in the Stripe dashboard, and disputes of a top-up. A failed refund
+PR 5c: refunds of a top-up made by hand in the Stripe dashboard, and disputes of
+a top-up. A failed refund
 obligation is settled as PR 5b describes, below.
 
 ### Paying with the balance (PR 4 of 6, 2026-12-18)
@@ -5058,7 +5058,7 @@ the quote's id, so nothing the till saves holds it. Reissuing the card revokes
 an open quote.
 
 **What reads it.** The drawer and the terminal deposit ledger count cash and
-card only, so a saldo sale moves neither. `Till.saldo` and `Corte.onlineSaldo`
+card only, so a sale paid with Saldo moves neither. `Till.saldo` and `Corte.onlineSaldo`
 keep it apart from cash and card and inside the sales total; loads are not in
 any of them. It costs no payment fee. The daily email and the admin usage show
 it on its own line when there was any. The register close's table still has only
@@ -5171,5 +5171,14 @@ printed close); no sale, return or sales total moves. Checked by `pnpm sql`
 (`saldo-refunds.mjs`, `saldo-refunds-settle.mjs`), `pnpm money`
 (`money-saldo-refunds.mjs`: each refund is one debit and one draw on its own
 lot, settled once) and `pnpm api` (`saldo-refunds.mjs`, refusals only). Still to
-come in PR 5c: dashboard refunds, disputes, terminal loads and refunds in the
-terminal deposit ledger, and the liability rollforward.
+come in PR 5c: dashboard refunds, disputes and the liability rollforward.
+
+**The restaurant's terminal.** `terminal_deposit_ledger_v1` holds Saldo's
+terminal money beside the card sales, because the bank deposits them together: a
+terminal top-up is a receipt on its day, marked "balance top-up" in the report,
+with the terminal's fee; one given back there is its return, and gives the fee
+back only on the same day. An online top-up given back on the terminal has no
+charge there, so the bank's debit is counted whole, in no day's sales. A top-up
+never takes a reference a return used, nor the reverse. Checked by `pnpm sql`
+(`saldo-terminal.mjs`) and by `pnpm money`, which rebuilds the same rows from the
+raw tables.
