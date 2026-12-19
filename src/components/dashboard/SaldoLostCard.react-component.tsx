@@ -73,14 +73,14 @@ export default function SaldoLostCard({ requests, timeZone }: SaldoLostCardProps
         {problem && <p role="alert" className="tt-field-error">{problem}</p>}
       </form>
       {account && (
-        <div className="tt-bill-row tt-mt-3">
+        <div className="tt-bill-row tt-bill-approval tt-mt-3">
           <div className="tt-bill-main">
             <strong className="tt-bill-name">
               {t("saldoRefund.balance", { amount: money(account.availableCents) })}{SEP}{t(account.frozen ? "saldoLost.frozen" : "saldoLost.active")}
             </strong>
             <span className="tt-muted tt-bill-sub">
               {account.topup && t("saldoLost.topup", { folio: String(account.topup.folio), amount: money(account.topup.amountCents), when: when(account.topup.createdAt) })}
-              {account.waiting && ` ${t("saldoLost.waiting")}`}
+              {account.waiting && `${account.topup ? SEP : ""}${t("saldoLost.waiting")}`}
               {account.frozen && !account.topup && !account.waiting && t("saldoLost.needsReceipt")}
             </span>
           </div>

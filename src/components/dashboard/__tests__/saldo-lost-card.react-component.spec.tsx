@@ -119,6 +119,15 @@ it("lets whoever asked only withdraw, and shows the approver the new card", asyn
   expect(document.querySelector("[role=dialog]")!.textContent).toContain("the card");
 });
 
+it("says what each answer did to the balance", async () => {
+  answers = [{ status: 200, body: { action: "unfreeze", status: "approved" } }, { status: 200, body: { action: "unfreeze", status: "rejected" } }];
+  await show([{ ...request, action: "unfreeze" }]);
+  await press("dash.approve");
+  expect(toast).toHaveBeenLastCalledWith("saldoLost.activeAgain");
+  await press("dash.reject");
+  expect(toast).toHaveBeenLastCalledWith("saldoLost.closed");
+});
+
 it("keeps a card approved minutes ago within reach, and cannot reject it", async () => {
   await show([{ ...request, approved: true }]);
   expect(button("saldoLost.seeCard")).toBeDefined();

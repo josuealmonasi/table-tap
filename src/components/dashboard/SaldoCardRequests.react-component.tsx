@@ -35,8 +35,10 @@ export default function SaldoCardRequests({ requests, when }: SaldoCardRequestsP
         toast(body.error ?? t("done.networkError"), "error");
       } else {
         if (body.face) setCard({ face: body.face, qr: body.qr });
-        else router.refresh();
-        toast(t(approve ? "dash.approved" : "dash.rejected"));
+        else {
+          toast(t(approve ? "saldoLost.activeAgain" : "saldoLost.closed"));
+          router.refresh();
+        }
         badgesChanged();
       }
     } catch {
