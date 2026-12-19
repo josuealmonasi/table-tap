@@ -30,7 +30,7 @@ it("checks the platform admin before the audited read", () => {
   const guard = page.indexOf("if (!admin) redirect(");
   expect(guard).toBeGreaterThan(0);
   expect(page.indexOf("await auditedOwnerView(")).toBeGreaterThan(guard);
-  expect(sql).toMatch(/'restaurant\.owner_transfer', 'restaurant\.view'\)\);/);
+  expect(sql).toMatch(/'restaurant\.owner_transfer', 'restaurant\.view', 'restaurant\.saldo_case'\)\);/);
 });
 
 it("stops before checking whether the restaurant exists if the audit start fails", async () => {

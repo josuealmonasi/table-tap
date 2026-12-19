@@ -335,6 +335,16 @@ export function adminOwnerCases(fx) {
       expectError: /prueba|trial/i },
     { name: "PATCH /api/admin/restaurants/trial (an owner refused)", as: "owner", method: "PATCH",
       path: "/api/admin/restaurants/trial", body: { id: r, endsAt: null }, expect: [403] },
+    // Saldo cases: the demo has none (a real one could never be deleted), so
+    // each request is refused for its own reason. Settling one is in `pnpm sql`.
+    { name: "PATCH /api/admin/restaurants/saldo-cases (a case that is not there)", as: "platformAdmin", method: "PATCH",
+      path: "/api/admin/restaurants/saldo-cases", body: { id: r, caseId: randomUUID(), action: "taken", evidence: "x", note: "apicheck" },
+      expect: [409], expectError: /ya no está por resolver|no longer waiting/ },
+    { name: "PATCH /api/admin/restaurants/saldo-cases (no reason given)", as: "platformAdmin", method: "PATCH",
+      path: "/api/admin/restaurants/saldo-cases", body: { id: r, caseId: randomUUID(), action: "returned", evidence: "x", note: " " },
+      expect: [400], expectError: /qué viste en Stripe|what you saw in Stripe/ },
+    { name: "PATCH /api/admin/restaurants/saldo-cases (an owner refused)", as: "owner", method: "PATCH",
+      path: "/api/admin/restaurants/saldo-cases", body: { id: r, caseId: randomUUID(), action: "retry" }, expect: [403] },
     // Support notes: the admin writes one and reads it back; cleaned up after.
     { name: "POST /api/admin/restaurants/notes (add a note)", as: "platformAdmin", method: "POST",
       path: "/api/admin/restaurants/notes",

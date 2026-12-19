@@ -4891,7 +4891,7 @@ holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
 `pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
 drew its amount, journal = lots per account and kind, holds ≤ balance).
 Spending is PR 4, returned sales PR 5a, refunded top-ups PR 5b and money Stripe
-pulls back PR 5c, below. Still to come: the liability rollforward.
+pulls back PR 5c, below, with the balance report by date.
 
 ## Saldo: loading online and at the till (PR 3 of 6)
 
@@ -4966,8 +4966,7 @@ load sits in its open MXN shift, a closed shift's expected cash includes them
 (`scripts/money-shifts.mjs`), every funding owed back has one obligation,
 every reservation agrees with its funding) and `pnpm api`
 (`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
-leaves journal rows that cannot be deleted). Still to read Saldo (PR 5/6): the
-till's day totals, the register close screen, analytics and exports. A failed refund
+leaves journal rows that cannot be deleted). A failed refund
 obligation is settled as PR 5b describes, below.
 
 ### Paying with the balance (PR 4 of 6, 2026-12-18)
@@ -5068,8 +5067,8 @@ an open quote.
 card only, so a sale paid with Saldo moves neither. `Till.saldo` and `Corte.onlineSaldo`
 keep it apart from cash and card and inside the sales total; loads are not in
 any of them. It costs no payment fee. The daily email and the admin usage show
-it on its own line when there was any. The register close's table still has only
-cash and card columns (PR 6). Checked by `pnpm sql`
+it on its own line when there was any. The register close has a Saldo column on
+a day with any, a return's negative figure included. Checked by `pnpm sql`
 (`scripts/sql-contracts/saldo-spend.mjs`), `pnpm money`
 (`scripts/money-saldo-spend.mjs`) and `pnpm api`
 (`scripts/api-cases/saldo-spend.mjs`).
@@ -5269,5 +5268,34 @@ already include the money. Checked by `pnpm sql` (`saldo-disputes.mjs`,
 
 Known limits: value is frozen once Stripe has been read, so while Stripe cannot
 be read (the event waits, and is set aside after ten failures) it can still be
-spent; what is spent then becomes shortfall. A case in `review` has no screen to
-resolve it; it clears only when Stripe's own evidence does.
+spent; what is spent then becomes shortfall.
+
+### Cases only a person can settle (PR 6, 2026-12-19)
+
+The platform admin sees a list while there is any: chargebacks in `review`, and
+charges the recovery job could not read three times. `PATCH
+/api/admin/restaurants/saldo-cases` settles the first or retries the second, and
+is in the platform audit (`restaurant.saldo_case`). Settling needs a reason and
+has two answers (`saldo_resolve_clawback_v1`): **taken** debits what was frozen
+and leaves the rest as the restaurant's shortfall; **returned** unfreezes it.
+The request carries a fingerprint of the dispute's status, amount and movements
+as the admin saw them, and is refused if Stripe has reported anything since. The
+same facts never reopen a settled case; new ones follow the rules above. Checked
+by `pnpm sql` (`saldo-stuck.mjs`).
+
+### What the restaurant owes, by date (PR 5c, 2026-12-19)
+
+`saldo_balance_report_v1(restaurant, from, to)` reads the journal once: the
+opening balance, every movement per local day (top-ups, bonus, purchases,
+returned purchases, refunds, what Stripe took back, net of what it gave back)
+and the closing balance. Opening plus movements is closing, and the server
+refuses to show a report where it is not. `owed_now_cents` is apart, and as of
+now whatever the period (a refund's past states are not kept): refunds and
+uncredited top-ups that have not reached the customer. An entry kind
+added later is counted with what Stripe took back until it has its own column.
+
+Analytics shows it for the period of the charts, to owners and managers, while
+the restaurant has any Saldo account, whatever the switch or the plan say.
+`GET /api/saldo/report?month=YYYY-MM` is one month as a CSV, day by day with a
+running balance, for the accountant. It is separate from the invoice export: a
+top-up is not a sale. Checked by `pnpm sql` (`saldo-report.mjs`).

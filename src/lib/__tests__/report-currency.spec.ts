@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, rpc }) }));
 vi.mock("@/lib/page-guard", () => ({ requireManager: async () => ({ restaurant: { id: "r", currency: "USD", timezone: "UTC" } }) }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "en" }));
+vi.mock("@/lib/saldo/staff-visibility", () => ({ staffCanOfferSaldo: async () => false }));
 vi.mock("@/lib/plan-server", () => ({ getPlan: async () => null }));
 vi.mock("@/lib/cash-shift-server", () => ({ todaysShiftViews: state.todaysShiftViews }));
 vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ ConfirmProvider: () => null }));

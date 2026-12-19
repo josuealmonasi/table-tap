@@ -11,7 +11,8 @@ type Action = "login.create" | "login.update" | "login.delete" | "restaurant.del
   | "restaurant.suspend" | "restaurant.unsuspend" | "restaurant.trial"
   | "restaurant.owner_transfer"
   | "restaurant.owner_reset"
-  | "restaurant.note";
+  | "restaurant.note"
+  | "restaurant.saldo_case";
 type AuditBody = Record<string, unknown>;
 export interface AdminAuditContext<Body extends AuditBody = AuditBody> {
   targetId?: string;
@@ -32,6 +33,10 @@ function requestedFacts(body: Record<string, unknown>, action: Action): Facts {
   if (typeof body.password === "string") facts[action === "login.create" ? "password_set" : "password_reset"] = true;
   // Who receives the restaurant; who it came from is in the before facts.
   if (action === "restaurant.owner_transfer" && typeof body.userId === "string") facts.new_owner_id = body.userId;
+  if (action === "restaurant.saldo_case") {
+    if (typeof body.action === "string") facts.saldo_action = body.action.slice(0, 20);
+    if (typeof body.caseId === "string") facts.saldo_case = body.caseId.slice(0, 36);
+  }
   if (action === "restaurant.plan") {
     if (typeof body.billing === "string") facts.billing = body.billing;
     if (typeof body.extendUntil === "string") facts.extend_until = body.extendUntil;
