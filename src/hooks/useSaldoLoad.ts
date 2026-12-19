@@ -28,6 +28,14 @@ interface SaldoLoad {
 }
 
 /**
+ * Refusals `saldo_till_load_v1` gives only after looking for the request's own
+ * key: after a lost answer, they alone prove the first try credited nothing. A
+ * login, rate-limit, switch or card refusal comes before that look-up.
+ */
+const NOTHING_CREDITED = new Set(["cap_load", "cap_balance", "cap_card_24h", "cap_venue_exposure", "cap_venue_24h", "cap_cashier",
+  "shift", "shift_currency", "terminal_ref", "terminal_ref_used"]);
+
+/**
  * Sends one till top-up at a time. The request carries the card's code, so it
  * is kept in memory only: never in storage, a log or a URL.
  */
@@ -41,7 +49,7 @@ export function useSaldoLoad(): SaldoLoad {
   /** Word for word what was sent, its key included, until there is an answer. */
   const pending = useRef<string | null>(null);
 
-  async function post(body: string): Promise<void> {
+  async function post(body: string, retry: boolean): Promise<void> {
     if (sending.current) return;
     sending.current = true;
     pending.current = body;
@@ -49,9 +57,13 @@ export function useSaldoLoad(): SaldoLoad {
     setRefusal(null);
     try {
       const res = await fetch("/api/saldo/till-load", { method: "POST", headers: { "Content-Type": "application/json" }, body });
-      const answer = await res.json() as Partial<SaldoLoaded> & { error?: string };
+      const answer = await res.json() as Partial<SaldoLoaded> & { error?: string; refusal?: string };
       // A server error may have come after the credit: the same key finds out.
       if (res.status >= 500) throw new Error("no certain answer");
+      if (!res.ok && retry && !NOTHING_CREDITED.has(answer.refusal ?? "")) {
+        setRefusal(answer.error ?? t("apiErr.generic"));
+        return;
+      }
       pending.current = null;
       setUnanswered(false);
       if (res.ok) setLoaded({ amountCents: Number(answer.amountCents), folio: answer.folio ?? null });
@@ -66,7 +78,7 @@ export function useSaldoLoad(): SaldoLoad {
 
   return {
     busy, refusal, unanswered, loaded,
-    send: request => post(JSON.stringify({ ...request, key: crypto.randomUUID() })),
-    again: async () => { if (pending.current) await post(pending.current); },
+    send: request => post(JSON.stringify({ ...request, key: crypto.randomUUID() }), false),
+    again: async () => { if (pending.current) await post(pending.current, true); },
   };
 }

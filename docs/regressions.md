@@ -10204,3 +10204,12 @@ twice: the second update failed the combo's link to the restaurant and undid the
 whole deletion in the admin console. No test had deleted a restaurant with a combo; the demo reseed was the first. The
 trigger now leaves those combos alone. Caught by the `pnpm sql` case
 `a_restaurant_with_a_combo_can_be_deleted`.
+
+## A top-up that could be credited twice after a lost answer (2026-12-19)
+
+When the till got no answer to a Saldo top-up it sent the same request again,
+which is safe. But a retry turned away before the server looked for the first one
+(login ended, too many tries, Saldo switched off) read as "refused", and the next
+press sent a new top-up on top of one that may have gone through. Now only a
+refusal given after that look-up ends the retry. Found in review, with Saldo off
+everywhere. Caught by `saldo-load.react-component.spec.tsx`.
