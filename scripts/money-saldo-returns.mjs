@@ -27,7 +27,11 @@ export async function checkSaldoReturns(db, all, { ok, bad }) {
       "id, restaurant_id, account_id, kind, amount_cents, paid_delta_cents, bonus_delta_cents, source_type, source_ref, spend_entry_id");
     const lots = await read("saldo_lots", "id, kind");
     const draws = await read("saldo_lot_draws", "id, entry_id, lot_id, amount_cents");
-    const returned = await read("saldo_lot_returns", "id, entry_id, draw_id, lot_id, amount_cents");
+    const everyReturn = await read("saldo_lot_returns", "id, entry_id, draw_id, lot_id, amount_cents");
+    // A failed dashboard refund or a dispute won late puts its own debit back
+    // through the same rows: money-saldo-clawbacks.mjs checks those.
+    const reversals = new Set(entries.filter(e => e.kind === "clawback_reversal").map(e => e.id));
+    const returned = everyReturn.filter(r => !reversals.has(r.entry_id));
 
     const byId = rows => new Map(rows.map(r => [r.id, r]));
     const group = (rows, key) => {

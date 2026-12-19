@@ -21,6 +21,7 @@ import { checkSaldoLoads } from "./money-saldo-loads.mjs";
 import { checkSaldoSpend } from "./money-saldo-spend.mjs";
 import { checkSaldoReturns } from "./money-saldo-returns.mjs";
 import { checkSaldoRefunds } from "./money-saldo-refunds.mjs";
+import { checkSaldoClawbacks } from "./money-saldo-clawbacks.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { join } from "node:path";
 
@@ -421,6 +422,7 @@ await checkSaldoLoads(db, all, { ok, bad });
 await checkSaldoSpend(db, all, { ok, bad });
 await checkSaldoReturns(db, all, { ok, bad });
 await checkSaldoRefunds(db, all, { ok, bad });
+await checkSaldoClawbacks(db, all, { ok, bad });
 
 console.log(
   failed === 0
