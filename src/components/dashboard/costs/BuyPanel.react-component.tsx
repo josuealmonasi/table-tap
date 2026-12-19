@@ -109,6 +109,7 @@ export default function BuyPanel({ stock, currency, timeZone, retryScope }: BuyP
                       {s.urgent && <span className="tt-costs-chip">{t("costs.buyUrgent")}</span>}{" "}
                       {t("costs.buyEstimate", { amount: formatMoney(s.cost, s.currency) })}
                       {s.onHand === null && `${SEP}${t("costs.buyNotCounted")}`}
+                      {s.wastedPercent > 0 && `${SEP}${t("costs.buyWasted", { percent: s.wastedPercent })}`}
                     </span>
                   </li>
                 ))}

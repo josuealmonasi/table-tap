@@ -5,9 +5,11 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   from: (table: string) => {
     let offset = 0;
     const q: Record<string, unknown> = {};
-    for (const key of ["select", "eq", "is", "in", "gte", "order", "or"]) q[key] = () => q;
+    for (const key of ["select", "eq", "is", "gte", "order", "or"]) q[key] = () => q;
+    let only: string[] | null = null;
+    q.in = (_: string, ids: string[]) => { only = ids; return q; };
     q.range = (from: number) => { offset = from; return q; };
-    const result = () => ({ data: table === "restaurants" ? { purchase_cover_days: 7 } : (state.rows[table] ?? []).slice(offset), error: null });
+    const result = () => ({ data: table === "restaurants" ? { purchase_cover_days: 7 } : (state.rows[table] ?? []).filter(row => !only || only.includes((row as { source_id?: string }).source_id ?? "")).slice(offset), error: null });
     q.single = async () => result();
     q.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result()).then(resolve);
     return q;
@@ -43,6 +45,18 @@ describe("J12 ingredient history", () => {
     state.rows.ingredient_movements = [movement(1, -40, "waste")];
     state.rows.recipe_lines = [{ ...state.rows.recipe_lines[0], quantity: 30 }];
     expect((await readStock("r", new Date(at(21)))).onHand.flour).toBe(960);
+  });
+
+  it("takes spoiled and unsold food off the shelf without asking to buy it again", async () => {
+    const entry = (id: string, reason: string) => ({ id, ingredient_id: "flour", item_id: null, quantity: 1, reason, cost: 1, created_at: at(20) });
+    state.rows.ingredient_movements = [movement(1, -700, "sale"), movement(2, -100, "waste"), movement(3, -200, "waste")];
+    state.rows.waste_entries = [entry("staff-meal", "staff"), entry("gone-off", "spoiled")];
+    // The database answers only for the ids asked about: the spoiled 200 g.
+    state.rows.ingredient_consumption = [{ source_id: "staff-meal", usage: { flour: -100 } }, { source_id: "gone-off", usage: { flour: -200 } }];
+    const stock = await readStock("r", new Date(at(21)));
+    expect(stock.onHand.flour).toBe(0);
+    expect(stock.recent.flour).toBe(800);
+    expect(stock.suggestions).toEqual([expect.objectContaining({ dailyUse: 800 / 14, wastedPercent: 20, packs: 1 })]);
   });
 
   it("adds new 30 g sales without changing the old ten dishes", async () => {

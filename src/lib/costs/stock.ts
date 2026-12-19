@@ -53,8 +53,10 @@ export interface Suggestion {
   name: string;
   unit: Ingredient["unit"];
   supplier: string | null;
-  /** What a day takes, from the recent window. */
+  /** What a day needs, from the recent window, without what spoiled or went unsold. */
   dailyUse: number;
+  /** Of all that left the shelf in that window, the percentage that spoiled or went unsold. */
+  wastedPercent: number;
   /** What the shelf should hold now; null when never counted. */
   onHand: number | null;
   packs: number;
@@ -70,7 +72,8 @@ export interface Suggestion {
  * What to buy: enough of each ingredient to last until the supplier delivers
  * and then `coverDays` more, less what the shelf already holds, in whole
  * packs. An ingredient never counted is listed as if the shelf were empty,
- * and says so; one the recent window never used is left out.
+ * and says so; one the recent window never needed is left out, even if some
+ * was thrown away.
  */
 export function purchaseList(
   ingredients: (Ingredient & { lead_days: number })[],
@@ -78,10 +81,13 @@ export function purchaseList(
   recentUse: Usage,
   windowDays: number,
   coverDays: number,
+  recentLoss: Usage = new Map(),
 ): Suggestion[] {
   const list: Suggestion[] = [];
   for (const i of ingredients) {
-    const dailyUse = (recentUse.get(i.id) ?? 0) / windowDays;
+    const used = recentUse.get(i.id) ?? 0;
+    const lost = Math.max(0, recentLoss.get(i.id) ?? 0);
+    const dailyUse = used / windowDays;
     if (dailyUse <= 0) continue;
     const have = onHand.get(i.id) ?? null;
     const short = dailyUse * (i.lead_days + coverDays) - Math.max(0, have ?? 0);
@@ -89,6 +95,7 @@ export function purchaseList(
     const packs = Math.ceil(short / i.pack_size - 1e-9);
     list.push({
       ingredientId: i.id, name: i.name, unit: i.unit, supplier: i.supplier, dailyUse, onHand: have,
+      wastedPercent: Math.round((lost / (used + lost)) * 100),
       packs, packSize: i.pack_size, cost: packs * i.pack_price, currency: i.currency,
       urgent: have !== null && have < dailyUse * i.lead_days,
     });

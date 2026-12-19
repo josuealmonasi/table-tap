@@ -60,6 +60,7 @@ it("qualifies products at the threshold and uses scoped paid orders, stock deman
   expect(inspect).toHaveBeenCalledWith("orders", "gte", "created_at", since);
   expect(inspect).toHaveBeenCalledWith("waste_entries", "gte", "created_at", since);
   expect(inspect).toHaveBeenCalledWith("waste_entries", "not", "item_id", "is", null);
+  expect(inspect).toHaveBeenCalledWith("waste_entries", "not", "reason", "in", "(spoiled,unsold,returned)");
 });
 
 it("takes low ingredients from suggestions and includes unknown stock only as unknown in an all-items report", async () => {
