@@ -14,7 +14,7 @@ const count = (db, sql, args) => value(db, `select count(*)::int as value from $
 const stripeAccount = (db, tenant) => value(db, "select stripe_account_id as value from restaurants where id = $1", [tenant]);
 
 /** Open an online load and bind its session, as POST /api/saldo/load does. */
-async function online(db, tenant, a, cents, { clientKey = key() } = {}) {
+export async function online(db, tenant, a, cents, { clientKey = key() } = {}) {
   const funding = randomUUID();
   const params = { mode: "payment", metadata: { saldo_funding: funding, restaurant_id: tenant } };
   const opened = await value(db, `select saldo_open_online_load_v1($1, $2, $3, $4, $5, false, $6,
@@ -25,19 +25,19 @@ async function online(db, tenant, a, cents, { clientKey = key() } = {}) {
 }
 
 /** What the Connect webhook passes once Stripe says the session is paid. */
-function credit(db, tenant, load, overrides = {}) {
+export function credit(db, tenant, load, overrides = {}) {
   const facts = { session: load.session, account: load.account, livemode: false, currency: "mxn",
     amount: load.amount_cents, intent: "pi_test_saldo1", ...overrides };
   return value(db, "select saldo_credit_online_load_v1($1, $2, $3, $4, $5, $6, $7, $8) as value",
     [tenant, load.funding_id, facts.session, facts.account, facts.livemode, facts.currency, facts.amount, facts.intent]);
 }
 
-function till(db, tenant, a, cents, { rail = "cash", cashier, ref = null, digest = a.digest, clientKey = key() }) {
+export function till(db, tenant, a, cents, { rail = "cash", cashier, ref = null, digest = a.digest, clientKey = key() }) {
   return value(db, "select saldo_till_load_v1($1, $2, $3, $4, $5, $6, $7, $8) as value",
     [tenant, a.id, digest, cents, rail, cashier, ref, clientKey]);
 }
 
-const openShift = (db, tenant) => value(db, `insert into cash_shifts (restaurant_id, opened_by, opening_amount)
+export const openShift = (db, tenant) => value(db, `insert into cash_shifts (restaurant_id, opened_by, opening_amount)
   values ($1, $2, 100) returning id as value`, [tenant, actor]);
 
 /** A reservation made earlier that has since expired: it no longer holds its room. */
@@ -48,7 +48,7 @@ const expiredReservation = (db, tenant, accountId, cents, { channel = "online", 
    returning id as value`, [tenant, accountId, cents, channel, cashier, key()]);
 
 /** A capture that arrived after its reservation expired: one refund obligation, due. */
-async function owedLoad(db, tenant, a, cents) {
+export async function owedLoad(db, tenant, a, cents) {
   const late = await online(db, tenant, a, cents);
   await value(db, "select saldo_expire_online_load_v1($1, $2, $3, $4, false, 'expired') as value",
     [tenant, late.funding_id, late.session, late.account]);
