@@ -245,6 +245,7 @@ for (const [method, path, body] of [
   ["POST", "/api/bill/write-off/approve", { requestId: crypto.randomUUID(), approve: true }],
   ["POST", "/api/table-payment", { tableId: crypto.randomUUID(), settlement: "cash" }],
   ["POST", "/api/settings", { name: "hacked" }],
+  ["POST", "/api/saldo/refund/read", {}],
   ["POST", "/api/menu/duplicate", {}],
   ["POST", "/api/coupons", { code: "AAA-BBB", kind: "percent", value: 10 }],
   ["POST", "/api/staff", { email: "x@y.z", role: "owner" }],
