@@ -1,3 +1,4 @@
+import { lendCardAccount } from "../lent-stripe-account.mjs";
 import { preparePickup } from "./paid-pickup-fixture.mjs";
 import { handoffLogCount, paidSnapshot, pickupSnapshot, signedHeaders } from "./paid-pickup-effects.mjs";
 
@@ -9,6 +10,7 @@ function webhookCase(name, eventFor, expectedStatus) {
     path: "/api/webhooks/stripe/connect",
     rawBody: true,
     needsConnectWebhookSecret: true,
+    arrange: f => lendCardAccount(f.admin, f.restaurant.id),
     body: async (f, saved) => {
       if (!f.paidPickup) await preparePickup(f);
       const event = eventFor(f.paidPickup);

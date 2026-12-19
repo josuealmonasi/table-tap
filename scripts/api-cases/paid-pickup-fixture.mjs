@@ -1,29 +1,28 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { MARK } from "../api-fixtures.mjs";
-import { LENT_ACCOUNT_PREFIX, lendCardAccount } from "../lent-stripe-account.mjs";
+import { LENT_ACCOUNT_PREFIX } from "../lent-stripe-account.mjs";
 
 /**
- * One pending card pickup with its saved attempt. The card account and the
- * pickup settings are lent only while it is written: kept for longer, every
- * later case that needs a restaurant without cards would fail.
+ * One pending card pickup with its saved attempt. The pickup settings are lent
+ * only while it is written. The card account is each payment case's to lend:
+ * settlement checks the restaurant still has the one the checkout was made on.
  */
 export async function preparePickup(f) {
   const state = { restaurantId: f.restaurant.id, orderId: randomUUID(), attemptId: null, sessionId: null, intent: null };
-  state.restoreAccount = await lendCardAccount(f.admin, state.restaurantId);
   f.addCleanup(async () => cleanupPickup(f, state));
   try {
     await writePickup(f, state);
   } finally {
-    await giveBack(state);
+    await restoreSettings(state);
   }
   f.paidPickup = state;
 }
 
-/** Puts the lent settings and account back, once. */
-async function giveBack(state) {
-  const { restoreSettings, restoreAccount } = state;
-  state.restoreSettings = state.restoreAccount = undefined;
-  try { await restoreSettings?.(); } finally { await restoreAccount?.(); }
+/** Puts the lent settings back, once. */
+async function restoreSettings(state) {
+  const restore = state.restoreSettings;
+  state.restoreSettings = undefined;
+  await restore?.();
 }
 
 async function writePickup(f, state) {
@@ -162,7 +161,7 @@ async function writePickup(f, state) {
 /** Removes everything the pickup left, and says so when something stays. */
 async function cleanupPickup(f, state) {
   const { admin } = f;
-  await giveBack(state);
+  await restoreSettings(state);
   const gone = async (what, query) => {
     const { error } = await query;
     if (error) throw new Error(`could not remove the paid pickup's ${what}: ${error.message}`);
