@@ -14,7 +14,7 @@ export type SaldoResult<T> =
 export type SaldoStatus = "active" | "frozen";
 export type SaldoLoadChannel = "online" | "cash" | "terminal";
 
-/** An account as `saldo_balance_v1` reads it. Available = posted − held. */
+/** An account as `saldo_balance_v1` reads it. Available = posted − held − disputed. */
 export interface SaldoBalance {
   account_id: string;
   card_id: string | null;
@@ -24,6 +24,8 @@ export interface SaldoBalance {
   paid_cents: number;
   bonus_cents: number;
   held_cents: number;
+  /** What an open dispute froze (PR 5c): on the balance, but not usable. */
+  disputed_cents: number;
   pending_cents: number;
   available_cents: number;
 }
@@ -32,7 +34,7 @@ export interface SaldoBalance {
 export interface SaldoEntry {
   entry_id: string;
   account_id: string;
-  kind: "load" | "bonus" | "spend" | "return" | "refund";
+  kind: "load" | "bonus" | "spend" | "return" | "refund" | "clawback" | "clawback_reversal";
   amount_cents: number;
   /** The paid part of the movement: positive on a load, ≤ 0 on a spend. */
   paid_cents: number;

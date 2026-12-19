@@ -48,11 +48,16 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_settle_refund_v1", "uuid, uuid, uuid, text, text, uuid, text"],
   ["saldo_record_attempt_v1", "uuid, uuid, text, text, text, boolean, text, text, bigint"],
   ["saldo_count_attempt_failure_v1", "uuid, uuid, int, int"],
+  // Disputes and dashboard refunds of a top-up (PR 5c)
+  ["saldo_record_dashboard_refund_v1", "uuid, uuid, text, text, text, boolean, text, text, bigint"],
+  ["saldo_queue_charge_read_v1", "text, boolean, text"],
+  ["saldo_finish_charge_read_v1", "uuid, uuid, int"],
+  ["saldo_count_charge_read_failure_v1", "uuid, uuid, int, int"],
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
   "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
   "saldo_refund_obligations", "saldo_quotes", "saldo_lot_returns",
-  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts"];
+  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads"];
 
 describe("saldo's SQL is server-only and torn down", () => {
   it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
@@ -82,7 +87,7 @@ describe("saldo's SQL is server-only and torn down", () => {
       "saldo_bind_online_load_v1", "saldo_credit_online_load_v1", "saldo_expire_online_load_v1", "saldo_till_load_v1",
       "saldo_finish_refund_obligation_v1", "saldo_quote_till_v1", "saldo_quote_bill_v1", "saldo_settle_quote_v1",
       "saldo_cancel_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1", "saldo_refund_load_v1",
-      "saldo_settle_refund_v1", "saldo_record_attempt_v1"]) {
+      "saldo_settle_refund_v1", "saldo_record_attempt_v1", "saldo_record_dashboard_refund_v1", "saldo_finish_charge_read_v1"]) {
       const fn = body(name);
       const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
       expect(lock, name).toBeGreaterThan(0);
@@ -109,7 +114,7 @@ describe("saldo's SQL is server-only and torn down", () => {
   it("makes the journal, lots, draws, audit and terms immutable, and archives them on deletion", () => {
     expect(section).toMatch(/array\['saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_terms_acceptances'\]/);
     const deletion = schema.split("create or replace function public.admin_delete_restaurant(")[1].split("$$;")[0];
-    for (const table of TABLES.filter(t => t !== "saldo_settings")) expect(deletion).toContain(`'${table}'`);
+    for (const table of TABLES.filter(t => t !== "saldo_settings" && t !== "saldo_charge_reads")) expect(deletion).toContain(`'${table}'`);
     expect(deletion).toContain("public.saldo_outstanding_v1(p_restaurant, null)");
     expect(readFileSync("src/app/api/admin/restaurants/route.ts", "utf8")).toContain('saldo: "apiErr.restaurantDeleteSaldo"');
   });
@@ -131,7 +136,7 @@ describe("paying with saldo (PR 4 of 6)", () => {
   });
 
   it("requires every new parameter", () => {
-    for (const [name, args] of SERVER_FUNCTIONS.slice(-10)) {
+    for (const [name, args] of SERVER_FUNCTIONS.slice(-14)) {
       const head = section.split(`create or replace function public.${name}(`)[1].split("returns")[0];
       expect(head, `${name}(${args})`).not.toMatch(/default/i);
     }
@@ -213,10 +218,41 @@ describe("refunding a top-up (PR 5b)", () => {
 
   it("widens the old constraints the same way on a new and on an existing database", () => {
     const flat = schema.replace(/\s+/g, " ");
-    for (const rule of ["kind in ('load', 'bonus', 'spend', 'return', 'refund')", "status in ('due', 'retrying', 'refunded', 'failed')",
-      "(kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0"]) {
+    // PR 5c widened the journal again: both statements of the newest rule agree.
+    for (const rule of ["kind in ('load', 'bonus', 'spend', 'return', 'refund', 'clawback', 'clawback_reversal')",
+      "(kind = 'clawback' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0",
+      "(kind = 'clawback_reversal' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0"]) {
       expect(flat.split(rule), rule).toHaveLength(3);
     }
+    expect(flat.split("kind in ('load', 'bonus', 'spend', 'return', 'refund')")).toHaveLength(2);
+    expect(flat.split("status in ('due', 'retrying', 'refunded', 'failed')")).toHaveLength(3);
+    // The PR 5b step, the new one and the create statement.
+    expect(flat.split("(kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0")).toHaveLength(4);
+  });
+});
+
+describe("money pulled back through Stripe (PR 5c)", () => {
+  it("never asks whether saldo is on, the card is there or the account is frozen", () => {
+    for (const name of ["saldo_apply_dispute_snapshot_v1", "saldo_recover_shortfalls_v1", "saldo_record_dashboard_refund_v1", "saldo_adopt_charge_v1"]) {
+      expect(body(name), name).not.toMatch(/saldo_available_v1|check_credential|max_balance|'frozen'|card_id|plan_status/);
+    }
+  });
+
+  it("applies a dispute only from the verified case, in the transaction that writes its evidence", () => {
+    const finish = schema.split("create or replace function public.finish_stripe_dispute_event(")[1].split("$$;")[0];
+    expect(finish.indexOf("saldo_apply_dispute_snapshot_v1")).toBeGreaterThan(finish.indexOf("Conflicting immutable dispute transaction"));
+    expect(body("saldo_credit_online_load_v1").match(/saldo_adopt_charge_v1/g)).toHaveLength(2);
+  });
+
+  it("keeps what a dispute froze out of every available figure and out of the next spend", () => {
+    expect(body("saldo_figures_v1")).toContain("public.saldo_clawbacks");
+    expect(body("saldo_debit_v1")).toContain("c.frozen_cents");
+    expect(body("saldo_return_operation_v1")).toContain("perform public.saldo_recover_shortfalls_v1(v_spend.account_id)");
+  });
+
+  it("checks a clawback and its debits against each other from both tables, at commit", () => {
+    expect(section).toMatch(/create constraint trigger saldo_check_clawback after insert or update on saldo_clawbacks\s+deferrable initially deferred/);
+    expect(section).toMatch(/create constraint trigger saldo_check_clawback after insert on saldo_entries\s+deferrable initially deferred/);
   });
 });
 

@@ -12289,7 +12289,9 @@ begin
     -- What each returned sale gave back to the lots it drew (PR 5a).
     'saldo_lot_returns',
     -- Top-ups given back, each Stripe attempt, and what was paid by hand (PR 5b).
-    'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts'
+    'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts',
+    -- What Stripe took back on a top-up's charge, and what was short (PR 5c).
+    'saldo_clawbacks'
   ] loop
     -- Lock existing rows as they are copied too: an update must not change a
     -- receipt after its copy. A failed copy or cascade rolls back both writes.
@@ -14664,6 +14666,7 @@ begin
   select count(distinct restaurant_id), min(restaurant_id::text)::uuid into v_tenants, v_restaurant from (
     select restaurant_id from diner_checkouts where stripe_account_id = p_account and livemode = p_live and stripe_payment_intent = p_intent
     union select restaurant_id from payments where stripe_account_id = p_account and stripe_payment_intent = p_intent
+    union select restaurant_id from saldo_fundings where stripe_account_id = p_account and livemode = p_live and stripe_payment_intent = p_intent
   ) provenance;
   if v_tenants = 0 then select id into v_restaurant from restaurants where stripe_account_id = p_account;
   elsif v_tenants > 1 then v_restaurant := null; end if;
@@ -14697,7 +14700,7 @@ end $$;
 
 create or replace function public.finish_stripe_dispute_event(p_event uuid, p_claim uuid, p_case jsonb, p_movements jsonb)
 returns boolean language plpgsql security definer set search_path = public as $$
-declare e stripe_dispute_events; v_id uuid; v_restaurant uuid; v_state text; m jsonb; v_ids text[]; v_waiting boolean;
+declare e stripe_dispute_events; v_id uuid; v_restaurant uuid; v_state text; m jsonb; v_ids text[]; v_waiting boolean; v_saldo uuid;
 begin
   select * into e from stripe_dispute_events where id = p_event;
   if not found then return false; end if;
@@ -14712,6 +14715,14 @@ begin
   select * into e from stripe_dispute_events where id = p_event for update;
   if e.claim_token is distinct from p_claim or e.state <> 'processing' or e.lease_until <= now() then return false; end if;
   update stripe_dispute_events set restaurant_id = v_restaurant where id = e.id;
+  -- A saldo top-up's charge (PR 5c), read under the money lock: it may have
+  -- been credited after the caller looked for whose charge this is.
+  select f.restaurant_id into v_saldo from public.saldo_funding_of_charge_v1(e.stripe_account_id, e.livemode,
+    p_case->>'stripe_payment_intent') f;
+  if v_saldo is not null then
+    if v_saldo is distinct from v_restaurant then raise exception 'Conflicting dispute ownership'; end if;
+    p_case := p_case || jsonb_build_object('matched', true);
+  end if;
   select coalesce(array_agg(x->>'stripe_balance_transaction_id' order by x->>'stripe_balance_transaction_id'), '{}'),
     exists (select 1 from jsonb_array_elements(p_movements) t group by t->>'currency'
       having sum((t->>'amount_minor')::bigint) < 0) into v_ids, v_waiting from jsonb_array_elements(p_movements) x;
@@ -14765,6 +14776,9 @@ begin
       raise exception 'Conflicting immutable dispute transaction';
     end if;
   end loop;
+  -- What is left of a disputed top-up is frozen, released or debited in the
+  -- same transaction as the evidence for it.
+  if v_saldo is not null then perform public.saldo_apply_dispute_snapshot_v1(v_id); end if;
   -- A review case (no TableTap sale matched) is kept for the platform, but its
   -- event is finished: re-reading Stripe cannot create the missing sale, so
   -- recovery must not poll it forever. Only 'pending' waits for more money.
@@ -23711,7 +23725,7 @@ create table if not exists saldo_entries (
   restaurant_id uuid not null references restaurants(id) on delete cascade,
   account_id uuid not null,
   currency text not null default 'MXN' check (currency = 'MXN'),
-  kind text not null check (kind in ('load', 'bonus', 'spend', 'return', 'refund')),
+  kind text not null check (kind in ('load', 'bonus', 'spend', 'return', 'refund', 'clawback', 'clawback_reversal')),
   amount_cents bigint not null check (amount_cents > 0),
   delta_cents bigint not null,
   paid_delta_cents bigint not null,
@@ -23742,7 +23756,11 @@ create table if not exists saldo_entries (
       and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
       and source_type = 'refund_allocation')
     or (kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
-      and reservation_id is null and hold_id is null and source_type = 'saldo_refund')),
+      and reservation_id is null and hold_id is null and source_type = 'saldo_refund')
+    or (kind = 'clawback' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+      and reservation_id is null and hold_id is null and source_type = 'saldo_clawback')
+    or (kind = 'clawback_reversal' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+      and reservation_id is null and hold_id is null and source_type = 'saldo_clawback')),
   constraint saldo_entries_return_link check ((kind = 'return') = (spend_entry_id is not null))
 );
 create unique index if not exists saldo_entries_load_once on saldo_entries(reservation_id) where kind = 'load';
@@ -23987,6 +24005,73 @@ create table if not exists saldo_refund_payouts (
 );
 create index if not exists saldo_refund_payouts_shift on saldo_refund_payouts(cash_shift_id) where cash_shift_id is not null;
 
+-- Saldo, PR 5c: money pulled back through Stripe on a top-up's charge, other
+-- than by a refund of ours: a dispute (one row per case) or a refund made by
+-- hand in Stripe's dashboard (one per Stripe refund). Its amount is split
+-- between what it found left on that top-up's own lot (frozen while a dispute
+-- is open, debited once it is final) and what was no longer there (the
+-- shortfall, which the restaurant bears). A top-up never credited has no lot,
+-- so nothing of it is frozen, debited or short.
+create index if not exists saldo_fundings_charge on saldo_fundings(stripe_payment_intent) where stripe_payment_intent is not null;
+create table if not exists saldo_clawbacks (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  account_id uuid not null,
+  funding_id uuid not null,
+  lot_id uuid,
+  livemode boolean not null,
+  source text not null check (source in ('dispute', 'refund')),
+  dispute_id uuid unique references stripe_disputes(id),
+  stripe_refund_id text unique,
+  amount_cents bigint not null check (amount_cents > 0),
+  currency text not null default 'MXN' check (currency = 'MXN'),
+  -- open: waits for Stripe. review: what Stripe reports contradicts the
+  -- top-up, so it stays frozen for a person. applied: the money is gone.
+  -- released: the money came back, or never left.
+  status text not null check (status in ('open', 'review', 'applied', 'released')),
+  provider_status text not null,
+  frozen_cents bigint not null default 0 check (frozen_cents >= 0),
+  debited_cents bigint not null default 0 check (debited_cents >= 0),
+  shortfall_cents bigint not null default 0 check (shortfall_cents >= 0),
+  created_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp(),
+  settled_at timestamptz,
+  unique (restaurant_id, id),
+  foreign key (restaurant_id, account_id) references saldo_accounts(restaurant_id, id),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id),
+  foreign key (restaurant_id, account_id, lot_id) references saldo_lots(restaurant_id, account_id, id),
+  constraint saldo_clawbacks_source check ((source = 'dispute') = (dispute_id is not null)
+    and (source = 'refund') = (stripe_refund_id is not null)),
+  constraint saldo_clawbacks_refund check (source = 'dispute' or status in ('applied', 'released')),
+  constraint saldo_clawbacks_settled check ((status in ('open', 'review')) = (settled_at is null)),
+  constraint saldo_clawbacks_sum check (
+    (lot_id is null and frozen_cents = 0 and debited_cents = 0 and shortfall_cents = 0)
+    or (lot_id is not null and (
+      (status in ('open', 'review') and debited_cents = 0 and frozen_cents + shortfall_cents = amount_cents)
+      or (status = 'applied' and frozen_cents = 0 and debited_cents + shortfall_cents = amount_cents)
+      or (status = 'released' and frozen_cents = 0 and debited_cents = 0 and shortfall_cents = 0))))
+);
+create index if not exists saldo_clawbacks_lot on saldo_clawbacks(lot_id) where lot_id is not null;
+create index if not exists saldo_clawbacks_account on saldo_clawbacks(account_id);
+create index if not exists saldo_clawbacks_funding on saldo_clawbacks(funding_id);
+
+-- A top-up's charge whose refunds must be read from Stripe again: an event
+-- only says to look. Written before Stripe hears 200; removed once every
+-- refund read is recorded and no newer event came (generation).
+create table if not exists saldo_charge_reads (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  funding_id uuid not null unique,
+  stripe_account_id text not null,
+  livemode boolean not null,
+  stripe_payment_intent text not null,
+  generation int not null default 1 check (generation > 0),
+  recovery_failures int check (recovery_failures is null or recovery_failures between 1 and 3),
+  created_at timestamptz not null default clock_timestamp(),
+  foreign key (restaurant_id, funding_id) references saldo_fundings(restaurant_id, id)
+);
+create index if not exists saldo_charge_reads_due on saldo_charge_reads(created_at, id);
+
 -- Server only, and read only for the server: every write is a function below.
 alter table saldo_settings enable row level security;
 alter table saldo_accounts enable row level security;
@@ -24002,6 +24087,8 @@ alter table saldo_refund_obligations enable row level security;
 alter table saldo_refunds enable row level security;
 alter table saldo_refund_attempts enable row level security;
 alter table saldo_refund_payouts enable row level security;
+alter table saldo_clawbacks enable row level security;
+alter table saldo_charge_reads enable row level security;
 revoke all on saldo_settings from anon;
 revoke all on saldo_accounts from anon;
 revoke all on saldo_terms_acceptances from anon;
@@ -24016,10 +24103,13 @@ revoke all on saldo_refund_obligations from anon;
 revoke all on saldo_refunds from anon;
 revoke all on saldo_refund_attempts from anon;
 revoke all on saldo_refund_payouts from anon;
+revoke all on saldo_clawbacks from anon;
+revoke all on saldo_charge_reads from anon;
 do $$ declare t text; begin
   foreach t in array array['saldo_settings', 'saldo_accounts', 'saldo_terms_acceptances', 'saldo_load_reservations',
     'saldo_holds', 'saldo_entries', 'saldo_lots', 'saldo_lot_draws', 'saldo_audit', 'saldo_fundings',
-    'saldo_refund_obligations', 'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts'] loop
+    'saldo_refund_obligations', 'saldo_refunds', 'saldo_refund_attempts', 'saldo_refund_payouts',
+    'saldo_clawbacks', 'saldo_charge_reads'] loop
     execute format('revoke all on public.%I from public, anon, authenticated, service_role', t);
     execute format('grant select on public.%I to service_role', t);
   end loop;
@@ -24089,21 +24179,39 @@ do $$ declare t text; begin
   end loop;
 end $$;
 
--- An account's figures, in centavos. Posted is the journal; held is active,
--- unexpired holds; pending is pending, unexpired loads. Internal: callers hold
--- the money lock.
+-- An account's figures, in centavos. Posted is the journal; held is whatever
+-- of it cannot be used now: active, unexpired holds and the value an open
+-- dispute froze (PR 5c), so posted minus held is available everywhere; pending
+-- is pending, unexpired loads. Internal: callers hold the money lock.
 create or replace function public.saldo_figures_v1(p_account uuid)
 returns table (posted_cents bigint, paid_cents bigint, bonus_cents bigint, held_cents bigint, pending_cents bigint)
 language sql stable security definer set search_path = '' as $$
   select coalesce(sum(e.delta_cents), 0)::bigint, coalesce(sum(e.paid_delta_cents), 0)::bigint,
          coalesce(sum(e.bonus_delta_cents), 0)::bigint,
          coalesce((select sum(h.amount_cents) from public.saldo_holds h
-           where h.account_id = p_account and h.status = 'active' and h.expires_at > pg_catalog.now()), 0)::bigint,
+           where h.account_id = p_account and h.status = 'active' and h.expires_at > pg_catalog.now()), 0)::bigint
+           + coalesce((select sum(c.frozen_cents) from public.saldo_clawbacks c where c.account_id = p_account), 0)::bigint,
          coalesce((select sum(r.amount_cents) from public.saldo_load_reservations r
            where r.account_id = p_account and r.status = 'pending' and r.expires_at > pg_catalog.now()), 0)::bigint
     from public.saldo_entries e where e.account_id = p_account;
 $$;
 revoke all on function public.saldo_figures_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Whether Stripe already returned everything a top-up's charge brought in,
+-- through a lost dispute or refunds made there, with refunds of ours that
+-- arrived (PR 5c). A refund of ours that failed, or that Stripe will not take
+-- because nothing is left on the charge, is then no longer owed: the customer
+-- has the money, and paying it again is refused. Internal.
+create or replace function public.saldo_charge_returned_v1(p_funding uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.saldo_clawbacks c where c.funding_id = p_funding and c.status = 'applied')
+    and coalesce((select sum(c.amount_cents) from public.saldo_clawbacks c
+        where c.funding_id = p_funding and c.status = 'applied'), 0)
+      + coalesce((select sum(r.amount_cents) from public.saldo_refunds r
+        where r.funding_id = p_funding and r.status = 'succeeded'), 0)
+      >= (select f.amount_cents from public.saldo_fundings f where f.id = p_funding);
+$$;
+revoke all on function public.saldo_charge_returned_v1(uuid) from public, anon, authenticated, service_role;
 
 -- Whether a balance or an unsettled operation remains: any posted value, any
 -- pending load (expired or not: a late capture can still arrive), any active,
@@ -24119,9 +24227,18 @@ returns boolean language sql stable security definer set search_path = '' as $$
            and h.expires_at > pg_catalog.now())
          -- A captured load still owed back to the customer (PR 3).
          or exists (select 1 from public.saldo_refund_obligations o join public.saldo_fundings f on f.id = o.funding_id
-           where f.account_id = a.id and o.status <> 'refunded')
+           where f.account_id = a.id and o.status <> 'refunded'
+             and not (o.status in ('due', 'failed') and public.saldo_charge_returned_v1(o.funding_id)))
          -- A top-up refund that has not reached the customer (PR 5b).
-         or exists (select 1 from public.saldo_refunds x where x.account_id = a.id and x.status <> 'succeeded')));
+         or exists (select 1 from public.saldo_refunds x where x.account_id = a.id and x.status <> 'succeeded'
+           and not (x.status = 'failed' and public.saldo_charge_returned_v1(x.funding_id)))
+         -- A dispute of a top-up still open, or refunds Stripe made still to be
+         -- read (PR 5c). They keep the restaurant, not the card: what a dispute
+         -- froze is on the balance, and the rest is the restaurant's own loss.
+         or (p_card is null and (
+           exists (select 1 from public.saldo_clawbacks c where c.account_id = a.id and c.status in ('open', 'review'))
+           or exists (select 1 from public.saldo_charge_reads q join public.saldo_fundings f on f.id = q.funding_id
+             where f.account_id = a.id)))));
 $$;
 revoke all on function public.saldo_outstanding_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.saldo_outstanding_v1(uuid, uuid) to service_role;
@@ -24194,9 +24311,11 @@ create or replace function public.saldo_balance_v1(p_restaurant uuid, p_account 
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('account_id', a.id, 'card_id', a.card_id, 'status', a.status, 'currency', a.currency,
       'posted_cents', f.posted_cents, 'paid_cents', f.paid_cents, 'bonus_cents', f.bonus_cents,
-      'held_cents', f.held_cents, 'pending_cents', f.pending_cents,
+      'held_cents', f.held_cents - c.frozen_cents, 'disputed_cents', c.frozen_cents, 'pending_cents', f.pending_cents,
       'available_cents', f.posted_cents - f.held_cents)
     from public.saldo_accounts a cross join lateral public.saldo_figures_v1(a.id) f
+      cross join lateral (select coalesce(sum(x.frozen_cents), 0)::bigint as frozen_cents
+        from public.saldo_clawbacks x where x.account_id = a.id) c
    where a.restaurant_id = p_restaurant and a.id = p_account;
 $$;
 revoke all on function public.saldo_balance_v1(uuid, uuid) from public, anon, authenticated;
@@ -24557,7 +24676,7 @@ grant execute on function public.saldo_release_hold_v1(uuid, uuid) to service_ro
 -- source_type/source_ref, unique per kind). Needs the card's credential and
 -- an active account. With p_hold, captures that active, unexpired hold of
 -- exactly this amount; without, needs the amount available. Draws bonus lots
--- first, then paid, each oldest first.
+-- first, then paid, each oldest first, and never what a dispute froze (PR 5c).
 create or replace function public.saldo_debit_v1(p_restaurant uuid, p_account uuid, p_digest text, p_amount_cents bigint,
   p_hold uuid, p_source_type text, p_source_ref text, p_actor text, p_client_key text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -24598,7 +24717,8 @@ begin
   for v_lot in
     select l.id, l.kind, l.amount_cents - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d
         where d.lot_id = l.id), 0) + coalesce((select sum(b.amount_cents) from public.saldo_lot_returns b
-        where b.lot_id = l.id), 0) as left_cents
+        where b.lot_id = l.id), 0) - coalesce((select sum(c.frozen_cents) from public.saldo_clawbacks c
+        where c.lot_id = l.id), 0) as left_cents
       from public.saldo_lots l where l.account_id = v_account.id
      order by (l.kind = 'paid'), l.created_at, l.id
   loop
@@ -24999,6 +25119,7 @@ begin
           entry_id = (v_entry->>'entry_id')::uuid, folio = public.saldo_next_folio_v1(p_restaurant),
           credited_at = pg_catalog.now()
         where id = v_row.id returning * into v_row;
+      perform public.saldo_adopt_charge_v1(v_row.id);
       return public.saldo_funding_result_v1(v_row, false);
     end if;
     perform public.saldo_cancel_load_v1(p_restaurant, v_row.reservation_id, 'uncreditable: ' || v_reason);
@@ -25010,6 +25131,7 @@ begin
   update public.saldo_fundings set status = 'refund_due', source_ref = p_session, stripe_payment_intent = p_payment_intent,
       failure_reason = v_reason, settled_at = pg_catalog.now()
     where id = v_row.id returning * into v_row;
+  perform public.saldo_adopt_charge_v1(v_row.id);
   return public.saldo_funding_result_v1(v_row, false);
 end $$;
 revoke all on function public.saldo_credit_online_load_v1(uuid, uuid, text, text, boolean, text, bigint, text) from public, anon, authenticated;
@@ -25950,6 +26072,9 @@ begin
       returning id into v_entry;
     insert into public.saldo_lot_returns (restaurant_id, account_id, entry_id, draw_id, lot_id, amount_cents)
       select p_restaurant, v_spend.account_id, v_entry, d.draw, d.lot, d.take from unnest(v_draws, v_lots, v_takes) d(draw, lot, take);
+    -- Value of a top-up Stripe already took back is not the customer's again:
+    -- it covers that top-up's shortfall first (PR 5c).
+    perform public.saldo_recover_shortfalls_v1(v_spend.account_id);
   end loop;
   -- After the money lock, so it is dated when it commits, as every return is.
   -- payout_actor is whoever collected the saldo payment: their figures come
@@ -25981,6 +26106,9 @@ begin
     v_allocation := new.id::text;
   else
     if tg_table_name = 'saldo_entries' then v_entry := new.id; else v_entry := new.entry_id; end if;
+    -- A clawback put back uses the same rows; saldo_check_clawback_v1 checks it (PR 5c).
+    if tg_table_name = 'saldo_lot_returns' and exists (select 1 from public.saldo_entries e
+        where e.id = v_entry and e.kind = 'clawback_reversal') then return null; end if;
     select e.source_ref into v_allocation from public.saldo_entries e where e.id = v_entry and e.kind = 'return';
   end if;
   if not exists (
@@ -26266,6 +26394,11 @@ begin
   v_hand := v_funding.rail <> 'stripe_checkout';
   if not v_hand and p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
   perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
+  -- While its charge is disputed the bank decides who gets the money, and
+  -- Stripe would refuse the refund: wait, even for a part not disputed (PR 5c).
+  if exists (select 1 from public.saldo_clawbacks c where c.funding_id = v_funding.id and c.status in ('open', 'review')) then
+    raise exception 'saldo_refused:disputed';
+  end if;
   select * into v_lot from public.saldo_lots l where l.entry_id = v_funding.entry_id and l.kind = 'paid' for update;
   if not found then raise exception 'saldo lots disagree with the journal'; end if;
   v_left := v_lot.amount_cents
@@ -26345,6 +26478,15 @@ begin
       where a.status <> 'failed' and (a.refund_id = p_refund or a.obligation_id = p_obligation)) then
     raise exception 'saldo_refused:refund_unknown';
   end if;
+  -- Stripe may be giving the same money back, or already did (PR 5c): never
+  -- more out of one charge than it brought in.
+  if exists (select 1 from public.saldo_clawbacks c where c.funding_id = v_funding and c.status in ('open', 'review')) then
+    raise exception 'saldo_refused:disputed';
+  end if;
+  if v_amount + public.saldo_charge_out_v1(v_funding)
+    > (select f.amount_cents from public.saldo_fundings f where f.id = v_funding) then
+    raise exception 'saldo_refused:charge_returned';
+  end if;
   if p_action = 'retry' then
     if p_terminal_ref is not null then raise exception 'saldo_refused:terminal_ref'; end if;
     perform public.saldo_open_attempt_v1(p_restaurant, p_refund, p_obligation, v_funding, v_amount, p_actor, v_role,
@@ -26418,3 +26560,487 @@ begin
 end $$;
 revoke all on function public.saldo_count_attempt_failure_v1(uuid, uuid, int, int) from public, anon, authenticated;
 grant execute on function public.saldo_count_attempt_failure_v1(uuid, uuid, int, int) to service_role;
+
+-- ============================================================================
+-- Saldo, PR 5c: money pulled back through Stripe.
+--
+-- A dispute on an online top-up freezes what is left of THAT top-up at once:
+-- it cannot be spent, held or refunded. What was already spent is a shortfall
+-- the restaurant bears; the sale it paid stays paid. Won: the frozen value is
+-- released. Lost: only the frozen value is debited, once. Anything Stripe has
+-- not finished or that contradicts the top-up stays frozen and debits nothing.
+--
+-- A refund made by hand in Stripe's dashboard (it names no attempt or
+-- obligation of ours) debits what is left of its top-up up to its amount, once
+-- per Stripe refund, and the rest is a shortfall. If it fails later, exactly
+-- what it took goes back. It is never matched to a refund of ours by amount.
+--
+-- Both are rows of saldo_clawbacks, taken from one lot under the restaurant
+-- money lock, then the account, the lot and the clawback. A value already
+-- drawn, returned or frozen is never taken again, so a refund of ours, a
+-- dashboard refund and a dispute cannot take the same centavo twice. Value
+-- that comes back to the lot (a returned sale, a released dispute) covers the
+-- shortfalls of that same top-up first, oldest first.
+--
+-- Nothing here asks whether saldo is on, the plan carries it, the account is
+-- frozen or its card still exists.
+-- ============================================================================
+do $$ begin
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_kind_check' and pg_get_constraintdef(c.oid) like '%clawback_reversal%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_kind_check;
+    alter table public.saldo_entries add constraint saldo_entries_kind_check
+      check (kind in ('load', 'bonus', 'spend', 'return', 'refund', 'clawback', 'clawback_reversal'));
+  end if;
+  if not exists (select 1 from pg_constraint c where c.conrelid = 'public.saldo_entries'::regclass
+      and c.conname = 'saldo_entries_shape' and pg_get_constraintdef(c.oid) like '%clawback_reversal%') then
+    alter table public.saldo_entries drop constraint if exists saldo_entries_shape;
+    alter table public.saldo_entries add constraint saldo_entries_shape check (
+      (kind = 'load' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is not null and hold_id is null)
+      or (kind = 'bonus' and delta_cents = amount_cents and bonus_delta_cents = amount_cents and paid_delta_cents = 0
+        and reservation_id is null and hold_id is null)
+      or (kind = 'spend' and delta_cents = -amount_cents and paid_delta_cents <= 0 and bonus_delta_cents <= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null)
+      or (kind = 'return' and delta_cents = amount_cents and paid_delta_cents >= 0 and bonus_delta_cents >= 0
+        and paid_delta_cents + bonus_delta_cents = delta_cents and reservation_id is null and hold_id is null
+        and source_type = 'refund_allocation')
+      or (kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_refund')
+      or (kind = 'clawback' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_clawback')
+      or (kind = 'clawback_reversal' and delta_cents = amount_cents and paid_delta_cents = amount_cents and bonus_delta_cents = 0
+        and reservation_id is null and hold_id is null and source_type = 'saldo_clawback'));
+  end if;
+end $$;
+
+-- The top-up a Stripe charge paid: account, mode and PaymentIntent together.
+-- Null when the charge is not a top-up's. Internal.
+create or replace function public.saldo_funding_of_charge_v1(p_stripe_account text, p_livemode boolean, p_payment_intent text)
+returns public.saldo_fundings language plpgsql stable security definer set search_path = '' as $$
+declare v_row public.saldo_fundings; v_count int;
+begin
+  select count(*) into v_count from public.saldo_fundings f where f.stripe_payment_intent = p_payment_intent
+    and f.stripe_account_id = p_stripe_account and f.livemode = p_livemode;
+  if v_count > 1 then raise exception 'two saldo top-ups name one charge'; end if;
+  select * into v_row from public.saldo_fundings f where f.stripe_payment_intent = p_payment_intent
+    and f.stripe_account_id = p_stripe_account and f.livemode = p_livemode;
+  return v_row;
+end $$;
+revoke all on function public.saldo_funding_of_charge_v1(text, boolean, text) from public, anon, authenticated, service_role;
+
+-- What a lot still holds that no open dispute froze. Internal.
+create or replace function public.saldo_lot_free_v1(p_lot uuid)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select (l.amount_cents
+      - coalesce((select sum(d.amount_cents) from public.saldo_lot_draws d where d.lot_id = l.id), 0)
+      + coalesce((select sum(b.amount_cents) from public.saldo_lot_returns b where b.lot_id = l.id), 0)
+      - coalesce((select sum(c.frozen_cents) from public.saldo_clawbacks c where c.lot_id = l.id), 0))::bigint
+    from public.saldo_lots l where l.id = p_lot;
+$$;
+revoke all on function public.saldo_lot_free_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Everything that already left a top-up's charge, or is on its way: what
+-- Stripe took back or may still take, and refunds of ours sent, paid or still
+-- open. Not a refund that failed. Internal.
+create or replace function public.saldo_charge_out_v1(p_funding uuid)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select (coalesce((select sum(c.amount_cents) from public.saldo_clawbacks c
+        where c.funding_id = p_funding and c.status <> 'released'), 0)
+      + coalesce((select sum(r.amount_cents) from public.saldo_refunds r
+        where r.funding_id = p_funding and r.status <> 'failed'), 0)
+      + coalesce((select sum(o.amount_cents) from public.saldo_refund_obligations o
+        where o.funding_id = p_funding and o.status <> 'failed'), 0))::bigint;
+$$;
+revoke all on function public.saldo_charge_out_v1(uuid) from public, anon, authenticated, service_role;
+
+-- A clawback keeps who and what it is for; only its state and its split move.
+-- One applied can only be released, and a dashboard refund that failed never
+-- comes back to life.
+create or replace function public.saldo_guard_clawback_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_free text[] := array['status', 'provider_status', 'frozen_cents', 'debited_cents', 'shortfall_cents',
+  'updated_at', 'settled_at'];
+begin
+  if tg_op = 'DELETE' then
+    if pg_catalog.pg_trigger_depth() > 1
+      and not exists (select 1 from public.restaurants r where r.id = old.restaurant_id) then return old; end if;
+    raise exception 'saldo rows are never deleted';
+  end if;
+  if (pg_catalog.to_jsonb(new) - v_free) is distinct from (pg_catalog.to_jsonb(old) - v_free)
+    or (old.status = 'applied' and new.status not in ('applied', 'released'))
+    or (old.source = 'refund' and old.status = 'released' and new.status <> 'released') then
+    raise exception 'a saldo clawback moves forward only';
+  end if;
+  return new;
+end $$;
+revoke all on function public.saldo_guard_clawback_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_guard_clawback on saldo_clawbacks;
+create trigger saldo_guard_clawback before update or delete on saldo_clawbacks
+  for each row execute function public.saldo_guard_clawback_v1();
+
+-- A clawback and its journal entries exist only together, checked at commit
+-- from both tables: its entries (source_ref '<clawback>:<n>') net to what it
+-- says it debited, each debit draws its own amount from its top-up's lot, each
+-- reversal gives back only those draws, and the lot still covers what is
+-- frozen on it.
+create or replace function public.saldo_check_clawback_v1()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_id text; v_row public.saldo_clawbacks;
+begin
+  if tg_table_name = 'saldo_clawbacks' then v_id := new.id::text;
+  else v_id := pg_catalog.split_part(new.source_ref, ':', 1); end if;
+  select * into v_row from public.saldo_clawbacks c where c.restaurant_id = new.restaurant_id and c.id::text = v_id;
+  if not found
+    or v_row.lot_id is distinct from (select l.id from public.saldo_fundings f
+        join public.saldo_lots l on l.entry_id = f.entry_id and l.kind = 'paid'
+       where f.id = v_row.funding_id and f.account_id = v_row.account_id)
+    or v_row.debited_cents <> (select coalesce(sum(-e.delta_cents), 0) from public.saldo_entries e
+       where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback'
+         and pg_catalog.split_part(e.source_ref, ':', 1) = v_id)
+    or (v_row.lot_id is not null and public.saldo_lot_free_v1(v_row.lot_id) < 0)
+    or exists (select 1 from public.saldo_entries e
+       where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback' and e.kind = 'clawback'
+         and pg_catalog.split_part(e.source_ref, ':', 1) = v_id
+         and e.amount_cents <> (select coalesce(sum(case when d.lot_id = v_row.lot_id then d.amount_cents end), 0)
+           from public.saldo_lot_draws d where d.entry_id = e.id))
+    or exists (select 1 from public.saldo_entries e
+       where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback' and e.kind = 'clawback_reversal'
+         and pg_catalog.split_part(e.source_ref, ':', 1) = v_id
+         and e.amount_cents <> (select coalesce(sum(b.amount_cents), 0) from public.saldo_lot_returns b
+           join public.saldo_lot_draws d on d.id = b.draw_id and d.lot_id = b.lot_id
+           join public.saldo_entries taken on taken.id = d.entry_id and taken.kind = 'clawback'
+             and pg_catalog.split_part(taken.source_ref, ':', 1) = v_id
+          where b.entry_id = e.id and b.lot_id = v_row.lot_id)) then
+    raise exception 'a saldo clawback and its debits do not match';
+  end if;
+  return null;
+end $$;
+revoke all on function public.saldo_check_clawback_v1() from public, anon, authenticated, service_role;
+drop trigger if exists saldo_check_clawback on saldo_clawbacks;
+create constraint trigger saldo_check_clawback after insert or update on saldo_clawbacks
+  deferrable initially deferred for each row execute function public.saldo_check_clawback_v1();
+drop trigger if exists saldo_check_clawback on saldo_entries;
+create constraint trigger saldo_check_clawback after insert on saldo_entries
+  deferrable initially deferred for each row when (new.kind in ('clawback', 'clawback_reversal'))
+  execute function public.saldo_check_clawback_v1();
+
+-- Write one journal entry of a clawback. Taking draws p_cents from its lot;
+-- giving back returns whatever its draws still hold. Internal: callers hold
+-- the money lock and the account, and update the clawback in the same step.
+create or replace function public.saldo_write_clawback_v1(p_clawback uuid, p_kind text, p_cents bigint)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks; v_entry uuid; v_ref text;
+begin
+  if p_cents is null or p_cents <= 0 then return; end if;
+  select * into v_row from public.saldo_clawbacks c where c.id = p_clawback;
+  select v_row.id::text || ':' || (count(*) + 1)::text into v_ref from public.saldo_entries e
+   where e.account_id = v_row.account_id and e.source_type = 'saldo_clawback'
+     and pg_catalog.split_part(e.source_ref, ':', 1) = v_row.id::text;
+  insert into public.saldo_entries (restaurant_id, account_id, kind, amount_cents, delta_cents, paid_delta_cents,
+      bonus_delta_cents, source_type, source_ref, actor, client_key, request_hash)
+    values (v_row.restaurant_id, v_row.account_id, p_kind, p_cents,
+      case when p_kind = 'clawback' then -p_cents else p_cents end,
+      case when p_kind = 'clawback' then -p_cents else p_cents end, 0,
+      'saldo_clawback', v_ref, 'stripe', 'clawback:' || v_ref,
+      pg_catalog.md5(jsonb_build_object('op', p_kind, 'clawback', v_row.id, 'amount', p_cents)::text))
+    returning id into v_entry;
+  if p_kind = 'clawback' then
+    insert into public.saldo_lot_draws (restaurant_id, account_id, entry_id, lot_id, amount_cents)
+      values (v_row.restaurant_id, v_row.account_id, v_entry, v_row.lot_id, p_cents);
+  else
+    insert into public.saldo_lot_returns (restaurant_id, account_id, entry_id, draw_id, lot_id, amount_cents)
+      select v_row.restaurant_id, v_row.account_id, v_entry, t.id, t.lot_id, t.left_cents
+        from (select d.id, d.lot_id, d.amount_cents - coalesce((select sum(b.amount_cents)
+                  from public.saldo_lot_returns b where b.draw_id = d.id), 0) as left_cents
+                from public.saldo_lot_draws d join public.saldo_entries e on e.id = d.entry_id
+               where e.account_id = v_row.account_id and e.kind = 'clawback' and e.source_type = 'saldo_clawback'
+                 and pg_catalog.split_part(e.source_ref, ':', 1) = v_row.id::text) t
+       where t.left_cents > 0;
+  end if;
+end $$;
+revoke all on function public.saldo_write_clawback_v1(uuid, text, bigint) from public, anon, authenticated, service_role;
+
+-- Cover every shortfall of an account with what its own top-up's lot holds
+-- now: frozen for an open dispute, debited for money already gone. Oldest
+-- first. Then, if live holds no longer fit in what is available, the newest
+-- are released until they do: their sales were not paid, and settling one is
+-- refused as insufficient. Internal: callers hold the money lock and the account.
+create or replace function public.saldo_recover_shortfalls_v1(p_account uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks; v_take bigint; v_hold uuid; v_available bigint;
+begin
+  for v_row in select * from public.saldo_clawbacks c
+    where c.account_id = p_account and c.shortfall_cents > 0 order by c.created_at, c.id for update
+  loop
+    v_take := least(v_row.shortfall_cents, public.saldo_lot_free_v1(v_row.lot_id));
+    continue when v_take <= 0;
+    if v_row.status = 'applied' then
+      perform public.saldo_write_clawback_v1(v_row.id, 'clawback', v_take);
+      update public.saldo_clawbacks set debited_cents = debited_cents + v_take, shortfall_cents = shortfall_cents - v_take,
+          updated_at = pg_catalog.clock_timestamp() where id = v_row.id;
+    else
+      update public.saldo_clawbacks set frozen_cents = frozen_cents + v_take, shortfall_cents = shortfall_cents - v_take,
+          updated_at = pg_catalog.clock_timestamp() where id = v_row.id;
+    end if;
+  end loop;
+  for v_hold in select h.id from public.saldo_holds h
+    where h.account_id = p_account and h.status = 'active' and h.expires_at > pg_catalog.now()
+    order by h.created_at desc, h.id desc for update
+  loop
+    select f.posted_cents - f.held_cents into v_available from public.saldo_figures_v1(p_account) f;
+    exit when v_available >= 0;
+    update public.saldo_holds set status = 'released', settled_at = pg_catalog.now() where id = v_hold;
+  end loop;
+end $$;
+revoke all on function public.saldo_recover_shortfalls_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Give up a clawback: put back exactly what it took, unfreeze what it froze,
+-- and let that value cover any other shortfall of the same top-up. Internal.
+create or replace function public.saldo_release_clawback_v1(p_clawback uuid, p_provider_status text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_clawbacks;
+begin
+  select * into v_row from public.saldo_clawbacks c where c.id = p_clawback for update;
+  perform public.saldo_write_clawback_v1(v_row.id, 'clawback_reversal', v_row.debited_cents);
+  update public.saldo_clawbacks set status = 'released', provider_status = p_provider_status, frozen_cents = 0,
+      debited_cents = 0, shortfall_cents = 0, updated_at = pg_catalog.clock_timestamp(),
+      settled_at = pg_catalog.clock_timestamp()
+    where id = v_row.id;
+  perform public.saldo_recover_shortfalls_v1(v_row.account_id);
+end $$;
+revoke all on function public.saldo_release_clawback_v1(uuid, text) from public, anon, authenticated, service_role;
+
+-- Apply a dispute to the top-up its charge paid, from the verified case and
+-- its complete movements (finish_stripe_dispute_event wrote both, re-read from
+-- Stripe), never from an event. Answers the clawback's state, or null when
+-- nothing is claimed. The same evidence again changes nothing. Internal.
+--
+--   inquiry            nothing, unless Stripe did take money
+--   won                released, once the money is back; frozen until then
+--   lost               debited, once exactly the disputed amount left; frozen
+--                      for review when the figures disagree
+--   anything else      frozen
+--
+-- One applied is undone only by a win whose money came back. One released is
+-- taken up again only when Stripe holds the money out once more, so a late
+-- snapshot never reopens it.
+create or replace function public.saldo_apply_dispute_snapshot_v1(p_dispute uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_case public.stripe_disputes; v_funding public.saldo_fundings; v_row public.saldo_clawbacks; v_lot uuid;
+  v_count int; v_out bigint; v_foreign boolean; v_taken boolean; v_fits boolean; v_amount bigint; v_next text;
+begin
+  select * into v_case from public.stripe_disputes d where d.id = p_dispute;
+  if not found then return null; end if;
+  v_funding := public.saldo_funding_of_charge_v1(v_case.stripe_account_id, v_case.livemode, v_case.stripe_payment_intent);
+  if v_funding.id is null then return null; end if;
+  perform public.lock_restaurant_money(v_funding.restaurant_id);
+  perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
+  select l.id into v_lot from public.saldo_lots l where l.entry_id = v_funding.entry_id and l.kind = 'paid' for update;
+  select * into v_row from public.saldo_clawbacks c where c.dispute_id = v_case.id for update;
+
+  select count(*), coalesce(sum(-t.amount_minor) filter (where t.currency = 'MXN'), 0), coalesce(bool_or(t.currency <> 'MXN'), false)
+    into v_count, v_out, v_foreign from public.stripe_dispute_movements t where t.dispute_id = v_case.id;
+  v_taken := exists (select 1 from public.stripe_dispute_movements t where t.dispute_id = v_case.id
+    group by t.currency having sum(t.amount_minor) < 0);
+  -- A figure that is not a part of this top-up freezes all of it, for review.
+  v_fits := v_case.currency = 'MXN' and v_case.amount_minor between 1 and v_funding.amount_cents;
+  v_amount := case when v_fits then v_case.amount_minor else v_funding.amount_cents end;
+  v_next := case
+    when v_case.status = 'won' then case when v_taken or v_count = 0 then 'open' else 'released' end
+    when v_case.status in ('warning_needs_response', 'warning_under_review', 'warning_closed', 'prevented') and not v_taken
+      then 'released'
+    when v_case.status in ('warning_closed', 'prevented') or not v_fits or v_foreign then 'review'
+    when v_case.status = 'lost' and v_out = v_amount then 'applied'
+    when v_case.status = 'lost' and v_count > 0 then 'review'
+    else 'open' end;
+
+  if v_row.id is null then
+    if v_next = 'released' then return null; end if;
+    insert into public.saldo_clawbacks (restaurant_id, account_id, funding_id, lot_id, livemode, source, dispute_id,
+        amount_cents, status, provider_status, shortfall_cents)
+      values (v_funding.restaurant_id, v_funding.account_id, v_funding.id, v_lot, v_funding.livemode, 'dispute', v_case.id, v_amount,
+        case when v_next = 'review' then 'review' else 'open' end, v_case.status,
+        case when v_lot is null then 0 else v_amount end)
+      returning * into v_row;
+    perform public.saldo_recover_shortfalls_v1(v_funding.account_id);
+  elsif v_row.status = 'released' then
+    if v_next = 'released' or not v_taken then return 'released'; end if;
+    update public.saldo_clawbacks set status = case when v_next = 'review' then 'review' else 'open' end,
+        provider_status = v_case.status, shortfall_cents = case when lot_id is null then 0 else amount_cents end,
+        settled_at = null, updated_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+    perform public.saldo_recover_shortfalls_v1(v_funding.account_id);
+  elsif v_row.status = 'applied' and v_next <> 'released' then
+    return 'applied';
+  end if;
+
+  if v_next = 'released' then
+    perform public.saldo_release_clawback_v1(v_row.id, v_case.status);
+  elsif v_next = 'applied' then
+    select * into v_row from public.saldo_clawbacks c where c.id = v_row.id;
+    perform public.saldo_write_clawback_v1(v_row.id, 'clawback', v_row.frozen_cents);
+    update public.saldo_clawbacks set status = 'applied', provider_status = v_case.status,
+        debited_cents = v_row.frozen_cents, frozen_cents = 0, updated_at = pg_catalog.clock_timestamp(),
+        settled_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+  else
+    update public.saldo_clawbacks set status = v_next, provider_status = v_case.status,
+        updated_at = pg_catalog.clock_timestamp()
+      where id = v_row.id and (status, provider_status) is distinct from (v_next, v_case.status);
+  end if;
+  return v_next;
+end $$;
+revoke all on function public.saldo_apply_dispute_snapshot_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Record one refund Stripe lists on a top-up's charge that is not ours, as
+-- re-read from Stripe: every fact must match the saved top-up. One on its way
+-- counts as sent, since the customer is being paid. Failed or canceled puts
+-- back exactly what it took and is final, so an older answer read later cannot
+-- take it again. The same answer again changes nothing.
+create or replace function public.saldo_record_dashboard_refund_v1(p_restaurant uuid, p_funding uuid, p_refund_id text,
+  p_refund_status text, p_stripe_account text, p_livemode boolean, p_payment_intent text, p_currency text,
+  p_amount_cents bigint)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_funding public.saldo_fundings; v_row public.saldo_clawbacks; v_lot uuid; v_failed boolean;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  select * into v_funding from public.saldo_fundings f where f.restaurant_id = p_restaurant and f.id = p_funding;
+  if not found then raise exception 'saldo_refused:funding'; end if;
+  if p_refund_id is null or p_refund_id !~ '^(re|pyr)_[A-Za-z0-9_]{4,190}$'
+    or p_refund_status is null or p_refund_status not in ('succeeded', 'pending', 'requires_action', 'failed', 'canceled')
+    or v_funding.stripe_account_id is distinct from p_stripe_account or v_funding.livemode is distinct from p_livemode
+    or p_payment_intent is null or v_funding.stripe_payment_intent is distinct from p_payment_intent
+    or pg_catalog.upper(coalesce(p_currency, '')) <> v_funding.currency
+    or p_amount_cents is null or p_amount_cents <= 0 or p_amount_cents > v_funding.amount_cents then
+    raise exception 'saldo_refused:refund_mismatch';
+  end if;
+  if exists (select 1 from public.saldo_refund_attempts a where a.stripe_refund_id = p_refund_id)
+    or exists (select 1 from public.saldo_refund_obligations o where o.stripe_refund_id = p_refund_id) then
+    return jsonb_build_object('outcome', 'ours');
+  end if;
+  v_failed := p_refund_status in ('failed', 'canceled');
+  perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
+  select l.id into v_lot from public.saldo_lots l where l.entry_id = v_funding.entry_id and l.kind = 'paid' for update;
+  select * into v_row from public.saldo_clawbacks c where c.stripe_refund_id = p_refund_id for update;
+  if v_row.id is null then
+    insert into public.saldo_clawbacks (restaurant_id, account_id, funding_id, lot_id, livemode, source, stripe_refund_id,
+        amount_cents, status, provider_status, shortfall_cents, settled_at)
+      values (p_restaurant, v_funding.account_id, v_funding.id, v_lot, v_funding.livemode, 'refund', p_refund_id, p_amount_cents,
+        case when v_failed then 'released' else 'applied' end, p_refund_status,
+        case when v_failed or v_lot is null then 0 else p_amount_cents end, pg_catalog.clock_timestamp())
+      returning * into v_row;
+    if not v_failed then perform public.saldo_recover_shortfalls_v1(v_funding.account_id); end if;
+  elsif v_row.funding_id <> v_funding.id or v_row.amount_cents <> p_amount_cents then
+    raise exception 'saldo_refused:refund_mismatch';
+  elsif v_row.status = 'applied' and v_failed then
+    perform public.saldo_release_clawback_v1(v_row.id, p_refund_status);
+  elsif v_row.status = 'applied' and v_row.provider_status <> p_refund_status then
+    update public.saldo_clawbacks set provider_status = p_refund_status, updated_at = pg_catalog.clock_timestamp()
+      where id = v_row.id;
+  end if;
+  select * into v_row from public.saldo_clawbacks c where c.id = v_row.id;
+  return jsonb_build_object('outcome', v_row.status, 'clawback_id', v_row.id, 'amount_cents', v_row.amount_cents,
+    'debited_cents', v_row.debited_cents, 'shortfall_cents', v_row.shortfall_cents);
+end $$;
+revoke all on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint) from public, anon, authenticated;
+grant execute on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint) to service_role;
+
+-- A refund event arrived for a charge: when a top-up paid it, queue reading
+-- that charge's refunds and answer the queue row. Null when it is not a
+-- top-up's. A charge nobody knows yet, on an account with a top-up still
+-- waiting for its payment, leaves a notice: the top-up may be credited later
+-- than its refund is reported, and crediting it adopts the notice.
+create or replace function public.saldo_queue_charge_read_v1(p_stripe_account text, p_livemode boolean, p_payment_intent text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_restaurant uuid; v_funding public.saldo_fundings; v_id uuid;
+begin
+  if p_stripe_account is null or p_livemode is null or p_payment_intent is null then return null; end if;
+  v_funding := public.saldo_funding_of_charge_v1(p_stripe_account, p_livemode, p_payment_intent);
+  v_restaurant := v_funding.restaurant_id;
+  if v_restaurant is null then
+    select f.restaurant_id into v_restaurant from public.saldo_fundings f
+     where f.stripe_account_id = p_stripe_account and f.livemode = p_livemode and f.stripe_payment_intent is null
+       and f.status in ('pending', 'cancelled')
+     order by f.created_at desc, f.id limit 1;
+    if v_restaurant is null then return null; end if;
+  end if;
+  perform public.lock_restaurant_money(v_restaurant);
+  v_funding := public.saldo_funding_of_charge_v1(p_stripe_account, p_livemode, p_payment_intent);
+  if v_funding.id is null then
+    if not exists (select 1 from public.diner_checkouts k where k.stripe_account_id = p_stripe_account
+        and k.livemode = p_livemode and k.stripe_payment_intent = p_payment_intent)
+      and not exists (select 1 from public.payments p where p.stripe_account_id = p_stripe_account
+        and p.stripe_payment_intent = p_payment_intent) then
+      insert into public.unmatched_refund_notices (restaurant_id, stripe_account_id, livemode, stripe_payment_intent)
+        values (v_restaurant, p_stripe_account, p_livemode, p_payment_intent) on conflict do nothing;
+    end if;
+    return null;
+  end if;
+  insert into public.saldo_charge_reads as q (restaurant_id, funding_id, stripe_account_id, livemode, stripe_payment_intent)
+    values (v_funding.restaurant_id, v_funding.id, p_stripe_account, p_livemode, p_payment_intent)
+    on conflict (funding_id) do update set generation = q.generation + 1, recovery_failures = null
+    returning q.id into v_id;
+  return v_id;
+end $$;
+revoke all on function public.saldo_queue_charge_read_v1(text, boolean, text) from public, anon, authenticated;
+grant execute on function public.saldo_queue_charge_read_v1(text, boolean, text) to service_role;
+
+-- Every refund of a queued charge was read and recorded: done, unless another
+-- event arrived after that reading began. True when nothing is left to read.
+create or replace function public.saldo_finish_charge_read_v1(p_restaurant uuid, p_read uuid, p_generation int)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  delete from public.saldo_charge_reads q where q.restaurant_id = p_restaurant and q.id = p_read and q.generation = p_generation;
+  return not exists (select 1 from public.saldo_charge_reads q where q.restaurant_id = p_restaurant and q.id = p_read);
+end $$;
+revoke all on function public.saldo_finish_charge_read_v1(uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.saldo_finish_charge_read_v1(uuid, uuid, int) to service_role;
+
+-- The recovery job's failure count of a queued charge, moved only from the
+-- value that run read. True when it moved.
+create or replace function public.saldo_count_charge_read_failure_v1(p_restaurant uuid, p_read uuid, p_previous int, p_next int)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  update public.saldo_charge_reads set recovery_failures = p_next where restaurant_id = p_restaurant and id = p_read
+    and recovery_failures is not distinct from p_previous;
+  return found;
+end $$;
+revoke all on function public.saldo_count_charge_read_failure_v1(uuid, uuid, int, int) from public, anon, authenticated;
+grant execute on function public.saldo_count_charge_read_failure_v1(uuid, uuid, int, int) to service_role;
+
+-- A top-up just learned which charge paid it. What Stripe said about that
+-- charge before: a dispute already read is applied now, in the transaction
+-- that credits, so its value is never spendable, and its latest event goes
+-- back to the worker to be matched; a refund notice becomes a queued reading.
+-- Internal: callers hold the money lock.
+create or replace function public.saldo_adopt_charge_v1(p_funding uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_row public.saldo_fundings; v_case uuid;
+begin
+  select * into v_row from public.saldo_fundings f where f.id = p_funding;
+  delete from public.unmatched_refund_notices n where n.stripe_account_id = v_row.stripe_account_id
+    and n.livemode = v_row.livemode and n.stripe_payment_intent = v_row.stripe_payment_intent;
+  if found then
+    insert into public.saldo_charge_reads (restaurant_id, funding_id, stripe_account_id, livemode, stripe_payment_intent)
+      values (v_row.restaurant_id, v_row.id, v_row.stripe_account_id, v_row.livemode, v_row.stripe_payment_intent)
+      on conflict (funding_id) do nothing;
+  end if;
+  for v_case in select d.id from public.stripe_disputes d where d.stripe_account_id = v_row.stripe_account_id
+    and d.livemode = v_row.livemode and d.stripe_payment_intent = v_row.stripe_payment_intent
+    order by d.provider_created_at, d.id
+  loop
+    perform public.saldo_apply_dispute_snapshot_v1(v_case);
+  end loop;
+  update public.stripe_dispute_events e set state = 'pending', attempts = 0, last_error = null, claim_token = null, lease_until = null
+    where e.state = 'done' and e.id in (
+      select distinct on (x.stripe_dispute_id) x.id from public.stripe_dispute_events x
+        join public.stripe_disputes s on s.stripe_account_id = x.stripe_account_id and s.livemode = x.livemode
+          and s.stripe_dispute_id = x.stripe_dispute_id
+       where s.stripe_account_id = v_row.stripe_account_id and s.livemode = v_row.livemode
+         and s.stripe_payment_intent = v_row.stripe_payment_intent and s.reconciliation_state = 'review'
+       order by x.stripe_dispute_id, x.provider_created_at desc, x.created_at desc);
+end $$;
+revoke all on function public.saldo_adopt_charge_v1(uuid) from public, anon, authenticated, service_role;
