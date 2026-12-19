@@ -158,7 +158,7 @@ export const saldoDisputeOrderCases = [
     await debit(db, f.tenant, f.card.id, f.card.digest, 10000);
     const second = await connect();
     try {
-      for (const write of [() => second.query("select saldo_record_dashboard_refund_v1($1, $2, $3, 'succeeded', $4, false, $5, 'mxn', 10000)",
+      for (const write of [() => second.query("select saldo_record_dashboard_refund_v1($1, $2, $3, 'succeeded', $4, false, $5, 'mxn', 10000, null)",
         [f.tenant, top.funding_id, refundId(), top.account, top.intent]), () => second.query("select saldo_finish_charge_read_v1($1, $2, 1)", [f.tenant, top.funding_id])]) {
         await second.query("begin");
         await second.query("set local lock_timeout = '300ms'");

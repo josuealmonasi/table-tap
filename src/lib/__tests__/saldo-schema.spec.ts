@@ -49,7 +49,7 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_record_attempt_v1", "uuid, uuid, text, text, text, boolean, text, text, bigint"],
   ["saldo_count_attempt_failure_v1", "uuid, uuid, int, int"],
   // Disputes and dashboard refunds of a top-up (PR 5c)
-  ["saldo_record_dashboard_refund_v1", "uuid, uuid, text, text, text, boolean, text, text, bigint"],
+  ["saldo_record_dashboard_refund_v1", "uuid, uuid, text, text, text, boolean, text, text, bigint, uuid"],
   ["saldo_queue_charge_read_v1", "text, boolean, text"],
   ["saldo_finish_charge_read_v1", "uuid, uuid, int"],
   ["saldo_count_charge_read_failure_v1", "uuid, uuid, int, int"],

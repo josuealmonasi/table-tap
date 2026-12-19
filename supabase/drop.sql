@@ -5,7 +5,7 @@ drop function if exists public.saldo_adopt_charge_v1(uuid);
 drop function if exists public.saldo_count_charge_read_failure_v1(uuid, uuid, int, int);
 drop function if exists public.saldo_finish_charge_read_v1(uuid, uuid, int);
 drop function if exists public.saldo_queue_charge_read_v1(text, boolean, text);
-drop function if exists public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint);
+drop function if exists public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint, uuid);
 drop function if exists public.saldo_apply_dispute_snapshot_v1(uuid);
 drop function if exists public.saldo_release_clawback_v1(uuid, text);
 drop function if exists public.saldo_recover_shortfalls_v1(uuid);

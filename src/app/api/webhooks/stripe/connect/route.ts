@@ -89,9 +89,13 @@ export async function POST(req: NextRequest) {
 
   if (!ofTopUp && REFUND_FAILURE_EVENTS.has(event!.type)) {
     const refund = event!.data.object as Stripe.Refund;
-    if (saldoRefundObligationId(refund)) await failSaldoRefund(createAdminClient(), refund, event!.account, event!.livemode);
-    else if (saldoRefundAttemptId(refund)) await recordRefundEvent(createAdminClient(), refund, event!.account, event!.livemode);
-    else await reopenFailedRefund(refund, event!.account);
+    const ours = saldoRefundObligationId(refund) ? failSaldoRefund : saldoRefundAttemptId(refund) ? recordRefundEvent : null;
+    if (ours) {
+      await ours(createAdminClient(), refund, event!.account, event!.livemode);
+      // Anyone with the dashboard can write our metadata on a refund made by
+      // hand: once ours knows its own, the charge is read for the others.
+      await recordChargeRefunds(createAdminClient(), refund, event!.account, event!.livemode);
+    } else await reopenFailedRefund(refund, event!.account);
   }
 
   // Manual Stripe refunds can arrive after all our own returns reconciled.
@@ -109,7 +113,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ received: true });
 }
 
-/** A refund event that names no saldo refund of ours: it may be a top-up's, refunded by hand. */
+/** A refund event that does not say it is a saldo refund of ours: it may be a top-up's, refunded by hand. */
 function isForeignRefundEvent(event: Stripe.Event): boolean {
   if (event.type === "charge.refunded") return true;
   if (!REFUND_FAILURE_EVENTS.has(event.type) && event.type !== "refund.created") return false;

@@ -131,13 +131,15 @@ it.each(["refund.created", "refund.updated", "refund.failed", "charge.refund.upd
     for (const other of [mocks.reopen, mocks.enqueue, mocks.failSaldo, mocks.recordAttempt]) expect(other).not.toHaveBeenCalled();
   });
 
-it("reads no charge for a refund of ours", async () => {
+it("records a refund that says it is ours first, then reads its charge: the name can be forged", async () => {
   for (const key of ["saldo_refund_attempt", "saldo_refund_obligation"]) {
     mocks.read.mockResolvedValue({ event: event("refund.updated", { id: "re_1", status: "succeeded", payment_intent: "pi_1",
       metadata: { [key]: "11111111-1111-4111-8111-111111111111", saldo_funding: "f" } }) });
-    await POST(req());
+    expect((await POST(req())).status).toBe(200);
   }
-  expect(mocks.chargeRefunds).not.toHaveBeenCalled();
+  expect(mocks.chargeRefunds).toHaveBeenCalledTimes(2);
+  expect(mocks.recordAttempt.mock.invocationCallOrder[0]).toBeLessThan(mocks.chargeRefunds.mock.invocationCallOrder[0]);
+  expect(mocks.failSaldo.mock.invocationCallOrder[0]).toBeLessThan(mocks.chargeRefunds.mock.invocationCallOrder[1]);
 });
 
 it("does not acknowledge a dashboard refund it could not queue", async () => {

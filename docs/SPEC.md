@@ -5211,8 +5211,12 @@ evidence (`saldo_apply_dispute_snapshot_v1`):
 lists it (pending counts: the customer is being paid). Failed or canceled puts
 back exactly what it took and is final. Any refund event on a top-up's charge
 queues a reading (`saldo_charge_reads`) before Stripe hears 200; the reading
-lists every refund of the charge, skips ours by their metadata and records the
-rest. A failed reading is retried by the recovery job.
+lists every refund of the charge and records those that are not ours. The
+database decides which are: by the Stripe ids our refunds recorded, never by
+metadata alone, which anyone with the dashboard can write. One that names a
+refund of ours still without an id, for this top-up and amount, debits nothing
+and keeps the charge queued until it has one. A failed reading is retried by the
+recovery job, and after three failures waits in the platform admin's count.
 
 **One value, one taker.** Refunds of ours, dashboard refunds and disputes draw
 from the same lot under the restaurant's money lock, then the account, then the

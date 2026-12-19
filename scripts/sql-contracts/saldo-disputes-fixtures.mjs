@@ -51,10 +51,10 @@ export async function standing(db, f) {
 }
 
 /** Record a refund Stripe lists on a top-up's charge that is not ours. */
-export function dashboard(db, f, load, refundId, cents, status = "succeeded", wrong = {}) {
+export function dashboard(db, f, load, refundId, cents, status = "succeeded", { claim = null, ...wrong } = {}) {
   const facts = { tenant: f.tenant, account: load.account, livemode: false, intent: load.intent, currency: "mxn", ...wrong };
-  return value(db, "select saldo_record_dashboard_refund_v1($1, $2, $3, $4, $5, $6, $7, $8, $9) as value",
-    [facts.tenant, load.funding_id, refundId, status, facts.account, facts.livemode, facts.intent, facts.currency, cents]);
+  return value(db, "select saldo_record_dashboard_refund_v1($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) as value",
+    [facts.tenant, load.funding_id, refundId, status, facts.account, facts.livemode, facts.intent, facts.currency, cents, claim]);
 }
 
 export const refundId = () => `re_test_${code()}`;

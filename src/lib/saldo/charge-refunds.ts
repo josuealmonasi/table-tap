@@ -18,13 +18,14 @@ interface ChargeRead {
 }
 
 interface DashboardRefund {
-  outcome: "applied" | "released" | "ours";
+  outcome: "applied" | "released" | "ours" | "unsettled";
   clawback_id?: string;
   debited_cents?: number;
   shortfall_cents?: number;
 }
 
-const isOurs = (refund: Stripe.Refund) => Boolean(saldoRefundAttemptId(refund) || saldoRefundObligationId(refund));
+/** The refund of ours its metadata names. Anyone with the dashboard can write that, so only the database believes it. */
+const claimOf = (refund: Stripe.Refund): string | null => saldoRefundAttemptId(refund) ?? saldoRefundObligationId(refund);
 const intentOf = (object: { payment_intent: string | { id: string } | null }) =>
   typeof object.payment_intent === "string" ? object.payment_intent : object.payment_intent?.id ?? null;
 
@@ -46,7 +47,8 @@ async function refundsOf(client: Stripe, read: ChargeRead): Promise<Stripe.Refun
 /**
  * Read a queued top-up charge from Stripe and record every refund on it that
  * is not ours: debited once per Stripe refund, put back once when it failed.
- * Safe to repeat. True once nothing newer is left to read.
+ * Safe to repeat. True once nothing is left to read: one of ours whose answer
+ * is not recorded yet keeps the charge queued.
  */
 export async function readChargeRefunds(db: SaldoDb, client: Stripe, restaurantId: string, readId: string): Promise<boolean> {
   const { data, error } = await db.from("saldo_charge_reads")
@@ -55,17 +57,21 @@ export async function readChargeRefunds(db: SaldoDb, client: Stripe, restaurantI
   if (error) throw new Error(`Could not read the saldo charge: ${error.message}`);
   if (!data) return true;
   if (data.livemode !== stripeLiveMode()) throw new Error("Saldo charge belongs to the other Stripe mode");
+  let unsettled = false;
   for (const refund of await refundsOf(client, data)) {
-    if (isOurs(refund)) continue;
     const recorded = await callSaldo<DashboardRefund>(db, "saldo_record_dashboard_refund_v1", {
       p_restaurant: restaurantId, p_funding: data.funding_id, p_refund_id: refund.id, p_refund_status: refund.status,
       p_stripe_account: data.stripe_account_id, p_livemode: data.livemode, p_payment_intent: intentOf(refund),
-      p_currency: refund.currency, p_amount_cents: refund.amount,
+      p_currency: refund.currency, p_amount_cents: refund.amount, p_claim: claimOf(refund),
     });
-    if (recorded.ok) continue;
+    if (recorded.ok) {
+      unsettled ||= recorded.data.outcome === "unsettled";
+      continue;
+    }
     if (recorded.refusal) throw new RecoveryEvidenceError(`Stripe refund does not match its saldo top-up (${recorded.refusal})`);
     throw new Error(`Could not record the Stripe refund: ${recorded.error}`);
   }
+  if (unsettled) return false;
   const finished = await db.rpc("saldo_finish_charge_read_v1",
     { p_restaurant: restaurantId, p_read: data.id, p_generation: data.generation });
   if (finished.error) throw new Error(`Could not finish the saldo charge: ${finished.error.message}`);

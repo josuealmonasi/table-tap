@@ -26894,14 +26894,14 @@ begin
 end $$;
 revoke all on function public.saldo_apply_dispute_snapshot_v1(uuid) from public, anon, authenticated, service_role;
 
--- Record one refund Stripe lists on a top-up's charge that is not ours, as
--- re-read from Stripe: every fact must match the saved top-up. One on its way
+-- Record one refund Stripe lists on a top-up's charge, as re-read from Stripe,
+-- unless it is one of ours (p_claim: the one its metadata names): every fact must match the saved top-up. One on its way
 -- counts as sent, since the customer is being paid. Failed or canceled puts
 -- back exactly what it took and is final, so an older answer read later cannot
 -- take it again. The same answer again changes nothing.
 create or replace function public.saldo_record_dashboard_refund_v1(p_restaurant uuid, p_funding uuid, p_refund_id text,
   p_refund_status text, p_stripe_account text, p_livemode boolean, p_payment_intent text, p_currency text,
-  p_amount_cents bigint)
+  p_amount_cents bigint, p_claim uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare v_funding public.saldo_fundings; v_row public.saldo_clawbacks; v_lot uuid; v_failed boolean;
 begin
@@ -26919,6 +26919,17 @@ begin
   if exists (select 1 from public.saldo_refund_attempts a where a.stripe_refund_id = p_refund_id)
     or exists (select 1 from public.saldo_refund_obligations o where o.stripe_refund_id = p_refund_id) then
     return jsonb_build_object('outcome', 'ours');
+  end if;
+  -- Its metadata says it is ours, but anyone with the dashboard can write that.
+  -- Only a refund of ours still waiting for Stripe's answer, of this top-up and
+  -- amount, is believed: nothing is taken, and the charge is read again once
+  -- that one knows its Stripe refund.
+  if p_claim is not null and (
+      exists (select 1 from public.saldo_refund_attempts a where a.id = p_claim and a.funding_id = v_funding.id
+        and a.amount_cents = p_amount_cents and a.stripe_refund_id is null)
+      or exists (select 1 from public.saldo_refund_obligations o where o.id = p_claim and o.funding_id = v_funding.id
+        and o.amount_cents = p_amount_cents and o.stripe_refund_id is null)) then
+    return jsonb_build_object('outcome', 'unsettled');
   end if;
   v_failed := p_refund_status in ('failed', 'canceled');
   perform 1 from public.saldo_accounts a where a.id = v_funding.account_id for update;
@@ -26944,8 +26955,8 @@ begin
   return jsonb_build_object('outcome', v_row.status, 'clawback_id', v_row.id, 'amount_cents', v_row.amount_cents,
     'debited_cents', v_row.debited_cents, 'shortfall_cents', v_row.shortfall_cents);
 end $$;
-revoke all on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint) from public, anon, authenticated;
-grant execute on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint) to service_role;
+revoke all on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint, uuid) to service_role;
 
 -- A refund event arrived for a charge: when a top-up paid it, queue reading
 -- that charge's refunds and answer the queue row. Null when it is not a

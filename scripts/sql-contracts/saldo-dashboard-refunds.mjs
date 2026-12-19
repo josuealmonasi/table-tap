@@ -59,6 +59,26 @@ export const saldoDashboardRefundCases = [
     assert.deepEqual(await standing(db, f), [2000, 0, 2000]);
     await flush(db);
   }],
+  ["saldo_dashboard_refund_that_only_says_it_is_ours_is_still_taken", async db => {
+    const f = await desk(db);
+    const top = await onlineLoad(db, f, 10000), other = await onlineLoad(db, f, 5000);
+    const ours = await refund(db, f, top.funding_id, 4000), claim = ours.attempt_id;
+    const own = refundId();
+    // Ours, made at Stripe and not recorded yet: taking it would charge the customer twice.
+    assert.equal((await dashboard(db, f, top, own, 4000, "succeeded", { claim })).outcome, "unsettled");
+    assert.deepEqual(await standing(db, f), [11000, 0, 11000]);
+    // The same name on another amount, another top-up, or a refund nobody made.
+    await dashboard(db, f, top, refundId(), 1000, "succeeded", { claim });
+    await dashboard(db, f, other, refundId(), 4000, "succeeded", { claim });
+    await dashboard(db, f, top, refundId(), 500, "succeeded", { claim: randomUUID() });
+    assert.deepEqual(await standing(db, f), [5500, 0, 5500]);
+    // Once ours is recorded, a second refund wearing its name is a stranger's.
+    await answer(db, f, top, claim, "succeeded", { refundId: own });
+    assert.equal((await dashboard(db, f, top, own, 4000, "succeeded", { claim })).outcome, "ours");
+    await dashboard(db, f, top, refundId(), 4000, "succeeded", { claim });
+    await flush(db);
+    assert.deepEqual(await standing(db, f), [1500, 0, 1500]);
+  }],
   ["saldo_dashboard_refund_refuses_facts_that_are_not_its_top_ups", async db => {
     const f = await desk(db);
     const top = await onlineLoad(db, f, 10000);

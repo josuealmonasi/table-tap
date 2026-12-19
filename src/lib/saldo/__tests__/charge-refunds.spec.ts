@@ -28,18 +28,25 @@ it("records each refund made by hand, as Stripe lists it on the saved charge and
   expect(await readChargeRefunds(db, client, "r", "q")).toBe(true);
   expect(list).toHaveBeenCalledWith({ payment_intent: "pi_1", limit: 100 }, { stripeAccount: "acct_venue" });
   expect(rpc).toHaveBeenCalledWith("saldo_record_dashboard_refund_v1", { p_restaurant: "r", p_funding: "f", p_refund_id: "re_hand",
-    p_refund_status: "succeeded", p_stripe_account: "acct_venue", p_livemode: false, p_payment_intent: "pi_1", p_currency: "mxn", p_amount_cents: 4000 });
+    p_refund_status: "succeeded", p_stripe_account: "acct_venue", p_livemode: false, p_payment_intent: "pi_1", p_currency: "mxn", p_amount_cents: 4000, p_claim: null });
   expect(rpc).toHaveBeenLastCalledWith("saldo_finish_charge_read_v1", { p_restaurant: "r", p_read: "q", p_generation: 2 });
 });
 
-it("skips refunds of ours and reads every page", async () => {
+it("lets the database judge a refund that says it is ours, and reads every page", async () => {
   list.mockResolvedValueOnce({ data: [{ ...byHand, id: "re_ours", metadata: { saldo_refund_attempt: ID } },
     { ...byHand, id: "re_owed", metadata: { saldo_refund_obligation: ID } }], has_more: true });
   const { db, rpc, named } = database();
   await readChargeRefunds(db, client, "r", "q");
   expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ starting_after: "re_owed" }), { stripeAccount: "acct_venue" });
-  expect(named().filter(name => name === "saldo_record_dashboard_refund_v1")).toHaveLength(1);
-  expect(rpc.mock.calls[0][1]).toMatchObject({ p_refund_id: "re_hand" });
+  expect(named().filter(name => name === "saldo_record_dashboard_refund_v1")).toHaveLength(3);
+  expect(rpc.mock.calls.slice(0, 3).map(([, args]) => args)).toMatchObject([{ p_refund_id: "re_ours", p_claim: ID },
+    { p_refund_id: "re_owed", p_claim: ID }, { p_refund_id: "re_hand", p_claim: null }]);
+});
+
+it("keeps the charge queued while one of ours has no recorded answer", async () => {
+  const { db, named } = database(queued, { saldo_record_dashboard_refund_v1: { data: { outcome: "unsettled" }, error: null } });
+  expect(await readChargeRefunds(db, client, "r", "q")).toBe(false);
+  expect(named()).not.toContain("saldo_finish_charge_read_v1");
 });
 
 it("stays queued when Stripe's list is incomplete, a refund does not match, or the write fails", async () => {
