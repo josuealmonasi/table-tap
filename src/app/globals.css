@@ -2555,6 +2555,9 @@ a.tt-btn {
 .tt-saldo-case > :first-child {
   flex: 1 1 240px;
   min-width: 0;
+}
+.tt-saldo-case,
+.tt-wrap-anywhere {
   overflow-wrap: anywhere;
 }
 /* The three answers to "how much are they paying?", as one set of options.

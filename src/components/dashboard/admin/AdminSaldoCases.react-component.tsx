@@ -102,11 +102,13 @@ function SettleDialog({ item, busy, onClose, onSend }: SettleDialogProps) {
   return (
     <Modal open onClose={onClose} maxWidth={460} title={t("saldoCases.settleTitle", { name: item.restaurant })}>
       <form className="tt-prodform" onSubmit={e => void submit(e)}>
+        <p className="tt-muted tt-m-0 tt-text-13 tt-wrap-anywhere">{item.stripe_id}</p>
         <dl className="tt-saldo-figures">
           <div><dt>{t("saldoCases.toppedUp")}</dt><dd>{pesos(item.topup_cents)}</dd></div>
           <div><dt>{t("saldoCases.disputed")}</dt><dd>{formatMoney(item.disputed_minor / 100, item.currency)}</dd></div>
           {item.moved.map(m => <div key={m.currency}><dt>{t("saldoCases.moved")}</dt><dd>{formatMoney(m.amount_minor / 100, m.currency)}</dd></div>)}
           <div><dt>{t("saldoCases.frozen")}</dt><dd>{pesos(item.frozen_cents)}</dd></div>
+          {item.shortfall_cents > 0 && <div><dt>{t("saldoCases.short")}</dt><dd>{pesos(item.shortfall_cents)}</dd></div>}
         </dl>
         <label className="tt-field">
           <span className="tt-mod-label">{t("saldoCases.outcome")}</span>
@@ -118,6 +120,7 @@ function SettleDialog({ item, busy, onClose, onSend }: SettleDialogProps) {
         </label>
         {outcome && <p className="tt-muted tt-m-0 tt-text-13">
           {t(outcome === "taken" ? "saldoCases.takenHelp" : "saldoCases.returnedHelp", { amount: pesos(item.frozen_cents) })}
+          {outcome === "taken" && item.shortfall_cents > 0 && ` ${t("saldoCases.shortHelp", { amount: pesos(item.shortfall_cents) })}`}
         </p>}
         <label className="tt-field">
           <span className="tt-mod-label">{t("saldoCases.note")}</span>

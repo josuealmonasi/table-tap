@@ -51,10 +51,12 @@ it("settles a chargeback only with an answer and a reason, on the facts it showe
   await act(async () => button("Settle").click());
   const dialog = document.querySelector("[role=dialog]")!;
   expect(dialog.textContent).toContain("-MX$60.00");
+  expect(dialog.textContent).toContain("dp_1");
   const submit = button("Settle", dialog);
   expect(submit.disabled).toBe(true);
   await act(async () => { fill(dialog.querySelector("select")!, "taken"); fill(dialog.querySelector("textarea")!, "Kept by the bank"); });
   expect(dialog.textContent).toContain("MX$70.00 is taken off");
+  expect(dialog.textContent).toContain("MX$30.00 already spent is the restaurant's loss");
   fetcher.mockResolvedValueOnce({ ok: false, json: async () => ({ error: "Stripe reported something new" }) });
   await act(async () => submit.click());
   expect(dialog.querySelector("[role=alert]")?.textContent).toBe("Stripe reported something new");
