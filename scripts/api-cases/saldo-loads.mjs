@@ -7,7 +7,7 @@ const UNAVAILABLE = /no ofrece recargas de saldo|not offering saldo top-ups/;
 const OFFLINE = /necesitan conexión|need a connection/;
 const FORBIDDEN = /Sin permiso|Not allowed|Forbidden/i;
 const CODE = "ABCDEFGHJKMN";
-const TERMS = "saldo-2026-12-borrador";
+const TERMS = "saldo-2026-12-19";
 
 /** Nothing reached the books: no funding, no reservation. */
 const nothingWritten = async f => {

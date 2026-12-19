@@ -72,7 +72,7 @@ export function contentFor(url) {
     const u = new URL(url);
     return u.hash.startsWith("#c=") || u.searchParams.has("c") ? ".tt-rewards" : ".tt-login";
   }
-  if (["/terminos", "/privacidad"].includes(path)) return ".tt-legal";
+  if (["/terminos", "/terminos/saldo", "/privacidad"].includes(path)) return ".tt-legal";
   return ".tt-login";
 }
 

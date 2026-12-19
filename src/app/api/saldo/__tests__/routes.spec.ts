@@ -25,7 +25,7 @@ import { POST as tillLoad } from "../till-load/route";
 
 const RESTAURANT = "22222222-2222-4222-8222-222222222222";
 const post = (path: string, body: unknown) => new NextRequest(`https://example.test${path}`, { method: "POST", body: JSON.stringify(body) });
-const online = { restaurantId: RESTAURANT, code: "ABCDEFGHJKMN", amountCents: 50000, termsVersion: "saldo-2026-12-borrador", key: "key-123456789" };
+const online = { restaurantId: RESTAURANT, code: "ABCDEFGHJKMN", amountCents: 50000, termsVersion: "saldo-2026-12-19", key: "key-123456789" };
 const funding = { funding_id: "f1", status: "pending", stripe_account_id: "acct_venue", livemode: false, stripe_params: {}, folio: null };
 
 beforeEach(() => {
@@ -86,7 +86,7 @@ describe("POST /api/saldo/load", () => {
 });
 
 describe("POST /api/saldo/till-load", () => {
-  const cash = { code: "ABCDEFGHJKMN", amountCents: 20000, rail: "cash", termsVersion: "saldo-2026-12-borrador", key: "key-123456789" };
+  const cash = { code: "ABCDEFGHJKMN", amountCents: 20000, rail: "cash", termsVersion: "saldo-2026-12-19", key: "key-123456789" };
 
   it("loads cash as the signed-in cashier and answers the receipt folio", async () => {
     m.till.mockResolvedValue({ ok: true, data: { funding_id: "f2", status: "credited", rail: "cash", amount_cents: 20000, folio: 7, replayed: false } });

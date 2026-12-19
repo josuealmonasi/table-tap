@@ -4900,8 +4900,9 @@ obligations only move forward, by trigger.
 termsVersion, key }`, a diner). The card's code is the credential, read from
 the body only and digested at once. Refused unless saldo is available here
 (tier + switch, `saldo_available_v1`) and the restaurant can take cards. The
-route records the terms version (draft text in `src/lib/legal/saldo-terms.ts`;
-PR 6 publishes the full terms), reserves the load under every cap
+route records the terms version and the hash of their text
+(`src/lib/legal/saldo-terms.ts`, published at `/terminos/saldo`; a lawyer has
+not reviewed them yet), reserves the load under every cap
 (`saldo_open_online_load_v1`, reservation 2 h), and saves the exact Checkout
 request with the attempt. The page is a **direct charge on the restaurant's
 connected account** in MXN, no TableTap fee, opened under the idempotency key
