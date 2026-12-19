@@ -4758,9 +4758,10 @@ Notes for later PRs.
   settings, checkout and desk routes with named refusals; `api-cases/diner.mjs`
   checks the pickup tracker projection. `pnpm money` reconciles the seeded
   pickups against their card payments.
-- Not covered by any gate yet: a paid pickup run end to end against Stripe's
-  sandbox (checkout through handoff, and a no-show refund). The lent account
-  is fake, so Stripe refuses its charges.
+- Covered by `pnpm api`: a locally signed Connect completion event settles a
+  saved pickup attempt through the kitchen and cashier handoff, including
+  duplicate delivery and refused account, amount and signature variants. Not
+  covered: Stripe's own hosted page, real capture, and a real no-show refund.
 - Done (2026-12-18): the privacy notice's pickup paragraph and its PDFs.
 
 ## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
@@ -4782,7 +4783,8 @@ bonus, never spending what a customer already holds.
 **Money.** Integer centavos, MXN only. No expiry, no fees, no transfers, no
 cash-out, spendable only at the issuing restaurant (Grupo too: per
 restaurant). The balance is never stored: it is the sum of `saldo_entries`,
-an append-only journal (`load`, `bonus`, `spend`). Every credit opens a
+an append-only journal (`load`, `bonus`, `spend`, and `return` since PR 5a,
+which refills the lots a sale drew). Every load or bonus opens a
 funding lot (`saldo_lots`, `paid` or `bonus`); every spend draws from lots
 (`saldo_lot_draws`), **bonus first**, oldest first, and records its paid and
 bonus parts on the entry. Available = posted − active, unexpired holds
@@ -4875,8 +4877,8 @@ Checked by `pnpm sql` (`scripts/sql-contracts/saldo*.mjs`: caps, bonus-first,
 holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
 `pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
 drew its amount, journal = lots per account and kind, holds ≤ balance).
-Still to come: spend (PR 4), spend restoration and funding reversals (PR 5),
-the liability rollforward (PR 5).
+Spending is PR 4 and returned sales PR 5a, below. Still to come in PR 5:
+funding reversals and the liability rollforward.
 
 ## Saldo: loading online and at the till (PR 3 of 6)
 
@@ -5027,9 +5029,7 @@ tip `tip_tender`.
 **Refused by name**: open accounts (`on_account`), pickup (`pickup`, still paid
 online when ordering), a divided bill somebody paid into (`split`), an open card
 page (`paying`), another currency, unattributed old money (`review`), the rest
-on an online card (`online_mixed`), offline sales (`offline`), a frozen card,
-and every refund or cancellation of a sale with saldo in it
-(`refund_deferred`, `saldo_block_refund_v1`) until PR 5 returns it to the card.
+on an online card (`online_mixed`), offline sales (`offline`) and a frozen card.
 Spending never asks whether saldo is on: a switch off or a downgrade stops
 loads, not what a customer holds. No manager approves a spend (owner's
 decision). The order's visit counts for the card it already had, else for the
@@ -5049,3 +5049,51 @@ cash and card columns (PR 6). Checked by `pnpm sql`
 (`scripts/sql-contracts/saldo-spend.mjs`), `pnpm money`
 (`scripts/money-saldo-spend.mjs`) and `pnpm api`
 (`scripts/api-cases/saldo-spend.mjs`).
+
+### Giving back a sale paid with saldo (PR 5a, 2026-12-18)
+
+Cancelling an order (`prepare_order_refund`) or returning part or all of a
+completed one (`return_on_order_v1`) puts the saldo share back on the account
+that paid. It is never cash and never a card return. The refund operation has
+its own source, `saldo`, and is finished in the transaction that creates it, so
+nobody confirms it; the other tender's part waits for a person as always.
+
+**The credit** (`saldo_return_operation_v1`, internal) is a new journal entry of
+kind `return` that names the spend it gives back (`spend_entry_id`) and the
+refund allocation it pays (`source_ref`). The spend is never edited. The value
+goes back to the lots that sale drew, in the reverse of the order it drew them:
+paid newest first, then bonus newest first (`saldo_lot_returns`), so the
+customer gets paid value back before promotional value. Never more than the
+sale drew and has not had back. `saldo_check_return_link` checks at commit, from
+the refund, the entry and its lots, that a refund of saldo money and its credit
+exist together; a writer that forgets one fails whole.
+
+**A partial return of a mixed sale** splits food and service in the proportion
+each tender paid, on the running total. With S paid in saldo out of P, after R
+has been returned in all, saldo has had `round(S × R / P)` back (half a centavo
+up), and this return gives the difference; the rest goes to the other receipts
+in their usual order, tips last and only from them. Example: MX$40 saldo and
+MX$60 cash, returned as 33.33, 33.33 and 33.34, gives saldo 13.33, 13.33 and
+13.34, and cash 20.00 each time. The proportion turns no saldo into cash and
+keeps no cash the customer is owed, the drawer gives back only its own share,
+and any sequence of returns ends at the same centavo. A sale without saldo keeps
+its old plan: oldest receipt first.
+
+**It never asks** whether the account may receive it. A balance may pass its
+maximum this way: the cap limits new loads and bonuses, which stay refused
+until it is spent down. A frozen account receives the value and cannot spend it
+until it is unfrozen or its card reissued. A reissued card keeps its account.
+When the loyalty card was deleted, the value stays on the account, which blocks
+deleting the restaurant; no path links another card to it yet. Saldo does not
+expire. A switch off or a downgrade changes nothing.
+
+**Refused by name**: only `return_unmatched`, saldo money whose own spend, lots
+or credit cannot be matched exactly. Nothing is written then.
+
+**What reads it.** `order_return_events_v1` (both forms) reports it with source
+`saldo`. The corte takes it off the collector's saldo column, or off saldo paid
+from a phone, never off cash or card; the drawer and the terminal ledger read
+only their own sources. Receipts name it "Saldo del cliente". Checked by `pnpm
+sql` (`saldo-returns.mjs`, `saldo-returns-safety.mjs`) and `pnpm money`
+(`money-saldo-returns.mjs`). Still to come in PR 5: refunds of a top-up, card
+disputes, and the liability rollforward.

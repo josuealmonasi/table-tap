@@ -50,3 +50,10 @@ it("never falls back to the order's intent when legacy Stripe coverage lacks a v
   expect(await readCancel(database(true, null, null, coverage), "r1", "o1"))
     .toMatchObject({ summary: { refund: 0, terminal: 0, review: [{ amount: 350, currency: "MXN" }] } });
 });
+
+it("offers the cancel of a sale paid with saldo, its share apart from the cash", async () => {
+  const none = { currency: "MXN", stripe_payment_intent: null, stripe_account_id: null, allocation_quality: "exact" };
+  const coverage = [{ ...none, amount: 300, method: "saldo" }, { ...none, amount: 50, method: "cash" }];
+  expect(await readCancel(database(true, null, null, coverage), "r1", "o1"))
+    .toMatchObject({ summary: { saldo: 300, cash: 50, terminal: 0, refund: 0 } });
+});

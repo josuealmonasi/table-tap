@@ -3,11 +3,12 @@
 //
 // Every saldo credit opens one funding lot of its own amount and kind (a load
 // a paid lot, a bonus a bonus lot); every spend draws from lots exactly its
-// own amount, split between paid and bonus as its entry says. So for every
+// own amount, split between paid and bonus as its entry says; a returned sale
+// (PR 5a) puts back on those lots what it gives back. So for every
 // account: paid entries sum to what is left in its paid lots, bonus entries to
 // what is left in its bonus lots, no lot is overdrawn, no balance is negative,
 // and active holds never exceed the balance (schema.sql, "Saldo, PR 2 of 6").
-// PR 5 extends this to the liability rollforward and its evidence.
+// What each return gave back: money-saldo-returns.mjs.
 // ============================================================================
 
 /** Read every source before reporting success: a failed page is never an empty table. */
@@ -21,12 +22,15 @@ export async function checkSaldo(db, all, { ok, bad }) {
     const entries = await read("saldo_entries", "id, account_id, kind, amount_cents, delta_cents, paid_delta_cents, bonus_delta_cents");
     const lots = await read("saldo_lots", "id, account_id, entry_id, kind, amount_cents");
     const draws = await read("saldo_lot_draws", "id, account_id, entry_id, lot_id, amount_cents");
+    const returned = await read("saldo_lot_returns", "id, lot_id, amount_cents");
     const holds = await read("saldo_holds", "id, account_id, amount_cents, status, expires_at");
 
     const add = (map, k, n) => map.set(k, (map.get(k) ?? 0) + Number(n));
     const drawnByLot = new Map();
     const drawnByEntry = new Map();
     for (const d of draws) { add(drawnByLot, d.lot_id, d.amount_cents); add(drawnByEntry, d.entry_id, d.amount_cents); }
+    // Net of what returned sales put back, in integer centavos.
+    for (const b of returned) add(drawnByLot, b.lot_id, -Number(b.amount_cents));
     const lotByEntry = new Map(lots.map(l => [l.entry_id, l]));
 
     const journal = new Map();
@@ -43,13 +47,14 @@ export async function checkSaldo(db, all, { ok, bad }) {
       left.set(l.account_id, kinds);
     }
 
-    const credits = entries.filter(e => e.kind !== "spend");
+    const credits = entries.filter(e => e.kind === "load" || e.kind === "bonus");
     const unfunded = credits.filter(e => {
       const lot = lotByEntry.get(e.id);
       return !lot || Number(lot.amount_cents) !== Number(e.amount_cents) || lot.kind !== (e.kind === "load" ? "paid" : "bonus");
     });
     const misdrawn = entries.filter(e => e.kind === "spend" && (drawnByEntry.get(e.id) ?? 0) !== Number(e.amount_cents));
-    const overdrawn = lots.filter(l => (drawnByLot.get(l.id) ?? 0) > Number(l.amount_cents));
+    // Nor may a lot hold more than it was opened with.
+    const overdrawn = lots.filter(l => (drawnByLot.get(l.id) ?? 0) > Number(l.amount_cents) || (drawnByLot.get(l.id) ?? 0) < 0);
     const accounts = new Set([...journal.keys(), ...left.keys()]);
     const disagree = [...accounts].filter(a => {
       const j = journal.get(a) ?? { paid: 0, bonus: 0 };

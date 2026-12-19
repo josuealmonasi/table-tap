@@ -1655,6 +1655,8 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     reason: "Reason",
     prepare: "Prepare return",
     prepared: "The return is ready. Confirm each payment below after giving it back.",
+    saldoDone: "Return recorded. The amount is already back on the customer's saldo.",
+    preparedWithSaldo: "The part paid with saldo is already back on the customer's saldo. Confirm the rest below after giving it back.",
     readError: "Could not read the pending returns. You can keep taking payments.",
 
     myDrawer: "My drawer",
@@ -1676,6 +1678,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     stripe: "Online card",
     cash: "Cash",
     terminal: "Restaurant terminal",
+    saldo: "Customer's saldo",
     review: "Attribution review",
     reviewHelp: "Original payment attribution needs review before a return can be recorded.",
     check: "Check / retry",
@@ -2295,7 +2298,7 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     saldoTerms: "Accept the saldo terms before topping up.",
     saldoRetryChanged: "That top-up was already sent with different details. Start a new one.",
     saldoFailed: "We could not record the top-up. Try again.",
-    saldoRefundDeferred: "This order was paid with saldo and cannot be cancelled or refunded from here yet.",
+    saldoReturnUnmatched: "We could not verify where this order's saldo came from, so nothing was returned. Contact us to review it.",
     saldoSpendOffline: "Paying with saldo needs a connection. Take cash or a card while the internet is down.",
     saldoInsufficient: "This card does not have enough saldo available.",
     saldoHoldExpired: "The saldo set aside expired and no longer covers this. Nothing was recorded. If you already took the rest, record it as a partial payment.",
@@ -3073,6 +3076,9 @@ badgesHint: "Shows how many things are waiting in each section. Applies to the w
     reviewCancelMsg: "{amount} requires refund review. Check Bills to resolve it.",
     /** Paid as a share of the table's bill: no one card or drawer is this order's. */
     withTableCancelMsg: "{amount} was paid as part of the table's bill, so no single card or drawer is this order's. Give it back to the table yourself.",
+    /** Paid with a prepaid balance: it goes back by itself as the order is cancelled. */
+    saldoCancelMsg: "When you cancel, {amount} goes back to the customer's saldo.",
+    cancelledSaldo: "Order cancelled. The amount is already back on the customer's saldo.",
     cancelHandBack: "Cancel & give it back",
     cancelledHandBack: "Order cancelled — give back {amount} if you have not already",
     cancelOrder: "Cancel order",

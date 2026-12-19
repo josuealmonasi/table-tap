@@ -19,6 +19,9 @@ drop function if exists public.saldo_apply_quote_v1(public.saldo_quotes, jsonb, 
 drop function if exists public.saldo_quote_result_v1(public.saldo_quotes, boolean);
 drop function if exists public.saldo_spend_account_v1(uuid, uuid, text);
 drop function if exists public.saldo_block_refund_v1();
+drop trigger if exists saldo_check_return_link on refund_allocations;
+drop function if exists public.saldo_check_return_link_v1() cascade;
+drop function if exists public.saldo_return_operation_v1(uuid, uuid, text);
 drop function if exists public.saldo_block_checkout_v1();
 drop function if exists public.saldo_check_payment_link_v1();
 drop function if exists public.saldo_guard_quote_v1();
@@ -41,6 +44,7 @@ drop function if exists public.saldo_shift_cash_loads_v1(uuid, uuid, timestamptz
 drop trigger if exists saldo_block_delete on restaurants;
 drop trigger if exists saldo_block_delete on loyalty_cards;
 drop table if exists saldo_audit cascade;
+drop table if exists saldo_lot_returns cascade;
 drop table if exists saldo_lot_draws cascade;
 drop table if exists saldo_lots cascade;
 drop table if exists saldo_entries cascade;

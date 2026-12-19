@@ -38,6 +38,7 @@ export async function setup(env, base) {
   // When this run began: what it reserved in the fee ledger is removed after.
   const startedAt = new Date().toISOString();
   const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY);
+  const cleanups = [];
 
   const cookieFor = async (email, password = demo) => {
     const c = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
@@ -605,6 +606,8 @@ export async function setup(env, base) {
     linePrice: Number(line.price),
     tableBillOrder,
     withCardReader,
+    addCleanup: cleanup => cleanups.push(cleanup),
+    cleanups,
     withStock,
     crewId,
     staffUserId,
@@ -671,6 +674,7 @@ export async function setup(env, base) {
 
 /** Everything marked goes, whatever happened to the tests. */
 export async function teardown(fx) {
+  for (const cleanup of [...(fx.cleanups ?? [])].reverse()) await cleanup();
   const sharedCleanup = await Promise.allSettled([fx.splitSlotFixtures?.cleanup(), fx.readOnlyFixtures?.cleanup()]);
   await fx.accountFixture?.cleanup();
   await fx.phoneMembers?.cleanup();
