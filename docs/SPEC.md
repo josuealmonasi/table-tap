@@ -4881,8 +4881,8 @@ Checked by `pnpm sql` (`scripts/sql-contracts/saldo*.mjs`: caps, bonus-first,
 holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
 `pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
 drew its amount, journal = lots per account and kind, holds ≤ balance).
-Spending is PR 4, returned sales PR 5a and refunded top-ups PR 5b, below.
-Still to come in PR 5c: disputes and the liability rollforward.
+Spending is PR 4, returned sales PR 5a, refunded top-ups PR 5b and money Stripe
+pulls back PR 5c, below. Still to come: the liability rollforward.
 
 ## Saldo: loading online and at the till (PR 3 of 6)
 
@@ -4958,9 +4958,7 @@ load sits in its open MXN shift, a closed shift's expected cash includes them
 every reservation agrees with its funding) and `pnpm api`
 (`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
 leaves journal rows that cannot be deleted). Still to read Saldo (PR 5/6): the
-till's day totals, the register close screen, analytics and exports. Left for
-PR 5c: refunds of a top-up made by hand in the Stripe dashboard, and disputes of
-a top-up. A failed refund
+till's day totals, the register close screen, analytics and exports. A failed refund
 obligation is settled as PR 5b describes, below.
 
 ### Paying with the balance (PR 4 of 6, 2026-12-18)
@@ -5160,10 +5158,10 @@ currency, amount, refund) must match the attempt. Failed refunds and stuck
 attempts count in the platform admin's review.
 
 **A refund or dispute made in Stripe's dashboard** names no attempt, so it is
-never matched to one; PR 5c reads them. Until then, a refund Stripe refuses to
-create (the charge was already refunded there) stays `pending`, reaches review
-after three failures, and cannot be paid by hand: the customer may already have
-the money.
+never matched to one; it is taken from the top-up by itself (PR 5c, below). A
+refund of ours Stripe refuses to create (the charge was already refunded there)
+stays `pending`, reaches review after three failures, and cannot be paid by
+hand: the customer may already have the money.
 
 **What reads it.** `cash_shift_totals` takes cash refunds off the drawer of the
 shift that paid them (`saldoRefunds`, its own line on the open shift and the
@@ -5171,7 +5169,7 @@ printed close); no sale, return or sales total moves. Checked by `pnpm sql`
 (`saldo-refunds.mjs`, `saldo-refunds-settle.mjs`), `pnpm money`
 (`money-saldo-refunds.mjs`: each refund is one debit and one draw on its own
 lot, settled once) and `pnpm api` (`saldo-refunds.mjs`, refusals only). Still to
-come in PR 5c: dashboard refunds, disputes and the liability rollforward.
+come: the liability rollforward.
 
 **The restaurant's terminal.** `terminal_deposit_ledger_v1` holds Saldo's
 terminal money beside the card sales, because the bank deposits them together: a
@@ -5182,3 +5180,68 @@ charge there, so the bank's debit is counted whole, in no day's sales. A top-up
 never takes a reference a return used, nor the reverse. Checked by `pnpm sql`
 (`saldo-terminal.mjs`) and by `pnpm money`, which rebuilds the same rows from the
 raw tables.
+
+### Money Stripe pulls back from a top-up (PR 5c, 2026-12-19)
+
+Two things take money out of an online top-up's charge without a refund of
+ours: a dispute, and a refund made by hand in Stripe's dashboard. Each is one
+row of `saldo_clawbacks` (one per dispute, one per Stripe refund id), whose
+amount is split between what was left of THAT top-up and what was not (the
+**shortfall**, which the restaurant bears). The sale a spent top-up paid stays
+paid. Other top-ups and bonus value are never touched.
+
+**A dispute** runs through the pipeline in "Disputes": re-read from Stripe with
+all its balance transactions, never taken from the event.
+`finish_stripe_dispute_event` applies it in the transaction that writes its
+evidence (`saldo_apply_dispute_snapshot_v1`):
+
+- open: what is left is frozen. It stays on the balance but cannot be spent,
+  held or refunded (`disputed_cents`; available = posted - held - disputed).
+  Live holds that no longer fit are released, newest first, and settling their
+  quote answers `insufficient`.
+- an inquiry (`warning_*`, `prevented`) freezes nothing unless Stripe took money.
+- won: released, once the money is back. Until then it stays frozen.
+- lost: what is frozen is debited, once, when the MXN principal withdrawn equals
+  the disputed amount. Less evidence stays frozen and debits nothing.
+- a currency or amount that does not fit the top-up, a principal that does not
+  add up, or an inquiry closed without the money back: `review`. All that is
+  left is frozen, nothing is debited, and the platform admin's count includes it.
+
+**A dashboard refund** debits what is left up to its amount as soon as Stripe
+lists it (pending counts: the customer is being paid). Failed or canceled puts
+back exactly what it took and is final. Any refund event on a top-up's charge
+queues a reading (`saldo_charge_reads`) before Stripe hears 200; the reading
+lists every refund of the charge, skips ours by their metadata and records the
+rest. A failed reading is retried by the recovery job.
+
+**One value, one taker.** Refunds of ours, dashboard refunds and disputes draw
+from the same lot under the restaurant's money lock, then the account, then the
+lot. Value that comes back to the lot (a returned sale, a released dispute, a
+failed refund) first covers the shortfalls of that top-up, oldest first: a
+customer the bank repaid does not also get the balance back. While a dispute is
+open a top-up cannot be refunded, nor a failed refund of it settled
+(`disputed`); after, a failed refund is refused if the charge already gave that
+much back (`charge_returned`), and is no longer owed when it gave back all.
+
+**Any order.** A dispute or refund heard of before the top-up was credited is
+adopted in the transaction that credits it (`saldo_adopt_charge_v1`). A top-up
+never credited has no balance: its case is recorded with nothing frozen, debited
+or short.
+
+**The journal** gains `clawback` (a debit, paid value only, one draw on the
+top-up's lot) and `clawback_reversal` (gives those draws back through
+`saldo_lot_returns`), source `saldo_clawback`, ref `<clawback id>:<n>`.
+`saldo_check_clawback` checks at commit that they net to what the row debited.
+
+None of it asks whether saldo is on, the plan carries it, the account is frozen
+or the card still exists. An open case or an unread charge blocks deleting the
+restaurant, not the card. Analytics and Costs show the figures under
+Chargebacks, as they stand now and apart from the Stripe movements, which
+already include the money. Checked by `pnpm sql` (`saldo-disputes.mjs`,
+`saldo-disputes-order.mjs`, `saldo-dashboard-refunds.mjs`) and `pnpm money`
+(`money-saldo-clawbacks.mjs`).
+
+Known limits: value is frozen once Stripe has been read, so while Stripe cannot
+be read (the event waits, and is set aside after ten failures) it can still be
+spent; what is spent then becomes shortfall. A case in `review` has no screen to
+resolve it; it clears only when Stripe's own evidence does.
