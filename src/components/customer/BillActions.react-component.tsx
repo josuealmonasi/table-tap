@@ -51,6 +51,7 @@ export default function BillActions({
   }
   return (
     <div className="tt-bill-actions">
+      {saldoUnknown && <p className="tt-m-0" role="status">{t("customerSaldo.unknown")}</p>}
       {/* A bill somebody else is collecting is settled with them. Said
           plainly, with the one button that does anything, rather than a card
           field that would be refused after they had typed their number in —
@@ -59,7 +60,7 @@ export default function BillActions({
           to do different things: pay their share, wait for the waiter already
           coming, or call one. */}
       {alone ? (
-        <p className="tt-muted tt-subline tt-text-13 tt-mt-0">
+        <p className="tt-muted tt-subline tt-text-13 tt-m-0">
           {reasonKey ? t(reasonKey) : null}
         </p>
       ) : (
@@ -78,7 +79,7 @@ export default function BillActions({
       {onPaySaldo && (
         <button
           type="button"
-          className="tt-btn tt-btn-outline tt-btn-lg tt-w-full tt-mt-2"
+          className="tt-btn tt-btn-outline tt-btn-lg tt-w-full"
           disabled={busy}
           onClick={onPaySaldo}
         >
@@ -86,7 +87,7 @@ export default function BillActions({
         </button>
       )}
       <button
-        className={`tt-btn tt-btn-lg ${alone ? "tt-btn-primary" : "tt-btn-outline"} tt-w-full ${alone ? "tt-mt-0" : "tt-mt-2"}`}
+        className={`tt-btn tt-btn-lg ${alone ? "tt-btn-primary" : "tt-btn-outline"} tt-w-full`}
         disabled={busy}
         onClick={onPayAtTable}
       >

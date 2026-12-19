@@ -326,7 +326,6 @@ export default function BillSheet({
             onPayOnline={payWithCard}
             onPayAtTable={payAtTable}
           />
-          {saldoUnknown && <p className="tt-muted" role="status">{t("customerSaldo.unknown")}</p>}
           {saldoHere && hasTip && !saldoUnknown && !alone && <p className="tt-muted">{t("customerSaldo.tip")}</p>}
           <PlaceIdentity identity={identity} />
         </>
@@ -347,7 +346,7 @@ export default function BillSheet({
         owedIds={[...allBill.mine.orders, ...allBill.others.orders].map(o => o.id)}
         onSettled={onSaldoSettled}
         onUnknownChange={setSaldoUnknown}
-        onPayCard={payWithCard}
+        onPayCard={alone ? undefined : payWithCard}
         onPayAtTable={payAtTable}
       />
     )}

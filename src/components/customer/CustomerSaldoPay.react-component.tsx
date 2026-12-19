@@ -27,7 +27,8 @@ interface CustomerSaldoPayProps {
   onSettled: () => void;
   /** A payment was sent and nobody knows how it ended. */
   onUnknownChange: (unknown: boolean) => void;
-  onPayCard: () => void;
+  /** Absent where this bill cannot be paid by card. */
+  onPayCard?: () => void;
   onPayAtTable: () => void;
 }
 
@@ -157,10 +158,12 @@ export default function CustomerSaldoPay({
             {error && <p role="alert" className="tt-field-error">{error}</p>}
             {short ? (
               <>
-                <p className="tt-muted">{t("customerSaldo.options")}</p>
-                <button type="button" className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
-                  onClick={() => { onClose(); onPayCard(); }}>{t("bill.payNow")}</button>
-                <button type="button" className="tt-btn tt-btn-outline tt-btn-lg tt-w-full"
+                <p className="tt-muted">{t(onPayCard ? "customerSaldo.options" : "customerSaldo.optionStaff")}</p>
+                {onPayCard && (
+                  <button type="button" className="tt-btn tt-btn-primary tt-btn-lg tt-w-full"
+                    onClick={() => { onClose(); onPayCard(); }}>{t("bill.payNow")}</button>
+                )}
+                <button type="button" className={`tt-btn ${onPayCard ? "tt-btn-outline" : "tt-btn-primary"} tt-btn-lg tt-w-full`}
                   onClick={() => { onClose(); onPayAtTable(); }}>{t("bill.payAtTable")}</button>
               </>
             ) : (

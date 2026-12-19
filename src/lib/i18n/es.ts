@@ -814,6 +814,7 @@ myBill: "Ver mi cuenta",
     tip: "La propina se paga aparte. El saldo no puede pagar una cuenta con propina. Elige tarjeta o pide ayuda al personal.",
     mixed: "El saldo no alcanza para pagar la cuenta.",
     options: "Paga con tarjeta o pide al personal que cobre el resto en efectivo.",
+    optionStaff: "Pide al personal que cobre el resto de otra forma.",
   },
   bill: {
     showLines: "ver los {n}",

@@ -819,6 +819,7 @@ myBill: "View my bill",
     tip: "The tip is paid separately. Saldo cannot pay a bill with a tip; choose card or ask the staff.",
     mixed: "This balance does not cover the bill.",
     options: "Pay by card, or ask the staff to take the rest in cash.",
+    optionStaff: "Ask the staff to take the rest another way.",
   },
   bill: {
     showLines: "show all {n}",
