@@ -43,10 +43,16 @@ const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_cancel_quote_v1", "uuid, uuid, uuid"],
   ["ring_pos_saldo_sale_v1", "uuid, uuid, jsonb, uuid, uuid, text, text, text, text, jsonb, boolean, int, uuid, text"],
   ["saldo_pay_bill_v1", "uuid, uuid, text, uuid, uuid[], bigint, text"],
+  // Refunding a top-up (PR 5b)
+  ["saldo_refund_load_v1", "uuid, uuid, bigint, text, uuid, text"],
+  ["saldo_settle_refund_v1", "uuid, uuid, uuid, text, text, uuid, text"],
+  ["saldo_record_attempt_v1", "uuid, uuid, text, text, text, boolean, text, text, bigint"],
+  ["saldo_count_attempt_failure_v1", "uuid, uuid, int, int"],
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
   "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
-  "saldo_refund_obligations", "saldo_quotes", "saldo_lot_returns"];
+  "saldo_refund_obligations", "saldo_quotes", "saldo_lot_returns",
+  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts"];
 
 describe("saldo's SQL is server-only and torn down", () => {
   it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
@@ -75,7 +81,8 @@ describe("saldo's SQL is server-only and torn down", () => {
       "saldo_fail_refund_obligation_v1",
       "saldo_bind_online_load_v1", "saldo_credit_online_load_v1", "saldo_expire_online_load_v1", "saldo_till_load_v1",
       "saldo_finish_refund_obligation_v1", "saldo_quote_till_v1", "saldo_quote_bill_v1", "saldo_settle_quote_v1",
-      "saldo_cancel_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1"]) {
+      "saldo_cancel_quote_v1", "ring_pos_saldo_sale_v1", "saldo_pay_bill_v1", "saldo_refund_load_v1",
+      "saldo_settle_refund_v1", "saldo_record_attempt_v1"]) {
       const fn = body(name);
       const lock = fn.indexOf("perform public.lock_restaurant_money(p_restaurant)");
       expect(lock, name).toBeGreaterThan(0);
@@ -124,7 +131,7 @@ describe("paying with saldo (PR 4 of 6)", () => {
   });
 
   it("requires every new parameter", () => {
-    for (const [name, args] of SERVER_FUNCTIONS.slice(-6)) {
+    for (const [name, args] of SERVER_FUNCTIONS.slice(-10)) {
       const head = section.split(`create or replace function public.${name}(`)[1].split("returns")[0];
       expect(head, `${name}(${args})`).not.toMatch(/default/i);
     }
@@ -169,6 +176,47 @@ describe("giving back a sale paid with saldo (PR 5a)", () => {
   it("leaves a sale without saldo on its old plan", () => {
     const [writer] = fn("return_on_order_v1");
     expect(writer).toMatch(/v_left_p := v_pr; v_left_t := v_tr;[\s\S]*if v_saldo_paid > 0 then[\s\S]*v_left_p := v_pr - v_left_s;\s+end if;/);
+  });
+});
+
+describe("refunding a top-up (PR 5b)", () => {
+  it("is a way out: never asks whether saldo is on, the card is there, the account is frozen or a cap allows it", () => {
+    for (const name of ["saldo_refund_load_v1", "saldo_settle_refund_v1", "saldo_record_attempt_v1"]) {
+      expect(body(name), name).not.toMatch(/saldo_available_v1|check_credential|max_balance|'frozen'|card_id|plan_status/);
+    }
+    for (const name of ["saldo_refund_load_v1", "saldo_settle_refund_v1"]) {
+      expect(body(name), name).toContain("public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager'])");
+    }
+  });
+
+  it("debits before anything can be sent, and no failure credits the balance again", () => {
+    const give = body("saldo_refund_load_v1");
+    expect(give.indexOf("insert into public.saldo_lot_draws")).toBeGreaterThan(give.indexOf("insert into public.saldo_entries"));
+    expect(give.indexOf("saldo_open_attempt_v1")).toBeGreaterThan(give.indexOf("insert into public.saldo_lot_draws"));
+    for (const name of ["saldo_settle_refund_v1", "saldo_record_attempt_v1"]) {
+      expect(body(name), name).not.toMatch(/saldo_entries|saldo_lot/);
+    }
+  });
+
+  it("checks a refund and its debit against each other from both tables, at commit", () => {
+    for (const table of ["saldo_refunds", "saldo_entries"]) {
+      expect(section).toMatch(new RegExp(`create constraint trigger saldo_check_refund_link after insert on ${table}\\s+deferrable initially deferred`));
+    }
+    expect(section).toContain("create trigger saldo_guard_immutable before update or delete on saldo_refund_payouts");
+  });
+
+  it("takes cash handed back out of the drawer that paid it", () => {
+    const totals = schema.split("create or replace function public.cash_shift_totals(").at(-1)!.split("$$;")[0];
+    expect(totals).toContain("+ sl.amount - sr.amount -");
+    expect(body("saldo_outstanding_v1")).toContain("public.saldo_refunds");
+  });
+
+  it("widens the old constraints the same way on a new and on an existing database", () => {
+    const flat = schema.replace(/\s+/g, " ");
+    for (const rule of ["kind in ('load', 'bonus', 'spend', 'return', 'refund')", "status in ('due', 'retrying', 'refunded', 'failed')",
+      "(kind = 'refund' and delta_cents = -amount_cents and paid_delta_cents = -amount_cents and bonus_delta_cents = 0"]) {
+      expect(flat.split(rule), rule).toHaveLength(3);
+    }
   });
 });
 

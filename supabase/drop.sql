@@ -1,3 +1,17 @@
+-- Saldo, PR 5b: refunding a top-up and settling a failed refund.
+drop table if exists saldo_refund_payouts cascade;
+drop table if exists saldo_refund_attempts cascade;
+drop table if exists saldo_refunds cascade;
+drop function if exists public.saldo_count_attempt_failure_v1(uuid, uuid, int, int);
+drop function if exists public.saldo_record_attempt_v1(uuid, uuid, text, text, text, boolean, text, text, bigint);
+drop function if exists public.saldo_settle_refund_v1(uuid, uuid, uuid, text, text, uuid, text);
+drop function if exists public.saldo_refund_load_v1(uuid, uuid, bigint, text, uuid, text);
+drop function if exists public.saldo_open_attempt_v1(uuid, uuid, uuid, uuid, bigint, uuid, text, text, text);
+drop function if exists public.saldo_record_payout_v1(uuid, uuid, uuid, text, bigint, text, uuid, text, text, text);
+drop function if exists public.saldo_refund_result_v1(uuid, uuid, boolean);
+drop function if exists public.saldo_check_refund_link_v1() cascade;
+drop function if exists public.saldo_guard_refund_v1() cascade;
+drop function if exists public.saldo_shift_cash_refunds_v1(uuid, uuid, timestamptz);
 -- Saldo, PR 4 of 6: paying with the balance.
 drop table if exists saldo_quotes cascade;
 drop trigger if exists saldo_block_checkout on diner_checkouts;
