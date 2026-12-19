@@ -5116,18 +5116,19 @@ sql` (`saldo-returns.mjs`, `saldo-returns-safety.mjs`) and `pnpm money`
 
 ### Refunding a top-up, and settling a refund that failed (PR 5b, 2026-12-18)
 
-A manager or the owner opens this from Bills when Saldo is visible to staff or
-the restaurant has money still owed. The POST read at `/api/saldo/refund/read`
-accepts a card code in its body only, digests it like spending does, and returns
-the balance and newest 100 credited top-ups. It computes each lot's remaining
-paid value using the same draws and returns as `saldo_refund_load_v1`. The code
-is never put in a URL or saved on the device. Outstanding refunds and captured
-load obligations are listed by restaurant, including after a card is deleted;
-an open Stripe attempt has no settlement actions until Stripe answers.
-The Bills screen confirms the amount and return method, and says bonuses remain
-on the balance. A request with no answer keeps its key and exact details in
-local storage, never the card code, and only resends that request. A definite
-refusal ends that attempt.
+On Cuentas, owner and manager only, while Saldo is on or any of its money is
+still owed. The customer's card code (typed or scanned) lists its balance and
+newest 100 top-ups with what is left of each; one window gives back part or all
+the way it came in. Money still owed is listed without a card, because the card
+may be gone and the debt is not. A debt can be settled only once Stripe has
+failed: while it may still pay, the list says so and offers nothing.
+
+`POST /api/saldo/refund/read` serves both lists. The code travels in the body and
+is never stored. What is left is worked out as `saldo_refund_load_v1` does, and
+never above the available balance. A failed read is an error, never "nothing
+owed". A refund with no answer is kept on the device per restaurant and login,
+without the code, and only that same request can be sent again until it is
+answered. One Stripe is still processing has been answered, and blocks nothing.
 
 A manager or the owner, checked again in SQL, gives back money a customer loaded.
 

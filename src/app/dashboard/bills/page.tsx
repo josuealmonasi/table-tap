@@ -118,12 +118,13 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
         .order("id").range(a, b), "your takings today")
     : null;
   const till = myPayments ? tillFrom(myPayments) : EMPTY_TILL;
-  const saldoRefundRows = MANAGES(membership.role) ? await Promise.all([
+  const canOfferSaldo = await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null);
+  // Saldo money still owed outlives the switch, the plan and the card. A count
+  // that fails shows the block anyway: it reads the list itself and says why.
+  const owesSaldo = MANAGES(membership.role) && !canOfferSaldo && (await Promise.all([
     db.from("saldo_refunds").select("id", { count: "exact", head: true }).eq("restaurant_id", r.id).in("status", ["pending", "failed"]),
     db.from("saldo_refund_obligations").select("id", { count: "exact", head: true }).eq("restaurant_id", r.id).in("status", ["due", "retrying", "failed"]),
-  ]) : null;
-  const showSaldoRefunds = MANAGES(membership.role) && (await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null)
-    || Boolean(saldoRefundRows?.some(result => result.error === null && (result.count ?? 0) > 0)));
+  ])).some(result => result.error !== null || (result.count ?? 0) > 0);
 
   // Card payments that landed on a bill already collected: the diner's money,
   // waiting to be given back. Owner and manager only, the same line as the
@@ -208,7 +209,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
         canCollectInParts={Boolean(plan && can(plan.limits, "waiterService"))}
         canDiscount={Boolean(plan && can(plan.limits, "staffDiscounts"))}
         canChargeAccount={Boolean(plan && can(plan.limits, "openAccounts"))}
-        canOfferSaldo={await staffCanOfferSaldo(r.id, r.currency, plan?.limits ?? null)}
+        canOfferSaldo={canOfferSaldo}
         askedToPay={(asking ?? []).map(a => a.table_id).filter(Boolean) as string[]}
         loyalty={await loyaltyOn(r.id, plan?.limits ?? null)}
       >
@@ -228,7 +229,9 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
           refunds={refunds}
           canRefund={Boolean(stripeAccount?.stripe_account_id)}
         />
-        {showSaldoRefunds && <SaldoRefunds />}
+        {MANAGES(membership.role) && (canOfferSaldo || owesSaldo) && me && (
+          <SaldoRefunds restaurantId={r.id} userId={me.id} timeZone={r.timezone ?? DEFAULT_TIME_ZONE} />
+        )}
         {/* Above the log, because counting your own drawer is a thing you do
             at the end of a shift and the log is a thing you read afterwards. */}
         <TillCard till={till} currency={r.currency} />
