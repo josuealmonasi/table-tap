@@ -4758,9 +4758,10 @@ Notes for later PRs.
   settings, checkout and desk routes with named refusals; `api-cases/diner.mjs`
   checks the pickup tracker projection. `pnpm money` reconciles the seeded
   pickups against their card payments.
-- Not covered by any gate yet: a paid pickup run end to end against Stripe's
-  sandbox (checkout through handoff, and a no-show refund). The lent account
-  is fake, so Stripe refuses its charges.
+- Covered by `pnpm api`: a locally signed Connect completion event settles a
+  saved pickup attempt through the kitchen and cashier handoff, including
+  duplicate delivery and refused account, amount and signature variants. Not
+  covered: Stripe's own hosted page, real capture, and a real no-show refund.
 - Done (2026-12-18): the privacy notice's pickup paragraph and its PDFs.
 
 ## Saldo: the ledger, caps and lost-card controls (PR 2 of 6)
