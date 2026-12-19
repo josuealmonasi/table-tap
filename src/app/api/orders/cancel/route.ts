@@ -50,7 +50,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       p_expected_paid: read.order.paid, p_expected_account: read.order.account_id ?? null,
       p_expected_hold: read.hold, p_expected_checkout: read.holdId, p_actor_user: actor.userId,
     });
-    if (saldoRefusal(error) === "refund_deferred") return await spendRefusal("refund_deferred");
+    if (saldoRefusal(error) === "return_unmatched") return await spendRefusal("return_unmatched");
     if (error) return await apiError("apiErr.orderCancel", 503);
     if (data?.outcome === "forbidden") return await apiError("apiErr.forbidden", 403);
     if (data?.outcome === "paying") return await apiError(read.order.account_id ? "apiErr.accountPayingOnline" : "apiErr.accountBillPaying", 409);

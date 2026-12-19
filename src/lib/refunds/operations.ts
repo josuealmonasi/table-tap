@@ -15,7 +15,7 @@ import {
 export interface RefundOperation {
   id: string;
   adjustment_id: string;
-  source: "stripe" | "cash" | "terminal" | "review";
+  source: "stripe" | "cash" | "terminal" | "review" | "saldo";
   amount: number;
   tip: number;
   currency: string;

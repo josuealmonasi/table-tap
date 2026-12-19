@@ -68,7 +68,7 @@ export const SALDO_REFUSALS = [
   "rest_tender", // the other tender is missing, or given when nothing is left to pay
   "tip_tender", // a tip is paid with something other than saldo
   "online_mixed", // the balance does not cover it, and the rest cannot go to an online card
-  "refund_deferred", // giving back a sale paid with saldo is PR 5
+  "return_unmatched", // saldo money given back that does not match its own spend, lots or credit
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",
 ] as const;

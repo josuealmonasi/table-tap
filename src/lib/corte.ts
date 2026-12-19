@@ -70,7 +70,7 @@ export interface Corte {
   discounted: number;
   /**
    * Handed back after it arrived: a cancelled sale's money, returned in cash at
-   * the till or refunded to a card. Unlike the two above it WAS in somebody's
+   * the till, refunded to a card or put back on a prepaid balance. Unlike the two above it WAS in somebody's
    * drawer, so it is also taken out of that person's line — shown here as well
    * so a drawer that reads lower than its payments reads lower for a reason.
    */
@@ -125,8 +125,9 @@ export function corteFrom(
   let onAccount = 0;
   // Money handed back, by the drawer it leaves and the column it leaves from.
   // Keyed by the person who TOOK it, not the manager who pressed cancel: the
-  // cash comes out of the till that took it in.
-  const handedBack = new Map<string, { cash: number; card: number }>();
+  // cash comes out of the till that took it in. A prepaid balance's share comes
+  // off their saldo column, never off their cash.
+  const handedBack = new Map<string, { cash: number; card: number; saldo: number }>();
 
   for (const row of adjustments) {
     const fields = parseLogDetail(row.detail);
@@ -140,16 +141,19 @@ export function corteFrom(
       // corte that guesses is a corte nobody can sign. Card cancels logged
       // before this carried no amount at all, and are skipped above.
       const method = fields?.method;
-      if (method !== "cash" && method !== "card") continue;
+      if (method !== "cash" && method !== "card" && method !== "saldo") continue;
       refunded += amount;
       const collector = fields?.collector;
       if (collector) {
-        const back = handedBack.get(collector) ?? { cash: 0, card: 0 };
+        const back = handedBack.get(collector) ?? { cash: 0, card: 0, saldo: 0 };
         back[method] += amount;
         handedBack.set(collector, back);
       } else if (method === "card") {
         // Paid online by the diner, so it came out of nobody's drawer.
         online -= amount;
+      } else if (method === "saldo") {
+        // Paid from the diner's own balance, and back on it.
+        onlineSaldo -= amount;
       }
     }
   }
@@ -161,14 +165,14 @@ export function corteFrom(
   const people = [...actors]
     .map(actor => {
       const till = tillFrom(byActor.get(actor) ?? []);
-      const back = handedBack.get(actor) ?? { cash: 0, card: 0 };
+      const back = handedBack.get(actor) ?? { cash: 0, card: 0, saldo: 0 };
       return {
         actor,
         count: till.count,
         cash: round2(till.cash - back.cash),
         card: round2(till.card - back.card),
-        saldo: till.saldo,
-        total: round2(till.total - back.cash - back.card),
+        saldo: round2(till.saldo - back.saldo),
+        total: round2(till.total - back.cash - back.card - back.saldo),
       };
     })
     .sort((a, b) => b.total - a.total);
