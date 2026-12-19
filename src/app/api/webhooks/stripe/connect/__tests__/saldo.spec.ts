@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(), settle: vi.fn(), abandon: vi.fn(), settleSaldo: vi.fn(), expireSaldo: vi.fn(), enqueue: vi.fn(),
-  failSaldo: vi.fn(), reopen: vi.fn(), recordAttempt: vi.fn(),
+  failSaldo: vi.fn(), reopen: vi.fn(), recordAttempt: vi.fn(), chargeRefunds: vi.fn(),
 }));
 vi.mock("@/lib/stripe-webhook", () => ({ readStripeEvent: mocks.read }));
 vi.mock("@/lib/checkout-settle", () => ({ abandonCheckout: mocks.abandon, settleCheckout: mocks.settle }));
@@ -21,6 +21,7 @@ vi.mock("@/lib/saldo/refund-obligation", async importActual => ({
 vi.mock("@/lib/saldo/refund-attempt", async importActual => ({
   ...(await importActual<typeof import("@/lib/saldo/refund-attempt")>()), recordRefundEvent: mocks.recordAttempt,
 }));
+vi.mock("@/lib/saldo/charge-refunds", () => ({ recordChargeRefunds: mocks.chargeRefunds, readQueuedCharge: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
 vi.mock("@/lib/refunds/fee-queue", () => ({ enqueueRefundFee: mocks.enqueue }));
 vi.mock("@/lib/disputes/ingest", () => ({ ingestDispute: vi.fn() }));
@@ -35,6 +36,7 @@ const event = (type: string, object: unknown) => ({ type, account: "acct_venue",
 beforeEach(() => {
   vi.resetAllMocks();
   process.env.STRIPE_SECRET_KEY = "sk_test_saldo";
+  mocks.chargeRefunds.mockResolvedValue(false);
 });
 
 it("credits a completed top-up through the saldo path, never as an order", async () => {
@@ -117,4 +119,29 @@ it("does not match a refund made by hand in Stripe's dashboard to a saldo refund
   expect((await POST(req())).status).toBe(200);
   expect(mocks.recordAttempt).not.toHaveBeenCalled();
   expect(mocks.failSaldo).not.toHaveBeenCalled();
+});
+
+it.each(["refund.created", "refund.updated", "refund.failed", "charge.refund.updated", "charge.refunded"])(
+  "reads a top-up's charge for a refund made by hand (%s), and leaves the order paths alone", async type => {
+    const object = { id: "re_test_1", status: "succeeded", payment_intent: "pi_1", metadata: {} };
+    mocks.chargeRefunds.mockResolvedValue(true);
+    mocks.read.mockResolvedValue({ event: event(type, object) });
+    expect((await POST(req())).status).toBe(200);
+    expect(mocks.chargeRefunds).toHaveBeenCalledWith({}, object, "acct_venue", false);
+    for (const other of [mocks.reopen, mocks.enqueue, mocks.failSaldo, mocks.recordAttempt]) expect(other).not.toHaveBeenCalled();
+  });
+
+it("reads no charge for a refund of ours", async () => {
+  for (const key of ["saldo_refund_attempt", "saldo_refund_obligation"]) {
+    mocks.read.mockResolvedValue({ event: event("refund.updated", { id: "re_1", status: "succeeded", payment_intent: "pi_1",
+      metadata: { [key]: "11111111-1111-4111-8111-111111111111", saldo_funding: "f" } }) });
+    await POST(req());
+  }
+  expect(mocks.chargeRefunds).not.toHaveBeenCalled();
+});
+
+it("does not acknowledge a dashboard refund it could not queue", async () => {
+  mocks.read.mockResolvedValue({ event: event("refund.updated", { id: "re_1", status: "succeeded", payment_intent: "pi_1", metadata: {} }) });
+  mocks.chargeRefunds.mockRejectedValue(new Error("database unavailable"));
+  await expect(POST(req())).rejects.toThrow("database unavailable");
 });

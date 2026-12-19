@@ -77,6 +77,8 @@ const REFUND_REFUSALS: Partial<Record<SaldoRefusal, [string, number]>> = {
   refund_action: ["apiErr.saldoRefundAction", 400],
   refund_unknown: ["apiErr.saldoRefundUnknown", 409],
   refund_settled: ["apiErr.saldoRefundSettled", 409],
+  disputed: ["apiErr.saldoRefundDisputed", 409],
+  charge_returned: ["apiErr.saldoRefundChargeReturned", 409],
   key_reused: ["apiErr.saldoRefundRetryChanged", 409],
   client_key: ["apiErr.saldoRefundFailed", 400],
 };
