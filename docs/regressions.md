@@ -10195,3 +10195,13 @@ expected the sentence that says there is no screen, but no later change had
 that page in its scope, so it first failed on two unrelated pull requests. The
 case now sets the pickup aside, and a second one checks that the board stays
 open while a pickup waits. Caught by `pnpm promises`.
+
+## A combo that kept a restaurant from being deleted (2026-12-18)
+
+Deleting a dish pauses the combos it is in. Deleting a restaurant deletes its
+dishes too, after its own row is gone, and a combo with two dishes was paused
+twice: the second update failed the combo's link to the restaurant and undid the
+whole deletion, from the admin console and from the owner's own settings. No
+test had deleted a restaurant with a combo; the demo reseed was the first. The
+trigger now leaves those combos alone. Caught by the `pnpm sql` case
+`a_restaurant_with_a_combo_can_be_deleted`.
