@@ -186,6 +186,7 @@ const ROUTES = [
   { m: "GET", p: "/api/admin/audit", allow: [], passes: 200 },
   { m: "PATCH", p: "/api/admin/restaurants", body: {}, allow: [], passes: 400 },
   { m: "DELETE", p: "/api/admin/restaurants", body: {}, allow: [], passes: 400 },
+  { m: "PATCH", p: "/api/admin/restaurants/saldo-cases", body: {}, allow: [], passes: 400 },
   { m: "POST", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
   { m: "PATCH", p: "/api/admin/users", body: {}, allow: [], passes: 400 },
   { m: "DELETE", p: "/api/admin/users", body: {}, allow: [], passes: 400 },

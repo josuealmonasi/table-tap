@@ -17668,7 +17668,7 @@ alter table platform_admin_audit drop constraint if exists platform_admin_audit_
 alter table platform_admin_audit add constraint platform_admin_audit_action_check
   check (action in ('login.create', 'login.update', 'login.delete', 'restaurant.delete', 'restaurant.plan', 'plan.price',
     'restaurant.suspend', 'restaurant.unsuspend', 'restaurant.trial', 'restaurant.owner_reset', 'restaurant.note',
-    'restaurant.owner_transfer', 'restaurant.view'));
+    'restaurant.owner_transfer', 'restaurant.view', 'restaurant.saldo_case'));
 
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 -- Audit of #648: recovery every five minutes, scheduled by the database.

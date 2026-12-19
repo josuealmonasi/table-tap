@@ -5259,8 +5259,20 @@ already include the money. Checked by `pnpm sql` (`saldo-disputes.mjs`,
 
 Known limits: value is frozen once Stripe has been read, so while Stripe cannot
 be read (the event waits, and is set aside after ten failures) it can still be
-spent; what is spent then becomes shortfall. A case in `review` has no screen to
-resolve it; it clears only when Stripe's own evidence does.
+spent; what is spent then becomes shortfall.
+
+### Cases only a person can settle (PR 6, 2026-12-19)
+
+The platform admin sees a list while there is any: chargebacks in `review`, and
+charges the recovery job could not read three times. `PATCH
+/api/admin/restaurants/saldo-cases` settles the first or retries the second, and
+is in the platform audit (`restaurant.saldo_case`). Settling needs a reason and
+has two answers (`saldo_resolve_clawback_v1`): **taken** debits what was frozen
+and leaves the rest as the restaurant's shortfall; **returned** unfreezes it.
+The request carries a fingerprint of the dispute's status, amount and movements
+as the admin saw them, and is refused if Stripe has reported anything since. The
+same facts never reopen a settled case; new ones follow the rules above. Checked
+by `pnpm sql` (`saldo-stuck.mjs`).
 
 ### What the restaurant owes, by date (PR 5c, 2026-12-19)
 
