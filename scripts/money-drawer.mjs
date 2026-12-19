@@ -16,6 +16,7 @@ const columns = {
   order_adjustments: "id, restaurant_id, order_id",
   held_cash_receipts: "id, restaurant_id, shift_id, currency, amount, recognized_at",
   saldo_fundings: "id, restaurant_id, cash_shift_id, rail, status, amount_cents, currency, credited_at",
+  saldo_refund_payouts: "id, restaurant_id, cash_shift_id, method, amount_cents, currency, paid_at",
 };
 
 /** Read every source before reporting success: a failed page is never an empty table. */
