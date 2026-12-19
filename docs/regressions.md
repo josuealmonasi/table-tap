@@ -10177,3 +10177,12 @@ one. Each source now names its own column (`returnMethod`), and the database
 refuses saldo money in any other kind of return. Caught by
 `returns-reporting.spec.ts`, `corte.spec.ts`, `saldo-schema.spec.ts` and the
 `pnpm sql` case `saldo_refund_and_its_credit_exist_only_together`.
+
+## A demo pickup that quietly broke a check nobody ran (2026-12-18)
+
+The seed gained a paid pickup waiting at the counter, and on Caja a waiting
+pickup rightly keeps the kitchen's board open. "Caja · a kitchen login" still
+expected the sentence that says there is no screen, but no later change had
+that page in its scope, so it first failed on two unrelated pull requests. The
+case now sets the pickup aside, and a second one checks that the board stays
+open while a pickup waits. Caught by `pnpm promises`.
