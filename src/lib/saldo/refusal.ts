@@ -18,7 +18,7 @@ export const SALDO_REFUSALS = [
   "amount",
   "frozen", // the account is frozen: no load, bonus, hold or spend
   "credential", // the QR's digest is not the card's current one
-  "insufficient", // not enough available (posted minus active holds)
+  "insufficient", // not enough available (posted minus active holds and what a dispute froze)
   "hold",
   "hold_expired",
   "hold_amount",
@@ -77,6 +77,8 @@ export const SALDO_REFUSALS = [
   "refund_action", // settling a failed refund some way other than retry, cash or terminal
   "refund_unknown", // Stripe has not said how the last attempt ended, so nothing else may pay it
   "refund_settled", // the money already went back
+  "disputed", // the top-up's charge is under an open dispute: the bank decides who gets the money
+  "charge_returned", // Stripe already took back or returned that much of the top-up's charge (PR 5c)
   "refund_attempt", // the attempt is not this restaurant's
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",

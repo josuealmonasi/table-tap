@@ -59,7 +59,7 @@ describe("the saldo money audit", () => {
     const noLot = { ...books, saldo_lots: books.saldo_lots.slice(0, 1) };
     expect((await audit(noLot)).bad.join()).toMatch(/without their lot/);
     const overheld = { ...books, saldo_holds: [{ ...(books.saldo_holds[0] as object), amount_cents: 47001 }] };
-    expect((await audit(overheld)).bad.join()).toMatch(/active holds above the balance/);
+    expect((await audit(overheld)).bad.join()).toMatch(/active holds and disputed value above the balance/);
   });
 
   it("fails when a table cannot be read, never reporting an empty success", async () => {

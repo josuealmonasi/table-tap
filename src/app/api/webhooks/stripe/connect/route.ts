@@ -10,6 +10,7 @@ import { enqueueRefundFee } from "@/lib/refunds/fee-queue";
 import { DISPUTE_EVENTS } from "@/lib/disputes/types";
 import { ingestDispute } from "@/lib/disputes/ingest";
 import { expireSaldoSession, isSaldoSession, settleSaldoSession } from "@/lib/saldo/settle-load";
+import { recordChargeRefunds } from "@/lib/saldo/charge-refunds";
 import { recordRefundEvent, saldoRefundAttemptId } from "@/lib/saldo/refund-attempt";
 import { failSaldoRefund, saldoRefundObligationId } from "@/lib/saldo/refund-obligation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -81,18 +82,26 @@ export async function POST(req: NextRequest) {
   // diner's money stays shown as returned.
   // A saldo refund obligation that failed is owed again (and counted for review).
   // A saldo refund attempt records whatever Stripe says of it. One made by hand
-  // in Stripe's dashboard names neither, and is never matched to one (PR 5c).
-  if (REFUND_FAILURE_EVENTS.has(event!.type)) {
+  // in Stripe's dashboard names neither, and is never matched to one: the
+  // top-up's charge is read from Stripe and each such refund recorded (PR 5c).
+  const ofTopUp = isForeignRefundEvent(event!)
+    && await recordChargeRefunds(createAdminClient(), event!.data.object as Stripe.Refund | Stripe.Charge, event!.account, event!.livemode);
+
+  if (!ofTopUp && REFUND_FAILURE_EVENTS.has(event!.type)) {
     const refund = event!.data.object as Stripe.Refund;
-    if (saldoRefundObligationId(refund)) await failSaldoRefund(createAdminClient(), refund, event!.account, event!.livemode);
-    else if (saldoRefundAttemptId(refund)) await recordRefundEvent(createAdminClient(), refund, event!.account, event!.livemode);
-    else await reopenFailedRefund(refund, event!.account);
+    const ours = saldoRefundObligationId(refund) ? failSaldoRefund : saldoRefundAttemptId(refund) ? recordRefundEvent : null;
+    if (ours) {
+      await ours(createAdminClient(), refund, event!.account, event!.livemode);
+      // Anyone with the dashboard can write our metadata on a refund made by
+      // hand: once ours knows its own, the charge is read for the others.
+      await recordChargeRefunds(createAdminClient(), refund, event!.account, event!.livemode);
+    } else await reopenFailedRefund(refund, event!.account);
   }
 
   // Manual Stripe refunds can arrive after all our own returns reconciled.
   // Commit discovery before acknowledging; a failed enqueue must be retried.
   // A saldo refund obligation carries no TableTap fee: nothing to reconcile.
-  if ((event!.type === "charge.refunded"
+  if (!ofTopUp && (event!.type === "charge.refunded"
     || (["refund.created", "refund.updated"].includes(event!.type)
       && (event!.data.object as Stripe.Refund).status === "succeeded"))
     && !(event!.data.object as Stripe.Refund | Stripe.Charge).metadata?.saldo_funding) {
@@ -102,6 +111,14 @@ export async function POST(req: NextRequest) {
   if (DISPUTE_EVENTS.has(event!.type)) await ingestDispute(event!);
 
   return NextResponse.json({ received: true });
+}
+
+/** A refund event that does not say it is a saldo refund of ours: it may be a top-up's, refunded by hand. */
+function isForeignRefundEvent(event: Stripe.Event): boolean {
+  if (event.type === "charge.refunded") return true;
+  if (!REFUND_FAILURE_EVENTS.has(event.type) && event.type !== "refund.created") return false;
+  const refund = event.data.object as Stripe.Refund;
+  return !saldoRefundObligationId(refund) && !saldoRefundAttemptId(refund);
 }
 
 /** True only when the key's mode is known and differs from the event's. */

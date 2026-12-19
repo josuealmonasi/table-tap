@@ -36,7 +36,7 @@ const NOT_DEMO_DATA = new Set([
   "restaurant_accounting_records", // only real deletions retain books; the demo stays live
   "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
   "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_lot_returns", "saldo_audit", "saldo_fundings", "saldo_refund_obligations", "saldo_quotes",
-  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", // Saldo is off by default and has no screen yet (PR 2 of 6); stored value is never fabricated
+  "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads", // Saldo is off by default and has no screen yet (PR 2 of 6); stored value is never fabricated
   "terms_acceptances", // the seeded restaurant acceptance fills this through its trigger
   "profiles", // created with the logins
   "rate_limits", // throttling counters

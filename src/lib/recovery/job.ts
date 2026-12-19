@@ -32,10 +32,10 @@ export interface RecoveryResult {
 export type RecoveryJob = (context: RecoveryContext) => Promise<RecoveryResult>;
 
 const REVIEW_TABLES = ["diner_checkouts", "refund_attempts", "refund_due_attempts", "saldo_fundings",
-  "saldo_refund_obligations", "saldo_refunds", "saldo_refund_attempts"] as const;
+  "saldo_refund_obligations", "saldo_refunds", "saldo_refund_attempts", "saldo_charge_reads", "saldo_clawbacks"] as const;
 export type ReviewTable = typeof REVIEW_TABLES[number];
-/** A saldo refund has no streak of its own: its attempts do. */
-type TrackedTable = Exclude<ReviewTable, "saldo_refunds">;
+/** A saldo refund has no streak of its own: its attempts do. Nor has a clawback: its charge's reading or its dispute does. */
+type TrackedTable = Exclude<ReviewTable, "saldo_refunds" | "saldo_clawbacks">;
 
 export function trackRecoveryFailures({ db }: RecoveryContext, table: TrackedTable) {
   return async (item: ReviewableItem, permanentFailure: boolean): Promise<boolean> => {
@@ -47,6 +47,9 @@ export function trackRecoveryFailures({ db }: RecoveryContext, table: TrackedTab
       // The server may not write that table: the SQL makes the same guarded change.
       ? await db.rpc("saldo_count_attempt_failure_v1", { p_restaurant: item.restaurant_id, p_attempt: item.id,
         p_previous: previous, p_next: next })
+      : table === "saldo_charge_reads"
+      ? await db.rpc("saldo_count_charge_read_failure_v1", { p_restaurant: item.restaurant_id, p_read: item.id,
+        p_previous: previous, p_next: next })
       : await streakUpdate(db, table, item, previous, next);
     if (error) throw new Error(error.message);
     if (!data || next !== RECOVERY_REVIEW_THRESHOLD) return false;
@@ -55,7 +58,7 @@ export function trackRecoveryFailures({ db }: RecoveryContext, table: TrackedTab
   };
 }
 
-function streakUpdate(db: RecoveryContext["db"], table: Exclude<TrackedTable, "saldo_refund_attempts">, item: ReviewableItem,
+function streakUpdate(db: RecoveryContext["db"], table: Exclude<TrackedTable, "saldo_refund_attempts" | "saldo_charge_reads">, item: ReviewableItem,
   previous: number | null, next: number | null) {
   const update = db.from(table).update({ recovery_failures: next })
     .eq("id", item.id).eq("restaurant_id", item.restaurant_id);
@@ -77,6 +80,8 @@ export async function countRecoveryReview(db: RecoveryContext["db"], tables: rea
     const filtered = table === "saldo_refund_obligations"
       ? query.or(`recovery_failures.eq.${RECOVERY_REVIEW_THRESHOLD},status.eq.failed`)
       : table === "saldo_refunds" ? query.eq("status", "failed")
+      // A dispute whose figures contradict its top-up: frozen until someone looks.
+      : table === "saldo_clawbacks" ? query.eq("status", "review")
       : query.eq("recovery_failures", RECOVERY_REVIEW_THRESHOLD);
     const { count, error } = await (signal ? filtered.abortSignal(signal) : filtered);
     if (error || count === null) throw new Error(`${table}: ${error?.message ?? "Missing recovery review count"}`);

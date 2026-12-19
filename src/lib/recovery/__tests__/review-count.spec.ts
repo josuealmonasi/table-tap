@@ -19,8 +19,10 @@ function fakeDb(counts: Record<string, number>) {
 
 it("counts failed saldo refund obligations with the stuck rows the admin reviews", async () => {
   const { db, filters } = fakeDb({ diner_checkouts: 1, refund_attempts: 0, refund_due_attempts: 0, saldo_fundings: 2,
-    saldo_refund_obligations: 3, saldo_refunds: 4, saldo_refund_attempts: 5 });
-  expect(await countRecoveryReview(db)).toBe(15);
+    saldo_refund_obligations: 3, saldo_refunds: 4, saldo_refund_attempts: 5, saldo_charge_reads: 6, saldo_clawbacks: 7 });
+  expect(await countRecoveryReview(db)).toBe(28);
+  expect(filters.saldo_clawbacks).toBe("status=review");
+  expect(filters.saldo_charge_reads).toBe(`recovery_failures=${RECOVERY_REVIEW_THRESHOLD}`);
   expect(filters.saldo_refunds).toBe("status=failed");
   expect(filters.saldo_refund_attempts).toBe(`recovery_failures=${RECOVERY_REVIEW_THRESHOLD}`);
   expect(filters.saldo_refund_obligations).toBe(`or(recovery_failures.eq.${RECOVERY_REVIEW_THRESHOLD},status.eq.failed)`);
@@ -49,5 +51,8 @@ it("counts a refund attempt's failures through the SQL, which alone may write th
   const db = { rpc: (name: string, args: unknown) => { calls.push([name, args]); return Promise.resolve({ data: true, error: null }); } };
   const track = trackRecoveryFailures({ db } as unknown as RecoveryContext, "saldo_refund_attempts");
   expect(await track({ id: "a", restaurant_id: "r", created_at: "", recovery_failures: 2 }, true)).toBe(true);
-  expect(calls).toEqual([["saldo_count_attempt_failure_v1", { p_restaurant: "r", p_attempt: "a", p_previous: 2, p_next: 3 }]]);
+  const charges = trackRecoveryFailures({ db } as unknown as RecoveryContext, "saldo_charge_reads");
+  expect(await charges({ id: "c", restaurant_id: "r", created_at: "", recovery_failures: null }, true)).toBe(false);
+  expect(calls).toEqual([["saldo_count_attempt_failure_v1", { p_restaurant: "r", p_attempt: "a", p_previous: 2, p_next: 3 }],
+    ["saldo_count_charge_read_failure_v1", { p_restaurant: "r", p_read: "c", p_previous: null, p_next: 1 }]]);
 });

@@ -8,7 +8,7 @@
 // (PR 5a) puts back on those lots what it gives back. So for every
 // account: paid entries sum to what is left in its paid lots, bonus entries to
 // what is left in its bonus lots, no lot is overdrawn, no balance is negative,
-// and active holds never exceed the balance (schema.sql, "Saldo, PR 2 of 6").
+// and active holds plus what disputes froze (PR 5c) never exceed the balance (schema.sql, "Saldo, PR 2 of 6").
 // What each return gave back: money-saldo-returns.mjs.
 // ============================================================================
 
@@ -25,6 +25,8 @@ export async function checkSaldo(db, all, { ok, bad }) {
     const draws = await read("saldo_lot_draws", "id, account_id, entry_id, lot_id, amount_cents");
     const returned = await read("saldo_lot_returns", "id, lot_id, amount_cents");
     const holds = await read("saldo_holds", "id, account_id, amount_cents, status, expires_at");
+
+    const clawbacks = await read("saldo_clawbacks", "id, account_id, frozen_cents");
 
     const add = (map, k, n) => map.set(k, (map.get(k) ?? 0) + Number(n));
     const drawnByLot = new Map();
@@ -53,7 +55,7 @@ export async function checkSaldo(db, all, { ok, bad }) {
       const lot = lotByEntry.get(e.id);
       return !lot || Number(lot.amount_cents) !== Number(e.amount_cents) || lot.kind !== (e.kind === "load" ? "paid" : "bonus");
     });
-    const misdrawn = entries.filter(e => (e.kind === "spend" || e.kind === "refund") && (drawnByEntry.get(e.id) ?? 0) !== Number(e.amount_cents));
+    const misdrawn = entries.filter(e => ["spend", "refund", "clawback"].includes(e.kind) && (drawnByEntry.get(e.id) ?? 0) !== Number(e.amount_cents));
     // Nor may a lot hold more than it was opened with.
     const overdrawn = lots.filter(l => (drawnByLot.get(l.id) ?? 0) > Number(l.amount_cents) || (drawnByLot.get(l.id) ?? 0) < 0);
     const accounts = new Set([...journal.keys(), ...left.keys()]);
@@ -67,6 +69,7 @@ export async function checkSaldo(db, all, { ok, bad }) {
     for (const h of holds) {
       if (h.status === "active" && new Date(h.expires_at).getTime() > now) add(held, h.account_id, h.amount_cents);
     }
+    for (const c of clawbacks) if (Number(c.frozen_cents) > 0) add(held, c.account_id, c.frozen_cents);
     const overheld = [...held].filter(([a, cents]) => {
       const j = journal.get(a) ?? { paid: 0, bonus: 0 };
       return cents > j.paid + j.bonus;
@@ -84,8 +87,8 @@ export async function checkSaldo(db, all, { ok, bad }) {
       ? ok(`every saldo account's paid and bonus balance equals what its lots hold (${accounts.size} account(s))`)
       : bad(`${disagree.length} saldo account(s) whose journal and lots disagree or go negative: ${short(disagree)}`);
     overheld.length === 0
-      ? ok("no saldo account holds more than its balance")
-      : bad(`${overheld.length} saldo account(s) with active holds above the balance: ${short(overheld.map(([a]) => a))}`);
+      ? ok("no saldo account has more held or frozen than its balance")
+      : bad(`${overheld.length} saldo account(s) with active holds and disputed value above the balance: ${short(overheld.map(([a]) => a))}`);
   } catch (error) {
     bad(`cannot audit saldo: ${error.message}`);
   }

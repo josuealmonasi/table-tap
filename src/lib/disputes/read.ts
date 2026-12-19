@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { everyRow } from "@/lib/paged";
 import { disputeReport, tenantBooks } from "./report";
 import { disputeOwnership } from "./ownership";
+import { readSaldoClawbacks } from "./saldo";
 import { NEEDS_REVIEW, type DisputeCase, type DisputeHistory, type DisputeMovement, type DisputeDb } from "./types";
 
 /** Call only after an existing manager gate. All private reads are tenant-scoped. */
@@ -36,8 +37,9 @@ export async function readDisputes(db: DisputeDb, restaurant: string) {
 }
 
 export async function readDisputeReport(restaurant: string, since: string, until: string) {
-  const { cases, movements, pending, review } = await readDisputes(createAdminClient(), restaurant);
-  return disputeReport(cases, movements, since, until, pending, review);
+  const db = createAdminClient();
+  const [{ cases, movements, pending, review }, saldo] = await Promise.all([readDisputes(db, restaurant), readSaldoClawbacks(db, restaurant)]);
+  return { ...disputeReport(cases, movements, since, until, pending, review), saldo };
 }
 
 /** Shared charges appear against each covered order but are never summed here. */
