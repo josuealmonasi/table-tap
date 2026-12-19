@@ -2508,6 +2508,9 @@ a.tt-btn {
 }
 .tt-bill-actions {
   margin-top: var(--tt-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-3);
 }
 
 /* The waiter's calculator: what the table ordered, what is in, what is left. */
@@ -2519,6 +2522,10 @@ a.tt-btn {
   display: flex;
   flex-direction: column;
   gap: var(--tt-space-4);
+}
+/* The gap is the only space between them: a paragraph's own margin doubled it. */
+.tt-saldo-spend > p {
+  margin: 0;
 }
 .tt-saldo-spend .tt-field-error {
   margin: 0;

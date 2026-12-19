@@ -9,12 +9,13 @@ vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn(
 vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("@/hooks/useSplit", () => ({ useSplit: () => ({ ...state, diner: "member" }) }));
 vi.mock("@/hooks/useBillPayment", () => ({ useBillPayment: () => ({ busy: false, called: false }) }));
+vi.mock("@/components/dashboard/QrScanner.react-component", () => ({ default: () => null }));
 import BillSheet from "../BillSheet.react-component";
 const order = { id: "order", currency: "MXN", total: 100, paid: false, status: "received", items: [] } as unknown as Order;
-function render(splitEnabled = true, mixed = false) {
+function render(splitEnabled = true, mixed = false, saldo = false, extra: Record<string, unknown> = {}) {
   return renderToStaticMarkup(<BillSheet open onClose={vi.fn()} bill={tableBill(mixed ? [order, { ...order, id: "usd", currency: "USD" }] : [order], [])}
     restaurant={{ id: "restaurant", currency: "MXN", cards_enabled: true, split_enabled: splitEnabled } as Restaurant}
-    tableId="table" sessionId="session" tableLabel="1" photoOf={() => null} />);
+    tableId="table" sessionId="session" tableLabel="1" photoOf={() => null} canOfferSaldo={saldo} {...extra} />);
 }
 beforeEach(() => { vi.stubGlobal("React", React); state.ready = false; state.split = null; state.disabled = false; });
 it("keeps the waiter while checking parts and offers no whole-bill card button", () => {
@@ -54,4 +55,44 @@ it("audit #648: a split_disabled refusal hides the offer the menu's stale flag s
   const html = render(true);
   expect(html).not.toContain("split.ask");
   expect(html).toContain("bill.payAtTable");
+});
+
+it("hides Saldo when the server switch is off", () => {
+  state.ready = true;
+  expect(render()).not.toContain("customerSaldo.action");
+  expect(render(true, false, true)).toContain("customerSaldo.action");
+});
+
+it.each([
+  ["waiter opened", { staffBill: true }],
+  ["bill is dividing", { dividing: true }],
+])("hides Saldo when %s", (_name, props) => {
+  state.ready = true;
+  expect(render(true, false, true, props as Record<string, unknown>)).not.toContain("customerSaldo.action");
+});
+
+it("hides Saldo for another currency and for a bill that already has a tip", () => {
+  state.ready = true;
+  const usd = renderToStaticMarkup(<BillSheet open onClose={vi.fn()} bill={tableBill([{ ...order, currency: "USD" }], [])}
+    restaurant={{ id: "restaurant", currency: "MXN", cards_enabled: true } as Restaurant}
+    tableId="table" sessionId="session" tableLabel="1" photoOf={() => null} canOfferSaldo />);
+  expect(usd).not.toContain("customerSaldo.action");
+  const tipped = { ...order, tip: 5 } as Order;
+  const html = renderToStaticMarkup(<BillSheet open onClose={vi.fn()} bill={tableBill([tipped], [])}
+    restaurant={{ id: "restaurant", currency: "MXN", cards_enabled: true } as Restaurant}
+    tableId="table" sessionId="session" tableLabel="1" photoOf={() => null} canOfferSaldo />);
+  expect(html).not.toContain("customerSaldo.action");
+  expect(html).toContain("customerSaldo.tip");
+});
+
+it("has no Saldo offer for account or pickup orders", () => {
+  state.ready = true;
+  const notPayable = tableBill([
+    { ...order, id: "account", account_id: "account" },
+    { ...order, id: "pickup", fulfilment: "pickup" },
+  ] as Order[], []);
+  const html = renderToStaticMarkup(<BillSheet open onClose={vi.fn()} bill={notPayable}
+    restaurant={{ id: "restaurant", currency: "MXN", cards_enabled: true } as Restaurant}
+    tableId="table" sessionId="session" tableLabel="1" photoOf={() => null} canOfferSaldo />);
+  expect(html).not.toContain("customerSaldo.action");
 });

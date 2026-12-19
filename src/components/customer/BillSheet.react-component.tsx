@@ -18,6 +18,7 @@ import { billAmounts } from "@/lib/bill-amounts";
 import { billActions, billHintKey } from "@/lib/payment-options";
 import SplitBillCard from "@/components/customer/SplitBillCard.react-component";
 import PlaceIdentity from "./PlaceIdentity.react-component";
+import CustomerSaldoPay from "./CustomerSaldoPay.react-component";
 import type { PlaceIdentity as Identity } from "@/lib/place-identity";
 import { useSplit } from "@/hooks/useSplit";
 import { useBillPayment } from "@/hooks/useBillPayment";
@@ -63,6 +64,10 @@ interface BillSheetProps {
    * and was offered the whole bill — which the route refused.
    */
   dividing?: boolean;
+  /** The server's answer: this restaurant's visit cards can pay this bill. */
+  canOfferSaldo?: boolean;
+  /** Saldo paid or was refused: read the bill again. */
+  onSaldoSettled?: () => void;
 }
 
 /**
@@ -93,6 +98,8 @@ export default function BillSheet({
   staffBill = false,
   party = 0,
   dividing = false,
+  canOfferSaldo = false,
+  onSaldoSettled = () => undefined,
 }: BillSheetProps) {
   const t = useT();
   const [attachingCard, setAttachingCard] = useState(false);
@@ -173,6 +180,8 @@ export default function BillSheet({
   const [tipPct, setTipPct] = useState(0);
   const [tipCustom, setTipCustom] = useState<number | null>(null);
   const [coupon, setCoupon] = useState<AppliedCoupon | null>(null);
+  const [saldoOpen, setSaldoOpen] = useState(false);
+  const [saldoUnknown, setSaldoUnknown] = useState(false);
 
   const orders = ordersToPay(bill, scope);
   // A coupon is offered only when none of the orders being settled already
@@ -182,6 +191,11 @@ export default function BillSheet({
 
   // What the chosen scope comes to, line by line.
   const amounts = billAmounts(bill, scope, coupon, tipPct, tipCustom);
+  // A balance pays food, never a tip: one chosen here or one already on these orders.
+  const hasTip = Boolean(tipPct || tipCustom) || orders.some(o => Number(o.tip) > 0);
+  const saldoHere = canOfferSaldo && currency === "MXN" && orders.length > 0;
+  const canPaySaldo = saldoHere && !hasTip && !coupon && !split && !dividing && !checkingSplit && !staffBill;
+  const payWithCard = () => payOnline({ orderIds: orders.map(o => o.id), couponCode: coupon?.code, tipPct, tipCustom });
   const myUnpaid = bill.mine.orders.filter(o => !o.paid).map(o => o.id);
 
   // Switching what you're paying for changes the amount the coupon was checked
@@ -192,7 +206,8 @@ export default function BillSheet({
   }
 
   return (
-    <Modal open={open} onClose={onClose} maxWidth={460} label={t("bill.open")}>
+    <>
+    <Modal open={open && !saldoOpen} onClose={onClose} maxWidth={460} label={t("bill.open")}>
       {splitError && <p className="tt-field-error" role="alert">{splitError}</p>}
       <h3 className="tt-serif tt-mt-0 tt-mb-3">
         {t("bill.title", { label: tableLabel })}
@@ -304,21 +319,37 @@ export default function BillSheet({
           <BillActions
             called={called}
             busy={busy || attachingCard}
+            saldoUnknown={saldoUnknown}
+            onPaySaldo={saldoUnknown || canPaySaldo ? () => setSaldoOpen(true) : undefined}
             alone={alone}
             reasonKey={checkingSplit ? "slots.checking" : splitLocked ? "bill.dividing" : noCard}
-            onPayOnline={() =>
-              payOnline({
-                orderIds: orders.map(o => o.id),
-                couponCode: coupon?.code,
-                tipPct,
-                tipCustom,
-              })
-            }
+            onPayOnline={payWithCard}
             onPayAtTable={payAtTable}
           />
+          {saldoHere && hasTip && !saldoUnknown && !alone && <p className="tt-muted">{t("customerSaldo.tip")}</p>}
           <PlaceIdentity identity={identity} />
         </>
       )}
     </Modal>
+    {/* Beside the bill, not inside it: the bill's window closes while this one
+        is open, and everything in it goes away. */}
+    {canOfferSaldo && (
+      <CustomerSaldoPay
+        open={open && saldoOpen}
+        onClose={() => setSaldoOpen(false)}
+        restaurantId={restaurant.id}
+        tableId={tableId}
+        sessionId={sessionId}
+        currency={currency}
+        orderIds={orders.map(o => o.id)}
+        amountCents={Math.round(amounts.total * 100)}
+        owedIds={[...allBill.mine.orders, ...allBill.others.orders].map(o => o.id)}
+        onSettled={onSaldoSettled}
+        onUnknownChange={setSaldoUnknown}
+        onPayCard={alone ? undefined : payWithCard}
+        onPayAtTable={payAtTable}
+      />
+    )}
+    </>
   );
 }

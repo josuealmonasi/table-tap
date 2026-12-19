@@ -11,6 +11,7 @@ import type { RestaurantTable } from "@/lib/types";
 import { offerAt } from "@/lib/loyalty/pass";
 import { openSittingAt } from "@/lib/table-membership";
 import { QR_KEY } from "@/lib/table-qr-key";
+import { staffCanOfferSaldo } from "@/lib/saldo/staff-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -84,6 +85,7 @@ async function Menu({
       loyalty={seatedAt && data.loyalty ? (sitting ? { ...data.loyalty, pass: "" } : offerAt(data.loyalty, { table: seatedAt.id })) : data.loyalty}
       dietaryTags={data.dietaryTags}
       identity={identity}
+      canOfferCustomerSaldo={Boolean(seatedAt && await staffCanOfferSaldo(restaurantId, data.restaurant.currency, plan?.limits ?? null))}
     />
   );
 }
