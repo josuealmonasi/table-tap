@@ -19980,6 +19980,10 @@ alter table promotions add constraint promotions_combo_review_required check (no
 create or replace function public.pause_changed_combos_v1()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  -- Deleting the restaurant deletes its dishes one by one, with the restaurant
+  -- already gone: pausing a combo twice then broke its own foreign key, and the
+  -- whole deletion failed. Those combos are on their way out; leave them.
+  if not exists (select 1 from restaurants r where r.id = old.restaurant_id) then return old; end if;
   update promotions p set active = false, combo_needs_review = true
     where p.restaurant_id = old.restaurant_id and p.kind = 'combo'
       and exists (select 1 from promotion_items i where i.promotion_id = p.id and i.item_id = old.id);
