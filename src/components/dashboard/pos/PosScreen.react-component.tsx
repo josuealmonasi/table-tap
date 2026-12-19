@@ -364,10 +364,11 @@ export default function PosScreen({
           title={restaurant.name}
           onClose={() => setTicket(null)}
         />
-        <SaldoSpendDialog open={saldoOpen} onClose={() => setSaldoOpen(false)} restaurantId={restaurant.id} kind="till"
-          currency={restaurant.currency} amount={pricing.total} posRef={saldoPosRef} items={lines}
-          tipPct={tipCustom === null ? tipPct : undefined} tipAmount={tipCustom ?? undefined}
-          onTillSettle={(quoteId, posRef, method, terminalRef) => chargeSaldo(quoteId, posRef, method, terminalRef)} />
+        <SaldoSpendDialog till open={saldoOpen} onClose={() => setSaldoOpen(false)} currency={restaurant.currency}
+          scope={{ maxCents: Math.round(pricing.total * 100), posRef: saldoPosRef, items: lines,
+            tipPct: tipCustom === null ? tipPct : undefined, tipAmount: tipCustom ?? undefined }}
+          settle={(quoteId, tender, resent) => chargeSaldo(quoteId, saldoPosRef, tender, resent)}
+          onPaid={() => setSaldoOpen(false)} onReleased={() => cart.holdSaldo(null)} />
 
         {/* The diner's own dish screen, in the diner's own panel: the modifiers,
             the extras, THIS item's special request, the quantity and the live

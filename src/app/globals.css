@@ -2514,6 +2514,32 @@ a.tt-btn {
 .tt-calc-figures {
   margin-bottom: var(--tt-space-4);
 }
+/* Paying with Saldo: one column of steps, evenly apart. */
+.tt-saldo-spend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-4);
+}
+.tt-saldo-spend .tt-field-error {
+  margin: 0;
+}
+.tt-saldo-figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+  margin: 0;
+}
+.tt-saldo-figures > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--tt-space-3);
+}
+.tt-saldo-figures dd {
+  margin: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 /* The three answers to "how much are they paying?", as one set of options.
    Same pills as the tip chips, which is what they are — a row of choices — so
    they inherit that shape rather than growing a second one beside it. */

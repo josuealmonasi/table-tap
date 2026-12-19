@@ -25,6 +25,7 @@ import type { Order } from "@/lib/types";
 import ChargeToAccountDialog from "@/components/dashboard/accounts/ChargeToAccountDialog.react-component";
 import SaldoSpendDialog from "@/components/dashboard/SaldoSpendDialog.react-component";
 import { useOnline } from "@/hooks/useOnline";
+import { collectQuote } from "@/hooks/useSaldoSpend";
 import { formatMoney } from "@/lib/format";
 import { newRef } from "@/lib/collection-ref";
 
@@ -392,9 +393,12 @@ export default function SettleTableDialog({
           onSubmit={writeOff}
         />
       )}
-      {bill && <SaldoSpendDialog open={open && saldoOpen} onClose={() => setSaldoOpen(false)} restaurantId={restaurantId} kind="bill" currency={currency}
-        amount={bill.total} tableId={tableId} orderIds={chargeOrders.map(o => o.id)} skipTicketEmail={skipTicketEmail}
-        onSettled={onSettled} />}
+      {bill && (
+        <SaldoSpendDialog till={false} open={open && saldoOpen} onClose={() => setSaldoOpen(false)} currency={currency}
+          scope={{ maxCents: Math.round(bill.total * 100), tableId, orderIds: chargeOrders.map(o => o.id) }}
+          settle={(quoteId, tender, resent) => collectQuote(quoteId, tender, resent, t("settle.failed"), skipTicketEmail)}
+          onPaid={() => { setSaldoOpen(false); onSettled(); onClose(); }} />
+      )}
     </>
   );
 }

@@ -32,12 +32,15 @@ export function usePosCart(restaurantId: string, remember = true, maxLines = Inf
   const [lines, setLines] = useState<CartItem[]>([]);
   const [restored, setRestored] = useState(false);
   const [heldAccount, setHeldAccount] = useState<HeldAccountCharge | null>(null);
+  /** A Saldo payment the last page sent and never saw answered. */
+  const [restoredSaldo, setRestoredSaldo] = useState<string | null>(null);
   const nextCartId = useRef(1);
   // The lines as of the last change, so several adds in one tap see each other.
   const current = useRef<CartItem[]>([]);
   const storageKey = `tt-pos-cart:${restaurantId}`;
   const chargingKey = `${storageKey}:charging`;
   const accountKey = `${storageKey}:account`;
+  const saldoKey = `${storageKey}:saldo`;
 
   function update(next: (prev: CartItem[]) => CartItem[]): void {
     current.current = next(current.current);
@@ -72,12 +75,13 @@ export function usePosCart(restaurantId: string, remember = true, maxLines = Inf
         const parsed = JSON.parse(account) as HeldAccountCharge;
         if (typeof parsed?.request === "string" && parsed.review) setHeldAccount(parsed);
       }
+      setRestoredSaldo(localStorage.getItem(saldoKey));
     } catch {
       // A browser that will not give us storage still sells; it just cannot
       // hold a sale across a reload.
     }
     setRestored(true);
-  }, [storageKey, chargingKey, accountKey, remember]);
+  }, [storageKey, chargingKey, accountKey, saldoKey, remember]);
 
   useEffect(() => {
     // Not before the restore has run, or an empty first render would wipe it.
@@ -159,5 +163,17 @@ export function usePosCart(restaurantId: string, remember = true, maxLines = Inf
     }
   }
 
-  return { lines, add, addOne, replace, changeQty, clear, charging, heldAccount, holdAccount };
+  /** The quote being collected, kept before it is sent and dropped once its fate is known. Never the card's code. */
+  function holdSaldo(quoteId: string | null): void {
+    if (!quoteId) setRestoredSaldo(null);
+    if (!remember) return;
+    try {
+      if (quoteId) localStorage.setItem(saldoKey, quoteId);
+      else localStorage.removeItem(saldoKey);
+    } catch {
+      // Without storage the cart is not restored either, so nothing can be charged again.
+    }
+  }
+
+  return { lines, add, addOne, replace, changeQty, clear, charging, heldAccount, holdAccount, restoredSaldo, holdSaldo };
 }
