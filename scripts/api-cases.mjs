@@ -48,6 +48,7 @@ import { walletCases } from "./api-cases/wallet.mjs";
 import { saldoLoadCases } from "./api-cases/saldo-loads.mjs";
 import { saldoSpendCases } from "./api-cases/saldo-spend.mjs";
 import { saldoRefundCases } from "./api-cases/saldo-refunds.mjs";
+import { saldoSettingsCases } from "./api-cases/saldo-settings.mjs";
 
 export function cases(fx) {
   return [
@@ -107,5 +108,6 @@ export function cases(fx) {
     ...saldoLoadCases(fx),
     ...saldoSpendCases(fx),
     ...saldoRefundCases(),
+    ...saldoSettingsCases(),
   ];
 }

@@ -40,7 +40,8 @@ export default function CorteCard({
   const t = useT();
   const money = (n: number) => formatMoney(n, currency);
   const hasActivity = hasCorteActivity(corte);
-  const hasSaldo = corte.totals.saldo > 0;
+  // Below zero on a day that only gave balance back: hidden, the row would not add up.
+  const hasSaldo = corte.totals.saldo !== 0 || corte.people.some(p => p.saldo !== 0);
 
   /** A sheet somebody can sign. Same approach as the QR cards. */
   function print(): void {
@@ -85,7 +86,7 @@ export default function CorteCard({
         (corte.online !== 0
           ? `${escapeHtml(t("corte.online"))}: ${money(corte.online)} &nbsp;·&nbsp; `
           : "") +
-        (corte.onlineSaldo > 0 ? `${escapeHtml(t("corte.onlineSaldo"))}: ${money(corte.onlineSaldo)} &nbsp;·&nbsp; ` : "") +
+        (corte.onlineSaldo !== 0 ? `${escapeHtml(t("corte.onlineSaldo"))}: ${money(corte.onlineSaldo)} &nbsp;·&nbsp; ` : "") +
         `${escapeHtml(t("corte.writtenOff"))}: ${money(corte.writtenOff)}` +
         ` &nbsp;·&nbsp; ${escapeHtml(t("corte.discounted"))}: ${money(corte.discounted)}` +
         (corte.refunded > 0
@@ -185,7 +186,7 @@ export default function CorteCard({
                 {t("corte.online")} <strong>{money(corte.online)}</strong>
               </span>
             )}
-            {corte.onlineSaldo > 0 && <span className="tt-muted">{t("corte.onlineSaldo")} <strong>{money(corte.onlineSaldo)}</strong></span>}
+            {corte.onlineSaldo !== 0 && <span className="tt-muted">{t("corte.onlineSaldo")} <strong>{money(corte.onlineSaldo)}</strong></span>}
             <span className="tt-muted">
               {t("corte.writtenOff")} <strong>{money(corte.writtenOff)}</strong>
             </span>
