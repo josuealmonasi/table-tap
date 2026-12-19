@@ -49,17 +49,17 @@ export default function AdminSaldoCases({ cases }: AdminSaldoCasesProps) {
     <section className="tt-section" aria-label={t("saldoCases.title")}>
       <h3 className="tt-serif tt-m-0">{t("saldoCases.title")}</h3>
       {!cases ? <p className="tt-muted" role="status">{t("saldoCases.unavailable")}</p> : <>
-        <p className="tt-muted tt-costs-hint">{t("saldoCases.hint")}</p>
+        <p className="tt-muted tt-text-13 tt-mb-3">{t("saldoCases.hint")}</p>
         {cases.map(item => (
-          <div key={item.id} className="tt-bill-row">
-            <div className="tt-min-w-0">
+          <div key={item.id} className="tt-bill-row tt-saldo-case">
+            <div>
               <strong>{item.restaurant}</strong>
               <p className="tt-muted tt-text-13 tt-m-0">
                 {item.kind === "dispute" ? t("saldoCases.dispute", { status: item.provider_status }) : t("saldoCases.charge")}
                 {SEP}{new Date(item.created_at).toLocaleDateString(dateLocale(locale), { timeZone: "America/Mexico_City", day: "numeric", month: "short", year: "numeric" })}
                 {SEP}{t("saldoCases.topUp", { amount: formatMoney(item.topup_cents / 100, "MXN") })}
               </p>
-              <p className="tt-muted tt-text-13 tt-m-0 tt-break">{item.stripe_id}{SEP}{item.stripe_account}</p>
+              <p className="tt-muted tt-text-13 tt-m-0">{item.stripe_id}{SEP}{item.stripe_account}</p>
             </div>
             <div className="tt-bill-actions-row">
               {item.kind === "dispute"

@@ -2547,6 +2547,16 @@ a.tt-btn {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* A stuck Saldo case: its Stripe ids have no spaces, so they break anywhere,
+   and the button drops below them when the row is narrow. */
+.tt-saldo-case {
+  flex-wrap: wrap;
+}
+.tt-saldo-case > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* The three answers to "how much are they paying?", as one set of options.
    Same pills as the tip chips, which is what they are — a row of choices — so
    they inherit that shape rather than growing a second one beside it. */
