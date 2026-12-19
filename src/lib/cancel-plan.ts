@@ -7,9 +7,8 @@
 //     provider account -> review (nothing is sent to Stripe automatically)
 //   - Stripe with exact coverage and a provider account -> Stripe refund
 //   - no intent -> cash from a drawer, or a return on the restaurant's terminal
-//   - paid with saldo -> its own figure: nobody hands it back here, it returns
-//     to the card (PR 5 of 6), and until then the cancel is refused by name
-//     (saldo_block_refund_v1 in SQL, readCancel before the dialog)
+//   - paid with saldo -> back to the customer's own balance, in the same
+//     transaction (saldo_return_operation_v1): nobody hands anything over
 //   - paid money the allocations do not cover -> review
 // ============================================================================
 import { round2 } from "@/lib/money";
@@ -31,7 +30,7 @@ export interface CancelSummary {
   cash: number;
   terminal: number;
   withTable: number;
-  /** Paid from a prepaid balance. Present only when there is some: the cancel is then refused. */
+  /** Paid from a prepaid balance, which gets it back as the order is cancelled. Present only when there is some. */
   saldo?: number;
   review?: { amount: number; currency: string }[];
 }

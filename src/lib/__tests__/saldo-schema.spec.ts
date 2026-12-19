@@ -46,7 +46,7 @@ const SERVER_FUNCTIONS: [string, string][] = [
 ];
 const TABLES = ["saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations",
   "saldo_holds", "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_audit", "saldo_fundings",
-  "saldo_refund_obligations", "saldo_quotes"];
+  "saldo_refund_obligations", "saldo_quotes", "saldo_lot_returns"];
 
 describe("saldo's SQL is server-only and torn down", () => {
   it("makes every primitive a definer with an empty search path, for the server only, dropped by drop.sql", () => {
@@ -118,12 +118,9 @@ describe("paying with saldo (PR 4 of 6)", () => {
     expect(body("saldo_lock_orders_v1")).toContain("saldo_refused:on_account");
   });
 
-  it("ties every saldo payment to one debit both ways, and refuses every refund of one", () => {
+  it("ties every saldo payment to one debit both ways", () => {
     expect(section).toMatch(/create constraint trigger saldo_check_payment_link after insert on payments\s+deferrable initially deferred/);
     expect(section).toMatch(/create constraint trigger saldo_check_payment_link after insert on saldo_entries\s+deferrable initially deferred/);
-    for (const table of ["order_adjustments", "refund_allocations"]) {
-      expect(section).toContain(`create trigger a_saldo_block_refund before insert on ${table}`);
-    }
   });
 
   it("requires every new parameter", () => {
@@ -131,6 +128,47 @@ describe("paying with saldo (PR 4 of 6)", () => {
       const head = section.split(`create or replace function public.${name}(`)[1].split("returns")[0];
       expect(head, `${name}(${args})`).not.toMatch(/default/i);
     }
+  });
+});
+
+describe("giving back a sale paid with saldo (PR 5a)", () => {
+  const fn = (name: string) => schema.split(`create or replace function public.${name}(`).slice(1).map(part => part.split(/end;? ?\$\$;|\$\$;/)[0]);
+
+  it("credits in the transaction that writes the refund, in both return writers, and nowhere else", () => {
+    for (const name of ["prepare_order_refund", "return_on_order_v1"]) {
+      const [writer] = fn(name);
+      expect(writer, name).toContain("when ");
+      expect(writer, name).toMatch(/->>'method' = 'saldo' then 'saldo'/);
+      const credit = writer.indexOf("if g.source = 'saldo' then perform public.saldo_return_operation_v1(p_restaurant, v_operation, p_actor)");
+      expect(credit, name).toBeGreaterThan(writer.search(/insert into refund_allocations ?\(/));
+    }
+    expect([...schema.matchAll(/perform public\.saldo_return_operation_v1\(/g)]).toHaveLength(2);
+    expect(section).not.toMatch(/grant execute on function public\.saldo_return_operation_v1/);
+  });
+
+  it("checks the refund and its credit against each other from all three tables, at commit", () => {
+    for (const table of ["refund_allocations", "saldo_entries", "saldo_lot_returns"]) {
+      expect(section).toMatch(new RegExp(`create constraint trigger saldo_check_return_link after insert on ${table}\\s+deferrable initially deferred`));
+    }
+    expect(section).toContain("drop function if exists public.saldo_block_refund_v1();");
+    expect(section).not.toContain("create trigger a_saldo_block_refund");
+    expect(section).toContain("create trigger saldo_guard_immutable before update or delete on saldo_lot_returns");
+  });
+
+  it("never asks whether the account, its card, its caps or the plan still allow it", () => {
+    expect(body("saldo_return_operation_v1")).not.toMatch(/saldo_available_v1|check_credential|max_balance|'frozen'|card_id|plan_status/);
+  });
+
+  it("is seen by both readers of returns and by the next spend", () => {
+    const readers = fn("order_return_events_v1");
+    expect(readers).toHaveLength(2);
+    for (const reader of readers) expect(reader.match(/'cash', 'terminal', 'saldo'/g)).toHaveLength(2);
+    expect(body("saldo_debit_v1")).toContain("public.saldo_lot_returns");
+  });
+
+  it("leaves a sale without saldo on its old plan", () => {
+    const [writer] = fn("return_on_order_v1");
+    expect(writer).toMatch(/v_left_p := v_pr; v_left_t := v_tr;[\s\S]*if v_saldo_paid > 0 then[\s\S]*v_left_p := v_pr - v_left_s;\s+end if;/);
   });
 });
 

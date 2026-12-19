@@ -32,7 +32,7 @@ export interface SaldoBalance {
 export interface SaldoEntry {
   entry_id: string;
   account_id: string;
-  kind: "load" | "bonus" | "spend";
+  kind: "load" | "bonus" | "spend" | "return";
   amount_cents: number;
   /** The paid part of the movement: positive on a load, ≤ 0 on a spend. */
   paid_cents: number;

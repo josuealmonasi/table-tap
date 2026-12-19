@@ -106,6 +106,15 @@ describe("money handed back after it arrived", () => {
     expect(corte.refunded).toBe(100);
   });
 
+  it("takes saldo given back off the saldo column, never the drawer or the card", () => {
+    const corte = corteFrom(
+      [took("ana@x.dev", 60, "cash"), took("ana@x.dev", 40, "saldo"), { actor_email: null, amount: 25, method: "saldo" }],
+      [handedBack("ana@x.dev", 15, "saldo"), handedBack(null, 25, "saldo")],
+    );
+    expect(corte.people).toEqual([{ actor: "ana@x.dev", count: 2, cash: 60, card: 0, saldo: 25, total: 85 }]);
+    expect([corte.online, corte.onlineSaldo, corte.refunded]).toEqual([0, 0, 40]);
+  });
+
   it("takes a card refund off the card column, which does not have to match a drawer", () => {
     const corte = corteFrom(
       [took("ana@x.dev", 60, "cash"), took("ana@x.dev", 80, "card")],

@@ -3,8 +3,9 @@
 //
 // The dialog does not guess from `pay_method` any more. It asks the route for
 // the plan — money back through Stripe, notes out of a drawer, a void on the
-// restaurant's own terminal, or a share of a table's bill — and says each of
-// those in its own sentence, because a person has to do all but the first.
+// restaurant's own terminal, a share of a table's bill, or a prepaid balance
+// that gets its money back by itself — and says each in its own sentence,
+// because a person has to do all but the first and the last.
 // ============================================================================
 import type { CancelSummary } from "@/lib/cancel-plan";
 
@@ -27,6 +28,9 @@ export function cancelWording(s: CancelSummary, money: (n: number, currency?: st
   if (s.terminal > 0) sentences.push(t("orders.terminalCancelMsg", { amount: money(s.terminal) }));
   if (s.withTable > 0) sentences.push(t("orders.withTableCancelMsg", { amount: money(s.withTable) }));
 
+  const saldo = s.saldo ?? 0;
+  if (saldo > 0) sentences.push(t("orders.saldoCancelMsg", { amount: money(saldo) }));
+
   for (const review of s.review ?? []) {
     sentences.push(t("orders.reviewCancelMsg", { amount: money(review.amount, review.currency) }));
   }
@@ -41,7 +45,7 @@ export function cancelWording(s: CancelSummary, money: (n: number, currency?: st
     confirmKey: byHand === 0 ? "orders.cancelRefund" : onlyCash ? "orders.cancelCashOrder" : "orders.cancelHandBack",
     done:
       byHand === 0
-        ? t("orders.cancelledRefunded")
+        ? t(saldo > 0 && s.refund === 0 ? "orders.cancelledSaldo" : "orders.cancelledRefunded")
         : onlyCash
           ? t("orders.cancelledCash")
           : t("orders.cancelledHandBack", { amount: money(byHand) }),

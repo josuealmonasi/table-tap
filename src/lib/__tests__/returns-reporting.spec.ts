@@ -6,7 +6,10 @@ import { foodRevenue } from "@/lib/report-revenue";
 
 const db = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db }));
-import { returnedAdjustments } from "@/lib/refunds/adjustments";
+import { returnAdjustment, returnedAdjustments } from "@/lib/refunds/adjustments";
+import { returnMethod, type ReturnEvent } from "@/lib/refunds/events";
+import { en } from "@/lib/i18n/en";
+import { es } from "@/lib/i18n/es";
 import { corteFrom } from "@/lib/corte";
 
 let fixture: ReturnType<typeof returnFixture>;
@@ -40,6 +43,13 @@ describe("a return keeps the sale and has its own completion day", () => {
       // Readers restore all reserved return components before computing the sale.
       return_components: { total: 50, tip: 0, service_fee: 0 } };
     expect(foodRevenue(order)).toBe(70);
+  });
+
+  it("names the tender a return came out of: saldo is never cash or a card", () => {
+    expect((["cash", "stripe", "terminal", "saldo"] as const).map(returnMethod)).toEqual(["cash", "card", "card", "saldo"]);
+    const event = { source: "saldo", amount_cents: 4000, payout_actor: "ana@x.dev" } as ReturnEvent;
+    expect(returnAdjustment(event)).toEqual({ action: "refunded", detail: "amount=40.00 method=saldo collector=ana@x.dev" });
+    for (const lang of [en, es]) expect(lang.returns.saldo).toBeTruthy();
   });
 
   it("shows original, completed, pending and retained amounts on a receipt", () => {

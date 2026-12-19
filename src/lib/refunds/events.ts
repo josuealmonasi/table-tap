@@ -3,10 +3,15 @@ import { everyRow } from "@/lib/paged";
 
 export interface ReturnEvent {
   id: string; operation_id: string; order_id: string; kind: "return" | "cancel";
-  source: "stripe" | "cash" | "terminal"; currency: string; amount_cents: number;
+  source: "stripe" | "cash" | "terminal" | "saldo"; currency: string; amount_cents: number;
   succeeded_at: string; payout_actor: string | null; confirmed_by: string | null;
   historical_log_id: string | null;
 }
+/** The column a return comes out of: notes, a card, or a customer's prepaid balance. */
+export function returnMethod(source: ReturnEvent["source"]): "cash" | "card" | "saldo" {
+  return source === "cash" || source === "saldo" ? source : "card";
+}
+
 interface EventFilters {
   currency?: string; kind?: "return"; excludeHistorical?: boolean; inclusiveEnd?: boolean;
 }
