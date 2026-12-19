@@ -6,7 +6,7 @@ interface Obligation {
   id: string;
   funding_id: string;
   amount_cents: number;
-  status: "due" | "refunded" | "failed";
+  status: "due" | "retrying" | "refunded" | "failed";
   stripe_account_id: string;
   stripe_payment_intent: string;
   stripe_refund_id: string | null;

@@ -1539,12 +1539,16 @@ on the costs screen, and one screen for the whole team:
   valuation. Never counted, the shelf estimate is unknown. New counts use a serial cutoff; older counts retain their date boundary.
   The upgrade freezes legacy rows using the recipe still available then; it
   cannot recover recipes already overwritten before the upgrade.
-- **What to buy**: what a day took over the last 14 days, times the
+- **What to buy**: what a day needed over the last 14 days, times the
   supplier's delivery days plus the days the restaurant buys for (7 unless it
   says otherwise), less what the shelf should hold, rounded up to whole packs
   and grouped by supplier, each list ready to copy into a message. One that
   runs out before a delivery ordered today would arrive says "Pídelo hoy"; one
-  never counted is listed as though the shelf were empty, and says so.
+  never counted is listed as though the shelf were empty, and says so. Sales,
+  kitchen mistakes and staff meals count as need. What spoiled or went unsold
+  does not, because buying for it again repeats the loss; each line shows it as
+  a share of all that left the shelf. It still lowers what the shelf should
+  hold. A returned dish was already counted by its sale.
 
 The tables are server-only — revoked from `anon` and `authenticated`, read and
 written with the secret key scoped to the restaurant — and every read the
@@ -4298,9 +4302,9 @@ the adder's staff row until the insert commits, so a demotion in between makes
 the add refuse.
 
 Products qualify as low at or below the restaurant's stock threshold. Product
-use is the past 14 days of paid, noncancelled orders and recorded product
-waste. Ingredients use the stock screen's purchase suggestions and net use
-from sales and waste. Each section ranks items by estimated days remaining
+use is the past 14 days of paid, noncancelled orders, kitchen mistakes and
+staff meals. Ingredients use the stock screen's purchase suggestions and the
+same use. Neither counts what spoiled or went unsold. Each section ranks items by estimated days remaining
 and gives a buy-by date one day before projected depletion, rounded down and
 clamped to today. Days remaining are clamped at zero even if an estimate shows
 a negative balance. An ingredient without a count shows an unknown balance.
@@ -4877,8 +4881,8 @@ Checked by `pnpm sql` (`scripts/sql-contracts/saldo*.mjs`: caps, bonus-first,
 holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
 `pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
 drew its amount, journal = lots per account and kind, holds ≤ balance).
-Spending is PR 4 and returned sales PR 5a, below. Still to come in PR 5:
-funding reversals and the liability rollforward.
+Spending is PR 4, returned sales PR 5a and refunded top-ups PR 5b, below.
+Still to come in PR 5c: disputes and the liability rollforward.
 
 ## Saldo: loading online and at the till (PR 3 of 6)
 
@@ -4955,9 +4959,9 @@ every reservation agrees with its funding) and `pnpm api`
 (`scripts/api-cases/saldo-loads.mjs`: refusals only, since a credited load
 leaves journal rows that cannot be deleted). Still to read Saldo (PR 5/6): the
 till's day totals, the register close screen, analytics and exports. Left for
-PR 5: terminal loads in the terminal deposit ledger, refunds of a top-up made
-by hand in the Stripe dashboard, disputes of a top-up, and resolving a failed
-refund obligation.
+PR 5c: terminal loads in the terminal deposit ledger, refunds of a top-up made
+by hand in the Stripe dashboard, and disputes of a top-up. A failed refund
+obligation is settled as PR 5b describes, below.
 
 ### Paying with the balance (PR 4 of 6, 2026-12-18)
 
@@ -5095,5 +5099,64 @@ or credit cannot be matched exactly. Nothing is written then.
 from a phone, never off cash or card; the drawer and the terminal ledger read
 only their own sources. Receipts name it "Saldo del cliente". Checked by `pnpm
 sql` (`saldo-returns.mjs`, `saldo-returns-safety.mjs`) and `pnpm money`
-(`money-saldo-returns.mjs`). Still to come in PR 5: refunds of a top-up, card
-disputes, and the liability rollforward.
+(`money-saldo-returns.mjs`).
+
+### Refunding a top-up, and settling a refund that failed (PR 5b, 2026-12-18)
+
+Server side only; no screen yet. A manager or the owner, checked again in SQL,
+gives back money a customer loaded.
+
+**What can be refunded** is what is left of that one top-up: its paid lot's
+value not spent, returned sales included, and never more than the available
+balance, so a live hold counts. In parts or whole, as many times as there is
+value left. Bonus value is never paid out. A bonus is not linked to the top-up
+it came with, so refunding the top-up leaves the bonus on the balance to spend.
+
+**The balance goes down first.** `saldo_refund_load_v1` writes, in one
+transaction under the money lock, the journal entry (kind `refund`), its draw on
+that lot and the refund (`saldo_refunds`); `saldo_check_refund_link` checks at
+commit that they exist together. From then on it is money owed, not balance. A
+Stripe failure never credits it again: the refund is `failed` and still owed,
+which blocks deleting the card or the restaurant.
+
+**It goes back the way it came.** Online: a Stripe refund of the same charge, on
+the saved account and mode (`saldo_refund_attempts`, each with its own
+idempotency key). Cash: out of the open MXN shift, never more than the drawer
+holds. Terminal: the return's reference, used once per restaurant. Cash and
+terminal are `succeeded` at once (`saldo_refund_payouts`, written once).
+
+**It never asks** whether the account is frozen, its card was deleted, saldo was
+switched off, the plan changed or a cap is exceeded.
+
+**A refund that failed**, of a top-up or of a captured load owed back (PR 3), is
+settled one way (`saldo_settle_refund_v1`): `retry` opens a new attempt, `cash`
+and `terminal` record what a person handed back. Only after Stripe said the last
+try failed or was canceled. While an answer is unknown both are refused
+(`refund_unknown`), and once paid both are (`refund_settled`). An obligation
+being tried again is `retrying`; a late event of its first try changes nothing.
+A refund Stripe reports failed after it had succeeded is owed again.
+
+**Routes**: `POST /api/saldo/refund { fundingId, amountCents, terminalRef?, key }`
+and `POST /api/saldo/refund/settle { kind: "refund" | "obligation", id, action,
+terminalRef?, key }`. Both are rate limited fail-closed and answer refusals as
+`{ error, refusal }`. Stripe is asked after the transaction; whatever it did not
+answer is sent again by the recovery job, which first looks on the charge for a
+refund naming the attempt, so a late retry never refunds twice. The Connect
+webhook records Stripe's later answers. Every fact (account, mode, charge,
+currency, amount, refund) must match the attempt. Failed refunds and stuck
+attempts count in the platform admin's review.
+
+**A refund or dispute made in Stripe's dashboard** names no attempt, so it is
+never matched to one; PR 5c reads them. Until then, a refund Stripe refuses to
+create (the charge was already refunded there) stays `pending`, reaches review
+after three failures, and cannot be paid by hand: the customer may already have
+the money.
+
+**What reads it.** `cash_shift_totals` takes cash refunds off the drawer of the
+shift that paid them (`saldoRefunds`, its own line on the open shift and the
+printed close); no sale, return or sales total moves. Checked by `pnpm sql`
+(`saldo-refunds.mjs`, `saldo-refunds-settle.mjs`), `pnpm money`
+(`money-saldo-refunds.mjs`: each refund is one debit and one draw on its own
+lot, settled once) and `pnpm api` (`saldo-refunds.mjs`, refusals only). Still to
+come in PR 5c: dashboard refunds, disputes, terminal loads and refunds in the
+terminal deposit ledger, and the liability rollforward.

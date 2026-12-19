@@ -61,6 +61,8 @@ export interface ShiftSum {
   unclassifiedCashByCurrency?: Record<string, number>;
   /** Saldo cash top-ups taken into the drawer: money in, never a sale. */
   saldoLoads?: number;
+  /** Saldo cash handed back out of the drawer: not a withdrawal, nor off sales. */
+  saldoRefunds?: number;
   /** The staff's tips inside cashSales: shown apart, never taken out of the count. */
   tips?: number;
   /** Tips paid to staff: already included in withdrawn, never subtracted twice. */
