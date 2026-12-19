@@ -4882,7 +4882,7 @@ holds, frozen, reissue, replay, cross-tenant, immutability, deletion) and
 `pnpm money` (`scripts/money-saldo.mjs`: every credit has its lot, every spend
 drew its amount, journal = lots per account and kind, holds ≤ balance).
 Spending is PR 4, returned sales PR 5a, refunded top-ups PR 5b and money Stripe
-pulls back PR 5c, below. Still to come: the liability rollforward.
+pulls back PR 5c, below, with the balance report by date.
 
 ## Saldo: loading online and at the till (PR 3 of 6)
 
@@ -5262,3 +5262,20 @@ Known limits: value is frozen once Stripe has been read, so while Stripe cannot
 be read (the event waits, and is set aside after ten failures) it can still be
 spent; what is spent then becomes shortfall. A case in `review` has no screen to
 resolve it; it clears only when Stripe's own evidence does.
+
+### What the restaurant owes, by date (PR 5c, 2026-12-19)
+
+`saldo_balance_report_v1(restaurant, from, to)` reads the journal once: the
+opening balance, every movement per local day (top-ups, bonus, purchases,
+returned purchases, refunds, what Stripe took back, net of what it gave back)
+and the closing balance. Opening plus movements is closing, and the server
+refuses to show a report where it is not. `owed_now_cents` is apart, and as of
+now whatever the period (a refund's past states are not kept): refunds and
+uncredited top-ups that have not reached the customer. An entry kind
+added later is counted with what Stripe took back until it has its own column.
+
+Analytics shows it for the period of the charts, to owners and managers, while
+the restaurant has any Saldo account, whatever the switch or the plan say.
+`GET /api/saldo/report?month=YYYY-MM` is one month as a CSV, day by day with a
+running balance, for the accountant. It is separate from the invoice export: a
+top-up is not a sale. Checked by `pnpm sql` (`saldo-report.mjs`).

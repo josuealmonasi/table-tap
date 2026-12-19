@@ -9,6 +9,8 @@ import { RatingIcon } from "@/components/ui/icons.react-component";
 import { PERIODS, type Analytics, type Period } from "@/lib/analytics";
 import { useT } from "@/lib/i18n/context";
 import CorteCard from "./CorteCard.react-component";
+import SaldoBalanceCard from "./SaldoBalanceCard.react-component";
+import type { SaldoBalanceReport } from "@/lib/saldo/balance-report";
 import LoyaltyStatsCard from "./LoyaltyStatsCard.react-component";
 import type { LoyaltyStats } from "@/lib/loyalty/analytics";
 import type { Corte } from "@/lib/corte";
@@ -48,6 +50,8 @@ interface AnalyticsViewProps {
   loyalty?: LoyaltyStats | null;
   /** The restaurant's own card terminal and its deposits, on a tier with the till. */
   terminal?: TerminalReport | null;
+  /** Customers' prepaid balances over the same period, where the restaurant has any. */
+  saldo?: { report: SaldoBalanceReport; months: string[] } | null;
   /** How many sales the till rang without a connection over `offlineDays`. */
   offlineCount?: number;
   offlineDays?: number;
@@ -81,6 +85,7 @@ export default function AnalyticsView({
   offlineCount = 0,
   offlineDays = 0,
   offlineSales = [],
+  saldo,
 }: AnalyticsViewProps) {
   const t = useT();
   const maxDay = Math.max(1, ...data.byDay.map(d => d.revenue));
@@ -146,6 +151,7 @@ export default function AnalyticsView({
             the money the counter took, one in the drawer and one on its way
             to the bank. */}
         {terminal && <TerminalReportView report={terminal} timeZone={timeZone} />}
+        {saldo && <SaldoBalanceCard report={saldo.report} months={saldo.months} />}
 
         {offlineCount > 0 && (
           <OfflineSalesCard count={offlineCount} days={offlineDays} sales={offlineSales} currency={currency} timeZone={timeZone} />

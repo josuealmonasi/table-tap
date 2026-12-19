@@ -14,6 +14,7 @@ const body = (name: string) => section.split(`create or replace function public.
 const SERVER_FUNCTIONS: [string, string][] = [
   ["saldo_available_v1", "uuid"],
   ["saldo_outstanding_v1", "uuid, uuid"],
+  ["saldo_balance_report_v1", "uuid, timestamptz, timestamptz"],
   ["saldo_balance_v1", "uuid, uuid"],
   ["saldo_open_account_v1", "uuid, uuid"],
   ["saldo_accept_terms_v1", "uuid, uuid, text, text, text"],

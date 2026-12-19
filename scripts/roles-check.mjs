@@ -135,6 +135,7 @@ const ROUTES = [
   { m: "POST", p: "/api/facturas/staff/match", body: {}, allow: MANAGES, passes: 400 },
   { m: "POST", p: "/api/facturas/staff/files", body: {}, allow: MANAGES, passes: 400 },
   { m: "GET", p: "/api/facturas/staff/export", allow: MANAGES, passes: 200 },
+  { m: "GET", p: "/api/saldo/report?month=2026-12", allow: MANAGES, passes: 200 },
   { m: "POST", p: "/api/staff", body: { email: "not an address", role: "waiter" }, allow: OWNER, passes: 400 },
   // Customer accounts: everyone who takes money, never the kitchen. Every
   // write probe is refused on its shape — no name, no account, no amount — so

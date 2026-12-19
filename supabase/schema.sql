@@ -27055,3 +27055,50 @@ begin
        order by x.stripe_dispute_id, x.provider_created_at desc, x.created_at desc);
 end $$;
 revoke all on function public.saldo_adopt_charge_v1(uuid) from public, anon, authenticated, service_role;
+
+-- Saldo, PR 5c: what the restaurant owes its customers, from one moment to
+-- another. The opening balance plus every movement is the closing one, because
+-- all of them are the same journal read in one snapshot. One row per local day
+-- with a movement. `owed_now` is apart, and as of now whatever the
+-- period: money already off the balances, or never on them, that has not reached
+-- its customer. A refund's past states are not kept, so no past figure is given.
+-- Writes nothing.
+create or replace function public.saldo_balance_report_v1(p_restaurant uuid, p_from timestamptz, p_to timestamptz)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v_zone text; v_result jsonb;
+begin
+  if p_from is null or p_to is null or p_from >= p_to or p_to - p_from > interval '400 days' then
+    raise exception 'saldo_balance_report: bad period';
+  end if;
+  select coalesce(r.timezone, 'America/Mexico_City') into v_zone from public.restaurants r where r.id = p_restaurant;
+  if not found then raise exception 'saldo_balance_report: no restaurant'; end if;
+  with entries as (
+    select e.kind, e.delta_cents, e.paid_delta_cents, e.created_at from public.saldo_entries e
+     where e.restaurant_id = p_restaurant and e.created_at < p_to
+  ), days as (
+    select (e.created_at at time zone v_zone)::date as day,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'load'), 0)::bigint as loads,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'bonus'), 0)::bigint as bonuses,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'spend'), 0)::bigint as spends,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'return'), 0)::bigint as returns,
+        coalesce(sum(e.delta_cents) filter (where e.kind = 'refund'), 0)::bigint as refunds,
+        -- A kind added later lands here, so the report still adds up.
+        coalesce(sum(e.delta_cents) filter (where e.kind not in ('load', 'bonus', 'spend', 'return', 'refund')), 0)::bigint as clawbacks
+      from entries e where e.created_at >= p_from group by 1
+  )
+  select jsonb_build_object(
+    'opening_cents', (select coalesce(sum(e.delta_cents), 0) from entries e where e.created_at < p_from),
+    'closing_cents', (select coalesce(sum(e.delta_cents), 0) from entries e),
+    'closing_paid_cents', (select coalesce(sum(e.paid_delta_cents), 0) from entries e),
+    'owed_now_cents',
+      (select coalesce(sum(r.amount_cents), 0) from public.saldo_refunds r where r.restaurant_id = p_restaurant
+          and r.status <> 'succeeded'
+          and not (r.status = 'failed' and public.saldo_charge_returned_v1(r.funding_id)))
+      + (select coalesce(sum(o.amount_cents), 0) from public.saldo_refund_obligations o where o.restaurant_id = p_restaurant
+          and o.status <> 'refunded'
+          and not (o.status in ('due', 'failed') and public.saldo_charge_returned_v1(o.funding_id))),
+    'days', (select coalesce(jsonb_agg(to_jsonb(d) order by d.day), '[]'::jsonb) from days d)) into v_result;
+  return v_result;
+end $$;
+revoke all on function public.saldo_balance_report_v1(uuid, timestamptz, timestamptz) from public, anon, authenticated;
+grant execute on function public.saldo_balance_report_v1(uuid, timestamptz, timestamptz) to service_role;
