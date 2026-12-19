@@ -127,6 +127,7 @@ const ROUTES = [
   { m: "GET", p: "/api/table-bill?tableId=", allow: SERVES, needsTable: true },
   // No field at all: answered ok before anything is written.
   { m: "POST", p: "/api/settings", body: {}, allow: MANAGES, passes: 200 },
+  { m: "POST", p: "/api/saldo/settings", body: { enabled: false, caps: { max_load_cents: 1.5 }, key: "roles-probe-key" }, allow: OWNER, passes: 400 },
   { m: "POST", p: "/api/coupons", body: { code: "not a code", kind: "percent", value: 5 }, allow: MANAGES, passes: 400 },
   // Not an address at all, so nothing reaches Supabase. The probe was a real
   // address with an account — refused only because the account existed, and
