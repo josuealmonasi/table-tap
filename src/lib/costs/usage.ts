@@ -5,6 +5,11 @@ export type WasteReason = "spoiled" | "unsold" | "mistake" | "staff" | "returned
 export const WASTE_REASONS: WasteReason[] = ["spoiled", "unsold", "mistake", "staff", "returned"];
 /** A plate a customer sent back: a loss to report, but its food left with the sale. */
 export const PRODUCT_ONLY_REASONS: WasteReason[] = ["returned"];
+/**
+ * Food bought and never needed. Buying for it again repeats the loss, so it is
+ * left out of what a day takes. A remade dish and a staff meal were needed.
+ */
+export const OVERBOUGHT_REASONS: WasteReason[] = ["spoiled", "unsold"];
 
 export interface WasteEntry {
   id: string;

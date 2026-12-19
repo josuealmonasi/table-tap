@@ -1,6 +1,7 @@
 import "server-only";
 
 import { USE_WINDOW_DAYS, readStock } from "@/lib/costs/stock-server";
+import { OVERBOUGHT_REASONS, PRODUCT_ONLY_REASONS } from "@/lib/costs/usage";
 import { everyRow } from "@/lib/paged";
 import { can, type PlanLimits } from "@/lib/plan";
 import { stockDemand } from "@/lib/stock";
@@ -8,6 +9,9 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import type { OrderLineItem } from "@/lib/types";
 import type { StockItem } from "./projection";
 import type { StockEmailSettings } from "./settings";
+
+// A returned plate was already counted by its sale.
+const NOT_NEEDED = [...OVERBOUGHT_REASONS, ...PRODUCT_ONLY_REASONS];
 
 type Db = ReturnType<typeof createAdminClient>;
 
@@ -36,7 +40,8 @@ async function readProducts(db: Db, restaurantId: string, threshold: number | nu
       .eq("paid", true).neq("status", "cancelled").gte("created_at", since).lte("created_at", until)
       .order("id").range(a, b), "orders for product usage"),
     everyRow<{ item_id: string; quantity: number }>((a, b) => db.from("waste_entries").select("item_id, quantity")
-      .eq("restaurant_id", restaurantId).not("item_id", "is", null).gte("created_at", since).lte("created_at", until)
+      .eq("restaurant_id", restaurantId).not("item_id", "is", null)
+      .not("reason", "in", `(${NOT_NEEDED.join(",")})`).gte("created_at", since).lte("created_at", until)
       .order("id").range(a, b), "waste for product usage"),
   ]);
 

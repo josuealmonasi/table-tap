@@ -47,6 +47,7 @@ import { facturasCases } from "./api-cases/facturas.mjs";
 import { walletCases } from "./api-cases/wallet.mjs";
 import { saldoLoadCases } from "./api-cases/saldo-loads.mjs";
 import { saldoSpendCases } from "./api-cases/saldo-spend.mjs";
+import { saldoRefundCases } from "./api-cases/saldo-refunds.mjs";
 
 export function cases(fx) {
   return [
@@ -105,5 +106,6 @@ export function cases(fx) {
     ...walletCases(),
     ...saldoLoadCases(fx),
     ...saldoSpendCases(fx),
+    ...saldoRefundCases(),
   ];
 }

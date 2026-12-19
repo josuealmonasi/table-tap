@@ -59,6 +59,35 @@ const SPEND_REFUSALS: Partial<Record<SaldoRefusal | "offline", [string, number]>
   client_key: ["apiErr.saldoSpendFailed", 400],
 };
 
+/** A refusal to give a top-up back, or to settle a failed refund, as a route answers it. */
+const REFUND_REFUSALS: Partial<Record<SaldoRefusal, [string, number]>> = {
+  role: ["apiErr.forbidden", 403],
+  funding: ["apiErr.saldoRefundDeposit", 404],
+  deposit: ["apiErr.saldoRefundNotCredited", 409],
+  amount: ["apiErr.saldoRefundAmount", 400],
+  refund_over_left: ["apiErr.saldoRefundOverLeft", 409],
+  insufficient: ["apiErr.saldoRefundHeld", 409],
+  shift: ["apiErr.saldoRefundNoShift", 409],
+  shift_currency: ["apiErr.saldoRefundShiftCurrency", 409],
+  drawer: ["apiErr.saldoRefundDrawer", 409],
+  terminal_ref: ["apiErr.saldoRefundTerminalRef", 400],
+  terminal_ref_used: ["apiErr.saldoRefundTerminalRefUsed", 409],
+  refund: ["apiErr.saldoRefundGone", 404],
+  obligation: ["apiErr.saldoRefundGone", 404],
+  refund_action: ["apiErr.saldoRefundAction", 400],
+  refund_unknown: ["apiErr.saldoRefundUnknown", 409],
+  refund_settled: ["apiErr.saldoRefundSettled", 409],
+  key_reused: ["apiErr.saldoRefundRetryChanged", 409],
+  client_key: ["apiErr.saldoRefundFailed", 400],
+};
+
+/** The answer for a refused refund, with its code beside it like a load's. */
+export async function refundRefusal(refusal: SaldoRefusal | null): Promise<NextResponse> {
+  const known = refusal ? REFUND_REFUSALS[refusal] : undefined;
+  if (!known) return await apiError("apiErr.saldoRefundFailed", 500);
+  return await apiError(known[0], known[1], undefined, { refusal });
+}
+
 /** The answer for a refused spend, with its code beside it like a load's. */
 export async function spendRefusal(refusal: SaldoRefusal | "offline" | null): Promise<NextResponse> {
   const known = refusal ? SPEND_REFUSALS[refusal] : undefined;

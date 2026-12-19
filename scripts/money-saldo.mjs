@@ -3,7 +3,8 @@
 //
 // Every saldo credit opens one funding lot of its own amount and kind (a load
 // a paid lot, a bonus a bonus lot); every spend draws from lots exactly its
-// own amount, split between paid and bonus as its entry says; a returned sale
+// own amount, split between paid and bonus as its entry says; a refunded top-up
+// (PR 5b, money-saldo-refunds.mjs) draws its amount too; a returned sale
 // (PR 5a) puts back on those lots what it gives back. So for every
 // account: paid entries sum to what is left in its paid lots, bonus entries to
 // what is left in its bonus lots, no lot is overdrawn, no balance is negative,
@@ -52,7 +53,7 @@ export async function checkSaldo(db, all, { ok, bad }) {
       const lot = lotByEntry.get(e.id);
       return !lot || Number(lot.amount_cents) !== Number(e.amount_cents) || lot.kind !== (e.kind === "load" ? "paid" : "bonus");
     });
-    const misdrawn = entries.filter(e => e.kind === "spend" && (drawnByEntry.get(e.id) ?? 0) !== Number(e.amount_cents));
+    const misdrawn = entries.filter(e => (e.kind === "spend" || e.kind === "refund") && (drawnByEntry.get(e.id) ?? 0) !== Number(e.amount_cents));
     // Nor may a lot hold more than it was opened with.
     const overdrawn = lots.filter(l => (drawnByLot.get(l.id) ?? 0) > Number(l.amount_cents) || (drawnByLot.get(l.id) ?? 0) < 0);
     const accounts = new Set([...journal.keys(), ...left.keys()]);
@@ -76,8 +77,8 @@ export async function checkSaldo(db, all, { ok, bad }) {
       ? ok(`every saldo credit opened its own lot of its amount and kind (${credits.length} checked)`)
       : bad(`${unfunded.length} saldo credit(s) without their lot: ${short(unfunded.map(e => e.id))}`);
     misdrawn.length + overdrawn.length === 0
-      ? ok(`every saldo spend drew exactly its amount and no lot is overdrawn (${draws.length} draw(s))`)
-      : bad(`${misdrawn.length} spend(s) drawing the wrong amount, ${overdrawn.length} overdrawn lot(s): `
+      ? ok(`every saldo spend and refund drew exactly its amount and no lot is overdrawn (${draws.length} draw(s))`)
+      : bad(`${misdrawn.length} spend(s) or refund(s) drawing the wrong amount, ${overdrawn.length} overdrawn lot(s): `
         + short([...misdrawn.map(e => e.id), ...overdrawn.map(l => l.id)]));
     disagree.length === 0
       ? ok(`every saldo account's paid and bonus balance equals what its lots hold (${accounts.size} account(s))`)

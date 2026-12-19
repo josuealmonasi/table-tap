@@ -10,6 +10,7 @@ import { enqueueRefundFee } from "@/lib/refunds/fee-queue";
 import { DISPUTE_EVENTS } from "@/lib/disputes/types";
 import { ingestDispute } from "@/lib/disputes/ingest";
 import { expireSaldoSession, isSaldoSession, settleSaldoSession } from "@/lib/saldo/settle-load";
+import { recordRefundEvent, saldoRefundAttemptId } from "@/lib/saldo/refund-attempt";
 import { failSaldoRefund, saldoRefundObligationId } from "@/lib/saldo/refund-obligation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type Stripe from "stripe";
@@ -79,9 +80,12 @@ export async function POST(req: NextRequest) {
   // endpoint to `refund.failed` and `refund.updated` too; without them the
   // diner's money stays shown as returned.
   // A saldo refund obligation that failed is owed again (and counted for review).
+  // A saldo refund attempt records whatever Stripe says of it. One made by hand
+  // in Stripe's dashboard names neither, and is never matched to one (PR 5c).
   if (REFUND_FAILURE_EVENTS.has(event!.type)) {
     const refund = event!.data.object as Stripe.Refund;
     if (saldoRefundObligationId(refund)) await failSaldoRefund(createAdminClient(), refund, event!.account, event!.livemode);
+    else if (saldoRefundAttemptId(refund)) await recordRefundEvent(createAdminClient(), refund, event!.account, event!.livemode);
     else await reopenFailedRefund(refund, event!.account);
   }
 

@@ -96,6 +96,7 @@ export async function shiftSumOf(restaurantId: string, shift: CashShift, until: 
     unclassifiedCash: Number(data.unclassifiedCash ?? 0),
     unclassifiedCashByCurrency: Object.fromEntries(Object.entries(data.unclassifiedCashByCurrency ?? {}).map(([currency, amount]) => [currency, Number(amount)])),
     saldoLoads: Number(data.saldoLoads ?? 0),
+    saldoRefunds: Number(data.saldoRefunds ?? 0),
     withdrawn: Number(data.withdrawn), expected: Number(data.expected),
   };
 }

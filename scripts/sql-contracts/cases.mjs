@@ -11,6 +11,7 @@ import { loyaltyCredentialCases } from "./loyalty.mjs";
 import { cases as pickupCases } from "./pickup.mjs";
 import { handoffCases as pickupHandoffCases } from "./pickup-handoff.mjs";
 import { readyCases as pickupReadyCases } from "./pickup-ready.mjs";
+import { menuComboCases } from "./menu-combos.mjs";
 import { walletCases } from "./wallet.mjs";
 import { saldoLedgerCases } from "./saldo.mjs";
 import { saldoControlCases } from "./saldo-controls.mjs";
@@ -18,6 +19,8 @@ import { saldoLoadCases } from "./saldo-loads.mjs";
 import { saldoSpendCases } from "./saldo-spend.mjs";
 import { saldoReturnCases } from "./saldo-returns.mjs";
 import { saldoReturnSafetyCases } from "./saldo-returns-safety.mjs";
+import { saldoRefundCases } from "./saldo-refunds.mjs";
+import { saldoRefundSettleCases } from "./saldo-refunds-settle.mjs";
 
 export const cases = [
   ...allocationCases,
@@ -39,10 +42,13 @@ export const cases = [
   ...pickupHandoffCases,
   ...pickupReadyCases,
   ...walletCases,
+  ...menuComboCases,
   ...saldoLedgerCases,
   ...saldoControlCases,
   ...saldoLoadCases,
   ...saldoSpendCases,
   ...saldoReturnCases,
   ...saldoReturnSafetyCases,
+  ...saldoRefundCases,
+  ...saldoRefundSettleCases,
 ];

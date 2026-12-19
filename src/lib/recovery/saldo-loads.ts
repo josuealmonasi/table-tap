@@ -1,6 +1,7 @@
 import { stripeLiveMode } from "@/lib/diner-checkout";
 import { bindOnlineLoad, expireOnlineLoad } from "@/lib/saldo/loads";
 import { requestOnlineLoadSession } from "@/lib/saldo/online-load";
+import { sendRefundAttempt } from "@/lib/saldo/refund-attempt";
 import { sendSaldoRefund } from "@/lib/saldo/refund-obligation";
 import { expireSaldoSession, settleSaldoSession } from "@/lib/saldo/settle-load";
 import { stripeRefusedOutright } from "@/lib/platform-fee";
@@ -11,7 +12,7 @@ import { combineResults, countRecoveryReview, isolateJob, RECOVERY_REVIEW_THRESH
 /** The webhook's head start: an attempt younger than this is left to it. */
 const SALDO_GRACE_MS = 2 * 60 * 1000;
 
-const SALDO_REVIEW = ["saldo_fundings", "saldo_refund_obligations"] as const;
+const SALDO_REVIEW = ["saldo_fundings", "saldo_refund_obligations", "saldo_refunds", "saldo_refund_attempts"] as const;
 
 interface PendingFunding extends ReviewableItem {
   source_ref: string | null;
@@ -74,22 +75,32 @@ export async function recoverSaldoLoads(context: RecoveryContext) {
     .order("created_at").order("id").range(offset, offset + limit - 1).returns<ReviewableItem[]>(),
   row => sendSaldoRefund(db, client, row.restaurant_id, row.id),
   "created_at", { trackFailures: trackRecoveryFailures(context, "saldo_refund_obligations") }));
-  const result = combineResults(await Promise.all([fundings, refunds]), "created_at");
+  // Refunds of a top-up, and retries of a failed refund (PR 5b).
+  const attempts = isolateJob("saldo refund attempts", () => runBatch("saldo refund attempts", context, (limit, offset = 0) => db
+    .from("saldo_refund_attempts")
+    .select("id, restaurant_id, created_at, recovery_failures", { count: "exact" })
+    .eq("status", "pending").eq("livemode", livemode).isDistinct("recovery_failures", RECOVERY_REVIEW_THRESHOLD)
+    .order("created_at").order("id").range(offset, offset + limit - 1).returns<ReviewableItem[]>(),
+  row => sendRefundAttempt(db, client, row.restaurant_id, row.id),
+  "created_at", { trackFailures: trackRecoveryFailures(context, "saldo_refund_attempts") }));
+  const result = combineResults(await Promise.all([fundings, refunds, attempts]), "created_at");
   return reportRecoveryReview(db, result, SALDO_REVIEW);
 }
 
 /** Whether the idle probe must run the full recovery: saldo work it does not know about. */
 export async function saldoRecoveryDue(db: RecoveryContext["db"], signal: AbortSignal): Promise<boolean> {
   const cutoff = new Date(Date.now() - SALDO_GRACE_MS).toISOString();
-  const [open, owed] = await Promise.all([
+  const [open, owed, sent] = await Promise.all([
     db.from("saldo_fundings").select("id", { count: "exact", head: true })
       .eq("rail", "stripe_checkout").eq("status", "pending").lt("created_at", cutoff)
       .isDistinct("recovery_failures", RECOVERY_REVIEW_THRESHOLD).abortSignal(signal),
     db.from("saldo_refund_obligations").select("id", { count: "exact", head: true })
       .eq("status", "due").isDistinct("recovery_failures", RECOVERY_REVIEW_THRESHOLD).abortSignal(signal),
+    db.from("saldo_refund_attempts").select("id", { count: "exact", head: true })
+      .eq("status", "pending").isDistinct("recovery_failures", RECOVERY_REVIEW_THRESHOLD).abortSignal(signal),
   ]);
-  if (open.error || owed.error || open.count === null || owed.count === null) return true;
-  return open.count + owed.count > 0;
+  if (open.error || owed.error || sent.error || open.count === null || owed.count === null || sent.count === null) return true;
+  return open.count + owed.count + sent.count > 0;
 }
 
 /** Saldo rows waiting for a person, for a run that had no other saldo work. */

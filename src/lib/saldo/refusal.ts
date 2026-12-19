@@ -69,6 +69,15 @@ export const SALDO_REFUSALS = [
   "tip_tender", // a tip is paid with something other than saldo
   "online_mixed", // the balance does not cover it, and the rest cannot go to an online card
   "return_unmatched", // saldo money given back that does not match its own spend, lots or credit
+  // Refunding a top-up (PR 5b)
+  "deposit", // the top-up was never credited: there is nothing on the balance to give back
+  "refund_over_left", // more than what is left of that top-up
+  "drawer", // more cash than the open drawer holds
+  "refund", // the refund is not this restaurant's, or none was named
+  "refund_action", // settling a failed refund some way other than retry, cash or terminal
+  "refund_unknown", // Stripe has not said how the last attempt ended, so nothing else may pay it
+  "refund_settled", // the money already went back
+  "refund_attempt", // the attempt is not this restaurant's
   "card_has_balance", // deleting a card that still holds saldo
   "restaurant_has_balance",
 ] as const;

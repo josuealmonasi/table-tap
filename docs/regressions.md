@@ -10178,6 +10178,15 @@ refuses saldo money in any other kind of return. Caught by
 `returns-reporting.spec.ts`, `corte.spec.ts`, `saldo-schema.spec.ts` and the
 `pnpm sql` case `saldo_refund_and_its_credit_exist_only_together`.
 
+## An old failure that would reopen a debt already paid (Saldo PR 5b, caught before shipping)
+
+`saldo_fail_refund_obligation_v1` failed an obligation again whatever its state,
+which was right while Stripe was the only way to settle one. Once a manager can
+pay it in cash, Stripe repeating the first refund's failure event would have
+made it owed again, and paid twice. The first try's failure now counts only
+while nothing else has tried or paid, and the row's guard refuses it too. Caught
+by the `pnpm sql` case
+`saldo_old_failure_never_reopens_an_obligation_settled_another_way`.
 ## A demo pickup that quietly broke a check nobody ran (2026-12-18)
 
 The seed gained a paid pickup waiting at the counter, and on Caja a waiting
@@ -10186,3 +10195,13 @@ expected the sentence that says there is no screen, but no later change had
 that page in its scope, so it first failed on two unrelated pull requests. The
 case now sets the pickup aside, and a second one checks that the board stays
 open while a pickup waits. Caught by `pnpm promises`.
+
+## A combo that kept a restaurant from being deleted (2026-12-18)
+
+Deleting a dish pauses the combos it is in. Deleting a restaurant deletes its
+dishes too, after its own row is gone, and a combo with two dishes was paused
+twice: the second update failed the combo's link to the restaurant and undid the
+whole deletion, from the admin console and from the owner's own settings. No
+test had deleted a restaurant with a combo; the demo reseed was the first. The
+trigger now leaves those combos alone. Caught by the `pnpm sql` case
+`a_restaurant_with_a_combo_can_be_deleted`.
