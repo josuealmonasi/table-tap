@@ -30,7 +30,7 @@ export default function SaldoBalance({ saldo, restaurantId, code, view, terms, o
   const money = (value: number): string => formatMoney(value / 100, "MXN");
 
   return (
-    <section className="tt-saldo-spend tt-mt-4" aria-labelledby="card-saldo-title">
+    <section className="tt-saldo-spend tt-card-saldo" aria-labelledby="card-saldo-title">
       <h2 id="card-saldo-title" className="tt-rewards-history-title tt-m-0">{t("cardSaldo.title")}</h2>
       {saldo.availableCents !== null && <p><strong>{money(saldo.availableCents)}</strong></p>}
       {saldo.frozen && <p role="status">{t("cardSaldo.frozen")}</p>}

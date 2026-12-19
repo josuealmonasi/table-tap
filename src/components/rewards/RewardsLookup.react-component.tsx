@@ -29,6 +29,15 @@ export default function RewardsLookup({ back = null, terms, topUp = null }: Rewa
   const { code, setCode, card, busy, error, notice, saveAgain, forget, showSave, another, submit, reload } = useRewardsLookup();
   const backHref = back ?? (card ? `/r/${card.restaurant.id}` : null);
 
+  const topUpNotice = topUp && (
+    <div className={topUp === "loaded" ? "tt-rewards-notice" : "tt-muted tt-mb-2"} role="status">
+      <p className="tt-m-0">{t(topUp === "loaded" ? "cardSaldo.paid" : "cardSaldo.cancelled")}</p>
+      {topUp === "loaded" && card && (
+        <button type="button" className="tt-btn tt-btn-outline tt-btn-sm tt-mt-2" onClick={reload}>{t("cardSaldo.refresh")}</button>
+      )}
+    </div>
+  );
+
   return (
     <div className="tt-login">
       <div className="container">
@@ -38,18 +47,11 @@ export default function RewardsLookup({ back = null, terms, topUp = null }: Rewa
             {t("rewards.backToMenu")}
           </Link>
         )}
-        {topUp && (
-          <div className="tt-rewards-notice" role="status">
-            <p className="tt-m-0">{t(topUp === "loaded" ? "cardSaldo.paid" : "cardSaldo.cancelled")}</p>
-            {topUp === "loaded" && card && (
-              <button type="button" className="tt-btn tt-btn-outline tt-btn-sm tt-mt-2" onClick={reload}>{t("cardSaldo.refresh")}</button>
-            )}
-          </div>
-        )}
         {busy && !card ? (
           <RewardsSkeleton />
         ) : card ? (
           <div className="tt-login-card">
+            {topUpNotice}
             <RewardsCard card={card} locale={locale} />
             {card.saldo && terms && (
               <SaldoBalance key={card.face.printedCode} saldo={card.saldo} restaurantId={card.restaurant.id}
@@ -100,6 +102,7 @@ export default function RewardsLookup({ back = null, terms, topUp = null }: Rewa
               void submit();
             }}
           >
+            {topUpNotice}
             <h1 className="tt-serif tt-m-0 tt-mt-2 tt-mb-1">
               {t("rewards.title")}
             </h1>
