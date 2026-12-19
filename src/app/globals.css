@@ -2530,6 +2530,16 @@ a.tt-btn {
 .tt-saldo-spend .tt-field-error {
   margin: 0;
 }
+/* The terms a customer accepts before a top-up: read in place, scrolled when long. */
+.tt-saldo-terms {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: var(--tt-space-3);
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius-sm);
+  font-size: 13px;
+  white-space: pre-line;
+}
 .tt-saldo-figures {
   display: flex;
   flex-direction: column;
