@@ -1,3 +1,21 @@
+-- Saldo, PR 5c: disputes of a top-up, and refunds made in Stripe's dashboard.
+drop table if exists saldo_charge_reads cascade;
+drop table if exists saldo_clawbacks cascade;
+drop function if exists public.saldo_adopt_charge_v1(uuid);
+drop function if exists public.saldo_count_charge_read_failure_v1(uuid, uuid, int, int);
+drop function if exists public.saldo_finish_charge_read_v1(uuid, uuid, int);
+drop function if exists public.saldo_queue_charge_read_v1(text, boolean, text);
+drop function if exists public.saldo_record_dashboard_refund_v1(uuid, uuid, text, text, text, boolean, text, text, bigint, uuid);
+drop function if exists public.saldo_apply_dispute_snapshot_v1(uuid);
+drop function if exists public.saldo_release_clawback_v1(uuid, text);
+drop function if exists public.saldo_recover_shortfalls_v1(uuid);
+drop function if exists public.saldo_write_clawback_v1(uuid, text, bigint);
+drop function if exists public.saldo_check_clawback_v1() cascade;
+drop function if exists public.saldo_guard_clawback_v1() cascade;
+drop function if exists public.saldo_charge_out_v1(uuid);
+drop function if exists public.saldo_charge_returned_v1(uuid);
+drop function if exists public.saldo_lot_free_v1(uuid);
+drop function if exists public.saldo_funding_of_charge_v1(text, boolean, text);
 -- Saldo, PR 5b: refunding a top-up and settling a failed refund.
 drop table if exists saldo_refund_payouts cascade;
 drop table if exists saldo_refund_attempts cascade;

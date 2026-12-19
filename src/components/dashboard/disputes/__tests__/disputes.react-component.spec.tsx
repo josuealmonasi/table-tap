@@ -88,3 +88,16 @@ it("a case set aside for review is its own count and state, in both languages, n
     expect(history).not.toContain(locale === "es" ? "pendientes de conciliación" : "awaiting reconciliation");
   }
 });
+
+it("shows what Stripe pulled back from prepaid balances, in both languages, only when there is some", () => {
+  const saldo = { disputed: 150, frozen: 120, openShortfall: 30, refunded: 0, debited: 0, shortfall: 45, review: 1 };
+  for (const [locale, lines] of [["es", ["En disputa: MX$150.00", "Congelado en el saldo de los clientes: MX$120.00",
+    "Ya gastado, en riesgo si pierdes: MX$30.00", "Ya gastado, a cargo del restaurante: MX$45.00", "1 disputa(s) de recargas"]],
+  ["en", ["In dispute: MX$150.00", "Already spent, borne by the restaurant: MX$45.00", "1 top-up dispute(s)"]]] as const) {
+    state.locale = locale;
+    const html = renderToStaticMarkup(<Summary report={{ ...report, saldo }} />);
+    for (const line of lines) expect(html).toContain(line);
+    expect(html).not.toContain(locale === "es" ? "Devuelto desde el panel" : "Refunded from the Stripe dashboard");
+    expect(renderToStaticMarkup(<Summary report={{ ...report, saldo: null }} />)).not.toContain(locale === "es" ? "Recargas de saldo" : "balance top-ups");
+  }
+});

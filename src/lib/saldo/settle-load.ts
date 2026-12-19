@@ -4,6 +4,7 @@ import { RecoveryEvidenceError } from "@/lib/recovery/evidence-error";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { SaldoDb } from "./call";
 import { creditOnlineLoad, expireOnlineLoad } from "./loads";
+import { readQueuedCharge } from "./charge-refunds";
 import { sendSaldoRefund } from "./refund-obligation";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -47,6 +48,8 @@ export async function settleSaldoSession(session: Stripe.Checkout.Session, conte
     currency: session.currency ?? "", amountCents: session.amount_total ?? -1, paymentIntent: intent,
   });
   if (!credited.ok) throw refusedAsEvidence(credited.refusal, credited.refusal ? undefined : credited.error);
+  // A refund made in Stripe may have been reported before this credit (PR 5c).
+  await readQueuedCharge(db, client, attempt.restaurantId, attempt.fundingId);
   if (credited.data.status === "refund_due" && credited.data.obligation_id) {
     const stripe = client ?? (await import("@/lib/stripe")).stripe;
     // The obligation is durable; a failed send is retried by recovery.

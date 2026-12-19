@@ -40,6 +40,6 @@ describe.each(["mxn", "usd"])("manual refund discovery in %s", currency => {
   it("a pending refund does not enqueue success", async () => {
     const f = setup("refund.updated", "pending");
     await POST(new NextRequest("https://tabletap.test/api/webhooks/stripe/connect", { method: "POST" }));
-    expect(f.rpc).not.toHaveBeenCalled();
+    expect(f.rpc.mock.calls.map(([name]) => name)).toEqual(["saldo_queue_charge_read_v1"]);
   });
 });
