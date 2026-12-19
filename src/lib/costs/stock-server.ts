@@ -1,13 +1,15 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { everyRow } from "@/lib/paged";
 import type { Ingredient } from "./recipe-cost";
-import { WASTE_REASONS, type WasteEntry, type WasteReason } from "./usage";
+import { OVERBOUGHT_REASONS, WASTE_REASONS, type WasteEntry, type WasteReason } from "./usage";
 import { expectedOnHand, purchaseList, type IngredientMovement, type LastCount, type Suggestion } from "./stock";
 
 /** How far back what a day takes is averaged. */
 export const USE_WINDOW_DAYS = 14;
 /** How far back waste and purchases are listed. */
 export const BOOK_WINDOW_DAYS = 30;
+/** Ids go in the address of the request, which has a length limit. */
+const IDS_PER_READ = 100;
 export type StockIngredient = Ingredient & { lead_days: number };
 
 export interface CountRecord extends LastCount {
@@ -32,7 +34,7 @@ export interface StockView {
   onHand: Record<string, number | null>;
   lastCounts: Record<string, CountRecord>;
   suggestions: Suggestion[];
-  /** Net use (sales and waste) in the recent window, by ingredient id. */
+  /** What the recent window needed, by ingredient id: all that was used, less what spoiled or went unsold. */
   recent: Record<string, number>;
   coverDays: number;
   waste: WasteEntry[];
@@ -99,6 +101,20 @@ export async function readStock(restaurantId: string, now = new Date(), db = cre
   for (const m of movements) if (m.kind !== "purchase" && m.created_at >= recentSince) {
     recent.set(m.ingredient_id, (recent.get(m.ingredient_id) ?? 0) - Number(m.quantity));
   }
+  // What spoiled or went unsold left the shelf, so it stays in `expected`, but
+  // it is not a reason to buy more: take back exactly what those records used.
+  const overbought = waste.filter(w => w.created_at >= recentSince && OVERBOUGHT_REASONS.includes(w.reason)).map(w => w.id);
+  const lost = new Map<string, number>();
+  for (let n = 0; n < overbought.length; n += IDS_PER_READ) {
+    const ids = overbought.slice(n, n + IDS_PER_READ);
+    const taken = await everyRow<{ usage: Record<string, number> }>((a, b) => db.from("ingredient_consumption")
+      .select("usage").eq("restaurant_id", restaurantId).eq("source_kind", "waste").eq("active", true)
+      .in("source_id", ids).order("source_id").range(a, b), "what the waste used");
+    for (const { usage } of taken) for (const [id, quantity] of Object.entries(usage)) {
+      lost.set(id, (lost.get(id) ?? 0) - Number(quantity));
+      recent.set(id, (recent.get(id) ?? 0) + Number(quantity));
+    }
+  }
   const coverDays = Number(restaurant.data.purchase_cover_days) || 7;
 
   const bookSince = daysAgo(now, BOOK_WINDOW_DAYS);
@@ -112,7 +128,7 @@ export async function readStock(restaurantId: string, now = new Date(), db = cre
     onHand: Object.fromEntries(expected),
     lastCounts: Object.fromEntries(lastCounts),
     recent: Object.fromEntries(recent),
-    suggestions: purchaseList(typed, expected, recent, USE_WINDOW_DAYS, coverDays),
+    suggestions: purchaseList(typed, expected, recent, USE_WINDOW_DAYS, coverDays, lost),
     coverDays,
     waste: listed.slice(0, 100).map(w => ({ ...w, quantity: Number(w.quantity), cost: w.cost === null ? null : Number(w.cost) })),
     wasteByReason,

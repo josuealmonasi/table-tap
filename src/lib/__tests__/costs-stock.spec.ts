@@ -45,6 +45,12 @@ describe("what to buy", () => {
     expect(list).toEqual([expect.objectContaining({ ingredientId: "cups", onHand: null, packs: 2, urgent: false })]);
   });
 
+  it("says how much was thrown away, and never lists what was only thrown away", () => {
+    const recent = new Map([["milk", 9000], ["coffee", 0]]);
+    const list = purchaseList(ingredients, new Map([["milk", 0], ["coffee", 0]]), recent, 14, 7, new Map([["milk", 3000], ["coffee", 500]]));
+    expect(list).toEqual([expect.objectContaining({ ingredientId: "milk", wastedPercent: 25 })]);
+  });
+
   it("buys nothing when the shelf already holds enough", () => {
     expect(purchaseList(ingredients, new Map([["milk", 20000]]), new Map([["milk", 14000]]), 14, 7)).toEqual([]);
   });

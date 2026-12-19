@@ -1539,12 +1539,16 @@ on the costs screen, and one screen for the whole team:
   valuation. Never counted, the shelf estimate is unknown. New counts use a serial cutoff; older counts retain their date boundary.
   The upgrade freezes legacy rows using the recipe still available then; it
   cannot recover recipes already overwritten before the upgrade.
-- **What to buy**: what a day took over the last 14 days, times the
+- **What to buy**: what a day needed over the last 14 days, times the
   supplier's delivery days plus the days the restaurant buys for (7 unless it
   says otherwise), less what the shelf should hold, rounded up to whole packs
   and grouped by supplier, each list ready to copy into a message. One that
   runs out before a delivery ordered today would arrive says "Pídelo hoy"; one
-  never counted is listed as though the shelf were empty, and says so.
+  never counted is listed as though the shelf were empty, and says so. Sales,
+  kitchen mistakes and staff meals count as need. What spoiled or went unsold
+  does not, because buying for it again repeats the loss; each line shows it as
+  a share of all that left the shelf. It still lowers what the shelf should
+  hold. A returned dish was already counted by its sale.
 
 The tables are server-only — revoked from `anon` and `authenticated`, read and
 written with the secret key scoped to the restaurant — and every read the
@@ -4298,9 +4302,9 @@ the adder's staff row until the insert commits, so a demotion in between makes
 the add refuse.
 
 Products qualify as low at or below the restaurant's stock threshold. Product
-use is the past 14 days of paid, noncancelled orders and recorded product
-waste. Ingredients use the stock screen's purchase suggestions and net use
-from sales and waste. Each section ranks items by estimated days remaining
+use is the past 14 days of paid, noncancelled orders, kitchen mistakes and
+staff meals. Ingredients use the stock screen's purchase suggestions and the
+same use. Neither counts what spoiled or went unsold. Each section ranks items by estimated days remaining
 and gives a buy-by date one day before projected depletion, rounded down and
 clamped to today. Days remaining are clamped at zero even if an estimate shows
 a negative balance. An ingredient without a count shows an unknown balance.
