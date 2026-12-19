@@ -4,6 +4,7 @@ import { useT } from "@/lib/i18n/context";
 import type { Standing } from "@/lib/loyalty/standing";
 import type { CardFace } from "@/lib/loyalty/face";
 import type { QrGrid } from "@/lib/loyalty/qr-grid";
+import type { CardSaldo } from "@/lib/saldo/card-balance";
 import { nextStep } from "@/lib/loyalty/next-step";
 import { dateLocale } from "@/lib/format";
 import LadderSteps from "@/components/loyalty/LadderSteps.react-component";
@@ -31,6 +32,8 @@ export interface CardStanding {
   view?: string;
   /** Present only when a wallet is configured and the restaurant offers it. */
   wallet?: { apple: boolean; google: boolean };
+  /** Present only with a Saldo balance, or where one can be started. */
+  saldo?: CardSaldo;
 }
 
 interface RewardsCardProps {

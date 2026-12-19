@@ -16,6 +16,7 @@ import { ladderOf, sameLadder } from "@/lib/loyalty/ladder";
 import { walletOffer } from "@/lib/loyalty/wallet/card";
 import { anyWallet } from "@/lib/loyalty/wallet/config";
 import { saldoBlocksCardDelete } from "@/lib/saldo/delete-refusal";
+import { cardSaldo } from "@/lib/saldo/card-balance";
 
 export const runtime = "nodejs";
 
@@ -86,6 +87,12 @@ export async function POST(req: NextRequest) {
   // Which wallets the diner may add the card to: absent unless the deployment
   // has the credentials and the restaurant switched them on.
   const wallet = await walletOffer(card.restaurant_id);
+  // A balance that cannot be read is an error, never "no balance".
+  const saldo = await cardSaldo(db, card.restaurant_id, card.id).catch(() => undefined);
+  if (saldo === undefined) {
+    console.error("rewards: card balance read failed");
+    return await apiError("apiErr.generic", 500);
+  }
   const secret = readOwnerSecret(req, currentCode, card.id);
   const owned = matchesOwnerSecret(secret, card.owner_secret_hash);
   const view = handle && typeof body?.view === "string" ? body.view : crypto.randomUUID().replaceAll("-", "");
@@ -113,6 +120,7 @@ export async function POST(req: NextRequest) {
     lastVisit: lastVisit.data?.visit_day ?? null,
     redeemed: (spent.data ?? []).map(r => ({ day: r.created_at.slice(0, 10), reward: r.reward })),
     ...(anyWallet(wallet) ? { wallet } : {}),
+    ...(saldo ? { saldo } : {}),
   });
   // Phones with the original rewards-only cookie can edit from this screen.
   const viewed = { id: card.id, digest: codeDigest(currentCode) };
