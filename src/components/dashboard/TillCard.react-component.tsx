@@ -42,6 +42,7 @@ export default function TillCard({ till, currency }: { till: Till; currency: str
             <span>
               {t("till.card")} <strong>{formatMoney(till.card, currency)}</strong>
             </span>
+            {till.saldo > 0 && <span>{t("till.saldo")} <strong>{formatMoney(till.saldo, currency)}</strong></span>}
           </div>
         </div>
       )}

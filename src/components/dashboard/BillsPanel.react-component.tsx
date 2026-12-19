@@ -61,6 +61,7 @@ export default function BillsPanel({
   canCollectInParts,
   canDiscount,
   canChargeAccount,
+  canOfferSaldo,
   askedToPay,
   loyalty = false,
   children,
@@ -83,6 +84,7 @@ export default function BillsPanel({
   canDiscount: boolean;
   /** The plan carries customer accounts: a bill can go on one. */
   canChargeAccount: boolean;
+  canOfferSaldo?: boolean;
   /** Tables that asked for the bill and are waiting for somebody to come. */
   askedToPay: string[];
   /** The restaurant takes visit-card stamps right now: plan and program both. */
@@ -324,6 +326,7 @@ export default function BillsPanel({
           canCollectInParts={canCollectInParts}
           canDiscount={canDiscount}
           canChargeAccount={canChargeAccount}
+          canOfferSaldo={canOfferSaldo}
           onClose={() => setSettling(null)}
           onSettled={() => {
             setRefreshingBills(prev => new Set(prev).add(settling.tableId ?? settling.key));

@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 vi.stubGlobal("React", React);
+vi.mock("server-only", () => ({}));
 const state = vi.hoisted(() => ({ frozen: false, pos: false, role: "cashier" }));
 vi.mock("@/lib/membership", () => ({ getMembership: async () => ({ role: state.role, restaurant: { id: "r", currency: "MXN" } }),
   getMember: async () => ({ user: { id: "u" }, membership: { role: state.role, restaurant: { id: "r", currency: "MXN" } } }),
