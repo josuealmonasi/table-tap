@@ -42,6 +42,25 @@ describe("a cancelled order never reaches the kitchen printer (sweep 4, finding 
     expect((await fetchCopy(advertised)).status).toBe(404);
     expect(state.jobs[0].claimed_at).toBeNull();
   });
+  it("is refused when the cancellation lands while the ticket is being read", async () => {
+    state.beforeClaim = () => { state.jobs[0].order_status = "cancelled"; };
+    expect((await fetchCopy(A)).status).toBe(404);
+    expect(state.jobs[0].claimed_at).toBeNull();
+  });
+});
+
+describe("an unpaid card checkout never reaches the kitchen printer", () => {
+  beforeEach(() => { state.jobs[0].order_status = "pending_payment"; });
+  it("is not queued by a reprint", async () => {
+    expect(await (await queueCopy()).json()).toEqual({ queued: false });
+    expect(state.jobs[0].delivery_token).toBe(A);
+  });
+  it("is neither offered nor handed over, and prints once paid", async () => {
+    expect((await (await POST(request(), ctx)).json()).jobToken).toBe(B);
+    expect((await fetchCopy(A)).status).toBe(404);
+    state.jobs[0].order_status = "received";
+    expect((await fetchCopy(A)).status).toBe(200);
+  });
 });
 
 describe("CloudPRNT delivery identity", () => {
@@ -205,7 +224,8 @@ const read = (file: string) => readFileSync(file, "utf8");
 
 it("a printer's allowance is its own: counted per restaurant after the token is verified", () => {
   const route = read("src/app/api/print/cloudprnt/[token]/route.ts");
-  expect(route).toContain("cloudprnt:printer:${printer.restaurantId}");
+  expect(route).toContain("cloudprnt:${use}:${printer.restaurantId}");
+  expect(route).toContain('printerFor((await ctx.params).token, "confirm")');
   expect(route).not.toMatch(/cloudprnt:\$\{clientKey/);
   expect(route.indexOf("printerForToken(token)")).toBeLessThan(route.indexOf("isRateLimited("));
 });

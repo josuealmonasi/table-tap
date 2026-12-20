@@ -44,9 +44,6 @@ class Query implements PromiseLike<Result> {
   update(values: Record<string, unknown>) { this.values = values; return this; }
   async maybeSingle(): Promise<Result> { return this.execute(); }
   private execute(): Result {
-    if (this.values?.claimed_at && state.beforeClaim) {
-      const race = state.beforeClaim; state.beforeClaim = null; race();
-    }
     if (this.values && state.failWrite) return { data: null, error: { message: "write failed" } };
     const rows: Record<string, unknown>[] = this.table === "print_jobs" ? state.jobs
       : this.table === "restaurants" ? [{ id: "r1", print_token: TOKEN, name: "Bistro", timezone: "UTC" }]
@@ -72,7 +69,16 @@ export const database = {
   from: (table: string) => new Query(table),
   async rpc(name: string, args: { p_restaurant: string; p_order?: string; p_delivery?: string }) {
     if (state.failWrite) return { data: null, error: { message: "write failed" } };
+    if (name === "claim_kitchen_print_v1" && state.beforeClaim) {
+      const race = state.beforeClaim; state.beforeClaim = null; race();
+    }
     const jobs = state.jobs.filter(row => row.restaurant_id === args.p_restaurant);
+    const printable = (row: PrintJob) => !["cancelled", "pending_payment"].includes(String(row.order_status));
+    if (name === "claim_kitchen_print_v1") {
+      const found = jobs.find(row => row.delivery_token === args.p_delivery && row.printed_at === null && printable(row));
+      if (found) Object.assign(found, { claimed_at: new Date().toISOString(), claim_failure_recorded: false });
+      return { data: Boolean(found), error: null };
+    }
     if (name === "record_print_failure_v1") {
       const found = jobs.find(row => row.delivery_token === args.p_delivery &&
         row.printed_at === null && row.claimed_at !== null && !row.claim_failure_recorded);
@@ -85,7 +91,7 @@ export const database = {
     }
     if (name !== "rearm_kitchen_print_v2") return { data: null, error: { message: "unknown RPC" } };
     const found = jobs.find(row => row.order_id === args.p_order);
-    if (!found || found.order_status === "cancelled") return { data: false, error: null };
+    if (!found || !printable(found)) return { data: false, error: null };
     Object.assign(found, { delivery_token: randomUUID(), created_at: new Date().toISOString(),
       claimed_at: null, printed_at: null, consecutive_failures: 0, claim_failure_recorded: false });
     return { data: true, error: null };

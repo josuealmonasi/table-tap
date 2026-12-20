@@ -3417,12 +3417,13 @@ alter table print_jobs enable row level security;
 revoke all on print_jobs from anon, authenticated;
 
 -- Serialize reprints with cancellation at the order row. A fresh generation
--- keeps an old printer confirmation from closing the newly queued copy.
+-- keeps an old printer confirmation from closing the newly queued copy. A card
+-- checkout still waiting for its payment is not work for the kitchen either.
 create or replace function public.rearm_kitchen_print_v1(p_restaurant uuid, p_order uuid)
 returns boolean language plpgsql security invoker set search_path = '' as $$
 begin
   perform 1 from public.orders
-    where id = p_order and restaurant_id = p_restaurant and status <> 'cancelled'
+    where id = p_order and restaurant_id = p_restaurant and status not in ('cancelled', 'pending_payment')
     for update;
   if not found then return false; end if;
   if not exists (select 1 from public.restaurants where id = p_restaurant and print_token is not null) then
@@ -3454,6 +3455,28 @@ end;
 $$;
 revoke all on function public.rearm_kitchen_print_v2(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.rearm_kitchen_print_v2(uuid, uuid) to service_role;
+
+-- Hand one copy to the printer. The order row is locked first, as cancelling
+-- and reprinting do, so a cancellation already saved never reaches the paper.
+create or replace function public.claim_kitchen_print_v1(p_restaurant uuid, p_delivery uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare v_order uuid;
+begin
+  select j.order_id into v_order from public.print_jobs j
+    where j.restaurant_id = p_restaurant and j.delivery_token = p_delivery and j.printed_at is null;
+  if not found then return false; end if;
+  perform 1 from public.orders
+    where id = v_order and restaurant_id = p_restaurant and status not in ('cancelled', 'pending_payment')
+    for update;
+  if not found then return false; end if;
+  -- A reprint may have replaced this copy while the order was awaited.
+  update public.print_jobs set claimed_at = clock_timestamp(), claim_failure_recorded = false
+    where restaurant_id = p_restaurant and delivery_token = p_delivery and printed_at is null;
+  return found;
+end;
+$$;
+revoke all on function public.claim_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.claim_kitchen_print_v1(uuid, uuid) to service_role;
 
 -- Count a failed fetch once. Keep the claim so a success from another printer
 -- that fetched this same copy can still close it.

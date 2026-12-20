@@ -445,6 +445,7 @@ drop trigger if exists loyalty_card_digest on public.loyalty_cards;
 -- Dropping the cards also drops their per-card stop-token index.
 drop table if exists loyalty_cards       cascade;
 drop table if exists loyalty_programs    cascade;
+drop function if exists public.claim_kitchen_print_v1(uuid, uuid);
 drop function if exists public.record_print_failure_v1(uuid, uuid);
 drop function if exists public.rearm_kitchen_print_v2(uuid, uuid);
 drop function if exists public.rearm_kitchen_print_v1(uuid, uuid) cascade;

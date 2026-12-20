@@ -95,7 +95,7 @@ describe("PR1 schema review regressions", () => {
 
 it("serializes kitchen reprints with cancellation and keeps the RPC server-only", () => {
   const writer = definition(schema, "rearm_kitchen_print_v1");
-  expect(writer).toMatch(/where id = p_order and restaurant_id = p_restaurant and status <> 'cancelled'\s+for update;\s+if not found then return false; end if;/);
+  expect(writer).toMatch(/where id = p_order and restaurant_id = p_restaurant and status not in \('cancelled', 'pending_payment'\)\s+for update;\s+if not found then return false; end if;/);
   expect(writer.indexOf("for update")).toBeLessThan(writer.indexOf("insert into public.print_jobs"));
   expect(writer).toContain("delivery_token = excluded.delivery_token");
   expect(schema).toContain("revoke all on function public.rearm_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;");
@@ -109,7 +109,7 @@ it("keeps CloudPRNT failure tracking atomic, scoped and server-only", () => {
   const rearm = definition(schema, "rearm_kitchen_print_v2");
   expect(rearm).toContain("public.rearm_kitchen_print_v1(p_restaurant, p_order)");
   expect(rearm).toContain("consecutive_failures = 0, claim_failure_recorded = false");
-  for (const name of ["record_print_failure_v1", "rearm_kitchen_print_v2"]) {
+  for (const name of ["record_print_failure_v1", "rearm_kitchen_print_v2", "claim_kitchen_print_v1"]) {
     expect(definition(schema, name)).toContain("security invoker");
     expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid) from public, anon, authenticated;`);
     expect(schema).toContain(`grant execute on function public.${name}(uuid, uuid) to service_role;`);

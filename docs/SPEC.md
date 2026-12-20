@@ -2236,6 +2236,12 @@ the next ticket. A successful DELETE closes only that token after it was
 fetched, so a late confirmation cannot close a reprint. Printers must support
 echoing the advertised job token on GET and DELETE.
 
+Kitchen paper is only for an order the kitchen may cook: a cancelled order, or
+a card checkout still waiting for its payment, is never queued by a reprint,
+offered or handed over. The GET claims its copy under the order's row lock
+(`claim_kitchen_print_v1`), so a cancellation already saved prints nothing.
+Confirmations have their own rate-limit allowance, apart from polling.
+
 A failed DELETE keeps the ticket pending. After every three consecutive
 failures the ticket goes to the back of its restaurant's queue, allowing
 newer tickets to print first. A successful confirmation or a manual reprint
