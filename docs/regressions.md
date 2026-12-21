@@ -10213,3 +10213,16 @@ which is safe. But a retry turned away before the server looked for the first on
 press sent a new top-up on top of one that may have gone through. Now only a
 refusal given after that look-up ends the retry. Found in review, with Saldo off
 everywhere. Caught by `saldo-load.react-component.spec.tsx`.
+
+## Kitchen paper for an order nobody had paid for (2026-12-20)
+
+"Print in kitchen" refused a cancelled order but accepted a card checkout still
+waiting for its payment, so the kitchen could cook it. A cancellation saved just
+after the printer read the order still came out, because the read and the claim
+were separate steps. And a printer's confirmations shared its polling allowance:
+one turned away left a printed ticket in the queue, to print again. Reprinting,
+offering and claiming now refuse both states, the claim under the order's lock
+(`claim_kitchen_print_v1`), and confirmations have an allowance of their own.
+Found by a review on 2026-12-01 whose findings were never picked up. Caught by
+`cloudprnt-delivery.spec.ts` and the `pnpm sql` case
+`kitchen_paper_needs_a_live_paid_for_order`.

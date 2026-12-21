@@ -59,4 +59,35 @@ export const kitchenCases = [
     await db.query("update orders set status = 'received' where id = $1", [pending]);
     assert.equal(await jobs(pending), 1);
   }],
+  ["kitchen_paper_needs_a_live_paid_for_order", async db => {
+    const { id: tenant } = await restaurant(db, { print: true });
+    const { id: other } = await restaurant(db);
+    await db.query("update restaurants set print_token = $2 where id = $1", [tenant, `sql-${tenant}`]);
+    const set = (id, status) => db.query("update orders set status = $2 where id = $1", [id, status]);
+    const job = id => row(db, "select delivery_token, claimed_at, printed_at from print_jobs where order_id = $1", [id]);
+    const claim = (token, place = tenant) => value(db, "select claim_kitchen_print_v1($1, $2) as value", [place, token]);
+    const reprint = id => value(db, "select rearm_kitchen_print_v2($1, $2) as value", [tenant, id]);
+
+    const sale = await order(db, tenant, { status: "pending_payment" });
+    const cancelled = await order(db, tenant);
+    await db.query("insert into print_jobs (restaurant_id, order_id) values ($1, $2)", [tenant, sale]);
+    await set(cancelled, "cancelled");
+    for (const id of [sale, cancelled]) {
+      const { delivery_token: token } = await job(id);
+      assert.equal(await reprint(id), false);
+      assert.equal(await claim(token), false);
+      assert.deepEqual(await job(id), { delivery_token: token, claimed_at: null, printed_at: null });
+    }
+    const { delivery_token: first } = await job(sale);
+    await set(sale, "received");
+    assert.equal(await claim(first, other), false);
+    assert.equal(await claim(first), true);
+    assert.equal(await claim(first), true);
+    assert.equal(await reprint(sale), true);
+    assert.equal(await claim(first), false);
+    const { delivery_token: second } = await job(sale);
+    assert.equal(await claim(second), true);
+    await db.query("update print_jobs set printed_at = now() where order_id = $1", [sale]);
+    assert.equal(await claim(second), false);
+  }],
 ];
