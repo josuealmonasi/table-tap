@@ -1,12 +1,13 @@
 import { dateLocale, formatTicketTotal } from "@/lib/format";
 import { orderCode } from "@/lib/order-code";
 import { messagesFor, translate, type Locale } from "@/lib/i18n";
-import type { InvoiceOrder, readInvoiceDetail } from "@/lib/facturas/reads";
+import type { InvoiceCandidate } from "@/lib/facturas/match";
+import type { readInvoiceDetail } from "@/lib/facturas/reads";
 import InvoiceActions from "./InvoiceActions.react-component";
 
 interface Props {
   detail: NonNullable<Awaited<ReturnType<typeof readInvoiceDetail>>>;
-  candidates: InvoiceOrder[];
+  candidates: InvoiceCandidate[];
   query: string;
   zone: string;
   page: number;
@@ -78,7 +79,7 @@ export default function InvoiceDetail({ detail, candidates, query, zone, locale,
       </form>}
     </section>
     <InvoiceActions key={request.id} requestId={request.id} status={request.status}
-      files={files} hasOrders={orders.length > 0} candidates={candidates} zone={zone} />
+      files={files} hasOrders={orders.length > 0} candidates={candidates} codes={query} zone={zone} />
     <section className="tt-section tt-facturas-stack">
       <h2>{t("facturasStaff.events")}</h2>
       {events.length ? <ul className="tt-facturas-list">

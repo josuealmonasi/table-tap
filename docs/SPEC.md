@@ -4346,6 +4346,10 @@ returns the restaurant name, printed folio, local settlement date, order
 total, currency, and whether the online window is open. Only the server
 signs tokens, which bind one restaurant and the receipt's ordered order ids.
 Both routes are rate limited and send private, non-cacheable responses.
+Manual requests and signed tickets have separate allowances per restaurant, so
+typed requests cannot use up what ticket holders need. The online window shown
+is the one `cfdi_submit_v1` applies: both read `cfdi_sale_month_v1`, and a
+purchase with no single ledger month stays open and goes to review.
 
 Paid receipts link to `/r/[restaurantId]/factura` from the diner receipt
 prompt, PDF, and email. The signed link resolves the purchase before showing
@@ -4464,8 +4468,10 @@ search share a separate allowance. Refused API callers have an IP quota.
 The inbox filters requests by status and flags those requiring review. The
 detail shows fiscal identity while retained, the submitted reference,
 matched orders and the latest request events first. A staff member can search
-for settled orders using printed order or payment codes and select which
-orders to match. The match RPC checks the real purchase and the cutoff.
+for settled orders using whole printed order or payment codes and select which
+orders to match. The browser gets a reference that only works for that request,
+never an order's id, because the id also opens the customer's receipt and
+tracker (`src/lib/facturas/match.ts`). The match RPC checks the real purchase and the cutoff.
 Start, issue and reject use the transition RPC. Rejections require a reason.
 Issuing requires both validated documents, matched orders and a fiscal UUID
 that matches the stamp in the uploaded XML.

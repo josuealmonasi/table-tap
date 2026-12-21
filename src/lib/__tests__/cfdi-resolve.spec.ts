@@ -21,12 +21,14 @@ describe("public CFDI ticket resolution", () => {
     total: string; created_at: string; offline_at: string | null }[];
   let reads: Record<string, { data: unknown; error: { message: string } | null }>;
   let filters: unknown[][];
+  let month: string | null;
 
   beforeEach(() => {
     vi.stubEnv("SUPABASE_SECRET_KEY", "cfdi-resolve-test");
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-01T05:59:59Z"));
-    rpc.mockReset().mockResolvedValue({ data: 1, error: null });
+    month = "2026-11-01";
+    rpc.mockReset().mockImplementation(async name => ({ data: name === "cfdi_sale_month_v1" ? month : 1, error: null }));
     orders = orderIds.map((id, index) => ({ id, paid: true, written_off: false, status: "completed",
       currency: "MXN", total: index ? "20.20" : "10.11", created_at: "2026-10-15T00:00:00Z", offline_at: null }));
     reads = {
@@ -82,17 +84,24 @@ describe("public CFDI ticket resolution", () => {
     ]);
     vi.setSystemTime(new Date("2026-12-01T06:00:00Z"));
     expect(await (await request({ ticketToken: ticketToken() })).json()).toMatchObject({ intakeOpen: false });
+    expect(rpc).toHaveBeenCalledWith("cfdi_sale_month_v1", { p_restaurant: restaurantId, p_orders: orderIds, p_zone: "America/Mexico_City" });
   });
 
-  it("falls back to direct payment, offline and order times with the earliest order controlling the cutoff", async () => {
+  it("stays open where the submission would take it for review", async () => {
+    month = null;
+    vi.setSystemTime(new Date("2027-02-01T12:00:00Z"));
+    expect(await (await request({ ticketToken: ticketToken() })).json()).toMatchObject({ intakeOpen: true });
+  });
+
+  it("falls back to direct payment, offline and order times dating the purchase by its earliest order", async () => {
     reads.payment_allocations.data = [];
     reads.payments.data = [{ order_id: orderIds[0], created_at: "2026-11-05T06:00:00Z" }];
     orders[1].offline_at = "2026-11-02T06:00:00Z";
     expect(await (await request({ ticketToken: ticketToken() })).json())
-      .toMatchObject({ purchaseDate: "2026-11-02", intakeOpen: true });
+      .toMatchObject({ purchaseDate: "2026-11-02" });
     orders[1].offline_at = null;
     expect(await (await request({ ticketToken: ticketToken() })).json())
-      .toMatchObject({ purchaseDate: "2026-10-14", intakeOpen: false });
+      .toMatchObject({ purchaseDate: "2026-10-14" });
   });
 
   it("never reads purchases for an unsigned ticket or a limited caller", async () => {
@@ -112,7 +121,7 @@ describe("public CFDI ticket resolution", () => {
     expect(await res.json()).toEqual({ error: en.apiErr.facturas.notFound });
   });
 
-  it.each([{ paid: false }, { written_off: true }, { status: "cancelled" }, { status: "pending_payment" }])(
+  it.each([{ paid: false }, { written_off: true }, { status: "cancelled" }, { status: "pending_payment" }, { total: "0.00" }])(
     "returns no purchase context for ineligible orders %o", async change => {
       Object.assign(orders[0], change);
       const res = await request({ ticketToken: ticketToken() });

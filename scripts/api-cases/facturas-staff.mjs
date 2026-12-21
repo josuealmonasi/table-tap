@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 const API = "/api/facturas/staff";
 const BUCKET = "cfdi-files";
@@ -21,6 +21,10 @@ function invoicePdf() {
   return pdf + `xref\n0 4\n0000000000 65535 f \n${offsets.join("")}`
     + `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 }
+
+// The page offers an order by an opaque reference; built here as src/lib/facturas/match.ts builds it.
+const matchRef = () => createHmac("sha256", process.env.SUPABASE_SECRET_KEY)
+  .update(`cfdi-match-v1|${requestId}|${orderId}`).digest("base64url");
 
 const stampedXml = uuid => `<?xml version="1.0"?>
 <cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4">
@@ -118,12 +122,14 @@ export function facturasStaffCases() {
     { name: "Invoice: owner cannot start another tenant’s request", as: "owner", method: "POST", path: transition,
       arrange: arrangeForeignRequest, body: start, expect: [404] },
     { name: "Invoice: owner matches an order", as: "owner", method: "POST", path: match,
-      arrange, body: { requestId, orderIds: [orderId] }, expect: [200],
+      arrange, body: () => ({ requestId, codes: `ORD-${orderId.slice(0, 6)}`, refs: [matchRef()] }), expect: [200],
       check: async (d, f) => {
         const { data, error } = await f.admin.from("cfdi_claims").select("order_id")
           .eq("restaurant_id", f.restaurant.id).eq("request_id", requestId).single();
         return !error && d.ok === true && data.order_id === orderId || "order was not claimed";
       } },
+    { name: "Invoice: an order id is not a choice the page offered", as: "owner", method: "POST", path: match,
+      arrange, body: { requestId, codes: `ORD-${orderId.slice(0, 6)}`, refs: [orderId] }, expect: [404] },
     { name: "Invoice: cannot issue without files", as: "owner", method: "POST", path: transition,
       arrange: started, body: issue, expect: [409], expectError: /PDF.*XML/ },
     { name: "Invoice: owner rejects and releases the claim", as: "owner", method: "POST", path: transition,

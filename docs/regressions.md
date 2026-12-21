@@ -10226,3 +10226,15 @@ offering and claiming now refuse both states, the claim under the order's lock
 Found by a review on 2026-12-01 whose findings were never picked up. Caught by
 `cloudprnt-delivery.spec.ts` and the `pnpm sql` case
 `kitchen_paper_needs_a_live_paid_for_order`.
+
+## An invoice fix that was written and never shipped (2026-12-20)
+
+The last review of Facturas before launch listed faults whose fix was committed
+in a temporary folder, and the folder was cleared before anyone pushed it. The
+accountant's search accepted part of a code, so `ORD-3` listed unrelated sales,
+and the page carried the orders' ids, which also open a customer's receipt and
+tracker. Typed requests shared the signed tickets' allowance and could use it
+up. And a MX$0 order, or a purchase paid across two months, was told one thing
+on opening the link and another on sending the form. Caught by
+`cfdi-staff.react-component.spec.tsx`, `cfdi-requests.spec.ts` and
+`cfdi-resolve.spec.ts`.
