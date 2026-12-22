@@ -9359,6 +9359,19 @@ a.tt-user-plan:hover {
 .tt-landing-emoji {
   font-size: 48px;
 }
+.tt-landing-terminal {
+  margin: var(--tt-space-5) 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.tt-terminal-steps {
+  display: grid;
+  gap: var(--tt-space-2);
+  margin: 0 0 var(--tt-space-3);
+  padding-left: var(--tt-space-5);
+  font-size: 14px;
+  line-height: 1.5;
+}
 .tt-landing-hint {
   font-size: 13px;
   margin-top: var(--tt-space-5);

@@ -196,6 +196,7 @@ export default function PlanTiers({
                 {/* Caja takes no card through us — its card sales are on the
                     restaurant's own terminal — so Stripe's fee is not its to pay. */}
                 {can(tier, "onlineOrdering") && <li className="tt-muted">{t("plan.stripeFee")}</li>}
+                {can(tier, "pos") && <li className="tt-save">{t("plan.ownTerminal")}</li>}
               </ul>
 
               <ul className="tt-tier-list">

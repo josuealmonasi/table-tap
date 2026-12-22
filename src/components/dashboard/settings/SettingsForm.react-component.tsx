@@ -10,6 +10,7 @@ import type { Role } from "@/lib/membership";
 import { useSettings } from "@/hooks/useSettings";
 import { parseStockEmail } from "@/lib/stock-email/settings";
 import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import OwnTerminalCard from "./OwnTerminalCard.react-component";
 import PaymentsCard from "./PaymentsCard.react-component";
 import CoverCard from "./CoverCard.react-component";
 import InventoryCard from "./InventoryCard.react-component";
@@ -36,6 +37,10 @@ interface SettingsFormProps {
   deferredPayAllowed?: boolean;
   /** The cheapest plan with pay-later, when this one lacks it. */
   deferredPayUnlocksWith?: string | null;
+  /** Whether the plan has the register, for sales on the restaurant's own terminal. */
+  registerAllowed?: boolean;
+  /** The cheapest plan with the register, when this one lacks it. */
+  registerUnlocksWith?: string;
   /** Whether the plan includes counting stock. */
   inventoryAllowed?: boolean;
   costsAllowed?: boolean;
@@ -64,6 +69,8 @@ export default function SettingsForm({
   fiscal,
   deferredPayAllowed = false,
   deferredPayUnlocksWith = null,
+  registerAllowed = false,
+  registerUnlocksWith = "caja",
   inventoryAllowed = false,
   costsAllowed = false,
   cardsEnabled = false,
@@ -170,6 +177,7 @@ export default function SettingsForm({
               <LogoCard restaurant={restaurant} />
               <CoverCard restaurant={restaurant} />
               <PaymentsCard />
+              <OwnTerminalCard registerAllowed={registerAllowed} tablesAllowed={deferredPayAllowed} unlocksWith={registerUnlocksWith} />
               <DigestRecipientsCard />
             </div>
           </>
