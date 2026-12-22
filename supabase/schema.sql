@@ -3365,6 +3365,14 @@ alter table restaurants add column if not exists auto_print_kitchen boolean not 
 -- as a reprint from Orders.
 alter table restaurants add column if not exists print_ticket_at_till boolean not null default false;
 
+-- Whether customers ask for their invoice (CFDI) on TableTap. Off, tickets
+-- carry no link and the page sends them to the restaurant, with this contact.
+alter table restaurants add column if not exists factura_requests_enabled boolean not null default true;
+alter table restaurants add column if not exists factura_contact text;
+alter table restaurants drop constraint if exists restaurants_factura_contact_check;
+alter table restaurants add constraint restaurants_factura_contact_check
+  check (factura_contact is null or char_length(factura_contact) between 1 and 160);
+
 -- Products that need no preparation: a bottled drink, a bag of coffee, a
 -- packaged snack. The cashier takes them off the shelf and puts them in the
 -- customer's hand, so there is nothing for a cook to make and nothing to wait

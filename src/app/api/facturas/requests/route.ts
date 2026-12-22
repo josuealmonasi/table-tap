@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { cfdiError, cfdiJson } from "@/lib/cfdi-response";
 import { cfdiSubmitArgs } from "@/lib/cfdi-submit";
+import { readFacturaIntake } from "@/lib/facturas/intake";
 import { jsonBody } from "@/lib/json-body";
 import { isRateLimited, isRoomLimited } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -24,7 +25,10 @@ export async function POST(req: NextRequest): Promise<Response> {
       return cfdiError("apiErr.tooManyRequests", 429);
     }
 
-    const { data, error } = await createAdminClient().rpc("cfdi_submit_v1", {
+    const db = createAdminClient();
+    // A form opened before the restaurant switched requests off.
+    if ((await readFacturaIntake(db, args.p_restaurant))?.open === false) return cfdiError("apiErr.facturas.elsewhere", 409);
+    const { data, error } = await db.rpc("cfdi_submit_v1", {
       p_restaurant: args.p_restaurant, p_source: args.p_source, p_order_ids: args.p_order_ids,
       p_folio: args.p_folio, p_purchase_date: args.p_purchase_date, p_amount: args.p_amount,
       p_currency: args.p_currency, p_rfc: args.p_rfc, p_legal_name: args.p_legal_name,

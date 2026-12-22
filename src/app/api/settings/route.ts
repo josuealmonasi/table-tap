@@ -1,4 +1,5 @@
 import { FISCAL_KEYS, isFiscalField, normalizeFiscalSettings } from "@/lib/fiscal-settings";
+import { FACTURA_CONTACT_MAX } from "@/lib/facturas/intake";
 import { isTicketFont } from "@/lib/ticket-font-ids";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { NextRequest, NextResponse } from "next/server";
@@ -42,6 +43,8 @@ const OWNER_FIELDS = new Set([
   "badges_enabled",
   "deals_tab_enabled",
   "split_enabled",
+  "factura_requests_enabled",
+  "factura_contact",
   "low_stock_alerts_enabled",
   "low_stock_threshold",
   "auto_print_kitchen",
@@ -66,6 +69,8 @@ const MANAGER_FIELDS = new Set([
   // How a table settles up is the floor's business, and the manager is who the
   // floor asks when a party wants it turned off for the night.
   "split_enabled",
+  "factura_requests_enabled",
+  "factura_contact",
   // A manager runs the floor, and the kitchen printer is floor equipment.
   "auto_print_kitchen",
   // The till's paper is floor equipment too.
@@ -120,6 +125,17 @@ export async function POST(req: NextRequest) {
   const fiscalError = normalizeFiscalSettings(update);
   if (fiscalError) return await apiError(fiscalError, 400);
   if ("ticket_font" in update && !isTicketFont(update.ticket_font)) return await apiError("apiErr.invalidRequest", 400);
+
+  if ("factura_requests_enabled" in update && typeof update.factura_requests_enabled !== "boolean") {
+    return await apiError("apiErr.invalidRequest", 400);
+  }
+  if ("factura_contact" in update) {
+    const contact = typeof update.factura_contact === "string" ? update.factura_contact.trim() : update.factura_contact;
+    if (contact !== null && (typeof contact !== "string" || [...contact].length > FACTURA_CONTACT_MAX || contact.includes("\0"))) {
+      return await apiError("apiErr.invalidRequest", 400);
+    }
+    update.factura_contact = contact || null;
+  }
 
   // Letting the food out before it is paid for comes with the plan. Checked
   // when switching it on and not off: someone downgrading has to be able to
