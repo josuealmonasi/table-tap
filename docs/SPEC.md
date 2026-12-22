@@ -1399,8 +1399,9 @@ the same import fed a template kept in the copy (`menuImport.cafeCsv`), so it
 is in the owner's language and doubles as the file to download.
 
 The owner's home opens with "Para empezar" until it is done: a menu with
-dishes, tables, Stripe taking cards, and — optional — a printer and a team
-(`src/lib/setup-steps.ts`). Each step is read from what the restaurant has,
+dishes, tables, Stripe taking cards, and — optional — the restaurant's own card
+terminal ("Pagar al final" switched on, on plans that have it), a printer and a
+team (`src/lib/setup-steps.ts`). Each step is read from what the restaurant has,
 never ticked, and links to the screen that does it. The owner may hide it in
 their browser.
 
@@ -1857,6 +1858,14 @@ to know what should reach the bank and when.
   A same-day void reverses its amount and fee; a later refund reverses the
   gross amount. A same-day void after sign-off carries the net return using
   that mark's fee rate without rewriting its original expected amount.
+
+- **Said where the owner decides** (2026-12-22): keeping their terminal costs
+  them nothing with us, and every place that sells paying online says so too:
+  the plan cards of every tier with the till, the start page, the setup list,
+  and Settings → "Tu propia terminal" beside the Stripe card, with the steps
+  to record those sales. Carta has no till, so there it names the plan that
+  does. Stripe stays a required step of the setup: diners choose, on the
+  bill, between paying online and at the table, by cash or card.
 
 Sending the amount to the terminal itself waits for a provider choice.
 

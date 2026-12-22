@@ -30,6 +30,12 @@ export default async function SettingsPage() {
     ? null
     : (cheapestWith(await allPlans(), "deferredPayment", plan?.limits)?.plan ?? "servicio");
 
+  // The register is where a sale on the restaurant's own terminal is recorded.
+  const register = plan ? can(plan.limits, "pos") : false;
+  const registerUnlocksWith = register
+    ? "caja"
+    : (cheapestWith(await allPlans(), "pos", plan?.limits)?.plan ?? "caja");
+
   // Counting stock is a paid feature. Shown on every plan and switched off on
   // the free one, so the owner can see what upgrading buys them.
   const inventory = plan ? can(plan.limits, "inventory") : false;
@@ -112,6 +118,8 @@ export default async function SettingsPage() {
         {...(membership.role === "owner" ? { fiscal: fiscal ?? undefined } : {})}
         deferredPayAllowed={deferredPay}
         deferredPayUnlocksWith={deferredPayUnlocksWith}
+        registerAllowed={register}
+        registerUnlocksWith={registerUnlocksWith}
         inventoryAllowed={inventory}
         costsAllowed={plan ? can(plan.limits, "costs") : false}
         cardsEnabled={cardsEnabled}
