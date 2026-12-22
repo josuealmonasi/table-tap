@@ -247,10 +247,21 @@ async function seedDemo(pg, production) {
     // without it the demo opened on the terms modal after every rebuild.
     `insert into restaurants (name, tagline, logo, currency, service_pct, service_enabled, accepting_orders, owner_id, plan, plan_status, allow_pay_later, print_token, auto_print_kitchen,
                               terms_version, terms_accepted_at, terms_accepted_email)
-     values ($1, 'Fresh plates, fast service', '🍽️', 'MXN', 0, false, true, $2, 'casa', 'active', true, $3, true, $4, now(), $5) returning id`,
+     values ($1, 'Cocina fresca, servicio rápido', '🍽️', 'MXN', 0, false, true, $2, 'casa', 'active', true, $3, true, $4, now(), $5) returning id`,
     [DEMO_RESTAURANT, ownerId, randomBytes(32).toString("base64url"), TERMS_VERSION, DEMO_OWNER.email],
   );
   const rid = rest.id;
+
+  // Everything a ticket can print about its issuer, so the demo's looks like a
+  // real one. All of it is invented: the RFC's check digit is wrong on purpose
+  // and the street does not exist, so nobody's data is on a demo ticket.
+  await pg.query(
+    `update restaurants set legal_name = 'Demo Bistro Ficticio, S.A. de C.V.', rfc = 'DBF010101AA0', tax_regime = '601',
+            address_street = 'Calle de la Demostración', address_ext_number = '123', address_int_number = 'Local 4',
+            address_postal_code = '06000', address_colonia = 'Centro', address_municipality = 'Cuauhtémoc',
+            address_state = 'Ciudad de México', ticket_phone = '55 0000 0000', factura_contact = 'facturas@demo-bistro.example'
+      where id = $1`, [rid],
+  );
 
   // Hand the connected account back to the restaurant that owns it.
   if (keptStripe) {
@@ -293,8 +304,8 @@ async function seedDemo(pg, production) {
     rules: [{ days: [0, 6], allDay: false, start: "09:00", end: "14:00" }],
   };
   for (const [name, sort, schedule] of [
-    ["Main Menu", 0, null],
-    ["Weekend Brunch", 1, BRUNCH_HOURS],
+    ["Menú principal", 0, null],
+    ["Brunch de fin de semana", 1, BRUNCH_HOURS],
   ]) {
     const {
       rows: [m],
@@ -310,11 +321,11 @@ async function seedDemo(pg, production) {
     STABLE_DISHES,
     [rid],
   );
-  const spice = { label: "Spice level", type: "single", options: ["Mild", "Medium", "Hot"] };
-  const size = { label: "Size", type: "single", options: ["Regular", "Large (+$2)"] };
-  const milk = { label: "Milk", type: "multi", options: ["Oat", "Soy", "Almond"] };
+  const spice = { label: "Nivel de picante", type: "single", options: ["Suave", "Medio", "Picante"] };
+  const size = { label: "Tamaño", type: "single", options: ["Regular", "Grande"] };
+  const milk = { label: "Leche", type: "multi", options: ["Avena", "Soya", "Almendra"] };
   for (const p of sample(allProducts, Math.min(6, allProducts.length))) {
-    const mods = /coffee|latte|tea|drink/i.test(p.name)
+    const mods = /latte|^té /i.test(p.name)
       ? [size, milk]
       : [spice];
     await pg.query("update menu_items set modifiers = $2 where id = $1", [
@@ -327,11 +338,11 @@ async function seedDemo(pg, production) {
   // shows the badges and the customer filter.
   const dietaryFor = name => {
     const tags = [];
-    if (/salad|edamame|veg|tofu|buddha|rice/i.test(name)) tags.push("vegetarian");
-    if (/salad|edamame|buddha|veg|lemonade|tea|water/i.test(name)) tags.push("vegan");
-    if (/salad|rice|edamame|steak|salmon|fries/i.test(name)) tags.push("gluten_free");
-    if (/wing|curry|taco|nacho|ramen/i.test(name)) tags.push("spicy");
-    if (/salmon|calamari|prawn|fish|sushi|shrimp/i.test(name)) tags.push("seafood");
+    if (/ensalada|edamame|vegetariano|arroz/i.test(name)) tags.push("vegetarian");
+    if (/ensalada|edamame|vegetariano|limonada|^té |^agua /i.test(name)) tags.push("vegan");
+    if (/ensalada|arroz|edamame|rib eye|salmón|papas a la francesa/i.test(name)) tags.push("gluten_free");
+    if (/alitas|curry|taco|nacho|ramen/i.test(name)) tags.push("spicy");
+    if (/salmón|calamar|pescado/i.test(name)) tags.push("seafood");
     return [...new Set(tags)];
   };
   for (const p of allProducts) {
@@ -1148,11 +1159,10 @@ async function seedDemo(pg, production) {
   // unprinted ticket is a demo with a red badge nobody can clear.
   //
   // Matched against the names this seeder actually writes, and checked: the
-  // first attempt looked for "agua" and "refresco", found nothing in a menu
-  // that says Craft Beer and House Red Wine, and quietly seeded a demo with
-  // the feature switched off everywhere.
+  // first attempt looked for words the menu did not use, found nothing, and
+  // quietly seeded a demo with the feature switched off everywhere.
   const shelfItems = products.filter(p =>
-    /beer|wine|cerveza|vino|agua|water|soda|refresco|bottled/i.test(p.name),
+    /cerveza|vino|^agua /i.test(p.name),
   );
   if (shelfItems.length > 0) {
     await pg.query("update menu_items set skips_kitchen = true where id = any($1)", [
