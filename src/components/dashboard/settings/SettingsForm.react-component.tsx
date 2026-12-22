@@ -22,6 +22,7 @@ import LogoCard from "./LogoCard.react-component";
 import RestaurantCard from "./RestaurantCard.react-component";
 import TaxCard from "./TaxCard.react-component";
 import OrderingCard from "./OrderingCard.react-component";
+import FacturaCard from "./FacturaCard.react-component";
 import PickupCard, { type PickupSettingsView } from "./PickupCard.react-component";
 import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard.react-component";
 import SaldoCard from "./SaldoCard.react-component";
@@ -153,6 +154,9 @@ export default function SettingsForm({
           )}
 
           <TaxCard restaurant={restaurant} saving={saving} save={save} />
+
+          <FacturaCard enabled={restaurant.factura_requests_enabled !== false} contact={restaurant.factura_contact ?? ""}
+            saving={saving} save={save} />
         </div>
 
         {isOwner && (

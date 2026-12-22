@@ -4356,6 +4356,13 @@ prompt, PDF, and email. The signed link resolves the purchase before showing
 fiscal fields. Split receipts and offline copies use manual intake, which
 accepts the receipt folio, local purchase date, total, and currency.
 
+Owners and managers can stop taking requests in Settings
+(`restaurants.factura_requests_enabled`, on by default). Off, no ticket carries
+the link, `/r/[restaurantId]/factura` tells the customer to ask the restaurant
+and shows `factura_contact` when set, and `POST /api/facturas/requests` refuses.
+Requests already received stay in the dashboard to be finished. The step
+history shows people by name, or by email when they have none.
+
 Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
 is server-only: RLS on, revoked from `anon` and `authenticated`, every child
 row tied to its restaurant by a tenant-qualified foreign key.

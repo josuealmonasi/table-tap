@@ -9229,6 +9229,9 @@ a.tt-user-plan:hover {
 
 
 /* Facturas inbox and request detail */
+.tt-factura-contact {
+  overflow-wrap: anywhere;
+}
 .tt-facturas-shell {
   max-width: 1100px;
   margin-inline: auto;

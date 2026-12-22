@@ -5,8 +5,12 @@ import { signCfdiTicketToken } from "@/lib/cfdi-ticket-token";
 import { en } from "@/lib/i18n/en";
 import { es } from "@/lib/i18n/es";
 
-const { rpc, getLocale } = vi.hoisted(() => ({ rpc: vi.fn(), getLocale: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc }) }));
+const { rpc, getLocale, intake } = vi.hoisted(() => ({ rpc: vi.fn(), getLocale: vi.fn(),
+  intake: { data: { name: "Test", factura_requests_enabled: true, factura_contact: null }, error: null as object | null } }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc, from: () => {
+  const query = { select: () => query, eq: () => query, maybeSingle: async () => intake };
+  return query;
+} }) }));
 vi.mock("@/lib/i18n/server", () => ({ getLocale }));
 
 const restaurantId = "aabc0000-0000-4000-8000-000000000000";
@@ -28,6 +32,8 @@ describe("customer CFDI intake", () => {
     vi.stubEnv("SUPABASE_SECRET_KEY", "cfdi-request-test");
     getLocale.mockReset().mockResolvedValue("en");
     status = "created";
+    intake.data.factura_requests_enabled = true;
+    intake.error = null;
     hits = new Map();
     rpc.mockReset().mockImplementation(async (name, args) => {
       if (name !== "rate_limit_hit") return { data: { status, id: "private-request-id" }, error: null };
@@ -142,6 +148,18 @@ describe("customer CFDI intake", () => {
     // Manual requests spent their allowance; a signed ticket keeps its own.
     expect((await request(ticket(), "192.0.2.3")).status).toBe(200);
     expect(rpc).toHaveBeenCalledWith("rate_limit_hit", { p_bucket: room, p_window_seconds: 900 });
+  });
+
+  it("refuses both kinds of request once the restaurant takes invoices elsewhere", async () => {
+    intake.data.factura_requests_enabled = false;
+    for (const body of [manual, ticket()]) {
+      const res = await request(body);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: en.apiErr.facturas.elsewhere });
+    }
+    intake.error = { message: "down" };
+    expect((await request(manual)).status).toBe(503);
+    expect(submissions()).toHaveLength(0);
   });
 
   it("refuses submission when the limiter is unavailable", async () => {
