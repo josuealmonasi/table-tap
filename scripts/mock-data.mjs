@@ -34,7 +34,7 @@ import { seedAllocations } from "./mock-allocations.mjs";
 import { seedTerminal } from "./mock-terminal.mjs";
 import { legacyTerminalTimes } from "./mock-terminal-times.mjs";
 import { finalizeMockCashShift } from "./mock-cash-shift.mjs";
-import { bulkInsert, randInt, sample } from "./menu-catalog.mjs";
+import { bulkInsert, randInt, sample, shuffle } from "./menu-catalog.mjs";
 import { loginSecret } from "./login-secrets.mjs";
 import { resetDemoUser } from "./mock-logins.mjs";
 import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
@@ -257,7 +257,7 @@ async function seedDemo(pg, production) {
   // and the street does not exist, so nobody's data is on a demo ticket.
   await pg.query(
     `update restaurants set legal_name = 'Demo Bistro Ficticio, S.A. de C.V.', rfc = 'DBF010101AA0', tax_regime = '601',
-            address_street = 'Calle de la Demostración', address_ext_number = '123', address_int_number = 'Local 4',
+            address_street = 'Calle de la Demostración', address_ext_number = '123', address_int_number = '4',
             address_postal_code = '06000', address_colonia = 'Centro', address_municipality = 'Cuauhtémoc',
             address_state = 'Ciudad de México', ticket_phone = '55 0000 0000', factura_contact = 'facturas@demo-bistro.example'
       where id = $1`, [rid],
@@ -402,7 +402,7 @@ async function seedDemo(pg, production) {
 
   // ── Orders: menu with extras + modifiers for realistic line items ──
   const { rows: products } = await pg.query(
-    `select p.id, p.name, p.emoji, p.price, p.modifiers, c.station,
+    `select p.id, p.name, p.emoji, p.price, p.modifiers, c.station, c.name as section, m.sort_order as menu_order,
        coalesce(
          json_agg(json_build_object('id', a.id, 'name', a.name, 'emoji', a.emoji, 'price', a.price) order by a.name)
            filter (where a.id is not null), '[]'
@@ -413,7 +413,7 @@ async function seedDemo(pg, production) {
      left join menu_items a on a.id = ia.addon_id
      left join menus m on m.id = p.menu_id
      where p.restaurant_id = $1 and not p.is_addon and p.available
-     group by p.id, c.station, c.sort_order, m.sort_order
+     group by p.id, c.station, c.name, c.sort_order, m.sort_order
      order by m.sort_order, c.sort_order, p.sort_order, p.name`,
     [rid],
   );
@@ -843,7 +843,14 @@ async function seedDemo(pg, production) {
     ],
   );
 
-  const forPromo = sample(products, 5);
+  // Each offer gets dishes its name describes, from the main menu when it can:
+  // one built from the brunch is off the menu on every weekday. Five different
+  // dishes, whatever the draw left out of a section.
+  const forPromo = [];
+  for (const section of ["Platos fuertes", "Guarniciones", "Bebidas", "Bebidas", "Postres"]) {
+    const free = shuffle(products).filter(p => !forPromo.some(q => q.name === p.name)).sort((a, b) => a.menu_order - b.menu_order);
+    forPromo.push(free.find(p => p.section === section) ?? free[0]);
+  }
   const {
     rows: [combo],
   } = await pg.query(
@@ -1161,7 +1168,7 @@ async function seedDemo(pg, production) {
   // Matched against the names this seeder actually writes, and checked: the
   // first attempt looked for words the menu did not use, found nothing, and
   // quietly seeded a demo with the feature switched off everywhere.
-  const shelfItems = products.filter(p =>
+  const shelfItems = allProducts.filter(p =>
     /cerveza|vino|^agua /i.test(p.name),
   );
   if (shelfItems.length > 0) {
