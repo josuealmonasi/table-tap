@@ -354,6 +354,20 @@ export async function setup(env, base) {
     };
   };
 
+  // Only Carta charges per order, and the demo is on Casa: a fee is lent to its
+  // plan so the reservation is still exercised, and taken back afterwards.
+  const withOrderFee = async (fee = 0.75, cap = 900) => {
+    const { data: at } = await admin.from("restaurants").select("plan").eq("id", restaurant.id).single();
+    const { data: was, error } = await admin.from("plan_limits").select("order_fee, fee_cap").eq("plan", at.plan).single();
+    if (error) throw error;
+    const put = async values => {
+      const { error: failed } = await admin.from("plan_limits").update(values).eq("plan", at.plan);
+      if (failed) throw failed;
+    };
+    await put({ order_fee: fee, fee_cap: cap });
+    return () => put(was);
+  };
+
   // A table with an unpaid bill and nothing else going on, for the cases that
   // settle one online. It cannot share a table with the others: an earlier
   // case opens a staff bill on the demo's first table, and /api/bill/pay
@@ -606,6 +620,7 @@ export async function setup(env, base) {
     linePrice: Number(line.price),
     tableBillOrder,
     withCardReader,
+    withOrderFee,
     addCleanup: cleanup => cleanups.push(cleanup),
     cleanups,
     withStock,

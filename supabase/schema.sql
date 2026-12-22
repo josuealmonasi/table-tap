@@ -1813,8 +1813,7 @@ alter table plan_limits add column if not exists list_price numeric;
 -- Set so it bites on an exceptional month rather than on a normal one. At 600
 -- it was reached by 400 orders — thirteen a day, which nearly every working
 -- restaurant passes — so the ceiling was the usual state rather than a safety
--- net, and it gave away most of the fee on every busy account. Servicio now
--- reaches it at 700 orders and Casa at 1,200.
+-- net, and it gave away most of the fee on every busy account.
 alter table plan_limits add column if not exists fee_cap numeric;
 
 -- 25 tables covered nearly every full-service restaurant in Mexico, so nobody
@@ -1830,10 +1829,17 @@ alter table plan_limits add column if not exists fee_cap numeric;
 -- the honest thing is to stop charging and let the ladder make the argument.
 update plan_limits set
   list_price = 0,    fee_cap = 699                    where plan = 'carta';
+--
+-- Owner, 2026-12-22: Servicio and Casa pay a subscription and nothing per
+-- order. Paying online already costs a restaurant more than its terminal, and
+-- our cut widened that gap. Carta keeps its fee: it is that plan's only
+-- income. Both now sell at their list price; subscribed founders keep theirs.
 update plan_limits set
-  max_tables = 15,   list_price = 899,  fee_cap = 1050 where plan = 'servicio';
+  max_tables = 15, monthly_price = 899,  list_price = 899,
+  order_fee = 0, fee_cap = 0 where plan = 'servicio';
 update plan_limits set
-  max_tables = 50,   list_price = 1899, fee_cap = 900  where plan = 'casa';
+  max_tables = 50, monthly_price = 1899, list_price = 1899,
+  order_fee = 0, fee_cap = 0 where plan = 'casa';
 update plan_limits set
   list_price = null, fee_cap = 0                      where plan = 'grupo';
 
