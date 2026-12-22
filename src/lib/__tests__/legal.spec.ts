@@ -42,6 +42,10 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
+  // 2026-12-19, bumped from 2026-12-18 (#642): the legal review (identity, ARCO
+  // procedure, named providers, processor clause, IVA, CFDI, disputes,
+  // jurisdiction), plus factura requests and Saldo, which the notice never
+  // mentioned. New categories of data, so every restaurant is asked again.
   // 2026-12-18, bumped from 2026-11-25.3: order ahead (pickup) collects the
   // collector's name, an optional email for the ready notice, an optional
   // phone and the order's language, kept apart from the order and deleted 30
@@ -96,15 +100,15 @@ describe("the text and the version cannot drift apart", () => {
   // kept the version as a clarification.)
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-18",
-      text: "8cce805f4850523f",
+      version: "2026-12-19",
+      text: "0079899c38cc3af9",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-18",
-      text: "5212728a103af995",
+      version: "2026-12-19",
+      text: "2b61bbab2eebc39d",
     });
   });
 });
