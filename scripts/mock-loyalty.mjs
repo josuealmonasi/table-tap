@@ -24,9 +24,9 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const code = () => Array.from(randomBytes(12), b => ALPHABET[b & 31]).join("");
 
 const LADDER = [
-  { visits: 4, reward: "Free coffee" },
-  { visits: 8, reward: "Free dessert" },
-  { visits: 12, reward: "Free main course" },
+  { visits: 4, reward: "Café gratis" },
+  { visits: 8, reward: "Postre gratis" },
+  { visits: 12, reward: "Plato fuerte gratis" },
 ];
 const GOAL = LADDER[LADDER.length - 1].visits;
 const REWARD = LADDER[LADDER.length - 1].reward;

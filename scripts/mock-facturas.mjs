@@ -16,7 +16,7 @@ export async function seedFacturas(pg, restaurantId) {
   );
   await pg.query(
     `insert into cfdi_request_private (request_id, restaurant_id, rfc, legal_name, fiscal_cp, regimen, uso_cfdi)
-     values ($1, $2, 'XAXX010101000', 'Demo Customer', '01000', '616', 'S01')`,
+     values ($1, $2, 'XAXX010101000', 'Cliente de demostración', '01000', '616', 'S01')`,
     [DEMO_CFDI_REQUEST, restaurantId],
   );
   await pg.query("insert into cfdi_claims (request_id, restaurant_id, order_id) values ($1, $2, $3)",

@@ -230,7 +230,7 @@ export async function setup(env, base) {
     };
   };
   // A menu that is serving RIGHT NOW: active, and on no schedule. The demo has
-  // a "Weekend Brunch" menu that only serves Saturday and Sunday mornings, and
+  // a "Brunch de fin de semana" menu that only serves Saturday and Sunday mornings, and
   // whichever dish sorts first happened to be on it — so every route that
   // orders food answered "no longer available" and the suite failed on a
   // Tuesday for a reason that had nothing to do with the code. Which dish that
