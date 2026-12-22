@@ -1248,6 +1248,14 @@ async function seedDemo(pg, production) {
   );
   if (Number(ahead.n) > 0) throw new Error(`the demo seed wrote ${ahead.n} row(s) dated after now`);
 
+  // The presentation charges IVA, already inside its prices as in Mexico: no
+  // total moves, and its tickets carry the "IVA incluido" line. The gates' seed
+  // stays at 0, the rate their figures were written for.
+  if (FEED_DEMO) {
+    await pg.query("update restaurants set tax_pct = 16, tax_show_breakdown = true where id = $1", [rid]);
+    await pg.query("update orders set tax_pct = 16 where restaurant_id = $1", [rid]);
+  }
+
   return {
     restaurantId: rid,
     tableId: tables[0].id,
