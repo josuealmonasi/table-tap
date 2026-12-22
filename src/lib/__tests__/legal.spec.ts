@@ -42,6 +42,11 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
+  // 2026-12-22, bumped from 2026-12-18: only Carta pays TableTap per order now,
+  // and the notice says what a customer's invoice request holds (RFC, legal
+  // name, postal code, regime, CFDI use, optional email), who sees it and that
+  // it goes 90 days after the request is resolved. The invoice form was live
+  // before the notice named it. New category of data: everyone is asked again.
   // 2026-12-18, bumped from 2026-11-25.3: order ahead (pickup) collects the
   // collector's name, an optional email for the ready notice, an optional
   // phone and the order's language, kept apart from the order and deleted 30
@@ -96,15 +101,15 @@ describe("the text and the version cannot drift apart", () => {
   // kept the version as a clarification.)
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-18",
-      text: "8cce805f4850523f",
+      version: "2026-12-22",
+      text: "4c5703f50a59e587",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-18",
-      text: "5212728a103af995",
+      version: "2026-12-22",
+      text: "53a5c044642c35cd",
     });
   });
 });

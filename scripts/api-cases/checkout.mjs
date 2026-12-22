@@ -21,7 +21,12 @@ export function checkoutCardCases(fx) {
     // for a real session. A fake account gets all the way to Stripe and fails
     // there, and failing THERE is the assertion.
     { name: "POST /api/checkout (card, reaches Stripe)", as: "diner", method: "POST",
-      path: "/api/checkout", arrange: f => f.withCardReader(),
+      path: "/api/checkout",
+      arrange: async f => {
+        const putReaderBack = await f.withCardReader();
+        const putFeeBack = await f.withOrderFee();
+        return async () => { await putFeeBack(); await putReaderBack(); };
+      },
       body: { restaurantId: r, tableId: null, note: MARK, items: [{ itemId: dish.id,
         name: dish.name, price: Number(dish.price), qty: 3, emoji: "🍽️", mods: {} }] },
       expect: [500], expectError: /pago falló|payment failed/i,

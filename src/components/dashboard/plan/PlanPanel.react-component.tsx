@@ -212,6 +212,7 @@ export default function PlanPanel({
           currency={currency}
           foundingNumber={foundingNumber}
           foundersTaken={foundersTaken}
+          subscribedPrice={subscribedPrice}
         />
         <PlanDocuments acceptedVersion={acceptedVersion} acceptedAt={acceptedAt} />
       </div>

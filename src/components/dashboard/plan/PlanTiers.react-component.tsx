@@ -54,6 +54,7 @@ export default function PlanTiers({
   currency,
   foundingNumber,
   foundersTaken,
+  subscribedPrice = null,
 }: {
   catalog: PlanLimits[];
   current: PlanName;
@@ -61,6 +62,8 @@ export default function PlanTiers({
   currency: string;
   foundingNumber: number | null;
   foundersTaken: number;
+  /** What Stripe charges them on their own plan, once there is a subscription. */
+  subscribedPrice?: number | null;
 }) {
   const t = useT();
   const toast = useToast();
@@ -121,6 +124,10 @@ export default function PlanTiers({
       <div className="tt-tier-grid">
         {catalog.map(tier => {
           const isCurrent = tier.plan === current;
+          const price = currentPrice(tier, foundersTaken);
+          // Their own plan reads what they pay: a founder's price stays put
+          // when the catalogue's rises.
+          const shown = isCurrent && !trialing && subscribedPrice !== null ? subscribedPrice : price;
           return (
             <div
               key={tier.plan}
@@ -148,7 +155,7 @@ export default function PlanTiers({
                 )}
                 {tier.monthly_price === 0
                   ? t("plan.free")
-                  : formatMoney(currentPrice(tier, foundersTaken), "MXN")}
+                  : formatMoney(shown, "MXN")}
                 {tier.monthly_price > 0 && (
                   <span className="tt-tier-per">{t("plan.perMonth")}</span>
                 )}
@@ -158,7 +165,12 @@ export default function PlanTiers({
                   through beside what is paid today. The strike-through says
                   something true: it is the price for whoever arrives next, not
                   a number invented to make the one above look cheap. */}
-              {stillOpen && launchSaving(tier) > 0 && (
+              {isCurrent && isFounder && shown < price ? (
+                <p className="tt-tier-launch">
+                  <s>{formatMoney(price, "MXN")}</s>{" "}
+                  <span className="tt-save">{t("plan.foundingLocked")}</span>
+                </p>
+              ) : stillOpen && launchSaving(tier) > 0 && (
                 <p className="tt-tier-launch">
                   <s>{formatMoney(tier.list_price ?? 0, "MXN")}</s>{" "}
                   <span className="tt-save">
@@ -203,7 +215,7 @@ export default function PlanTiers({
                 <button
                   className="tt-btn tt-btn-primary"
                   disabled={busy !== null}
-                  onClick={() => subscribe(tier.plan, Math.round(currentPrice(tier, foundersTaken) * 100))}
+                  onClick={() => subscribe(tier.plan, Math.round(price * 100))}
                 >
                   {busy === tier.plan ? t("plan.opening") : t("plan.choose")}
                 </button>

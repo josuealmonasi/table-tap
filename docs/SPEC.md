@@ -584,14 +584,15 @@ dishes on a bill the restaurant has just cancelled.
   is `card_payments` being `active` — `src/lib/stripe-connect.ts`. It once
   still asked for the `recipient` configuration a destination charge needs,
   which Stripe then refused outright, so no restaurant could connect.
-- **The catalog, as confirmed by the owner on 2026-11-11** (production's
-  `plan_limits`; founder price first, list price once the 50 founder places
-  are gone):
+- **The catalog, as decided by the owner on 2026-12-22** (production's
+  `plan_limits`): only Carta pays per order. Servicio and Casa sell at their
+  list price; the 50 founder places still freeze the price paid on joining, so
+  earlier founders keep MX$699 / MX$1,499 and their own plan card shows it:
 
   | | Carta | Caja | Servicio | Casa | Grupo |
   |---|---|---|---|---|---|
-  | Month | free | MX$399 | MX$699 → 899 | MX$1,499 → 1,899 | from MX$3,499 (soon) |
-  | Per card order / monthly ceiling | MX$3 / MX$699 | — | MX$1.50 / MX$1,050 | MX$0.75 / MX$900 | — |
+  | Month | free | MX$399 | MX$899 | MX$1,899 | from MX$3,499 (soon) |
+  | Per card order / monthly ceiling | MX$3 / MX$699 | — | — | — | — |
   | Tables · staff · menus · dishes | 0 · 2 · 1 · 30 | 0 · 5 · 3 · ∞ | 15 · 10 · 3 · ∞ | 50 · ∞ · ∞ · ∞ | ∞ |
 
   The per-order fee never exceeds 5% of the order. Each tier carries one
