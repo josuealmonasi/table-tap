@@ -1,4 +1,4 @@
-import { orderCodeRange, paymentCodeRange } from "@/lib/order-code";
+import { LEGACY_ORDER_CODE_LENGTH, ORDER_CODE_LENGTH, orderCodeHex, orderCodeRange, paymentCodeRange } from "@/lib/order-code";
 import { ordersForPaymentCode } from "@/lib/payment-code-orders";
 import { everyRow } from "@/lib/paged";
 import type { CfdiFileKind } from "./files";
@@ -100,7 +100,9 @@ export async function findInvoiceOrders({ db, restaurant }: FacturasStaff, query
       if (error) throw new Error("Could not search invoice orders");
       return data ?? [];
     }
-    const order = orderCodeRange(code);
+    // A whole printed code only: one or two characters would list the month's sales.
+    const length = orderCodeHex(code)?.length ?? 0;
+    const order = length === LEGACY_ORDER_CODE_LENGTH || length >= ORDER_CODE_LENGTH ? orderCodeRange(code) : null;
     if (!order) return [];
     const { data, error } = await settledOrders().gte("id", order.from).lte("id", order.to).returns<InvoiceOrder[]>();
     if (error) throw new Error("Could not search invoice orders");

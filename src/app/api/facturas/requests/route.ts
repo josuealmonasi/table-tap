@@ -18,7 +18,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     const body = await jsonBody<Record<string, unknown>>(req);
     const args = cfdiSubmitArgs(body);
     if (!args) return cfdiError("apiErr.facturas.invalid", 400);
-    if (await isRateLimited(`cfdi-submit-restaurant:${args.p_restaurant}`, REQUESTS_PER_RESTAURANT, 900, "refuse")) {
+    // Counted apart: anybody can type a manual request, and those must not use up
+    // what customers holding a signed ticket need.
+    if (await isRateLimited(`cfdi-submit-${args.p_source}:${args.p_restaurant}`, REQUESTS_PER_RESTAURANT, 900, "refuse")) {
       return cfdiError("apiErr.tooManyRequests", 429);
     }
 

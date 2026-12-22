@@ -136,9 +136,11 @@ describe("customer CFDI intake", () => {
     const room = [...hits.keys()].find(key => key.startsWith("cfdi-submit:"))!;
     hits.set(room, 50);
     expect((await request(null)).status).toBe(429);
-    hits.set(`cfdi-submit-restaurant:${restaurantId}`, 100);
+    hits.set(`cfdi-submit-manual:${restaurantId}`, 100);
     expect((await request({ ...manual, restaurantId: restaurantId.toUpperCase() }, "192.0.2.2")).status).toBe(429);
     expect(submissions()).toHaveLength(1);
+    // Manual requests spent their allowance; a signed ticket keeps its own.
+    expect((await request(ticket(), "192.0.2.3")).status).toBe(200);
     expect(rpc).toHaveBeenCalledWith("rate_limit_hit", { p_bucket: room, p_window_seconds: 900 });
   });
 
