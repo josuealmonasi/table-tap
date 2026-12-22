@@ -87,7 +87,7 @@ export default function InvoiceDetail({ detail, candidates, query, zone, locale,
           const actionKey = `facturasStaff.event.${event.action}`;
           const action = t(actionKey);
           const actor = event.actor === "customer" || event.actor === "system"
-            ? t(`facturasStaff.${event.actor}`) : event.actor;
+            ? t(`facturasStaff.${event.actor}`) : detail.actors[event.actor] ?? t("facturasStaff.team");
           return <li key={event.id} className="tt-facturas-stack tt-facturas-event">
             <strong>{action === actionKey ? t("facturasStaff.event.other") : action}</strong>
             <time dateTime={event.at}>{date.format(new Date(event.at))}</time>

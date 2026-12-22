@@ -107,7 +107,7 @@ export async function saleReceipt({
         timeZone: (restaurant.timezone as string | null) ?? DEFAULT_TIME_ZONE,
         locale: dateLocale(locale),
         header: issuer ? ticketHeaderLines(issuer) : [],
-        facturaUrl: recorded?.paid ? receiptFacturaUrl({ restaurantId: recorded.restaurant_id, orders: [order] }, ticketSite()) : undefined,
+        facturaUrl: recorded?.paid ? receiptFacturaUrl({ restaurantId: recorded.restaurant_id, orders: [order] }, ticketSite(), issuer?.facturaRequests) : undefined,
       },
       tr,
       undefined,
