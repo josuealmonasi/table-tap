@@ -6,7 +6,7 @@ export async function seedOffline(pg, restaurantId) {
   const posRef = randomUUID();
   const body = {
     posRef, restaurantId, method: "cash", currency: "MXN", noReceipt: true,
-    items: [{ itemId: randomUUID(), name: "Coffee", price: 45, qty: 1, mods: {} }],
+    items: [{ itemId: randomUUID(), name: "Café", price: 45, qty: 1, mods: {} }],
     offline: { at: new Date(Date.now() - 40 * 86_400_000).toISOString(), subtotal: 45, serviceFee: 0, tip: 0, discount: 0, total: 45 },
   };
   await pg.query(`insert into offline_sale_queue(restaurant_id,pos_ref,body,currency,submitted_by,reason)
@@ -21,14 +21,14 @@ export async function seedResolvedOffline(pg, restaurantId) {
   const { rows: [owner] } = await pg.query(
     "select u.email from restaurants r join auth.users u on u.id = r.owner_id where r.id = $1", [restaurantId]);
   for (const [disposition, amount, reason] of [
-    ["retained_cash", 60, "Receipt unreadable; the cash is in the drawer"],
-    ["no_cash", 0, "Test sale, nothing was collected"],
+    ["retained_cash", 60, "No se lee el ticket; el efectivo está en la caja"],
+    ["no_cash", 0, "Venta de prueba, no se cobró nada"],
   ]) {
     const posRef = randomUUID();
     const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
     const body = {
       posRef, restaurantId, method: "cash", currency: "MXN", noReceipt: true,
-      items: [{ itemId: randomUUID(), name: "Coffee", price: amount, qty: 1, mods: {} }],
+      items: [{ itemId: randomUUID(), name: "Café", price: amount, qty: 1, mods: {} }],
       offline: { at, subtotal: amount, serviceFee: 0, tip: 0, discount: 0, total: amount },
     };
     await pg.query(`insert into offline_sale_queue(restaurant_id,pos_ref,body,collector,currency,submitted_by,reason)
