@@ -70,6 +70,7 @@ export default async function FacturasPage({ searchParams }: Props) {
         </nav>
         <section className="tt-section tt-facturas-stack">
           <h2 id="invoice-requests">{t("facturasStaff.inbox")}</h2>
+          {staff.restaurant.factura_requests_enabled === false && <p className="tt-muted">{t("facturasStaff.intakeOff")}</p>}
           {inbox.requests.length ? <ul className="tt-facturas-list">
             {inbox.requests.map(row => <li key={row.id}>
               <Link className="tt-facturas-item" href={`${pageUrl}&request=${row.id}`} prefetch={false}>

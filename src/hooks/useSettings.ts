@@ -29,6 +29,8 @@ export type SettingsInput = Pick<
   | "badges_enabled"
   | "deals_tab_enabled"
   | "split_enabled"
+  | "factura_requests_enabled"
+  | "factura_contact"
   | "low_stock_alerts_enabled"
   | "low_stock_threshold"
   | "ticket_warn_minutes"

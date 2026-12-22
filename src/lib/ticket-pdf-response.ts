@@ -37,8 +37,9 @@ export async function ticketPdfFile(
   const qrUrl = new URL(firstOrder ? `/dashboard/bills?order=${firstOrder}` : "/dashboard/bills", site).toString();
   // The visit card presented before paying, as this payment left it.
   const taker = source.payment ? null : await ticketTaker(db, restaurantId, source.orders).catch(() => null);
-  const url = paid ? receiptFacturaUrl(source, site) : undefined;
-  const pdf = await ticketPdf(model, place ?? await ticketPlace(db, restaurantId, t), ticketText(t),
+  const issuer = place ?? await ticketPlace(db, restaurantId, t);
+  const url = paid ? receiptFacturaUrl(source, site, issuer.facturaRequests) : undefined;
+  const pdf = await ticketPdf(model, issuer, ticketText(t),
     ticketLoyalty(source, t), qrUrl, undefined, taker, url ? { label: t("factura.title"), url } : undefined);
   return { filename: `ticket-${model.code}.pdf`, content: Buffer.from(pdf) };
 }
