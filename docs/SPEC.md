@@ -595,6 +595,11 @@ dishes on a bill the restaurant has just cancelled.
   | Per card order / monthly ceiling | MX$3 / MX$699 | — | — | — | — |
   | Tables · staff · menus · dishes | 0 · 2 · 1 · 30 | 0 · 5 · 3 · ∞ | 15 · 10 · 3 · ∞ | 50 · ∞ · ∞ · ∞ | ∞ |
 
+  These prices, and Carta's per-order fee, **include IVA** (owner,
+  2026-12-25). The checkout charges exactly the listed number and adds no tax,
+  the plan screen and the price-change email say "IVA incluido", and clause 3
+  of the terms says the same; it used to say taxes were not included.
+
   The per-order fee never exceeds 5% of the order. Each tier carries one
   line on its card (`plan.desc.*`, es/en), the table count read from the row
   through `planDescription` so a changed limit cannot leave the copy behind

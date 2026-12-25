@@ -24,7 +24,7 @@
         "Comisión por pedido: únicamente el plan gratuito, Carta, paga a TableTap una comisión por cada pedido pagado con tarjeta a través de la plataforma. Los planes de paga no pagan comisión por pedido a TableTap. La comisión que Stripe cobra por procesar cada pago es independiente y aplica en todos los planes que reciben pagos en línea.",
         "Los precios pueden modificarse. Si cambia el precio de su plan, se le notificará por correo electrónico con al menos 30 días naturales de anticipación, y el cambio surtirá efecto hasta su siguiente periodo de facturación. Si no está de acuerdo, podrá cancelar antes de esa fecha sin penalización alguna. Lo anterior no aplica a los precios de fundador, que no se incrementan.",
         "Precio de fundador: los primeros restaurantes que contratan un plan de paga conservan el precio con el que ingresaron mientras mantengan ese plan, aun cuando posteriormente se incrementen los precios de lista. Si cambia de plan, o si cancela y contrata nuevamente, aplicará el precio vigente en ese momento. El panel indica si su restaurante cuenta con este beneficio.",
-        "Los precios están expresados en pesos mexicanos y no incluyen impuestos, salvo que se indique lo contrario.",
+        "Los precios de los planes y la comisión por pedido de TableTap están expresados en pesos mexicanos e incluyen el Impuesto al Valor Agregado (IVA). Las comisiones que cobra Stripe son independientes y se rigen por sus propias tarifas.",
         "La caja del mostrador está incluida únicamente en los planes de pago. Al no procesarse esos cobros a través de nuestra plataforma, no generan comisión por pedido y su costo está cubierto por la suscripción."
       ]
     },
