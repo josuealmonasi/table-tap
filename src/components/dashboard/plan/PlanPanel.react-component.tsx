@@ -145,7 +145,12 @@ export default function PlanPanel({
                   ? t("plan.free")
                   : formatMoney(paidPrice, "MXN")}
               </strong>
-              {paidPrice > 0 && <span>{t("plan.perMonth")}</span>}
+              {paidPrice > 0 && (
+                <>
+                  <span>{t("plan.perMonth")}</span>
+                  <span className="tt-tier-vat">{t("plan.vatIncluded")}</span>
+                </>
+              )}
             </div>
           </div>
           <p className="tt-tier-desc">{planDescription(t, plan.limits)}</p>

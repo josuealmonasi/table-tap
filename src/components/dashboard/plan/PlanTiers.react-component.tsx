@@ -157,7 +157,12 @@ export default function PlanTiers({
                   ? t("plan.free")
                   : formatMoney(shown, "MXN")}
                 {tier.monthly_price > 0 && (
-                  <span className="tt-tier-per">{t("plan.perMonth")}</span>
+                  <>
+                    <span className="tt-tier-per">{t("plan.perMonth")}</span>
+                    {/* The checkout charges exactly this number, so any IVA is
+                        already inside it. The terms say the same. */}
+                    <span className="tt-tier-vat">{t("plan.vatIncluded")}</span>
+                  </>
                 )}
               </div>
 

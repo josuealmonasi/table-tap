@@ -42,6 +42,10 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
+  // 2026-12-25, bumped from 2026-12-22: the terms said plan prices exclude
+  // taxes while the checkout charged exactly the listed price. The owner decided
+  // IVA is included, for the plans and for Carta's per-order fee. What a price
+  // means is what somebody accepts, so every restaurant is asked again.
   // 2026-12-22, bumped from 2026-12-18: only Carta pays TableTap per order now,
   // and the notice says what a customer's invoice request holds (RFC, legal
   // name, postal code, regime, CFDI use, optional email), who sees it and that
@@ -101,14 +105,14 @@ describe("the text and the version cannot drift apart", () => {
   // kept the version as a clarification.)
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-22",
-      text: "4c5703f50a59e587",
+      version: "2026-12-25",
+      text: "35300f6c8732475a",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-22",
+      version: "2026-12-25",
       text: "53a5c044642c35cd",
     });
   });

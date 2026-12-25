@@ -7072,6 +7072,13 @@ a.tt-btn {
   font-weight: 400;
   color: var(--tt-muted);
 }
+/* Under the price, not beside it: four cards across leaves no room for both. */
+.tt-tier-vat {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--tt-muted);
+}
 .tt-tier-fee {
   margin: 0;
   font-size: 12px;
