@@ -21,7 +21,7 @@ export const CREW = [
     email: "demo@tabletap.shop",
     pages: [
       "/dashboard",
-      "/dashboard/main-menu",
+      "/dashboard/menu-principal",
       "/dashboard/orders",
       "/dashboard/table-order",
       "/dashboard/bills",
@@ -55,7 +55,7 @@ export const CREW = [
     // already checked with its owner.
     pages: [
       "/dashboard",
-      "/dashboard/main-menu",
+      "/dashboard/menu-principal",
       "/dashboard/orders",
       "/dashboard/bills",
       "/dashboard/held-sales",
@@ -192,7 +192,7 @@ export const DIALOGS = {
   "/dashboard/promotions": [
     { name: "new combo", text: "Nuevo combo" },
   ],
-  "/dashboard/main-menu": [
+  "/dashboard/menu-principal": [
     { name: "new product", text: "Agregar producto" },
     { name: "new add-on", text: "Agregar extra" },
     { name: "new icon group", text: "Agregar grupo" },

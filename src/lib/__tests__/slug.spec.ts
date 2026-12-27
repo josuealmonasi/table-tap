@@ -14,9 +14,9 @@ describe("menuSlug", () => {
     expect(menuSlug("  --Happy Hour--  ")).toBe("happy-hour");
   });
 
-  it("drops accented and non-ascii characters", () => {
+  it("keeps the letter under an accent", () => {
     // á and ñ aren't in [a-z0-9], so they become separators.
-    expect(menuSlug("Café Niño")).toBe("caf-ni-o");
+    expect(menuSlug("Café Niño")).toBe("cafe-nino");
   });
 
   it("keeps digits", () => {
