@@ -38,7 +38,7 @@ export default function WaitlistTablePicker({ entry, tables, busy, onPlace }: Wa
         </div>
       </fieldset>
       <p className="tt-muted tt-text-12 tt-m-0">{t("waitlist.callHint")}</p>
-      <div className="tt-prodform-actions">
+      <div className="tt-prodform-actions tt-mt-4">
         <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={!table || busy} onClick={() => table && onPlace(table, false)}>{t("waitlist.call")}</button>
         <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" disabled={!table || busy} onClick={() => table && onPlace(table, true)}>{t("waitlist.seatNow")}</button>
       </div>

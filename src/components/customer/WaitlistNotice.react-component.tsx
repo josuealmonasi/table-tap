@@ -61,8 +61,8 @@ export default function WaitlistNotice({ restaurantId, joinKey }: WaitlistNotice
         {error && <p role="alert">{error}</p>}
         {/* The card is behind an open cart, and off screen once they scroll the menu. */}
         <Modal open={called && heard !== place.tableLabel} onClose={() => setHeard(place.tableLabel)} maxWidth={380} title={t("waitlist.ready", { table: place.tableLabel ?? "" })}>
-          <p className="tt-m-0 tt-mb-4">{t("waitlist.readyHelp")}</p>
-          <div className="tt-prodform-actions">
+          <p className="tt-m-0">{t("waitlist.readyHelp")}</p>
+          <div className="tt-prodform-actions tt-mt-4">
             <button type="button" className="tt-btn tt-btn-primary" onClick={() => setHeard(place.tableLabel)}>{t("waitlist.gotIt")}</button>
           </div>
         </Modal>
