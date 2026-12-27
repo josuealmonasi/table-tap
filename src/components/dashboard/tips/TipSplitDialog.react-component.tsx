@@ -112,14 +112,16 @@ export default function TipSplitDialog({ group, dates, people, last, onClose, on
           <span className="tt-muted tt-text-13">{dates}</span>
         </p>
         {attempt.unconfirmed() && <PendingAttempt message={t("pending.tips")} busy={busy} onDiscard={() => { if (!inFlight.current) attempt.clear(); }} />}
-        <fieldset className="tt-tips-basis" disabled={locked}>
+        <fieldset className="tt-tips-people" disabled={locked}>
           <legend className="tt-mod-label">{t("tips.basis")}</legend>
-          {TIP_BASES.map(b => (
-            <label key={b} className="tt-check">
-              <input type="radio" name="tip-basis" checked={basis === b} onChange={() => setBasis(b)} />
-              <span>{t(`tips.by.${b}`)}</span>
-            </label>
-          ))}
+          <div className="tt-tips-basis">
+            {TIP_BASES.map(b => (
+              <label key={b} className="tt-check">
+                <input type="radio" name="tip-basis" checked={basis === b} onChange={() => setBasis(b)} />
+                <span>{t(`tips.by.${b}`)}</span>
+              </label>
+            ))}
+          </div>
         </fieldset>
         <fieldset className="tt-tips-people" disabled={locked}>
           <legend className="tt-mod-label">{t("tips.who")}</legend>

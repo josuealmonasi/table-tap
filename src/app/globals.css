@@ -811,13 +811,6 @@ a.tt-btn {
   display: flex;
   flex-wrap: wrap;
   gap: var(--tt-space-2) var(--tt-space-4);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.tt-tips-basis > legend {
-  margin-bottom: var(--tt-space-2);
-  padding: 0;
 }
 .tt-tips-people {
   min-width: 0;
