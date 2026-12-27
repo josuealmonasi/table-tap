@@ -144,6 +144,8 @@ export default function ProfileForm({
                 onChange={e => setPassword(e.target.value)}
                 required
               />
+            </div>
+            <div className="tt-prodform-row">
               <input
                 className="tt-input tt-flex-1"
                 type="password"
