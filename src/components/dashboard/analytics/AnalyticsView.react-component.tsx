@@ -9,6 +9,8 @@ import { RatingIcon } from "@/components/ui/icons.react-component";
 import { PERIODS, type Analytics, type Period } from "@/lib/analytics";
 import { useT } from "@/lib/i18n/context";
 import CorteCard from "./CorteCard.react-component";
+import TipSplitCard from "@/components/dashboard/tips/TipSplitCard.react-component";
+import type { TipPerson, TipShift } from "@/lib/tip-split";
 import SaldoBalanceCard from "./SaldoBalanceCard.react-component";
 import type { SaldoBalanceReport } from "@/lib/saldo/balance-report";
 import LoyaltyStatsCard from "./LoyaltyStatsCard.react-component";
@@ -42,6 +44,8 @@ interface AnalyticsViewProps {
   corte: Corte;
   /** Today's shifts at the cash drawer. */
   shifts: ShiftView[];
+  /** The last two weeks' shifts with tips, and who can share in them. */
+  tips?: { shifts: TipShift[]; people: TipPerson[] } | null;
   /** The restaurant's own clock, for the times a withdrawal was made. */
   timeZone: string;
   restaurantName: string;
@@ -77,6 +81,7 @@ export default function AnalyticsView({
   rated,
   corte,
   shifts,
+  tips,
   timeZone,
   restaurantName,
   dayLabel,
@@ -146,6 +151,10 @@ export default function AnalyticsView({
           day={dayLabel}
           timeZone={timeZone}
         />
+
+        {tips && tips.shifts.length > 0 && (
+          <TipSplitCard shifts={tips.shifts} people={tips.people} timeZone={timeZone} restaurantName={restaurantName} />
+        )}
 
         {/* What the terminal should deposit sits under the corte: both are
             the money the counter took, one in the drawer and one on its way

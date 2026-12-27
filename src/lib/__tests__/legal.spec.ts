@@ -103,17 +103,19 @@ describe("the text and the version cannot drift apart", () => {
   // new handling of data, so every restaurant is asked again. (The same day's
   // earlier change, naming more operations a staff email is recorded against,
   // kept the version as a clarification.)
+  // 2026-12-27: sharing tips records who took part, with what hours or points
+  // and for how much, people without a login included.
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-25",
-      text: "35300f6c8732475a",
+      version: "2026-12-27",
+      text: "267c19b2c8edf333",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-25",
-      text: "53a5c044642c35cd",
+      version: "2026-12-27",
+      text: "12136b573d86afbd",
     });
   });
 });

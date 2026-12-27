@@ -1106,6 +1106,25 @@ dishes on a bill the restaurant has just cancelled.
   **Schema handoff:** `supabase/PROPOSAL-tips-out.sql` proposes the column and
   RPC changes; Claude must incorporate them into `schema.sql` and `drop.sql`
   and apply them before deploying the route's `p_purpose` argument.
+  **Tip split (2026-12-27, "Propinas del equipo", under the corte in
+  Analytics):** an owner or manager shares a closed shift's tips equally, by
+  hours or by points, for 14 days after it closed. `tip_pool_v1` decides which
+  tips belong to a shift, cash and card, in its currency: a cash sale bound to
+  a shift is that shift's; any other payment goes to the first shift closed at
+  or after it, so a card tip taken between two shifts goes to the next one (at
+  most seven days before it opened; the first shift ever starts at its own
+  opening). A tip refunded comes out of the shift that took it.
+  `save_tip_split_v1` rereads the role, the pool and the standing split under
+  the money lock and answers `changed` (409) if any moved; it shares whole
+  cents by largest remainder, so the parts add up to the pool, and
+  `src/lib/tip-split.ts` previews with the same rule. One split stands per
+  shift: a correction replaces it and keeps the old one (`replaced_at`). Tips
+  that change afterwards show the split as out of date. Owners cannot take part
+  (Ley Federal del Trabajo, art. 346); somebody without a login is named by
+  hand. `tip_splits` and `tip_split_shares` are server-only. Each person sees
+  only their own parts, in their profile ("Mis propinas"). It records what is
+  owed and moves no money: cash handed out is still a "Propinas pagadas"
+  withdrawal. The sheet prints with a line for each signature.
   Every shift freezes its currency at opening, and each
   movement keeps that shift's currency. Receipts and completed cash returns
   are summed only in that currency; labels and printed handovers use it too.

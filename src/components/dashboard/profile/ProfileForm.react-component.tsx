@@ -4,6 +4,8 @@ import { useCallback, useState } from "react";
 import { useProfile } from "@/hooks/useProfile";
 import { useT } from "@/lib/i18n/context";
 import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import MyTips from "@/components/dashboard/tips/MyTips.react-component";
+import type { MyTip } from "@/lib/tip-split";
 import SettingsToggle from "@/components/dashboard/settings/SettingsToggle.react-component";
 
 interface ProfileFormProps {
@@ -11,6 +13,9 @@ interface ProfileFormProps {
   initialName: string;
   initialEmail: string;
   initialDigest: boolean | null;
+  /** This person's own tips; empty when their restaurant shares none here. */
+  tips?: MyTip[];
+  timeZone?: string;
   saveDigestAction: (enabled: boolean) => Promise<boolean>;
 }
 
@@ -20,6 +25,8 @@ export default function ProfileForm({
   initialName,
   initialEmail,
   initialDigest,
+  tips = [],
+  timeZone = "America/Mexico_City",
   saveDigestAction,
 }: ProfileFormProps) {
   const t = useT();
@@ -160,6 +167,8 @@ export default function ProfileForm({
           <SettingsToggle title={t("digest.preference")} hint={t("digest.preferenceHint")}
             checked={digest} onChange={handleDigest} disabled={saving} />
         </div>}
+
+        {tips.length > 0 && <MyTips tips={tips} timeZone={timeZone} />}
       </div>
     </div>
   );

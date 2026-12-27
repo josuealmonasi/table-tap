@@ -62,7 +62,7 @@ for (const table of [
   "plan_price_changes", "plan_price_notices", "platform_admins", "platform_admin_audit", "restaurant_admin_notes", "trial_rfcs", "webhook_heartbeats", "restaurant_accounting_records", "terms_acceptances", "rate_limits", "restaurant_tables",
   "icon_groups", "icon_group_items",
   "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments", "ticket_email_outbox", "recovery_nonces", "recovery_runs", "cron_token_claims", "digest_recipients",
-  "stock_email_recipients", "stock_email_sends", "stock_email_deliveries", "order_takers",
+  "stock_email_recipients", "stock_email_sends", "stock_email_deliveries", "order_takers", "tip_splits", "tip_split_shares",
   // Wallet passes: token hashes and iPhones' push tokens, for the routes only.
   "wallet_passes", "wallet_registrations",
   // A customer's RFC and fiscal name, and the factura files: read only through the routes.
@@ -221,7 +221,7 @@ if (signIn.error || !mine || !theirs) {
       await asUser.from(table).select("id").eq("restaurant_id", theirs.id).limit(1),
     );
   }
-  for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"],
+  for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"], ["tip_splits", "id"], ["tip_split_shares", "split_id"],
     ["cfdi_requests", "id"], ["cfdi_claims", "order_id"], ["cfdi_request_private", "rfc"], ["cfdi_files", "id"], ["cfdi_events", "id"], ["cfdi_purge_queue", "object_key"], ["cfdi_upload_reservations", "object_key"],
     ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"], ["pickup_ready_jobs", "order_id"],
     ["wallet_passes", "apple_token_hash"], ["wallet_registrations", "push_token"]]) {

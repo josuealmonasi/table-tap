@@ -793,6 +793,73 @@ a.tt-btn {
   font-size: 12px;
 }
 
+/* Sharing a shift's tips: a person, their hours, and their part on one line. */
+.tt-tips-pool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tt-space-1) var(--tt-space-3);
+  margin: 0;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.tt-tips-basis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tt-space-2) var(--tt-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tt-tips-basis > legend {
+  margin-bottom: var(--tt-space-2);
+  padding: 0;
+}
+.tt-tips-people {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tt-tips-people > legend {
+  padding: 0;
+}
+.tt-tips-line {
+  display: flex;
+  align-items: center;
+  gap: var(--tt-space-3);
+  min-height: 52px;
+  border-bottom: 1px solid var(--tt-line);
+}
+.tt-tips-line > .tt-check {
+  flex: 1;
+  min-width: 0;
+}
+.tt-tips-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tt-input.tt-tips-units {
+  flex: none;
+  width: 76px;
+  text-align: right;
+}
+.tt-tips-amount {
+  flex: none;
+  min-width: 84px;
+  text-align: right;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.tt-tips-extra {
+  display: flex;
+  gap: var(--tt-space-2);
+}
+.tt-tips-extra > .tt-input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* A closed shift in the corte: its count against what was expected. */
 .tt-shift-list {
   display: flex;

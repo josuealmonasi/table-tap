@@ -36,6 +36,8 @@ import { legacyTerminalTimes } from "./mock-terminal-times.mjs";
 import { finalizeMockCashShift } from "./mock-cash-shift.mjs";
 import { bulkInsert, randInt, sample, shuffle } from "./menu-catalog.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { seedDailyShifts } from "./mock-history.mjs";
+import { shareMockTips } from "./mock-tips.mjs";
 import { resetDemoUser } from "./mock-logins.mjs";
 import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
@@ -1239,6 +1241,12 @@ async function seedDemo(pg, production) {
        from orders where restaurant_id = $1 on conflict (order_id) do nothing`,
     [rid],
   );
+
+  // The presentation gets two months of these from mock-history; here, two days
+  // give the tips of a real shift to share.
+  if (!FEED_DEMO) await seedDailyShifts(pg, rid, 2);
+  // Every closed shift's tips, shared among its team: tip_splits and tip_split_shares.
+  await shareMockTips(pg, rid);
 
   // Nothing seeded may have happened later than now. Orders from the future
   // filled the board and today's numbers for a morning before anybody saw
