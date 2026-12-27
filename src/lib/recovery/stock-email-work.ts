@@ -33,12 +33,19 @@ interface Candidate extends StockRestaurant {
 
 export const stockEmailTimezone = (restaurant: StockRestaurant): string => restaurant.timezone ?? DEFAULT_TIME_ZONE;
 
-export function stockEmailEligibility(restaurant: StockRestaurant, now: Date) {
-  const limits = restaurant.plan_limits;
-  if (!limits || restaurant.suspended_at || dashboardFrozen(restaurant.plan_status)) return null;
+/** What the restaurant's tier carries today; null when suspended, frozen, or its trial is over. */
+export function activeLimits(restaurant: Pick<StockRestaurant, "plan_limits" | "suspended_at" | "plan_status" | "trial_ends_at" | "stripe_subscription_id">,
+  now: Date): PlanLimits | null {
+  if (!restaurant.plan_limits || restaurant.suspended_at || dashboardFrozen(restaurant.plan_status)) return null;
   // An expired app trial falls back to Carta. This read must not settle the trial.
   if (restaurant.plan_status === "trialing" && !restaurant.stripe_subscription_id &&
       restaurant.trial_ends_at && Date.parse(restaurant.trial_ends_at) <= now.getTime()) return null;
+  return restaurant.plan_limits;
+}
+
+export function stockEmailEligibility(restaurant: StockRestaurant, now: Date) {
+  const limits = activeLimits(restaurant, now);
+  if (!limits) return null;
   const parsed = parseStockEmail(restaurant.stock_email);
   if (!parsed?.enabled) return null;
   const settings = withDefaults(parsed);

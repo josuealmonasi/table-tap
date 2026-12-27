@@ -10,7 +10,7 @@ import { useT } from "@/lib/i18n/context";
  * (own-row RLS); email and password go through Supabase auth, which handles
  * them safely — an email change must be confirmed from the new inbox.
  */
-export function useProfile(userId: string, saveDigestAction: (enabled: boolean) => Promise<boolean>) {
+export function useProfile(userId: string) {
   const supabase = createClient();
   const toast = useToast();
   const t = useT();
@@ -59,10 +59,11 @@ export function useProfile(userId: string, saveDigestAction: (enabled: boolean) 
     return true;
   }
 
-  const saveDigest = useCallback(async (digest: boolean): Promise<boolean> => {
+  /** An email of the person's own: the daily digest or the weekly report. */
+  const savePreference = useCallback(async (save: (enabled: boolean) => Promise<boolean>, enabled: boolean): Promise<boolean> => {
     setSaving(true);
     try {
-      if (!await saveDigestAction(digest)) throw new Error("Digest preference refused");
+      if (!await save(enabled)) throw new Error("Email preference refused");
       toast(t("done.profileSaved"));
       return true;
     } catch {
@@ -71,7 +72,7 @@ export function useProfile(userId: string, saveDigestAction: (enabled: boolean) 
     } finally {
       setSaving(false);
     }
-  }, [saveDigestAction, t, toast]);
+  }, [t, toast]);
 
-  return { saving, saveName, saveEmail, savePassword, saveDigest };
+  return { saving, saveName, saveEmail, savePassword, savePreference };
 }

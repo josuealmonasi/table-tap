@@ -39,9 +39,9 @@ export interface CostsView {
  * and every read scoped to the restaurant, which is the only thing standing
  * between two tenants once RLS is out of the way.
  */
-export async function readCosts(restaurantId: string, now = new Date()): Promise<CostsView> {
+export async function readCosts(restaurantId: string, now = new Date(), windowDays = COST_WINDOW_DAYS): Promise<CostsView> {
   const db = createAdminClient();
-  const since = new Date(now.getTime() - COST_WINDOW_DAYS * 86_400_000).toISOString();
+  const since = new Date(now.getTime() - windowDays * 86_400_000).toISOString();
 
   // Recovered foreign-currency receipts remain in their own books. Adding
   // them to current menu margins would treat pesos and dollars as equal.

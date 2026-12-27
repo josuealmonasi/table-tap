@@ -5459,3 +5459,36 @@ Grupo carry it (`plan_limits.allows_waitlist`).
 Checked by `waitlist.spec.ts`, `waitlist-routes.spec.ts`,
 `waitlist-screens.react-component.spec.tsx`, `pnpm sql` (`waitlist.mjs`) and the
 API gate's walk from the door to the table (`api-cases/waitlist.mjs`).
+
+## Weekly summary (2026-12-29)
+
+Every Monday from 08:00 in the restaurant's zone, an email about the week that
+just closed, Monday to Sunday. Owners receive it until they stop it; managers
+turn it on in Mi perfil ("Resumen semanal"). The choice is per restaurant
+(`weekly_report_preferences`), apart from the daily digest's, and the daily
+digest's outside addresses never receive it.
+
+- **What it says.** Sales and orders, against the week before. Then, by tier:
+  the visit card's week (customers who came back, first-time ones, rewards) with
+  `allows_loyalty`; the card terminal's deposits with `allows_pos` (each one
+  recorded that week that came up short, those due that week that nobody
+  recorded, or that all matched); products that leave at least 1% of their price
+  less because an ingredient rose, and those sold below cost, and what to buy, with `allows_costs`. An empty section is left
+  out. A restaurant that has never recorded a deposit is not told about it. No
+  sales that week, no email. Figures come from the same readers as Analíticas and
+  Costos (`weekly-figures.ts`); lists stop at six lines and say how many more.
+- **Once.** `queue_weekly_reports_v1` writes one row per person per week in
+  `weekly_reports`, on Monday from 08:00 or on Tuesday, never later. Each row is
+  claimed right before its own request. A refusal that may pass is retried up to
+  six times; an answer that was lost ends as `uncertain` and is never resent. A
+  report not sent in two days is dropped. Rows go after 90 days.
+- **Stopping it.** Every email carries a signed link and the one-click header
+  (`/weekly-report/stop`, `/api/weekly-report/stop`). It only ever turns that
+  person's own summary off, so it does not expire. The profile switch turns it
+  back on.
+- **Suspended or locked** restaurants receive none; an ended trial leaves only
+  the sales.
+
+Checked by `weekly-report.spec.ts`, `weekly-mail.spec.ts`,
+`weekly-report-stop.react-component.spec.tsx` and `pnpm sql`
+(`weekly-report.mjs`).

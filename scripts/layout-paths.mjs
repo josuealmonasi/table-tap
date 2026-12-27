@@ -116,6 +116,7 @@ export const PUBLIC = [
   // The "stop emailing my tickets" page a ticket email links to.
   "/tickets/stop",
   "/digest/opt-out",
+  "/weekly-report/stop",
   `/tickets/stop?t=${SEED_STOP_TOKEN}`,
   "/tickets/confirm",
   `/tickets/confirm?t=${"A".repeat(43)}`,

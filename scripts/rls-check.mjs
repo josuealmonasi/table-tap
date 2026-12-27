@@ -77,6 +77,7 @@ for (const table of [
   "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads", "saldo_card_requests",
   "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
   "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
+  "weekly_report_preferences", "weekly_reports", "weekly_report_recipients", "weekly_report_candidates", "weekly_reports_due",
   // A customer's name and what they owe: read only through the routes.
   "customer_accounts", "account_checkouts", "account_movements", "diner_checkouts", "table_session_members", "table_admission_codes",
   // The drawer's shifts and what was taken out of it; the restaurant's costs.

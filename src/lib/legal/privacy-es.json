@@ -46,6 +46,7 @@
         "Llevar la cuenta de las visitas de una tarjeta de visitas y de sus recompensas, y mostrarle al comensal su avance cuando consulte su tarjeta con el código impreso en ella.",
         "Llevar las cuentas de clientes que el restaurante abre, mostrarle al cliente su estado de cuenta y enviárselo al correo que él proporcione con esa finalidad.",
         "Enviar el resumen diario del restaurante (ventas, propinas, reembolsos y pendientes del día anterior) a su dueño, a los gerentes que lo activen y a los correos que el dueño agregue y que su titular haya confirmado, y para ningún otro fin.",
+        "Enviar cada lunes el resumen semanal del restaurante (ventas, clientes que volvieron, depósitos de su terminal, productos que dejan menos y qué comprar, según su plan) a su dueño y a los gerentes que lo activen, y para ningún otro fin. El resumen contiene cifras del restaurante y no identifica a sus comensales.",
         "Recibir la solicitud de factura del comensal y hacerla llegar al restaurante para que la emita, y para ningún otro fin.",
         "No se comercializan datos personales ni se utilizan para publicidad de terceros."
       ]
@@ -69,6 +70,7 @@
         "El correo vinculado a una tarjeta de visitas se conserva mientras esté vinculado: se elimina al pulsar «Dejar de recibir mis tickets por correo» en cualquiera de los correos, cuando el comensal o el personal lo quitan de la tarjeta, o al borrarse la tarjeta.",
         "Cuando el comensal cambia ese correo desde su propio teléfono, el nuevo no recibe nada hasta que lo confirma desde su bandeja de entrada; mientras tanto se guarda pendiente, junto con un código de confirmación cifrado, y deja de valer si no se confirma en siete días. Los cambios que hace el personal quedan registrados con su nombre en la bitácora del restaurante.",
         "El correo agregado para el resumen diario se conserva mientras siga en la lista: se elimina al pulsar «Dejar de recibir este resumen» en cualquiera de los envíos, cuando el dueño lo quita, o al eliminarse el restaurante. Un correo que no se confirma en siete días se elimina.",
+        "El registro de a quién se envió cada resumen semanal, sin su contenido, se elimina a los 90 días. La decisión de recibirlo o no se conserva mientras exista la cuenta de esa persona o el restaurante.",
         "Una cuenta de cliente, con lo cargado y lo pagado, se conserva como registro contable del restaurante mientras exista y, cerrada, durante el plazo que exijan sus obligaciones fiscales. El correo que el cliente proporciona para su estado de cuenta se conserva mientras la cuenta esté abierta, o se usa una sola vez si lo escribe al pedir el envío.",
         "Los datos fiscales de una solicitud de factura y los archivos de la factura se eliminan 90 días después de que la solicitud se resuelve, al emitirse o al rechazarse. Queda el registro de la solicitud, sin los datos fiscales del comensal, salvo el folio fiscal de la factura emitida.",
         "Los códigos calculados a partir de la dirección de red o del correo electrónico para limitar solicitudes abusivas se eliminan en un plazo máximo de un día."
@@ -82,7 +84,8 @@
         "Si usted es comensal de un restaurante que utiliza TableTap, le solicitamos dirigir su petición a ese restaurante; TableTap le brindará el apoyo necesario para atenderla.",
         "La cancelación de una tarjeta de visitas no requiere solicitud: el comensal puede borrarla en cualquier momento desde la página de su tarjeta, en el teléfono en el que la creó. Desde otro dispositivo, el código impreso no basta para borrarla, porque el personal del restaurante también lo ve al registrar visitas; en ese caso el comensal puede pedírselo al restaurante, que la borra en el momento y deja constancia de ello.",
         "La cancelación del correo vinculado a una tarjeta de visitas tampoco requiere solicitud: basta el enlace «Dejar de recibir mis tickets por correo» incluido en cada envío.",
-        "La cancelación del resumen diario tampoco requiere solicitud: basta el enlace «Dejar de recibir este resumen» incluido en cada envío."
+        "La cancelación del resumen diario tampoco requiere solicitud: basta el enlace «Dejar de recibir este resumen» incluido en cada envío.",
+        "La cancelación del resumen semanal tampoco requiere solicitud: basta el enlace «Dejar de recibir este resumen semanal» incluido en cada envío."
       ]
     },
     {

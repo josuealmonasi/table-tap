@@ -5590,6 +5590,7 @@ a.tt-btn {
 .tt-restaurant-emoji-input { width: 80px; }
 .tt-inventory-limit-input { max-width: 110px; }
 .tt-profile-section { max-width: 520px; }
+.tt-profile-section > .tt-settings-toggle + .tt-settings-toggle { margin-top: var(--tt-space-3); }
 
 /* AddonsPanel wraps each row (row + its edit modal) in a .tt-addon div, so the
    first-of-type trick above can't draw dividers — do it between the wrappers. */

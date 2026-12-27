@@ -49,6 +49,13 @@ export const es: Messages = {
     stopped: "Ya no recibirás el resumen diario de ventas.",
     invalidLink: "Este enlace del resumen no es válido.",
   },
+  weeklyReport: {
+    preference: "Resumen semanal",
+    preferenceHint: "Recibe un correo cada lunes por la mañana con lo que pasó en la semana: ventas, clientes que volvieron, depósitos de tu terminal que llegaron incompletos, productos que te dejan menos y qué comprar, según tu plan. Si no lo ves, revisa tu carpeta de spam.",
+    stopAction: "Dejar de recibir este resumen semanal",
+    stopped: "Ya no recibirás el resumen semanal.",
+    invalidLink: "Este enlace del resumen semanal no es válido.",
+  },
   cardEmail: {
     ownReadFailed: "No pudimos consultar el correo de tu tarjeta. Puedes escribir uno nuevo.",
     pending: "Confirma el nuevo correo con el enlace que enviamos a esa dirección. Hasta entonces, los tickets se envían al correo actual. Si no lo ves, revisa la carpeta de spam.",

@@ -13,10 +13,12 @@ interface ProfileFormProps {
   initialName: string;
   initialEmail: string;
   initialDigest: boolean | null;
+  initialWeekly: boolean | null;
   /** This person's own tips; empty when their restaurant shares none here. */
   tips?: MyTip[];
   timeZone?: string;
   saveDigestAction: (enabled: boolean) => Promise<boolean>;
+  saveWeeklyAction: (enabled: boolean) => Promise<boolean>;
 }
 
 /** The user's own profile: name, login email, and a password change. */
@@ -25,13 +27,16 @@ export default function ProfileForm({
   initialName,
   initialEmail,
   initialDigest,
+  initialWeekly,
   tips = [],
   timeZone = "America/Mexico_City",
   saveDigestAction,
+  saveWeeklyAction,
 }: ProfileFormProps) {
   const t = useT();
-  const { saving, saveName, saveEmail, savePassword, saveDigest } = useProfile(userId, saveDigestAction);
+  const { saving, saveName, saveEmail, savePassword, savePreference } = useProfile(userId);
   const [digest, setDigest] = useState(initialDigest);
+  const [weekly, setWeekly] = useState(initialWeekly);
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
@@ -39,8 +44,11 @@ export default function ProfileForm({
   const [mismatch, setMismatch] = useState(false);
 
   const handleDigest = useCallback(async (next: boolean): Promise<void> => {
-    if (await saveDigest(next)) setDigest(next);
-  }, [saveDigest]);
+    if (await savePreference(saveDigestAction, next)) setDigest(next);
+  }, [savePreference, saveDigestAction]);
+  const handleWeekly = useCallback(async (next: boolean): Promise<void> => {
+    if (await savePreference(saveWeeklyAction, next)) setWeekly(next);
+  }, [savePreference, saveWeeklyAction]);
 
   async function handleDetails(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -136,6 +144,8 @@ export default function ProfileForm({
                 onChange={e => setPassword(e.target.value)}
                 required
               />
+            </div>
+            <div className="tt-prodform-row">
               <input
                 className="tt-input tt-flex-1"
                 type="password"
@@ -166,6 +176,8 @@ export default function ProfileForm({
         {digest !== null && <div className="tt-section tt-profile-section">
           <SettingsToggle title={t("digest.preference")} hint={t("digest.preferenceHint")}
             checked={digest} onChange={handleDigest} disabled={saving} />
+          {weekly !== null && <SettingsToggle title={t("weeklyReport.preference")} hint={t("weeklyReport.preferenceHint")}
+            checked={weekly} onChange={handleWeekly} disabled={saving} />}
         </div>}
 
         {tips.length > 0 && <MyTips tips={tips} timeZone={timeZone} />}
