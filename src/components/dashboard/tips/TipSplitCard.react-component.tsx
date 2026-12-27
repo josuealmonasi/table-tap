@@ -67,6 +67,7 @@ export default function TipSplitCard({ groups, period, people, timeZone, restaur
           {TIP_PERIODS.map(p => <option key={p} value={p}>{t(`tips.per.${p}`)}</option>)}
         </select>
       </label>
+      {groups.length === 0 && <p className="tt-muted tt-text-13 tt-m-0">{t("tips.none")}</p>}
       <div className="tt-shift-list">
         {(all ? groups : groups.slice(0, FIRST)).map(s => (
           <div key={s.id} className="tt-shift">
@@ -124,7 +125,8 @@ export default function TipSplitCard({ groups, period, people, timeZone, restaur
           key={`${editing.id}:${editing.split?.id ?? ""}:${editing.pool.poolCents}`}
           group={editing}
           people={people}
-          last={groups.find(s => s.split)?.split ?? null}
+          last={groups.find(g => g.split && g.period === editing.period)?.split ?? null}
+          dates={dates(editing)}
           onClose={() => setOpen(null)}
           onChanged={() => { setOpen(null); router.refresh(); }}
           onSaved={() => { setOpen(null); setShown(editing.id); router.refresh(); }}

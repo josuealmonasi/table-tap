@@ -58,5 +58,14 @@ export function tipSplitCases(fx) {
       check: async (d, f) => { const all = await splits(f, replay); return all.length === 1 && d.id === replay.id || `answered ${d.id}, stored ${JSON.stringify(all)}`; } },
     { ...base(waiter), as: "waiter", name: "POST /api/tip-split (a waiter does not share out their own tips)",
       body: () => body(waiter), expect: [403], effect: async f => (await splits(f, waiter)).length === 0 || "a split was written" },
+    { name: "POST /api/settings (a manager shares tips by the week)", as: "manager", method: "POST", path: "/api/settings",
+      arrange: async f => {
+        const before = await checked(f.admin.from("restaurants").select("tip_period").eq("id", r).single());
+        return async () => { await checked(f.admin.from("restaurants").update({ tip_period: before.tip_period }).eq("id", r)); };
+      },
+      body: { tip_period: "week" }, expect: [200],
+      effect: async f => (await checked(f.admin.from("restaurants").select("tip_period").eq("id", r).single())).tip_period === "week" || "the period was not saved" },
+    { name: "POST /api/settings (tips are not shared by the year)", as: "manager", method: "POST", path: "/api/settings",
+      body: { tip_period: "year" }, expect: [400] },
   ];
 }

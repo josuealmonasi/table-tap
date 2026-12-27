@@ -13,7 +13,9 @@ import { MAX_TIP_NAME, MAX_TIP_PEOPLE, splitTips, TIP_BASES, unitsFrom, type Tip
 interface TipSplitDialogProps {
   group: TipGroup;
   people: TipPerson[];
-  /** The restaurant's latest split: who worked last time is the best first guess. */
+  /** The days it covers, as the list shows them. */
+  dates: string;
+  /** The latest split of the same period: last time's people and hours are the best first guess. */
   last: TipSplit | null;
   onClose: () => void;
   onSaved: () => void;
@@ -40,7 +42,7 @@ function firstLines(people: TipPerson[], from: TipSplit | null): Line[] {
 }
 
 /** Choosing who shares these tips, and how, with each amount shown as it changes. */
-export default function TipSplitDialog({ group, people, last, onClose, onSaved, onChanged }: TipSplitDialogProps) {
+export default function TipSplitDialog({ group, dates, people, last, onClose, onSaved, onChanged }: TipSplitDialogProps) {
   const t = useT();
   const toast = useToast();
   const attempt = useRetryIntent();
@@ -107,6 +109,7 @@ export default function TipSplitDialog({ group, people, last, onClose, onSaved, 
         <p className="tt-tips-pool">
           <strong>{money(group.pool.poolCents)}</strong>
           <span className="tt-muted tt-text-13">{t("tips.made", { cash: money(group.pool.cashCents), card: money(group.pool.cardCents) })}</span>
+          <span className="tt-muted tt-text-13">{dates}</span>
         </p>
         {attempt.unconfirmed() && <PendingAttempt message={t("pending.tips")} busy={busy} onDiscard={() => { if (!inFlight.current) attempt.clear(); }} />}
         <fieldset className="tt-tips-basis" disabled={locked}>

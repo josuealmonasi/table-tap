@@ -152,7 +152,7 @@ export default function AnalyticsView({
           timeZone={timeZone}
         />
 
-        {tips && tips.groups.length > 0 && (
+        {tips && (
           <TipSplitCard groups={tips.groups} period={tips.period} people={tips.people} timeZone={timeZone} restaurantName={restaurantName} />
         )}
 
