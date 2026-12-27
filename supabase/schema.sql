@@ -3413,6 +3413,8 @@ create table if not exists print_jobs (
 alter table print_jobs add column if not exists delivery_token uuid not null default gen_random_uuid();
 alter table print_jobs add column if not exists consecutive_failures integer not null default 0;
 alter table print_jobs add column if not exists claim_failure_recorded boolean not null default false;
+-- Which printer holds the claim: the MAC address it sends with every request.
+alter table print_jobs add column if not exists claimed_by text;
 create unique index if not exists print_jobs_delivery_token_once
   on print_jobs (delivery_token);
 
@@ -3506,6 +3508,45 @@ returns void language sql security invoker set search_path = '' as $$
 $$;
 revoke all on function public.record_print_failure_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.record_print_failure_v1(uuid, uuid) to service_role;
+
+-- Two printers may share one link, and both used to be handed the same copy when
+-- they asked before either confirmed. A claim now belongs to the printer that
+-- made it for two minutes: another one is turned away, unless the holder said
+-- it could not print. After that anybody may take it, so a printer that died
+-- with a ticket never keeps it. A printer that sends no address is one more
+-- device, and a claim with no holder is free, as before.
+create or replace function public.claim_kitchen_print_v2(p_restaurant uuid, p_delivery uuid, p_device text)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare v_order uuid;
+begin
+  select j.order_id into v_order from public.print_jobs j
+    where j.restaurant_id = p_restaurant and j.delivery_token = p_delivery and j.printed_at is null;
+  if not found then return false; end if;
+  perform 1 from public.orders
+    where id = v_order and restaurant_id = p_restaurant and status not in ('cancelled', 'pending_payment')
+    for update;
+  if not found then return false; end if;
+  -- Both printers wait on that lock, so the second one reads the first's claim.
+  update public.print_jobs set claimed_at = clock_timestamp(), claimed_by = p_device, claim_failure_recorded = false
+    where restaurant_id = p_restaurant and delivery_token = p_delivery and printed_at is null
+      and (claimed_at is null or claimed_by is null or claimed_by is not distinct from p_device
+        or claim_failure_recorded or claimed_at < clock_timestamp() - interval '2 minutes');
+  return found;
+end;
+$$;
+revoke all on function public.claim_kitchen_print_v2(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.claim_kitchen_print_v2(uuid, uuid, text) to service_role;
+
+-- Only the printer holding the copy can say it failed. One that was turned away
+-- also reports an error, and must not free a ticket the other is printing.
+create or replace function public.record_print_failure_v2(p_restaurant uuid, p_delivery uuid, p_device text)
+returns void language sql security invoker set search_path = '' as $$
+  select public.record_print_failure_v1(p_restaurant, p_delivery) from public.print_jobs j
+  where j.restaurant_id = p_restaurant and j.delivery_token = p_delivery
+    and (j.claimed_by is null or j.claimed_by is not distinct from p_device);
+$$;
+revoke all on function public.record_print_failure_v2(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.record_print_failure_v2(uuid, uuid, text) to service_role;
 
 -- An order reaches the pass from several directions — a diner paying online, a
 -- table ordering to settle later, a cashier ringing a sale — and every one of
@@ -19636,6 +19677,22 @@ end;
 $$;
 revoke all on function public.discard_staff_invite_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.discard_staff_invite_v1(uuid, uuid) to service_role;
+
+-- The printer's link is its whole credential, so a manager removed while asking
+-- for one must not be left holding it. The restaurant row is the lock removing
+-- a login takes: this waits for it, then reads who still belongs here.
+create or replace function public.issue_print_token_v1(p_restaurant uuid, p_actor uuid, p_token text)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for no key update;
+  if not found or p_token is null or char_length(p_token) < 32 then return false; end if;
+  if coalesce(public.pickup_staff_role_v1(p_restaurant, p_actor), '') not in ('owner', 'manager') then return false; end if;
+  update public.restaurants set print_token = p_token where id = p_restaurant;
+  return found;
+end;
+$$;
+revoke all on function public.issue_print_token_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.issue_print_token_v1(uuid, uuid, text) to service_role;
 -- Analytics and digest discovery recognize tab sales on collection. The two
 -- candidate paths use the existing restaurant/date indexes. A qualifying
 -- receipt from outside the window still rules out the order's creation day.
@@ -23857,9 +23914,15 @@ create table if not exists saldo_audit (
   constraint saldo_audit_account check ((action = 'configure') = (account_id is null)),
   -- Unfreezing and reissuing each need a second, different manager or owner.
   constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
-    or (approver_id is not null and approver_id <> actor_id and approver_role is not null)),
+    or (approver_id is not null and approver_role is not null
+      and (approver_id <> actor_id or (actor_role = 'owner' and approver_role = 'owner')))),
   constraint saldo_audit_reissue check (action <> 'reissue' or evidence_ref is not null)
 );
+-- An owner with nobody else to ask is both people (saldo_sole_owner_v1).
+alter table saldo_audit drop constraint if exists saldo_audit_second_person;
+alter table saldo_audit add constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
+  or (approver_id is not null and approver_role is not null
+    and (approver_id <> actor_id or (actor_role = 'owner' and approver_role = 'owner'))));
 create index if not exists saldo_audit_account on saldo_audit(account_id, created_at);
 
 -- Saldo, PR 3 of 6: how money comes in. A funding is one load's evidence and
@@ -24338,6 +24401,18 @@ begin
   return v_role;
 end $$;
 revoke all on function public.saldo_staff_role_v1(uuid, uuid, text[]) from public, anon, authenticated, service_role;
+
+-- The owner of a restaurant with no other owner or manager. Every decision on a
+-- lost card needs a second person; here there is none, and the customer's money
+-- would stay frozen for good. A manager never qualifies: there is an owner.
+create or replace function public.saldo_sole_owner_v1(p_restaurant uuid, p_user uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user)
+    and not exists (select 1 from public.staff st where st.restaurant_id = p_restaurant
+      and st.role in ('owner', 'manager') and st.user_id is distinct from p_user);
+$$;
+revoke all on function public.saldo_sole_owner_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_sole_owner_v1(uuid, uuid) to service_role;
 
 -- A client key is the caller's idempotency key: 8 to 200 characters.
 create or replace function public.saldo_check_key_v1(p_client_key text)
@@ -24818,7 +24893,8 @@ begin
     return jsonb_build_object('account_id', v_audit.account_id, 'status',
       case when v_action = 'freeze' then 'frozen' else 'active' end, 'replayed', true);
   end if;
-  if not p_frozen and (p_actor is null or p_approver is null or p_actor = p_approver) then
+  if not p_frozen and (p_actor is null or p_approver is null
+      or (p_actor = p_approver and not public.saldo_sole_owner_v1(p_restaurant, p_actor))) then
     raise exception 'saldo_refused:same_approver';
   end if;
   v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
@@ -24885,7 +24961,10 @@ begin
     return jsonb_build_object('account_id', v_audit.account_id, 'card_id', v_audit.detail->>'card_id',
       'code', v_code, 'replayed', true);
   end if;
-  if p_actor is null or p_approver is null or p_actor = p_approver then raise exception 'saldo_refused:same_approver'; end if;
+  if p_actor is null or p_approver is null
+      or (p_actor = p_approver and not public.saldo_sole_owner_v1(p_restaurant, p_actor)) then
+    raise exception 'saldo_refused:same_approver';
+  end if;
   v_actor_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
   v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
   if v_actor_role is null or v_approver_role is null then raise exception 'saldo_refused:role'; end if;
@@ -27278,6 +27357,11 @@ create table if not exists saldo_card_requests (
     and (decided_by is null) = (decided_at is null)),
   constraint saldo_card_requests_second_person check (status <> 'approved' or decided_by <> requested_by)
 );
+-- Approved by the owner who asked, there being nobody else (saldo_sole_owner_v1).
+alter table saldo_card_requests add column if not exists alone boolean not null default false;
+alter table saldo_card_requests drop constraint if exists saldo_card_requests_second_person;
+alter table saldo_card_requests add constraint saldo_card_requests_second_person
+  check (status <> 'approved' or alone = (decided_by = requested_by));
 create unique index if not exists saldo_card_requests_one_pending on saldo_card_requests (restaurant_id, account_id)
   where status = 'pending';
 alter table saldo_card_requests enable row level security;
@@ -27344,7 +27428,9 @@ begin
     raise exception 'saldo_refused:request_decided';
   end if;
   if p_approve then
-    if v_row.requested_by = p_actor then raise exception 'saldo_refused:same_approver'; end if;
+    if v_row.requested_by = p_actor and not public.saldo_sole_owner_v1(p_restaurant, p_actor) then
+      raise exception 'saldo_refused:same_approver';
+    end if;
     v_key := 'card-request:' || v_row.id;
     if v_row.action = 'reissue' then
       select 'Folio ' || f.folio into v_evidence from public.saldo_fundings f
@@ -27356,6 +27442,7 @@ begin
   end if;
   if v_row.status = 'pending' then
     update public.saldo_card_requests set status = case when p_approve then 'approved' else 'rejected' end,
+      alone = p_approve and v_row.requested_by = p_actor,
       decided_by = p_actor, decided_at = pg_catalog.clock_timestamp() where id = v_row.id;
   end if;
   return jsonb_build_object('id', v_row.id, 'action', v_row.action, 'status', case when p_approve then 'approved' else 'rejected' end,

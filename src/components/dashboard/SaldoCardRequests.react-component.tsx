@@ -14,11 +14,13 @@ import { SEP } from "@/lib/separator";
 
 interface SaldoCardRequestsProps {
   requests: SaldoCardRequest[];
+  /** Nobody else may approve: the only owner decides their own. */
+  alone: boolean;
   when: (iso: string) => string;
 }
 
 /** Lost cards waiting for a second person, and the new card once one approves it. */
-export default function SaldoCardRequests({ requests, when }: SaldoCardRequestsProps) {
+export default function SaldoCardRequests({ requests, alone, when }: SaldoCardRequestsProps) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
@@ -57,13 +59,13 @@ export default function SaldoCardRequests({ requests, when }: SaldoCardRequestsP
           <div className="tt-bill-main">
             <strong className="tt-bill-name">{t(`saldoLost.asks.${r.action}`)}</strong>
             <span className="tt-muted tt-bill-sub">
-              {r.mine ? t("saldoLost.mine") : t("saldoLost.askedBy", { who: r.askedBy ?? t("saldoLost.owner") })}
+              {r.mine ? t(alone ? "saldoLost.mineAlone" : "saldoLost.mine") : t("saldoLost.askedBy", { who: r.askedBy ?? t("saldoLost.owner") })}
               {r.folio !== null && `${SEP}${t("saldoLost.folio", { folio: String(r.folio) })}`}{SEP}{when(r.createdAt)}
             </span>
             <span className="tt-muted tt-bill-sub tt-italic">“{r.reason}”</span>
           </div>
           <div className="tt-bill-actions-row">
-            {!r.mine && (
+            {(!r.mine || alone) && (
               <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy !== null} onClick={() => void decide(r.id, true)}>
                 {t(r.approved ? "saldoLost.seeCard" : "dash.approve")}
               </button>

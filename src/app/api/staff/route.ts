@@ -195,7 +195,7 @@ export async function DELETE(req: NextRequest) {
 
   await logUserChange(actor.restaurantId, actor.email, "deleted", removal.role, removal.email);
   // The login is gone either way; a reset that fails is reported, not undone.
-  const printerToken = body.resetPrinter === true ? await rotatePrintToken(actor.restaurantId, actor.email) : null;
+  const printerToken = body.resetPrinter === true ? await rotatePrintToken(actor.restaurantId, actor) : null;
   const accounts = opened.length ? await rotateAccountCodes(actor.restaurantId, opened, actor.email).catch(() => null) : [];
   return NextResponse.json({
     ok: true,

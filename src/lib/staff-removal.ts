@@ -14,15 +14,21 @@ import { everyRow } from "@/lib/paged";
  * to reset them.
  */
 
-/** Replaces the printer's link; the old one stops working at once. */
-export async function rotatePrintToken(restaurantId: string, actorEmail: string): Promise<string | null> {
+/**
+ * Replaces the printer's link; the old one stops working at once. The database
+ * checks again that this person still runs the place: a manager removed while
+ * asking must not be the one left with the link.
+ */
+export async function rotatePrintToken(restaurantId: string, actor: { userId: string; email: string }): Promise<string | null> {
   // 32 bytes, base64url: it survives a URL, a QR code and a printer's settings.
   const token = randomBytes(32).toString("base64url");
-  const { error } = await createAdminClient().from("restaurants").update({ print_token: token }).eq("id", restaurantId);
+  const { data: issued, error } = await createAdminClient().rpc("issue_print_token_v1", {
+    p_restaurant: restaurantId, p_actor: actor.userId, p_token: token,
+  });
   invalidatePublicMenu(restaurantId);
-  if (error) return null;
+  if (error || issued !== true) return null;
   // Field and verb, never the value: the log is read by more people than settings.
-  await logEvent({ restaurantId, actor: actorEmail, entity: "settings", action: "updated", detail: "print_token: rotated" });
+  await logEvent({ restaurantId, actor: actor.email, entity: "settings", action: "updated", detail: "print_token: rotated" });
   return token;
 }
 

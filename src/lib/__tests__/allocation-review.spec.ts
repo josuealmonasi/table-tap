@@ -114,4 +114,8 @@ it("keeps CloudPRNT failure tracking atomic, scoped and server-only", () => {
     expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid) from public, anon, authenticated;`);
     expect(schema).toContain(`grant execute on function public.${name}(uuid, uuid) to service_role;`);
   }
+  for (const name of ["record_print_failure_v2", "claim_kitchen_print_v2", "issue_print_token_v1"]) {
+    expect(definition(schema, name)).toContain("security invoker");
+    expect(schema).toContain(`revoke all on function public.${name}(uuid, uuid, text) from public, anon, authenticated;`);
+  }
 });

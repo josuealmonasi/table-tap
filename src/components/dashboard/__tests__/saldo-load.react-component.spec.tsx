@@ -132,6 +132,19 @@ it("lets a retry go once its refusal proves the first try credited nothing", asy
   expect(sent[2].key).not.toBe(sent[0].key);
 });
 
+it("can be left when a lost answer is followed by a refusal that proves nothing", async () => {
+  answers = [null, { status: 403, body: { error: "Signed out" } }];
+  await fill();
+  const leave = () => [...document.querySelectorAll("button")].find(b => b.textContent === "saldoLoad.leave");
+  await act(async () => submit().click());
+  expect(leave()).toBeUndefined();
+  await act(async () => submit().click());
+  expect(document.body.textContent).toContain("saldoLoad.checkFirst");
+  await act(async () => leave()!.click());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(router.refresh).toHaveBeenCalled();
+});
+
 it("shows a refusal and starts a new request after it", async () => {
   answers = [{ status: 409, body: { error: "Over the limit" } }, { status: 200, body: { amountCents: 10000, folio: 4 } }];
   await fill();

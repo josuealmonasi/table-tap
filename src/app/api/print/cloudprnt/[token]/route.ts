@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { printerForToken } from "@/lib/cloudprnt-printer";
+import { jsonBody } from "@/lib/json-body";
 import { isRateLimited } from "@/lib/rate-limit";
 import { kitchenTicket } from "@/lib/ticket";
 import { DEFAULT_LOCALE, messagesFor, translate } from "@/lib/i18n";
@@ -50,8 +51,20 @@ async function printerFor(token: string, use: "printer" | "confirm" = "printer")
   return (await isRateLimited(`cloudprnt:${use}:${printer.restaurantId}`, 120, 60)) ? null : printer;
 }
 
-/** The next ticket in queue order. Repeated failures send a job to the back. */
-async function pendingJob(restaurantId: string) {
+/** A printer's own address, as Star sends it: its MAC, however it is written. */
+function deviceOf(mac: unknown): string | null {
+  const hex = typeof mac === "string" ? mac.toLowerCase().replace(/[^0-9a-f]/g, "") : "";
+  return hex.length === 12 ? hex : null;
+}
+
+/** As long as claim_kitchen_print_v2 keeps a ticket for the printer that took it. */
+const HELD_MS = 2 * 60_000;
+
+/**
+ * The next ticket in queue order. Repeated failures send a job to the back. One
+ * another printer took moments ago is that printer's, not this one's.
+ */
+async function pendingJob(restaurantId: string, device: string | null) {
   const db = createAdminClient();
   const { data } = await db
     .from("print_jobs")
@@ -65,6 +78,8 @@ async function pendingJob(restaurantId: string) {
     .neq("orders.status", "cancelled")
     .neq("orders.status", "pending_payment")
     .is("printed_at", null)
+    .or(["claimed_at.is.null", "claimed_by.is.null", "claim_failure_recorded.is.true",
+      `claimed_at.lt.${new Date(Date.now() - HELD_MS).toISOString()}`, ...(device ? [`claimed_by.eq.${device}`] : [])].join(","))
     .order("created_at", { ascending: true })
     .order("id", { ascending: true })
     .limit(1)
@@ -93,7 +108,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
   const printer = await printerFor((await ctx.params).token);
   if (!printer) return NextResponse.json(IDLE);
 
-  const job = await pendingJob(printer.restaurantId);
+  const poll = await jsonBody<{ printerMAC?: unknown }>(req);
+  const job = await pendingJob(printer.restaurantId, deviceOf(poll?.printerMAC));
   if (!job) return NextResponse.json(IDLE);
 
   return NextResponse.json({ ...IDLE, jobReady: true, jobToken: job.delivery_token as string });
@@ -129,8 +145,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
 
   // The order can be cancelled, or a reprint can replace this copy, while it is
   // being read. The claim checks both under the order's lock: no paper then.
-  const { data: claimed, error: claimError } = await db.rpc("claim_kitchen_print_v1", {
-    p_restaurant: printer.restaurantId, p_delivery: delivery,
+  // It also turns away a second printer on the same link.
+  const { data: claimed, error: claimError } = await db.rpc("claim_kitchen_print_v2", {
+    p_restaurant: printer.restaurantId, p_delivery: delivery, p_device: deviceOf(req.nextUrl.searchParams.get("mac")),
   });
   if (claimError) return new NextResponse(null, { status: 500 });
   if (!claimed) return new NextResponse(null, { status: 404 });
@@ -184,8 +201,8 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ token: s
   const code = req.nextUrl.searchParams.get("code");
   const db = createAdminClient();
   if (code !== null && !/^\s*(ok|2\d\d)\b/i.test(code)) {
-    const { error } = await db.rpc("record_print_failure_v1", {
-      p_restaurant: printer.restaurantId, p_delivery: delivery,
+    const { error } = await db.rpc("record_print_failure_v2", {
+      p_restaurant: printer.restaurantId, p_delivery: delivery, p_device: deviceOf(req.nextUrl.searchParams.get("mac")),
     });
     return new NextResponse(null, { status: error ? 500 : 200 });
   }
