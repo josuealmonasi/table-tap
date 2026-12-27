@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useConfirm } from "@/components/ui/ConfirmDialog.react-component";
+import { Modal } from "@/components/ui/Modal.react-component";
 import { useWaitlistPlace } from "@/hooks/useWaitlistPlace";
 import { useT } from "@/lib/i18n/context";
 import { WAITLIST_NAME_MAX, WAITLIST_PARTY_MAX } from "@/lib/waitlist";
@@ -19,6 +20,8 @@ export default function WaitlistNotice({ restaurantId, joinKey }: WaitlistNotice
   const { answer, unread, busy, error, join, leave } = useWaitlistPlace(restaurantId);
   const [name, setName] = useState("");
   const [party, setParty] = useState("");
+  // The table they were last told about: read once, the card keeps saying it.
+  const [heard, setHeard] = useState<string | null>(null);
   const place = answer?.place ?? null;
   const tableUrl = place?.status === "seated" ? place.tableUrl : null;
   // Seated: the table's own page is where ordering is. The browser's back
@@ -56,6 +59,13 @@ export default function WaitlistNotice({ restaurantId, joinKey }: WaitlistNotice
         </div>
         {unread && <p role="status">{t("waitlist.stale")}</p>}
         {error && <p role="alert">{error}</p>}
+        {/* The card is behind an open cart, and off screen once they scroll the menu. */}
+        <Modal open={called && heard !== place.tableLabel} onClose={() => setHeard(place.tableLabel)} maxWidth={380} title={t("waitlist.ready", { table: place.tableLabel ?? "" })}>
+          <p className="tt-m-0 tt-mb-4">{t("waitlist.readyHelp")}</p>
+          <div className="tt-prodform-actions">
+            <button type="button" className="tt-btn tt-btn-primary" onClick={() => setHeard(place.tableLabel)}>{t("waitlist.gotIt")}</button>
+          </div>
+        </Modal>
       </div>
     );
   }

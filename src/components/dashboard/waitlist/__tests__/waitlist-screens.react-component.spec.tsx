@@ -8,6 +8,8 @@ const es = (key: string, vars?: Record<string, string | number>): string => tran
 const phone = vi.hoisted(() => ({ answer: null as null | { open: boolean; place: WaitlistPlace | null }, unread: false }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => es, useLocale: () => ({ locale: "es" }) }));
 vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => vi.fn() }));
+// The dialog leaves through a portal, which a server render has not got.
+vi.mock("@/components/ui/Modal.react-component", () => ({ Modal: ({ open, title, children }: { open: boolean; title?: string; children: React.ReactNode }) => open ? <div role="dialog">{title}{children}</div> : null }));
 vi.mock("@/hooks/useWaitlistPlace", () => ({ useWaitlistPlace: () => ({ ...phone, busy: false, error: null, join: vi.fn(), leave: vi.fn() }) }));
 vi.mock("@/hooks/useWaitlistBoard", () => ({ useWaitlistBoard: (initial: object) => ({ ...initial, stale: false, busy: false, act: vi.fn() }) }));
 import WaitlistNotice from "@/components/customer/WaitlistNotice.react-component";
@@ -43,6 +45,8 @@ describe("what the waiting phone reads", () => {
   it("names the table when it is ready, and opens it once seated", () => {
     phone.answer = { open: true, place: place({ status: "called", tableLabel: "4" }) };
     expect(notice()).toContain(es("waitlist.ready", { table: "4" }));
+    // Over an open cart too, where the card cannot be seen.
+    expect(notice()).toContain('role="dialog"');
     phone.answer = { open: true, place: place({ status: "seated", tableLabel: "4", tableUrl: "/r/r/t/t4" }) };
     expect(notice()).toContain('href="/r/r/t/t4"');
   });

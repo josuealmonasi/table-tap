@@ -9724,14 +9724,26 @@ a.tt-user-plan:hover {
   list-style: none;
 }
 .tt-wait-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: var(--tt-space-3);
   padding: var(--tt-space-3) var(--tt-space-4);
   border: 1px solid var(--tt-line);
   border-radius: 12px;
+}
+/* On a phone the next step gets the row to itself; taking off sits by the name. */
+@media (max-width: 640px) {
+  .tt-wait-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tt-wait-row-actions {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .tt-wait-row-remove {
+    align-self: start;
+  }
 }
 .tt-wait-row-called {
   border-color: var(--tt-success);

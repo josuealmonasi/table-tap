@@ -41,8 +41,8 @@ export default function WaitlistRow({ entry, now, held, suggested, busy, onPlace
         {called && <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" disabled={busy} onClick={onNoShow}>{t("waitlist.noShow")}</button>}
         {!called && suggested && <button type="button" className="tt-btn tt-btn-primary tt-btn-sm" disabled={busy} onClick={() => onPlace(suggested, false)}>{t("waitlist.callTo", { table: suggested.label })}</button>}
         <button type="button" className="tt-btn tt-btn-outline tt-btn-sm" disabled={busy} onClick={onPick}>{t(called || suggested ? "waitlist.otherTable" : "waitlist.pickTable")}</button>
-        {!called && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" disabled={busy} onClick={onRemove}>{t("waitlist.remove")}</button>}
       </div>
+      {!called && <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm tt-wait-row-remove" disabled={busy} onClick={onRemove}>{t("waitlist.remove")}</button>}
     </li>
   );
 }
