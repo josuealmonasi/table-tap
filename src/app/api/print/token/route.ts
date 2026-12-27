@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { actingManager } from "@/lib/api-guard";
+import { actingManagerWithRestaurant } from "@/lib/api-guard";
 import { frozenBlocks } from "@/lib/plan-guard";
 import { rotatePrintToken } from "@/lib/staff-removal";
 
@@ -20,13 +20,14 @@ export const runtime = "nodejs";
  * one. Old and new never coexist, which is what makes "rotate" mean something.
  */
 export async function POST() {
-  const actor = await actingManager();
-  if (!actor) return await apiError("apiErr.forbidden", 403);
+  const found = await actingManagerWithRestaurant();
+  if (!found) return await apiError("apiErr.forbidden", 403);
+  const { actor, userId } = found;
 
   const frozen = await frozenBlocks(actor.restaurantId);
   if (frozen) return frozen;
 
-  const token = await rotatePrintToken(actor.restaurantId, actor.email);
+  const token = await rotatePrintToken(actor.restaurantId, { userId, email: actor.email });
   if (!token) return await apiError("apiErr.printerTokenFailed", 500);
 
   return NextResponse.json({ token });

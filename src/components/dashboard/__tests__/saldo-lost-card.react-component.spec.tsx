@@ -42,10 +42,10 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-async function show(requests: SaldoCardRequest[] = []): Promise<void> {
+async function show(requests: SaldoCardRequest[] = [], alone = false): Promise<void> {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root.render(<SaldoLostCard requests={requests} timeZone="America/Mexico_City" />));
+  await act(async () => root.render(<SaldoLostCard requests={requests} alone={alone} timeZone="America/Mexico_City" />));
 }
 const button = (text: string) => [...document.querySelectorAll("button")].find(b => b.textContent === text);
 const press = (text: string): Promise<void> => act(async () => { button(text)!.click(); });
@@ -113,7 +113,7 @@ it("lets whoever asked only withdraw, and shows the approver the new card", asyn
   await show([{ ...request, mine: true }]);
   expect(button("dash.approve")).toBeUndefined();
   expect(button("saldoLost.withdraw")).toBeDefined();
-  await act(async () => root.render(<SaldoLostCard requests={[request]} timeZone="America/Mexico_City" />));
+  await act(async () => root.render(<SaldoLostCard requests={[request]} alone={false} timeZone="America/Mexico_City" />));
   await press("dash.approve");
   expect(sent[0]).toEqual({ url: "/api/saldo/card/decide", body: { requestId: "q", approve: true } });
   expect(document.querySelector("[role=dialog]")!.textContent).toContain("the card");
@@ -132,4 +132,19 @@ it("keeps a card approved minutes ago within reach, and cannot reject it", async
   await show([{ ...request, approved: true }]);
   expect(button("saldoLost.seeCard")).toBeDefined();
   expect(button("dash.reject")).toBeUndefined();
+});
+
+it("lets an owner with nobody else to ask approve their own request", async () => {
+  answers = [{ status: 200, body: {} }, { status: 200, body: { action: "unfreeze", status: "approved" } }];
+  found = { ...account, frozen: true };
+  await show([{ ...request, action: "unfreeze", mine: true }], true);
+  expect(host.textContent).toContain("saldoLost.mineAlone");
+  await look();
+  await press("saldoLost.unfreeze");
+  expect(document.querySelector("[role=dialog]")!.textContent).toContain("saldoLost.explainAlone.unfreeze");
+  await type("#saldo-lost-reason", "Card turned up");
+  await submit();
+  expect(toast).toHaveBeenLastCalledWith("saldoLost.askedAlone");
+  await press("dash.approve");
+  expect(sent[1]).toEqual({ url: "/api/saldo/card/decide", body: { requestId: "q", approve: true } });
 });

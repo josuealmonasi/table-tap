@@ -7,6 +7,7 @@ export interface PrintJob extends Record<string, unknown> {
   delivery_token: string;
   created_at: string;
   claimed_at: string | null;
+  claimed_by: string | null;
   printed_at: string | null;
   consecutive_failures: number;
   claim_failure_recorded: boolean;
@@ -19,7 +20,7 @@ export const state = {
 };
 export function job(id: string, restaurant = "r1"): PrintJob {
   return { id, restaurant_id: restaurant, order_id: `order-${id}`, delivery_token: id,
-    created_at: "2026-10-21T00:00:00Z", claimed_at: null, printed_at: null,
+    created_at: "2026-10-21T00:00:00Z", claimed_at: null, claimed_by: null, printed_at: null,
     consecutive_failures: 0, claim_failure_recorded: false };
 }
 
@@ -38,6 +39,13 @@ class Query implements PromiseLike<Result> {
   }
   not(key: string, _operator: string, value: unknown) {
     this.filters.push(row => row[key] !== value); return this;
+  }
+  /** PostgREST's `a.is.null,b.lt.x`: any one of them is enough. */
+  or(conditions: string) {
+    const tests = conditions.split(",").map(text => /^(\w+)\.(\w+)\.(.+)$/.exec(text)!.slice(1));
+    this.filters.push(row => tests.some(([key, operator, value]) => operator === "is" ? String(row[key]) === value
+      : operator === "eq" ? row[key] === value : row[key] !== null && Date.parse(String(row[key])) < Date.parse(value)));
+    return this;
   }
   order(key: string) { this.orderKeys.push(key); return this; }
   limit() { return this; }
@@ -67,21 +75,25 @@ class Query implements PromiseLike<Result> {
 }
 export const database = {
   from: (table: string) => new Query(table),
-  async rpc(name: string, args: { p_restaurant: string; p_order?: string; p_delivery?: string }) {
+  async rpc(name: string, args: { p_restaurant: string; p_order?: string; p_delivery?: string; p_device?: string | null }) {
     if (state.failWrite) return { data: null, error: { message: "write failed" } };
-    if (name === "claim_kitchen_print_v1" && state.beforeClaim) {
+    if (name === "claim_kitchen_print_v2" && state.beforeClaim) {
       const race = state.beforeClaim; state.beforeClaim = null; race();
     }
     const jobs = state.jobs.filter(row => row.restaurant_id === args.p_restaurant);
     const printable = (row: PrintJob) => !["cancelled", "pending_payment"].includes(String(row.order_status));
-    if (name === "claim_kitchen_print_v1") {
-      const found = jobs.find(row => row.delivery_token === args.p_delivery && row.printed_at === null && printable(row));
-      if (found) Object.assign(found, { claimed_at: new Date().toISOString(), claim_failure_recorded: false });
+    const device = args.p_device ?? null;
+    if (name === "claim_kitchen_print_v2") {
+      const free = (row: PrintJob) => row.claimed_at === null || row.claimed_by === null || row.claimed_by === device
+        || row.claim_failure_recorded || Date.parse(row.claimed_at) < Date.now() - 120_000;
+      const found = jobs.find(row => row.delivery_token === args.p_delivery && row.printed_at === null && printable(row) && free(row));
+      if (found) Object.assign(found, { claimed_at: new Date().toISOString(), claimed_by: device, claim_failure_recorded: false });
       return { data: Boolean(found), error: null };
     }
-    if (name === "record_print_failure_v1") {
+    if (name === "record_print_failure_v2") {
       const found = jobs.find(row => row.delivery_token === args.p_delivery &&
-        row.printed_at === null && row.claimed_at !== null && !row.claim_failure_recorded);
+        row.printed_at === null && row.claimed_at !== null && !row.claim_failure_recorded
+        && (row.claimed_by === null || row.claimed_by === device));
       if (found) {
         found.consecutive_failures++;
         found.claim_failure_recorded = true;

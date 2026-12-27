@@ -10238,3 +10238,20 @@ up. And a MX$0 order, or a purchase paid across two months, was told one thing
 on opening the link and another on sending the form. Caught by
 `cfdi-staff.react-component.spec.tsx`, `cfdi-requests.spec.ts` and
 `cfdi-resolve.spec.ts`.
+
+## Six small faults that had been written down and left (2026-12-27)
+
+Reviews had listed these as low and nobody had fixed them. Two printers on one
+link that asked at the same moment both printed the ticket: a copy now belongs to
+the printer that fetched it. A manager removed while asking for a new printer
+link could be left holding the only live one: the role is read again under the
+lock the removal takes. A top-up whose answer was lost, then refused for a reason
+that would not go away, locked the till's dialog until a reload: it can now be
+closed, saying to check the balance first. The card's page always showed the
+receipt number that proves whose a lost card is, to whoever had found it: now for
+one hour after the top-up. And an owner with no other owner or manager could
+freeze a lost card but never replace it. Caught by `cloudprnt-delivery.spec.ts`,
+`saldo-load.react-component.spec.tsx`, `card-balance.spec.ts` and the `pnpm sql`
+cases `kitchen_paper_belongs_to_the_printer_that_took_it`,
+`a_removed_manager_gets_no_printer_link` and
+`saldo_lost_card_a_lone_owner_decides_alone`.

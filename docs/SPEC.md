@@ -1896,7 +1896,8 @@ DELETEs to confirm. Outbound HTTPS only — no port forwarding, no static IP, no
 agent installed on anybody's machine.
 
 That URL is the printer's whole credential; it cannot log in. So it is 32
-random bytes, it is in no column grant, only an owner or manager can mint one,
+random bytes, it is in no column grant, only an owner or manager can mint one
+(checked again under the lock that removing a login takes),
 and minting a new one revokes the old. Automatic printing is off until somebody
 turns it on, and a wrong URL is told the same "nothing waiting" a quiet counter
 hears.
@@ -2248,7 +2249,11 @@ re-arms the existing one, unclaimed and unprinted, back in the queue. Each copy
 has a fresh `delivery_token`, advertised as the CloudPRNT `jobToken`. GET must
 name that exact pending delivery; a missing, old or completed token never gets
 the next ticket. A successful DELETE closes only that token after it was
-fetched, so a late confirmation cannot close a reprint. Printers must support
+fetched, so a late confirmation cannot close a reprint. Two printers may share
+a link: a copy belongs for two minutes to the one that fetched it, known by the
+MAC address it sends (`claimed_by`), so the other takes the next ticket. If the
+holder reports a failure, or says nothing in that time, the other may take it.
+Printers must support
 echoing the advertised job token on GET and DELETE.
 
 Kitchen paper is only for an order the kitchen may cook: a cancelled order, or
@@ -5374,8 +5379,14 @@ receipt number or terminal voucher (or by the card, if it was read).
 2. **Ask** (`POST /api/saldo/card/request`): the same card again, or a new one
    backed by that top-up. One pending request per balance (`saldo_card_requests`).
 3. **Decide** (`POST /api/saldo/card/decide`): a different owner or manager, from
-   their own login. SQL refuses the person who asked, who can only withdraw it. A
-   restaurant with a single owner or manager therefore cannot reissue a card.
+   their own login. SQL refuses the person who asked, who can only withdraw it.
+   The exception is a founding owner with no other owner or manager on the team
+   (`saldo_sole_owner_v1`): there is nobody to ask, so they approve their own
+   request, and `saldo_audit` shows the same person twice. It is in their list,
+   not in their badge.
+
+The receipt number is the proof, so the card's own page shows it only for an
+hour after a top-up, and never once the balance is frozen.
 
 Approving a new card replaces the code in the same transaction, so the old card
 and any phone that saved it stop working; the balance and its history stay. The

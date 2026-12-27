@@ -54,14 +54,14 @@ export const DEMO_RESTAURANT = "Demo Bistro";
 // Read when the seeder runs, after its caller loaded the env file: production's
 // demo logins can carry a password of their own (feed-demo).
 export const demoPassword = () => loginSecret("DEMO_PASSWORD");
-export const DEMO_OWNER = { email: "demo@tabletap.shop", name: "Diego Owner" };
+export const DEMO_OWNER = { email: "demo@tabletap.shop", name: "Diego Ramírez" };
 export const DEMO_TEAM = [
-  { email: "demo-manager@tabletap.shop", role: "manager", name: "María Manager" },
-  { email: "demo-waiter@tabletap.shop", role: "waiter", name: "Walter Waiter" },
-  { email: "demo-cashier@tabletap.shop", role: "cashier", name: "Carmen Cashier" },
-  { email: "demo-kitchen@tabletap.shop", role: "kitchen", name: "Carlos Kitchen" },
+  { email: "demo-manager@tabletap.shop", role: "manager", name: "María Torres" },
+  { email: "demo-waiter@tabletap.shop", role: "waiter", name: "Andrés Molina" },
+  { email: "demo-cashier@tabletap.shop", role: "cashier", name: "Carmen Ruiz" },
+  { email: "demo-kitchen@tabletap.shop", role: "kitchen", name: "Carlos Vega" },
   // Support decides discounts and refunds up to the owner's limit (backlog 112–114).
-  { email: DEMO_SUPPORT_EMAIL, role: "support", name: "Sofía Soporte" },
+  { email: DEMO_SUPPORT_EMAIL, role: "support", name: "Sofía Luna" },
 ];
 const DEMO_EMAILS = [DEMO_OWNER.email, ...DEMO_TEAM.map(t => t.email)];
 

@@ -157,6 +157,44 @@ describe("CloudPRNT delivery identity", () => {
   });
 });
 
+describe("two printers on one link", () => {
+  const [ONE, TWO] = ["00:11:62:aa:bb:01", "00:11:62:aa:bb:02"];
+  const poll = async (mac: string) => (await (await POST(new NextRequest(`http://localhost/api/print/cloudprnt/${TOKEN}`,
+    { method: "POST", body: JSON.stringify({ printerMAC: mac }) }), ctx)).json()).jobToken;
+  const take = async (token: string, mac: string) => (await GET(request(`?token=${token}&mac=${mac}`), ctx)).status;
+  const say = (token: string, mac: string, code: string) =>
+    DELETE(request(`?token=${token}&mac=${mac}&code=${encodeURIComponent(code)}`), ctx);
+  beforeEach(() => { state.jobs[1].created_at = "2026-10-21T00:00:01Z"; });
+
+  it("prints one ticket once when both were told about it, and gives the other the next", async () => {
+    expect([await poll(ONE), await poll(TWO)]).toEqual([A, A]);
+    expect([await take(A, ONE), await take(A, TWO)]).toEqual([200, 404]);
+    // Turned away, it reports an error: that must not free the ticket being printed.
+    await say(A, TWO, "404");
+    expect(state.jobs[0].consecutive_failures).toBe(0);
+    expect(await poll(TWO)).toBe(B);
+    expect(await poll(ONE)).toBe(A);
+    await say(A, ONE, "OK");
+    expect(state.jobs[0].printed_at).not.toBeNull();
+  });
+  it("lets the same printer fetch its copy again, however it writes its address", async () => {
+    expect(await take(A, ONE)).toBe(200);
+    expect(await take(A, "00116 2AABB01".replace(" ", ""))).toBe(200);
+  });
+  it("frees a ticket its printer could not print", async () => {
+    await take(A, ONE);
+    await say(A, ONE, "520 Paper Empty");
+    expect(await poll(TWO)).toBe(A);
+    expect(await take(A, TWO)).toBe(200);
+  });
+  it("frees a ticket whose printer went quiet", async () => {
+    await take(A, ONE);
+    state.jobs[0].claimed_at = new Date(Date.now() - 121_000).toISOString();
+    expect(await poll(TWO)).toBe(A);
+    expect(await take(A, TWO)).toBe(200);
+  });
+});
+
 describe("CloudPRNT queue rotation", () => {
   const poll = async () => (await POST(request(), ctx)).json();
   it("moves the ticket behind newer work on the third failure and advertises it again afterward", async () => {
