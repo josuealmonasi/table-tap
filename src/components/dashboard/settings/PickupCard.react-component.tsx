@@ -4,8 +4,10 @@ import { useState } from "react";
 import { useT } from "@/lib/i18n/context";
 import type { SettingsInput } from "@/hooks/useSettings";
 import { summarizeSchedule, type MenuSchedule } from "@/lib/menu-schedule";
+import type { PickupRefusal } from "@/lib/checkout/pickup";
 import { PICKUP_PREP_MAX, PICKUP_PREP_MIN } from "@/lib/pickup-limits";
 import SettingsToggle from "./SettingsToggle.react-component";
+import PickupShare from "./PickupShare.react-component";
 import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
 import ScheduleDialog from "@/components/dashboard/menu/ScheduleDialog.react-component";
 
@@ -23,6 +25,10 @@ interface PickupCardProps {
   allowed: boolean;
   /** The cheapest plan with it, when this one lacks it. */
   unlocksWith: string;
+  /** The restaurant's general link: the only place pickup is offered. */
+  link: string;
+  /** Why no pickup can be taken right now, as checkout answers it; null when it can. */
+  intake: PickupRefusal | null;
   saving: boolean;
   save: (input: Partial<SettingsInput>) => Promise<boolean>;
 }
@@ -35,7 +41,7 @@ interface PickupCardProps {
  * off. The server answers every refusal (no hours, no card payments) in the
  * owner's language, and the switch goes back.
  */
-export default function PickupCard({ settings, isOwner, allowed, unlocksWith, saving, save }: PickupCardProps) {
+export default function PickupCard({ settings, isOwner, allowed, unlocksWith, link, intake, saving, save }: PickupCardProps) {
   const t = useT();
   const [enabled, setEnabled] = useState(settings.enabled);
   const [prepText, setPrepText] = useState(String(settings.prepMinutes));
@@ -58,7 +64,7 @@ export default function PickupCard({ settings, isOwner, allowed, unlocksWith, sa
   const hours = settings.hours?.enabled ? summarizeSchedule(settings.hours, dayNames, t("sched.allDayShort")) : [];
 
   return (
-    <div className="tt-section">
+    <div className="tt-section" id="recoger">
       <div className="tt-section-head">
         <h3 className="tt-serif tt-m-0">{t("pickupSettings.title")}</h3>
         <span className="tt-muted tt-text-12">{t("pickupSettings.hint")}</span>
@@ -79,6 +85,8 @@ export default function PickupCard({ settings, isOwner, allowed, unlocksWith, sa
 
           {allowed && (
             <>
+              {/* The saved switch, not the one mid-save: the answer is the server's. */}
+              {settings.enabled && <PickupShare link={link} intake={intake} />}
               <label className="tt-field tt-ticket-times-field">
                 <span className="tt-mod-label">{t("pickupSettings.prep")}</span>
                 <input

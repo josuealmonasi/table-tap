@@ -6,7 +6,7 @@ import { programOf, type LoyaltyProgram } from "@/lib/loyalty/server";
 import PlanLock from "@/components/dashboard/plan/PlanLock.react-component";
 import LoyaltyAdmin from "@/components/dashboard/loyalty/LoyaltyAdmin.react-component";
 import EarnedRewards from "@/components/dashboard/loyalty/EarnedRewards.react-component";
-import { headers } from "next/headers";
+import { pageOrigin } from "@/lib/page-origin";
 import { cardFace } from "@/lib/loyalty/face";
 import { qrGrid } from "@/lib/loyalty/qr-grid";
 import { anyWallet, configuredWallets } from "@/lib/loyalty/wallet/config";
@@ -56,14 +56,11 @@ export default async function LoyaltyPage() {
   // The card as a diner gets it, drawn on the owner's screen from a sample
   // code. Built here so the QR library stays on the server, as it does for
   // the diner. Until every step has its reward there is nothing to show on it.
-  const h = await headers();
-  const host = h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const face = program.steps.every(s => s.reward.trim())
     ? cardFace(
         { name: r.name, logo: r.logo ?? null, logo_url: r.logo_url ?? null },
         { code: SAMPLE_CODE, progress: 0, ladder: program.steps },
-        `${proto}://${host}`,
+        await pageOrigin(),
       )
     : null;
   const preview = face ? { face, qr: qrGrid(face.qrPayload) } : null;

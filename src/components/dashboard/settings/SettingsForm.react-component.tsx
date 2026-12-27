@@ -24,6 +24,7 @@ import RestaurantCard from "./RestaurantCard.react-component";
 import TaxCard from "./TaxCard.react-component";
 import OrderingCard from "./OrderingCard.react-component";
 import FacturaCard from "./FacturaCard.react-component";
+import type { PickupRefusal } from "@/lib/checkout/pickup";
 import PickupCard, { type PickupSettingsView } from "./PickupCard.react-component";
 import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard.react-component";
 import SaldoCard from "./SaldoCard.react-component";
@@ -57,6 +58,10 @@ interface SettingsFormProps {
   pickupAllowed?: boolean;
   /** The cheapest plan with order ahead, when this one lacks it. */
   pickupUnlocksWith?: string;
+  /** The restaurant's general link, where customers order to collect. */
+  pickupLink?: string;
+  /** Why no pickup can be taken right now; null when it can. */
+  pickupIntake?: PickupRefusal | null;
   /** The owner's Saldo settings; absent outside the pilot while it is off. */
   saldo?: SaldoSettings;
   saldoCanEnable?: boolean;
@@ -79,6 +84,8 @@ export default function SettingsForm({
   pickup,
   pickupAllowed = false,
   pickupUnlocksWith = "servicio",
+  pickupLink = "",
+  pickupIntake = null,
   saldo,
   saldoCanEnable = false,
 }: SettingsFormProps) {
@@ -122,6 +129,8 @@ export default function SettingsForm({
               isOwner={isOwner}
               allowed={pickupAllowed}
               unlocksWith={pickupUnlocksWith}
+              link={pickupLink}
+              intake={pickupIntake}
               saving={saving}
               save={save}
             />

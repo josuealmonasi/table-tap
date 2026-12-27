@@ -4626,7 +4626,10 @@ Customer and settings screens (PR 3; no schema).
   (saved when the field is left, 5–120) and edits the hours with the menu's
   `ScheduleDialog`; a manager sees the switch and the time, and the hours
   read-only (the route refuses `pickup_hours` from a manager with
-  `settingNotAllowed`). Off the tier the card shows `PlanLock` ("Pedir para
+  `settingNotAllowed`). While it is on, `PickupShare` says whether customers can
+  order right now, asked of `pickup_intake_v1` as checkout asks it (open, outside
+  the hours, orders paused, or hours or card payments missing), and shows the
+  restaurant's general link with a copy button. Off the tier the card shows `PlanLock` ("Pedir para
   recoger viene con …") and only a switch left on can be turned off. Every
   refusal (`pickupNeedsHours`, `pickupNeedsCard`, the plan) is the route's
   own message, and the switch goes back.
@@ -4653,10 +4656,17 @@ Customer and settings screens (PR 3; no schema).
   development mock seed enables all-day pickup with the default 20-minute
   preparation time. The demo has no card processor, so `pickup_intake_v1` still
   answers off; `layout`, `promises` and `api` lend it a fake account for the
-  checks that need intake open and take it back. Production mock seeding keeps
-  pickup off. Two paid, card-backed demo pickups (ready and picked up)
+  checks that need intake open and take it back. The presentation demo
+  (`FEED_DEMO`) also has pickup on, open for real through its kept Stripe link;
+  any other production seeding keeps it off. Two paid, card-backed demo pickups (ready and picked up)
   have obviously fake private contacts; the ready progress row is inserted
   before its private contact, so it cannot enqueue a demo ready email.
+
+- Found by owners (2026-12-27). Every plan with it lists "Pedidos para recoger,
+  pagados en línea" on its card, and "Para empezar" has an optional "Recibe
+  pedidos para recoger" step that opens the settings card. Like the terminal
+  step, it never brings a finished list back. It stays off for every restaurant
+  until its owner switches it on.
 
 Kitchen, handoff and no-shows (PR 4; section "Order ahead (pickup), PR 4 of 6").
 Production intake stays off through PR 5.

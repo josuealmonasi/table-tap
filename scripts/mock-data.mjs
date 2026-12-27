@@ -272,11 +272,12 @@ async function seedDemo(pg, production) {
     console.log(`  Stripe link kept: ${keptStripe.stripe_account_id}`);
   }
 
-  // Pickup is switched on only in the development seed; production seeding
-  // leaves it off. The demo has no card processor, so intake still answers
-  // "off": a gate that needs it open lends a fake account for that check and
-  // takes it back (scripts/lent-stripe-account.mjs says why it must not stay).
-  if (!production) {
+  // Pickup is on in the development seed and in the presentation demo, whose
+  // kept Stripe link opens intake for real. The development demo has no card
+  // processor, so intake still answers "off": a gate that needs it open lends
+  // a fake account for that check and takes it back
+  // (scripts/lent-stripe-account.mjs says why it must not stay).
+  if (!production || FEED_DEMO) {
     await pg.query(
       `insert into restaurant_pickup_settings (restaurant_id, enabled, prep_minutes, hours)
        values ($1, true, 20, $2)`,
@@ -529,7 +530,7 @@ async function seedDemo(pg, production) {
   // the tracker and order history show the resolved state. Contacts are fake
   // and live only in the server-only private table. Their payments come from
   // the ledger step below, which writes one for every paid order.
-  if (!production) {
+  if (!production || FEED_DEMO) {
     const pickupDish = products[0];
     const pickupLines = [{ itemId: pickupDish.id, name: pickupDish.name, price: Number(pickupDish.price),
       qty: 1, mods: {}, extras: [] }];
@@ -1203,7 +1204,9 @@ async function seedDemo(pg, production) {
   await seedAccounts(pg, rid);
   await seedFacturas(pg, rid);
   await pg.query("select set_config('tabletap.allocation_origin', '', false)");
-  await seedAllocations(pg, rid);
+  // A gate fixture: an order with no dishes, charged and cancelled. In front of
+  // a restaurant owner it is only a mystery MX$25.
+  if (!FEED_DEMO) await seedAllocations(pg, rid);
   await seedOffline(pg, rid);
   await seedResolvedOffline(pg, rid);
   // Deposits from the restaurant's own card terminal, and voucher numbers.

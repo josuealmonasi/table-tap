@@ -12,11 +12,11 @@ import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 // order: Carta, Caja, Servicio, Casa, Grupo. Change a tier's flags and this
 // moves with it.
 const TIER_SHAPES = [
-  { lines: 2, button: false },
-  { lines: 7, button: true },
-  { lines: 7, button: true },
-  { lines: 10, button: true },
-  { lines: 10, button: false },
+  { lines: 3, button: false },
+  { lines: 8, button: true },
+  { lines: 9, button: true },
+  { lines: 13, button: true },
+  { lines: 13, button: false },
 ];
 
 export default function PlanLoading() {
