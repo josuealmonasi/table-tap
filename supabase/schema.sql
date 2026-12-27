@@ -27450,3 +27450,243 @@ begin
 end $$;
 revoke all on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) from public, anon, authenticated;
 grant execute on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) to service_role;
+
+-- Tip split (2026-12-27): the tips of closed shifts, shared among the people who
+-- worked them. TableTap records what each person is owed; it moves no money.
+-- The restaurant shares them per shift, day, week or month (owner, 2026-12-27),
+-- and a split names the shifts it covers. One split stands per shift, so a
+-- change from days to weeks can share nothing twice; a correction replaces the
+-- split over the same shifts and keeps the old one.
+alter table restaurants add column if not exists tip_period text not null default 'shift';
+alter table restaurants drop constraint if exists restaurants_tip_period_check;
+alter table restaurants add constraint restaurants_tip_period_check check (tip_period in ('shift', 'day', 'week', 'month'));
+create table if not exists tip_splits (
+  id            uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  period        text not null check (period in ('shift', 'day', 'week', 'month')),
+  -- From the first shift's opening to the last one's close.
+  opened_at     timestamptz not null,
+  closed_at     timestamptz not null,
+  currency      text not null,
+  basis         text not null check (basis in ('equal', 'hours', 'points')),
+  pool_cents    bigint not null check (pool_cents > 0),
+  created_by    text not null,
+  created_at    timestamptz not null default now(),
+  request_ref   uuid not null,
+  replaced_at   timestamptz,
+  unique (restaurant_id, request_ref)
+);
+create index if not exists tip_splits_restaurant_idx on tip_splits(restaurant_id, closed_at desc) where replaced_at is null;
+alter table tip_splits enable row level security;
+revoke all on tip_splits from anon, authenticated, public;
+grant all on tip_splits to service_role;
+
+create table if not exists tip_split_shifts (
+  split_id uuid not null references tip_splits(id) on delete cascade,
+  shift_id uuid not null references cash_shifts(id) on delete cascade,
+  standing boolean not null,
+  primary key (split_id, shift_id)
+);
+create unique index if not exists tip_split_shifts_one_standing on tip_split_shifts(shift_id) where standing;
+create index if not exists tip_split_shifts_shift_idx on tip_split_shifts(shift_id);
+alter table tip_split_shifts enable row level security;
+revoke all on tip_split_shifts from anon, authenticated, public;
+grant all on tip_split_shifts to service_role;
+
+-- units: hundredths of an hour or a point, 100 each when shared equally. The
+-- name is a snapshot, so the record outlives a login; user_id is empty for
+-- somebody without one.
+create table if not exists tip_split_shares (
+  split_id     uuid not null references tip_splits(id) on delete cascade,
+  position     int not null check (position > 0),
+  user_id      uuid references auth.users(id) on delete set null,
+  name         text not null check (char_length(name) between 1 and 320),
+  units        int not null check (units between 1 and 100000),
+  amount_cents bigint not null check (amount_cents >= 0),
+  primary key (split_id, position)
+);
+create unique index if not exists tip_split_shares_person on tip_split_shares(split_id, user_id) where user_id is not null;
+create index if not exists tip_split_shares_user_idx on tip_split_shares(user_id) where user_id is not null;
+alter table tip_split_shares enable row level security;
+revoke all on tip_split_shares from anon, authenticated, public;
+grant all on tip_split_shares to service_role;
+
+-- The new tables too: Supabase's defaults hand every one of these out.
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- The tips that belong to a closed shift, in its currency, however they were
+-- paid. A cash sale bound to a shift is that shift's; every other payment
+-- belongs to the first shift closed at or after it, so a card tip taken
+-- between two shifts goes to the next one instead of to nobody. That reach
+-- stops seven days before the shift opened, and the first shift ever reaches
+-- back to its own opening. A tip given back comes out of the shift that took
+-- it, not out of the one working when it was returned.
+create or replace function public.tip_pool_v1(p_restaurant uuid, p_shift uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  with s as (
+    -- greatest() skips a null, so the first shift ever is told apart by hand.
+    select c.id, c.currency, c.opened_at, c.closed_at,
+      case when b.closed is null then c.opened_at - interval '1 microsecond'
+        else greatest(c.opened_at - interval '7 days', b.closed) end as since
+      from public.cash_shifts c
+      cross join lateral (select max(x.closed_at) as closed from public.cash_shifts x
+        where x.restaurant_id = p_restaurant and x.id <> c.id and x.closed_at <= c.opened_at) b
+     where c.restaurant_id = p_restaurant and c.id = p_shift and c.closed_at is not null
+  ), taken as (
+    select p.method, p.cash_shift_id is null and p.created_at < s.opened_at as before,
+      greatest(0, p.tip - coalesce((
+        select sum(ra.tip) from public.payment_allocations a
+          join public.refund_allocations ra on ra.restaurant_id = p_restaurant and ra.allocation_id = a.id
+          join public.refund_operations ro on ro.restaurant_id = p_restaurant and ro.id = ra.operation_id and ro.status = 'succeeded'
+         where a.restaurant_id = p_restaurant and a.payment_id = p.id), 0)) as tip
+      from s join public.payments p on p.restaurant_id = p_restaurant and p.currency = s.currency and p.tip > 0
+        and (p.cash_shift_id = s.id
+          or p.cash_shift_id is null and p.created_at > s.since and p.created_at <= s.closed_at)
+  )
+  select jsonb_build_object('currency', s.currency,
+    'cash_cents', (select coalesce(round(sum(t.tip) filter (where t.method = 'cash') * 100), 0)::bigint from taken t),
+    'card_cents', (select coalesce(round(sum(t.tip) filter (where t.method <> 'cash') * 100), 0)::bigint from taken t),
+    'before_cents', (select coalesce(round(sum(t.tip) filter (where t.before) * 100), 0)::bigint from taken t),
+    'pool_cents', (select coalesce(round(sum(t.tip) * 100), 0)::bigint from taken t))
+    from s;
+$$;
+revoke all on function public.tip_pool_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.tip_pool_v1(uuid, uuid) to service_role;
+
+-- Several shifts' tips added up, or null unless every one is a different closed
+-- shift of this restaurant and all of them count in one currency.
+create or replace function public.tip_pools_v1(p_restaurant uuid, p_shifts uuid[])
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select case when count(q.pool) = cardinality(p_shifts) and count(distinct q.pool->>'currency') = 1 then
+    jsonb_build_object('currency', min(q.pool->>'currency'),
+      'cash_cents', sum((q.pool->>'cash_cents')::bigint)::bigint, 'card_cents', sum((q.pool->>'card_cents')::bigint)::bigint,
+      'before_cents', sum((q.pool->>'before_cents')::bigint)::bigint, 'pool_cents', sum((q.pool->>'pool_cents')::bigint)::bigint) end
+    from (select distinct u.id from unnest(p_shifts) u(id)) d
+    cross join lateral (select public.tip_pool_v1(p_restaurant, d.id) as pool) q;
+$$;
+revoke all on function public.tip_pools_v1(uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.tip_pools_v1(uuid, uuid[]) to service_role;
+
+-- What there is to share, newest first: each split that stands, over its own
+-- shifts, and the shifts nobody has shared yet, grouped as the restaurant
+-- shares them now. A shift belongs to the local day it opened, and a week
+-- starts on Monday. Two weeks of shifts or days, five weeks, or two months,
+-- always from the start of one, so no group is cut short. `current` says the
+-- day, week or month is still running: a shift closed later is shared apart.
+create or replace function public.tip_groups_v1(p_restaurant uuid, p_now timestamptz)
+returns table (shift_ids uuid[], period text, current boolean, opened_at timestamptz, closed_at timestamptz, pool jsonb, split jsonb)
+language sql stable security definer set search_path = '' as $$
+  with r as (
+    select x.tip_period as period, coalesce(x.timezone, 'America/Mexico_City') as tz,
+      p_now at time zone coalesce(x.timezone, 'America/Mexico_City') as here
+      from public.restaurants x where x.id = p_restaurant
+  ), w as (
+    select r.*, (case r.period when 'month' then date_trunc('month', r.here) - interval '1 month'
+        when 'week' then date_trunc('week', r.here) - interval '4 weeks'
+        else date_trunc('day', r.here) - interval '14 days' end) at time zone r.tz as since from r
+  ), free as materialized (
+    select c.id, c.opened_at, c.closed_at, q.pool,
+      case w.period when 'shift' then c.id::text else date_trunc(w.period, c.opened_at at time zone w.tz)::text end as part,
+      w.period <> 'shift' and date_trunc(case w.period when 'shift' then 'day' else w.period end, c.opened_at at time zone w.tz)
+        = date_trunc(case w.period when 'shift' then 'day' else w.period end, w.here) as current
+      from w join public.cash_shifts c on c.restaurant_id = p_restaurant and c.closed_at is not null and c.opened_at >= w.since
+      cross join lateral (select public.tip_pool_v1(p_restaurant, c.id) as pool) q
+     where (q.pool->>'pool_cents')::bigint > 0
+       and not exists (select 1 from public.tip_split_shifts ts where ts.shift_id = c.id and ts.standing)
+  ), listed as (
+    select array_agg(f.id order by f.opened_at, f.id) as shift_ids, (select w.period from w) as period, bool_or(f.current) as current,
+      min(f.opened_at) as opened_at, max(f.closed_at) as closed_at,
+      jsonb_build_object('currency', f.pool->>'currency',
+        'cash_cents', sum((f.pool->>'cash_cents')::bigint)::bigint, 'card_cents', sum((f.pool->>'card_cents')::bigint)::bigint,
+        'before_cents', sum((f.pool->>'before_cents')::bigint)::bigint, 'pool_cents', sum((f.pool->>'pool_cents')::bigint)::bigint) as pool,
+      null::jsonb as split
+      from free f group by f.part, f.pool->>'currency'
+    union all
+    select m.shift_ids, t.period, false, t.opened_at, t.closed_at, public.tip_pools_v1(p_restaurant, m.shift_ids),
+      jsonb_build_object('id', t.id, 'basis', t.basis, 'pool_cents', t.pool_cents, 'created_by', t.created_by,
+        'created_at', t.created_at, 'shares', (select jsonb_agg(jsonb_build_object('user_id', h.user_id, 'name', h.name,
+          'units', h.units, 'amount_cents', h.amount_cents) order by h.position)
+          from public.tip_split_shares h where h.split_id = t.id))
+      from w join public.tip_splits t on t.restaurant_id = p_restaurant and t.replaced_at is null and t.closed_at >= w.since
+      cross join lateral (select array_agg(ts.shift_id order by c.opened_at, c.id) as shift_ids
+        from public.tip_split_shifts ts join public.cash_shifts c on c.id = ts.shift_id where ts.split_id = t.id) m
+     where m.shift_ids is not null
+  )
+  select l.shift_ids, l.period, l.current, l.opened_at, l.closed_at, l.pool, l.split from listed l
+   order by l.closed_at desc, l.shift_ids limit 100;
+$$;
+revoke all on function public.tip_groups_v1(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.tip_groups_v1(uuid, timestamptz) to service_role;
+
+-- Shares the tips of one or more closed shifts. Everything the manager saw is checked again
+-- under the money lock: their role, the pool, and the split they are replacing,
+-- which must cover these same shifts.
+-- Whole cents first, then one spare cent each by largest remainder, ties in the
+-- order given (src/lib/tip-split.ts previews with the same rule). Owners take no
+-- part in tips (Ley Federal del Trabajo, art. 346), so their logins are refused.
+create or replace function public.save_tip_split_v1(
+  p_restaurant uuid, p_shifts uuid[], p_period text, p_actor uuid, p_actor_email text, p_basis text,
+  p_shares jsonb, p_pool_cents bigint, p_replaces uuid, p_ref uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_done public.tip_splits; v_standing uuid[]; v_pool jsonb; v_cents bigint; v_units bigint; v_id uuid; v_count int;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.pickup_staff_role_v1(p_restaurant, p_actor) is null
+    or public.pickup_staff_role_v1(p_restaurant, p_actor) not in ('owner', 'manager') then raise exception 'tip_split_refused:role'; end if;
+  if p_ref is null or nullif(btrim(p_actor_email), '') is null then raise exception 'tip_split_refused:shares'; end if;
+  select * into v_done from public.tip_splits t where t.restaurant_id = p_restaurant and t.request_ref = p_ref;
+  if found then
+    if (select array_agg(ts.shift_id order by ts.shift_id) from public.tip_split_shifts ts where ts.split_id = v_done.id)
+      is distinct from (select array_agg(u.id order by u.id) from unnest(p_shifts) u(id)) then raise exception 'tip_split_refused:ref'; end if;
+    return jsonb_build_object('outcome', 'saved', 'id', v_done.id, 'replayed', true);
+  end if;
+  if p_period is null or p_period not in ('shift', 'day', 'week', 'month') or coalesce(cardinality(p_shifts), 0) not between 1 and 400
+    or p_period = 'shift' and cardinality(p_shifts) > 1 then raise exception 'tip_split_refused:shift'; end if;
+  v_pool := public.tip_pools_v1(p_restaurant, p_shifts);
+  if v_pool is null then raise exception 'tip_split_refused:shift'; end if;
+  v_cents := (v_pool->>'pool_cents')::bigint;
+  select array_agg(distinct ts.split_id) into v_standing from public.tip_split_shifts ts where ts.shift_id = any(p_shifts) and ts.standing;
+  if v_cents is distinct from p_pool_cents or v_cents <= 0
+    or v_standing is distinct from (case when p_replaces is not null then array[p_replaces] end)
+    or p_replaces is not null and cardinality(p_shifts) <>
+      (select count(*) from public.tip_split_shifts ts where ts.split_id = p_replaces) then
+    return jsonb_build_object('outcome', 'changed');
+  end if;
+  if p_basis is null or p_basis not in ('equal', 'hours', 'points') or p_shares is null
+    or jsonb_typeof(p_shares) <> 'array' or jsonb_array_length(p_shares) not between 1 and 60 then
+    raise exception 'tip_split_refused:shares';
+  end if;
+
+  insert into public.tip_splits (restaurant_id, period, opened_at, closed_at, currency, basis, pool_cents, created_by, created_at, request_ref)
+    select p_restaurant, p_period, min(c.opened_at), max(c.closed_at), v_pool->>'currency', p_basis, v_cents, p_actor_email,
+      pg_catalog.clock_timestamp(), p_ref from public.cash_shifts c where c.id = any(p_shifts)
+    returning id into v_id;
+  -- A login is named by the database, never by the request.
+  insert into public.tip_split_shares (split_id, position, user_id, name, units, amount_cents)
+    select v_id, e.n, st.user_id, coalesce(nullif(btrim(pr.full_name), ''), st.email, btrim(e.v->>'name')),
+      case when p_basis = 'equal' then 100 else (e.v->>'units')::int end, 0
+      from jsonb_array_elements(p_shares) with ordinality e(v, n)
+      left join public.staff st on st.restaurant_id = p_restaurant and st.user_id = (e.v->>'user_id')::uuid
+        and st.role not in ('owner', 'contador')
+      left join public.profiles pr on pr.user_id = st.user_id
+     where st.user_id is not null or (e.v->>'user_id') is null and char_length(btrim(coalesce(e.v->>'name', ''))) between 1 and 80;
+  get diagnostics v_count = row_count;
+  if v_count <> jsonb_array_length(p_shares) then raise exception 'tip_split_refused:person'; end if;
+
+  select sum(h.units) into v_units from public.tip_split_shares h where h.split_id = v_id;
+  with cut as (
+    select h.position, v_cents * h.units / v_units as cents, v_cents * h.units % v_units as rest
+      from public.tip_split_shares h where h.split_id = v_id
+  ), ranked as (
+    select c.*, row_number() over (order by c.rest desc, c.position) as place, v_cents - sum(c.cents) over () as spare from cut c
+  )
+  update public.tip_split_shares h set amount_cents = r.cents + case when r.place <= r.spare then 1 else 0 end
+    from ranked r where h.split_id = v_id and h.position = r.position;
+
+  update public.tip_splits set replaced_at = pg_catalog.clock_timestamp() where id = p_replaces;
+  update public.tip_split_shifts set standing = false where split_id = p_replaces;
+  insert into public.tip_split_shifts (split_id, shift_id, standing) select v_id, u.id, true from unnest(p_shifts) u(id);
+  return jsonb_build_object('outcome', 'saved', 'id', v_id, 'currency', v_pool->>'currency', 'replayed', false);
+end $$;
+revoke all on function public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid) to service_role;

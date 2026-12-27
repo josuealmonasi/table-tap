@@ -6,19 +6,20 @@
 // what was sold and each day's corte counts that day's cash.
 // ============================================================================
 import { supplyPrice } from "./demo-prices.mjs";
+import { shareMockTips } from "./mock-tips.mjs";
 
 const DAYS = 60;
 const CASHIERS = ["demo-cashier@tabletap.shop", "demo-manager@tabletap.shop"];
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
 /** One closed shift per day, 08:30 to 23:00 in the restaurant's zone, ending before the seeder's own two. */
-async function seedDailyShifts(pg, rid) {
+export async function seedDailyShifts(pg, rid, days = DAYS) {
   const { rows: [{ tz }] } = await pg.query(
     "select coalesce(timezone, 'America/Mexico_City') tz from restaurants where id = $1", [rid]);
   const { rows: [{ first }] } = await pg.query(
     "select min(opened_at) first from cash_shifts where restaurant_id = $1", [rid]);
   let shifts = 0;
-  for (let back = DAYS; back >= 1; back--) {
+  for (let back = days; back >= 1; back--) {
     const { rows: [window] } = await pg.query(
       `select (date_trunc('day', now() at time zone $1) - make_interval(days => $2) + interval '8 hours 30 minutes') at time zone $1 opened_at,
               (date_trunc('day', now() at time zone $1) - make_interval(days => $2) + interval '23 hours') at time zone $1 closed_at`,
@@ -110,5 +111,6 @@ export async function seedHistory(pg, rid) {
   const shifts = await seedDailyShifts(pg, rid);
   const deliveries = await seedDeliveries(pg, rid);
   const waste = await seedWaste(pg, rid);
+  await shareMockTips(pg, rid);
   return { shifts, deliveries, waste, supplyScale: supplyPrice(1) };
 }

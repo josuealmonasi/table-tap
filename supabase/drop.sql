@@ -1,3 +1,11 @@
+-- Tip split: who got what of a shift's tips.
+drop table if exists tip_split_shares cascade;
+drop table if exists tip_split_shifts cascade;
+drop table if exists tip_splits cascade;
+drop function if exists public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid);
+drop function if exists public.tip_groups_v1(uuid, timestamptz);
+drop function if exists public.tip_pools_v1(uuid, uuid[]);
+drop function if exists public.tip_pool_v1(uuid, uuid);
 -- Saldo, PR 5c: disputes of a top-up, and refunds made in Stripe's dashboard.
 drop table if exists saldo_card_requests cascade;
 drop function if exists public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean);

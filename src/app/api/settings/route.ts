@@ -1,3 +1,4 @@
+import { isTipPeriod } from "@/lib/tip-split";
 import { FISCAL_KEYS, isFiscalField, normalizeFiscalSettings } from "@/lib/fiscal-settings";
 import { FACTURA_CONTACT_MAX } from "@/lib/facturas/intake";
 import { isTicketFont } from "@/lib/ticket-font-ids";
@@ -51,6 +52,7 @@ const OWNER_FIELDS = new Set([
   "print_ticket_at_till",
   "ticket_warn_minutes",
   "ticket_late_minutes",
+  "tip_period",
   // What Support may decide alone: the owner's call, never a manager's.
   "support_limit",
   // Order ahead, saved in its own table (pickup-settings.ts).
@@ -71,6 +73,8 @@ const MANAGER_FIELDS = new Set([
   "split_enabled",
   "factura_requests_enabled",
   "factura_contact",
+  // Whoever shares the tips decides how often.
+  "tip_period",
   // A manager runs the floor, and the kitchen printer is floor equipment.
   "auto_print_kitchen",
   // The till's paper is floor equipment too.
@@ -125,6 +129,8 @@ export async function POST(req: NextRequest) {
   const fiscalError = normalizeFiscalSettings(update);
   if (fiscalError) return await apiError(fiscalError, 400);
   if ("ticket_font" in update && !isTicketFont(update.ticket_font)) return await apiError("apiErr.invalidRequest", 400);
+
+  if ("tip_period" in update && !isTipPeriod(update.tip_period)) return await apiError("apiErr.invalidRequest", 400);
 
   if ("factura_requests_enabled" in update && typeof update.factura_requests_enabled !== "boolean") {
     return await apiError("apiErr.invalidRequest", 400);

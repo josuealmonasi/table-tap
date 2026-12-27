@@ -66,7 +66,9 @@ export type LogAction =
   | "charged"
   | "closed"
   /** A shift at the cash drawer started. */
-  | "opened";
+  | "opened"
+  /** A manager shared a closed shift's tips among the team. */
+  | "tips_split";
 
 export interface LogEvent {
   restaurantId: string;

@@ -158,6 +158,8 @@ const ROUTES = [
   { m: "PATCH", p: "/api/cash-drawer", body: {}, allow: MANAGES, passes: 400 },
   // Its shifts: opened, closed on a count, explained — by those who run it.
   { m: "POST", p: "/api/cash-shift", body: {}, allow: ["owner", "manager", "cashier"], passes: 400 },
+  // Tips: shared by an owner or manager, never by the people who receive them.
+  { m: "POST", p: "/api/tip-split", body: {}, allow: MANAGES, passes: 400 },
   // Costs: owner and managers. Refused on shape — no unit, no id, no lines,
   // no rate — so no ingredient, recipe or rate is written anywhere.
   { m: "POST", p: "/api/costs/ingredients", body: {}, allow: MANAGES, passes: 400 },
