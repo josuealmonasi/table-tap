@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import ProfileForm from "@/components/dashboard/profile/ProfileForm.react-component";
 import { getMember, MANAGES } from "@/lib/membership";
 import { digestEnabled } from "@/lib/digest-preference";
+import { readMyTips } from "@/lib/tip-split-server";
 import { saveDigestPreference } from "./digest-actions";
 
 export const dynamic = "force-dynamic";
@@ -40,12 +41,17 @@ export default async function ProfilePage() {
     }
   }
 
+  // Scoped to the signed-in person: nobody reads a colleague's tips here.
+  const tips = membership && membership.role !== "owner" ? await readMyTips(membership.restaurant.id, user.id) : [];
+
   return (
     <ProfileForm
       userId={user.id}
       initialName={profile?.full_name ?? ""}
       initialEmail={user.email ?? ""}
       initialDigest={initialDigest}
+      tips={tips}
+      timeZone={membership?.restaurant.timezone}
       saveDigestAction={saveDigestPreference}
     />
   );

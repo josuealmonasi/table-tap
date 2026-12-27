@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 import type { FiscalSettings } from "@/lib/fiscal-settings";
 import type { Restaurant } from "@/lib/types";
+import type { TipPeriod } from "@/lib/tip-split";
 import type { MenuSchedule } from "@/lib/menu-schedule";
 
 /** The restaurant fields editable from Settings (server enforces per role). */
@@ -40,6 +41,8 @@ export type SettingsInput = Pick<
   | "print_ticket_at_till"
 > & FiscalSettings & {
   /** Order ahead, saved in `restaurant_pickup_settings` (`pickup-settings.ts`). */
+  /** How often tips are shared; read on its own, never with the membership. */
+  tip_period: TipPeriod;
   pickup_enabled: boolean;
   pickup_prep_minutes: number;
   pickup_hours: MenuSchedule | null;
