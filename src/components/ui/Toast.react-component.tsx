@@ -30,6 +30,9 @@ export function useToast(): ToastFn {
   return useContext(ToastContext);
 }
 
+/** Four seconds, longer for a message that takes longer to read. */
+const readingTime = (message: string): number => Math.min(10_000, Math.max(4000, message.length * 75));
+
 /** Renders a stack of auto-dismissing toasts and provides useToast() to its subtree. */
 export function ToastProvider({ children }: ToastProviderProps) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -39,7 +42,7 @@ export function ToastProvider({ children }: ToastProviderProps) {
     const id = Date.now() + Math.random();
     setToasts(t => [...t, { id, message, tone }]);
     timeouts.current.push(
-      setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000),
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), readingTime(message)),
     );
   }, []);
 
