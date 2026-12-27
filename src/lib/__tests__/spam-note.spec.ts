@@ -5,7 +5,7 @@ import { messagesFor, translate } from "@/lib/i18n";
 
 /** Every message that says an email was sent, or is on its way (owner, 2026-12-27). */
 const SAYS_AN_EMAIL_IS_COMING = [
-  "digest.preferenceHint", "cardEmail.pending", "cardEmail.notice", "done.emailConfirmSent", "done.inviteSentTo",
+  "digest.preferenceHint", "weeklyReport.preferenceHint", "cardEmail.pending", "cardEmail.notice", "done.emailConfirmSent", "done.inviteSentTo",
   "receipt.sentBody", "pos.receiptSent", "stockEmail.pendingHint", "digestRecipients.confirmSent", "admin.tierLinkSent",
   "auth.verifyBody", "auth.verificationResent", "auth.resetSentAfter", "account.mailSent", "adminSupport.resetSent",
   "pickupReady.emailHint",
@@ -44,6 +44,7 @@ describe("an email that was sent", () => {
       "src/lib/recovery/price-notices.ts",
       "src/lib/recovery/stock-email-delivery.ts",
       "src/lib/recovery/trial-reminders.ts",
+      "src/lib/recovery/weekly-report.ts",
       "src/lib/signup-confirmation.ts",
       "src/lib/staff-invite.ts",
       "src/lib/ticket-email.ts",

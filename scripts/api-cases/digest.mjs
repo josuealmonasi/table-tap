@@ -20,6 +20,8 @@ export function digestCases() {
       expectError: /ya está en la lista|already on the list/i },
     { name: "POST /api/digest/confirm (an unknown link refused)", as: "diner", method: "POST",
       path: "/api/digest/confirm", body: { token: UNKNOWN }, expect: [404] },
+    { name: "POST /api/weekly-report/stop (requires a signed link)", as: "diner", method: "POST",
+      path: "/api/weekly-report/stop?t=nope", expect: [400] },
     { name: "POST /api/digest/stop (an unknown link refused)", as: "diner", method: "POST",
       path: "/api/digest/stop", body: { token: UNKNOWN }, expect: [404] },
     { name: "POST /api/digest/stop (the confirmed address stops, then is restored)", as: "diner", method: "POST",

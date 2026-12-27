@@ -47,6 +47,13 @@ export const en = {
     stopped: "You won’t receive the daily sales digest anymore.",
     invalidLink: "This digest link is invalid.",
   },
+  weeklyReport: {
+    preference: "Weekly summary",
+    preferenceHint: "Get an email every Monday morning about the week that closed: sales, customers who came back, terminal deposits that came up short, items that leave you less and what to buy, depending on your plan. If you don’t see it, check your spam folder.",
+    stopAction: "Stop receiving this weekly summary",
+    stopped: "You won’t receive the weekly summary anymore.",
+    invalidLink: "This weekly summary link is invalid.",
+  },
   cardEmail: {
     ownReadFailed: "We could not check your card's email. You can enter a new one.",
     pending: "Confirm the new address using the link sent to that inbox. Tickets use the current address until then. If it does not arrive, check the spam folder.",

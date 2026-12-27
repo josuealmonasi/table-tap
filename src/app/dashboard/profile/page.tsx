@@ -7,7 +7,7 @@ import ProfileForm from "@/components/dashboard/profile/ProfileForm.react-compon
 import { getMember, MANAGES } from "@/lib/membership";
 import { digestEnabled } from "@/lib/digest-preference";
 import { readMyTips } from "@/lib/tip-split-server";
-import { saveDigestPreference } from "./digest-actions";
+import { saveDigestPreference, saveWeeklyReport } from "./digest-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +30,13 @@ export default async function ProfilePage() {
   );
 
   let initialDigest: boolean | null = null;
+  let initialWeekly: boolean | null = null;
   if (membership && MANAGES(membership.role)) {
+    const weekly = await createAdminClient().from("weekly_report_preferences").select("enabled")
+      .eq("restaurant_id", membership.restaurant.id).eq("user_id", user.id).maybeSingle();
+    if (weekly.error) throw new Error("Could not read the weekly report preference", { cause: weekly.error });
+    // The same rule as the daily one: an owner until they stop it, a manager once they ask.
+    initialWeekly = digestEnabled(membership.role, weekly.data?.enabled);
     initialDigest = digestEnabled(membership.role, user.user_metadata.digest);
     if (initialDigest) {
       const stopped = await createAdminClient().rpc("digest_staff_stopped_v1", {
@@ -50,9 +56,11 @@ export default async function ProfilePage() {
       initialName={profile?.full_name ?? ""}
       initialEmail={user.email ?? ""}
       initialDigest={initialDigest}
+      initialWeekly={initialWeekly}
       tips={tips}
       timeZone={membership?.restaurant.timezone}
       saveDigestAction={saveDigestPreference}
+      saveWeeklyAction={saveWeeklyReport}
     />
   );
 }

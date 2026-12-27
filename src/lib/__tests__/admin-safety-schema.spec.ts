@@ -158,6 +158,8 @@ const NOT_BOOKS: Record<string, string> = {
   waste_entries: "stock written off, not money collected or owed",
   restaurant_admin_notes: "the platform team's support notes, not money collected or owed",
   digest_staff_stops: "mailbox opt-outs for the daily digest",
+  weekly_report_preferences: "each person's own choice about the weekly email",
+  weekly_reports: "email delivery state for the weekly report",
   daily_digest_batches: "email delivery state for the daily digest",
   stock_email_recipients: "inventory mail contact addresses deleted with the restaurant",
   stock_email_sends: "inventory mail delivery bookkeeping deleted with the restaurant",

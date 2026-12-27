@@ -15,6 +15,7 @@ import { recoverPriceMoves, recoverPriceCatalogue } from "@/lib/recovery/price-m
 import { recoverPriceRecipients } from "@/lib/recovery/price-recipients";
 import { recoverTrialReminders } from "@/lib/recovery/trial-reminders";
 import { recoverDailyDigests } from "@/lib/recovery/daily-digest";
+import { recoverWeeklyReports, WEEKLY_AGE_BASIS } from "@/lib/recovery/weekly-report";
 import { recoverStockEmails } from "@/lib/recovery/stock-email";
 import { stockEmailWork } from "@/lib/recovery/stock-email-work";
 import { STOCK_EMAIL_AGE_BASIS } from "@/lib/stock-email/schedule";
@@ -80,6 +81,7 @@ async function runJobs() {
   // Saldo top-ups whose webhook never came, and captures owed back: alongside too.
   const saldoLoads = isolateJob("saldo_loads", () => recoverSaldoLoads(recoveryContext()));
   const digest = isolateJob("daily_digest", () => recoverDailyDigests(recoveryContext()));
+  const weekly = isolateJob("weekly_report", () => recoverWeeklyReports(recoveryContext()));
   const stockEmail = isolateJob("stock_email", () => recoverStockEmails(recoveryContext()));
   // A customer is waiting at the counter for this one: alongside, not after.
   const pickupReady = isolateJob("pickup_ready", () => recoverPickupReady(recoveryContext()));
@@ -104,6 +106,8 @@ async function runJobs() {
   console.info("Scheduled recovery", { job: "accounting", ...results.accounting });
   results.daily_digest = await digest;
   console.info("Scheduled recovery", { job: "daily_digest", ...results.daily_digest });
+  results.weekly_report = await weekly;
+  console.info("Scheduled recovery", { job: "weekly_report", ...results.weekly_report });
   results.stock_email = await stockEmail;
   console.info("Scheduled recovery", { job: "stock_email", ...results.stock_email });
   results.checkouts = await checkouts;
@@ -138,6 +142,8 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
     // contact purge waits for the hourly full run.
     const { data: notice, error: noticeError } = await db.rpc("pickup_ready_due_v1").abortSignal(AbortSignal.timeout(1500));
     if (noticeError || notice !== false) return null;
+    const { data: weekly, error: weeklyError } = await db.rpc("weekly_reports_work_v1").abortSignal(AbortSignal.timeout(1500));
+    if (weeklyError || weekly !== false) return null;
 
     const empty = (age_basis = "created_at"): RecoveryResult => ({
       done: 0, pending: 0, failed: 0, oldest_pending_at: null, oldest_pending_age_seconds: null, age_basis,
@@ -148,6 +154,7 @@ async function idleRecovery(db: ReturnType<typeof createAdminClient>): Promise<A
         subscriptions: empty("restaurant_created_at_upper_bound"), disputes: empty(), trial_reminders: empty(),
         price_recipients: empty(), price_notices: empty(), price_moves: empty(), price_catalogue: empty(),
         accounting: empty("retention_expired_at"), daily_digest: empty("restaurant local 07:00"),
+        weekly_report: empty(WEEKLY_AGE_BASIS),
         stock_email: empty(STOCK_EMAIL_AGE_BASIS), pickup_ready: empty("next_attempt_at"),
         checkouts: { ...empty(), needs_review: checkouts },
         saldo_loads: { ...empty(), needs_review: saldoReview },

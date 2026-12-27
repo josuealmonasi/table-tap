@@ -27915,3 +27915,201 @@ begin
 end $$;
 revoke all on function public.purge_waitlist_v1() from public, anon, authenticated;
 grant execute on function public.purge_waitlist_v1() to service_role;
+
+-- ── The weekly report (2026-12-29) ──────────────────────────────────────────
+-- Every Monday from 08:00 in the restaurant's zone, one email about the week
+-- that just closed: who came back, deposits that came up short, dishes that
+-- leave less, what to buy. One row per person per week is what keeps a second
+-- run, or a second server, from sending it twice.
+
+-- Only a choice somebody made has a row. Without one an owner receives it and
+-- a manager does not.
+create table if not exists weekly_report_preferences (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  enabled boolean not null,
+  updated_at timestamptz not null default now(),
+  primary key (restaurant_id, user_id)
+);
+alter table weekly_report_preferences enable row level security;
+revoke all on weekly_report_preferences from anon, authenticated, public, service_role;
+grant select on weekly_report_preferences to service_role;
+
+create table if not exists weekly_reports (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  week_start date not null check (extract(isodow from week_start) = 1),
+  status text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'uncertain', 'failed', 'skipped')),
+  attempts int not null default 0 check (attempts >= 0),
+  next_attempt_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  finished_at timestamptz,
+  last_error text check (last_error is null or char_length(last_error) <= 200),
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, week_start, user_id)
+);
+create index if not exists weekly_reports_open on weekly_reports (next_attempt_at) where status in ('pending', 'sending');
+alter table weekly_reports enable row level security;
+revoke all on weekly_reports from anon, authenticated, public, service_role;
+grant select on weekly_reports to service_role;
+
+-- Reads the Auth table with the view owner's privileges: only the service role
+-- may read these confirmed addresses.
+create or replace view weekly_report_recipients as
+  with people as (
+    select r.id as restaurant_id, r.owner_id as user_id, true as is_owner
+      from public.restaurants r where r.owner_id is not null
+    union all
+    select s.restaurant_id, s.user_id, s.role = 'owner'
+      from public.staff s join public.restaurants r on r.id = s.restaurant_id
+      where s.role in ('owner', 'manager') and s.user_id is distinct from r.owner_id
+  )
+  select p.restaurant_id, p.user_id, p.is_owner, u.email, u.raw_user_meta_data->>'locale' as locale
+    from people p
+    join public.restaurants r on r.id = p.restaurant_id
+    join auth.users u on u.id = p.user_id
+    left join public.weekly_report_preferences w on w.restaurant_id = p.restaurant_id and w.user_id = p.user_id
+    where r.suspended_at is null and r.plan_status is distinct from 'locked'
+      and u.email_confirmed_at is not null and nullif(u.email, '') is not null
+      and coalesce(w.enabled, p.is_owner);
+revoke all on weekly_report_recipients from anon, authenticated, public, service_role;
+grant select on weekly_report_recipients to service_role;
+
+-- Whose report is due and not yet written down. Monday from 08:00 and all of
+-- Tuesday, so an outage does not lose the week and nobody gets it on a Friday.
+create or replace view weekly_report_candidates as
+  select p.restaurant_id, p.user_id, week.starts as week_start
+    from public.weekly_report_recipients p
+    join public.restaurants r on r.id = p.restaurant_id
+    cross join lateral (select now() at time zone r.timezone as local_now) clock
+    cross join lateral (select (date_trunc('week', clock.local_now) - interval '7 days')::date as starts) week
+    where (extract(isodow from clock.local_now) = 2
+        or (extract(isodow from clock.local_now) = 1 and clock.local_now::time >= time '08:00'))
+      and not exists (select 1 from public.weekly_reports w
+        where w.restaurant_id = p.restaurant_id and w.user_id = p.user_id and w.week_start = week.starts)
+      and exists (select 1 from public.analytics_sales_v1(r.id, r.currency,
+        week.starts::timestamp at time zone r.timezone, (week.starts + 7)::timestamp at time zone r.timezone));
+revoke all on weekly_report_candidates from anon, authenticated, public, service_role;
+grant select on weekly_report_candidates to service_role;
+
+-- What to send now, with the address as it is now rather than as it was queued.
+create or replace view weekly_reports_due as
+  select w.id, w.restaurant_id, w.user_id, w.week_start, w.created_at, p.email, p.is_owner, p.locale
+    from public.weekly_reports w
+    join public.weekly_report_recipients p on p.restaurant_id = w.restaurant_id and p.user_id = w.user_id
+    where w.status = 'pending' and w.next_attempt_at <= now();
+revoke all on weekly_reports_due from anon, authenticated, public, service_role;
+grant select on weekly_reports_due to service_role;
+
+-- For the five-minute schedule's quick look: is there anything to do?
+create or replace function public.weekly_reports_work_v1() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.weekly_reports w
+      where (w.status = 'pending' and w.next_attempt_at <= now())
+        or (w.status = 'sending' and w.claimed_at < now() - interval '10 minutes'))
+    or exists (select 1 from public.weekly_report_candidates);
+$$;
+revoke all on function public.weekly_reports_work_v1() from public, anon, authenticated;
+grant execute on function public.weekly_reports_work_v1() to service_role;
+
+-- Closes what can no longer be sent, then writes down who is due. A send whose
+-- server died has no known answer: it is never tried again, because a report
+-- missed is better than one received twice.
+create or replace function public.queue_weekly_reports_v1() returns int
+language plpgsql security definer set search_path = '' as $$
+declare v_count int;
+begin
+  update public.weekly_reports set status = 'uncertain', finished_at = clock_timestamp(), last_error = 'no answer'
+    where status = 'sending' and claimed_at < clock_timestamp() - interval '10 minutes';
+  update public.weekly_reports w set status = 'skipped', finished_at = clock_timestamp()
+    where w.status = 'pending' and not exists (select 1 from public.weekly_report_recipients p
+      where p.restaurant_id = w.restaurant_id and p.user_id = w.user_id);
+  update public.weekly_reports set status = 'failed', finished_at = clock_timestamp(), last_error = coalesce(last_error, 'too late')
+    where status = 'pending' and created_at < clock_timestamp() - interval '2 days';
+  delete from public.weekly_reports where created_at < clock_timestamp() - interval '90 days';
+  insert into public.weekly_reports (restaurant_id, user_id, week_start)
+    select c.restaurant_id, c.user_id, c.week_start from public.weekly_report_candidates c
+    on conflict (restaurant_id, week_start, user_id) do nothing;
+  get diagnostics v_count = row_count;
+  return v_count;
+end $$;
+revoke all on function public.queue_weekly_reports_v1() from public, anon, authenticated;
+grant execute on function public.queue_weekly_reports_v1() to service_role;
+
+-- Taken right before the request to the mail provider. Returns the attempt's
+-- number, or null when another run has it or the person stopped it meanwhile.
+create or replace function public.claim_weekly_report_v1(p_report uuid) returns int
+language plpgsql security definer set search_path = '' as $$
+declare v_attempt int;
+begin
+  update public.weekly_reports w set status = 'sending', attempts = w.attempts + 1, claimed_at = clock_timestamp()
+    where w.id = p_report and w.status = 'pending' and exists (select 1 from public.weekly_report_recipients p
+      where p.restaurant_id = w.restaurant_id and p.user_id = w.user_id)
+    returning w.attempts into v_attempt;
+  return v_attempt;
+end $$;
+revoke all on function public.claim_weekly_report_v1(uuid) from public, anon, authenticated;
+grant execute on function public.claim_weekly_report_v1(uuid) to service_role;
+
+-- 'retry' only after an outright refusal that may pass later; six at most.
+create or replace function public.finish_weekly_report_v1(p_report uuid, p_attempt int, p_outcome text, p_error text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_outcome is null or p_outcome not in ('sent', 'retry', 'failed', 'uncertain') then raise exception 'invalid outcome'; end if;
+  update public.weekly_reports w set
+    status = case when p_outcome <> 'retry' then p_outcome when w.attempts >= 6 then 'failed' else 'pending' end,
+    next_attempt_at = clock_timestamp() + make_interval(mins => 5 * (2 ^ least(w.attempts - 1, 5))::int),
+    finished_at = case when p_outcome = 'retry' and w.attempts < 6 then null else clock_timestamp() end,
+    last_error = pg_catalog.left(p_error, 200)
+    where w.id = p_report and w.status = 'sending' and w.attempts = p_attempt;
+  return found;
+end $$;
+revoke all on function public.finish_weekly_report_v1(uuid, int, text, text) from public, anon, authenticated;
+grant execute on function public.finish_weekly_report_v1(uuid, int, text, text) to service_role;
+
+-- Turning it on takes an owner or a manager of the place. Turning it off never
+-- needs more than the person: the link in an old email must always work.
+create or replace function public.set_weekly_report_v1(p_restaurant uuid, p_user uuid, p_enabled boolean)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_enabled is null then raise exception 'invalid preference'; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and (not p_enabled or r.owner_id = p_user or exists (
+    select 1 from public.staff s where s.restaurant_id = r.id and s.user_id = p_user and s.role in ('owner', 'manager')
+  )) for share;
+  if not found then return false; end if;
+  perform 1 from auth.users u where u.id = p_user for key share;
+  if not found then return false; end if;
+  insert into public.weekly_report_preferences (restaurant_id, user_id, enabled) values (p_restaurant, p_user, p_enabled)
+    on conflict (restaurant_id, user_id) do update set enabled = excluded.enabled, updated_at = clock_timestamp();
+  return true;
+end $$;
+revoke all on function public.set_weekly_report_v1(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.set_weekly_report_v1(uuid, uuid, boolean) to service_role;
+
+-- The visit card's week: cards that came back (an earlier day on the same
+-- card), cards used for the first time, and rewards handed over.
+create or replace function public.weekly_regulars_v1(p_restaurant uuid, p_from date, p_to date)
+returns table (returning_cards int, new_cards int, rewards int)
+language sql stable security definer set search_path = '' as $$
+  with cards as (
+    select v.card_id, max(v.visit_day) as latest from public.loyalty_visits v
+      where v.restaurant_id = p_restaurant and v.visit_day >= p_from and v.visit_day < p_to
+      group by v.card_id
+  ), known as (
+    select exists (select 1 from public.loyalty_visits e
+      where e.card_id = c.card_id and e.restaurant_id = p_restaurant and e.visit_day < c.latest) as came_back
+    from cards c
+  )
+  select (select count(*) filter (where k.came_back)::int from known k),
+    (select count(*) filter (where not k.came_back)::int from known k),
+    (select count(*)::int from public.loyalty_redemptions x join public.restaurants r on r.id = x.restaurant_id
+      where x.restaurant_id = p_restaurant
+        and x.created_at >= p_from::timestamp at time zone r.timezone
+        and x.created_at < p_to::timestamp at time zone r.timezone);
+$$;
+revoke all on function public.weekly_regulars_v1(uuid, date, date) from public, anon, authenticated;
+grant execute on function public.weekly_regulars_v1(uuid, date, date) to service_role;
+
+-- Again after the last table, as every new one arrives with Supabase's defaults.
+revoke truncate, references, trigger on all tables in schema public from authenticated;
