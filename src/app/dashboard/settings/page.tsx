@@ -7,6 +7,8 @@ import { allPlans, getPlan } from "@/lib/plan-server";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import SettingsForm from "@/components/dashboard/settings/SettingsForm.react-component";
 import type { MenuSchedule } from "@/lib/menu-schedule";
+import { pickupIntake } from "@/lib/checkout/pickup";
+import { pageOrigin } from "@/lib/page-origin";
 import { PICKUP_PREP_DEFAULT } from "@/lib/pickup-limits";
 import { saldoPilotAllows } from "@/lib/saldo/pilot";
 import { SALDO_CAP_KEYS } from "@/lib/saldo/caps";
@@ -96,6 +98,11 @@ export default async function SettingsPage() {
     prepMinutes: Number(pickupRow.data?.prep_minutes) || PICKUP_PREP_DEFAULT,
     hours: (pickupRow.data?.hours as MenuSchedule | null | undefined) ?? null,
   };
+  // On is not open: asked of the same function checkout asks, so the card
+  // never says customers can order when the checkout would refuse them.
+  const pickupNow = pickup.enabled && pickupAllowed
+    ? await pickupIntake(createAdminClient(), membership.restaurant.id)
+    : null;
 
   // Saldo: the owner's, shown in the pilot, or wherever it is still on so it
   // can be switched off. No row means off, with the pilot's limits.
@@ -128,6 +135,8 @@ export default async function SettingsPage() {
         pickup={pickup}
         pickupAllowed={pickupAllowed}
         pickupUnlocksWith={pickupUnlocksWith}
+        pickupLink={`${await pageOrigin()}/r/${membership.restaurant.id}`}
+        pickupIntake={pickupNow}
         saldo={saldo}
         saldoCanEnable={saldoCanEnable}
       />
