@@ -65,15 +65,15 @@ export default function WaitlistCard({ settings, restaurantName, qr, allowed, un
               <fieldset className="tt-tips-people">
                 <legend className="tt-mod-label">{t("waitlist.qrKind")}</legend>
                 <div className="tt-wait-tables">
-                {WAITLIST_QR_MODES.map(option => (
-                  <label key={option} className="tt-wait-table">
-                    <input type="radio" name="waitlist-mode" checked={mode === option} disabled={saving} onChange={() => void choose(option)} />
-                    <span>
-                      <strong>{t(`waitlist.mode_${option}`)}</strong>
-                      <span className="tt-muted tt-block tt-text-12">{t(`waitlist.mode_${option}_hint`)}</span>
-                    </span>
-                  </label>
-                ))}
+                  {WAITLIST_QR_MODES.map(option => (
+                    <label key={option} className="tt-wait-table">
+                      <input type="radio" name="waitlist-mode" checked={mode === option} disabled={saving} onChange={() => void choose(option)} />
+                      <span>
+                        <strong>{t(`waitlist.mode_${option}`)}</strong>
+                        <span className="tt-muted tt-block tt-text-12">{t(`waitlist.mode_${option}_hint`)}</span>
+                      </span>
+                    </label>
+                  ))}
                 </div>
               </fieldset>
               {mode === "printed" && qr && (
@@ -82,7 +82,7 @@ export default function WaitlistCard({ settings, restaurantName, qr, allowed, un
                   <button type="button" className="tt-btn tt-btn-outline tt-btn-sm tt-self-start" disabled={saving} onClick={() => void renew()}>{t("waitlist.renew")}</button>
                 </>
               )}
-              <Link className="tt-text-13" href="/dashboard/waitlist">{t("waitlist.goList")}</Link>
+              <Link className="tt-btn tt-btn-outline tt-btn-sm tt-self-start" href="/dashboard/waitlist">{t("waitlist.goList")}</Link>
             </>
           )}
         </div>

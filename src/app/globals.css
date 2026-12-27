@@ -9770,6 +9770,9 @@ a.tt-user-plan:hover {
   border-radius: 12px;
   cursor: pointer;
 }
+.tt-wait-table > input {
+  accent-color: var(--tt-accent);
+}
 .tt-wait-table > span {
   min-width: 0;
 }
