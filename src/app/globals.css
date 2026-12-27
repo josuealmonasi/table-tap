@@ -794,6 +794,10 @@ a.tt-btn {
 }
 
 /* Sharing a shift's tips: a person, their hours, and their part on one line. */
+.tt-tips-period {
+  max-width: 320px;
+  margin-bottom: var(--tt-space-4);
+}
 .tt-tips-pool {
   display: flex;
   flex-wrap: wrap;

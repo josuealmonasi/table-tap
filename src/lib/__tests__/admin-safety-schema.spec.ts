@@ -162,6 +162,7 @@ const NOT_BOOKS: Record<string, string> = {
   stock_email_recipients: "inventory mail contact addresses deleted with the restaurant",
   stock_email_sends: "inventory mail delivery bookkeeping deleted with the restaurant",
   tip_splits: "how each shift's tips were shared; deleted with the restaurant",
+  tip_split_shifts: "which shifts a split covers; deleted with it",
   tip_split_shares: "each person's part of a split; deleted with it",
   order_takers: "who rang each order, for the ticket; deleted with the restaurant",
   stock_email_deliveries: "accepted inventory mail addresses deleted with the restaurant",

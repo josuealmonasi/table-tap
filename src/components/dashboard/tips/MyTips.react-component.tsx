@@ -2,9 +2,9 @@
 
 import { useLocale, useT } from "@/lib/i18n/context";
 import { dateLocale, formatMoney } from "@/lib/format";
-import type { MyTip } from "@/lib/tip-split";
+import { tipDates, type MyTip } from "@/lib/tip-split";
 
-/** A team member's own part of each shift's tips. */
+/** A team member's own part of each split. */
 export default function MyTips({ tips, timeZone }: { tips: MyTip[]; timeZone: string }) {
   const t = useT();
   const { locale } = useLocale();
@@ -17,7 +17,7 @@ export default function MyTips({ tips, timeZone }: { tips: MyTip[]; timeZone: st
       <div className="tt-cashbox-sum" role="table" aria-label={t("tips.mine")}>
         {tips.map(tip => (
           <div key={tip.id} className="tt-cashbox-line" role="row">
-            <span role="cell">{new Date(tip.closedAt).toLocaleDateString(dateLocale(locale), { timeZone, weekday: "short", day: "numeric", month: "long" })}</span>
+            <span role="cell">{tipDates({ ...tip, period: tip.period === "shift" ? "day" : tip.period }, dateLocale(locale), timeZone)}</span>
             <span role="cell">{formatMoney(tip.amountCents / 100, tip.currency)}</span>
           </div>
         ))}

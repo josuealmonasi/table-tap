@@ -23,7 +23,7 @@ import { DEFAULT_TIME_ZONE } from "@/lib/open-menus";
 import { startOfLocalDay, startOfNextLocalDay } from "@/lib/day-window";
 import { otherCurrencyTakings } from "@/lib/other-currency-takings";
 import { corteFrom } from "@/lib/corte";
-import { readTipPeople, readTipShifts } from "@/lib/tip-split-server";
+import { readTipGroups, readTipPeople, readTipPeriod } from "@/lib/tip-split-server";
 import { readCorteAdjustments } from "@/lib/corte-adjustments";
 import { todaysShiftViews } from "@/lib/cash-shift-server";
 import { readTerminalReport } from "@/lib/terminal-report";
@@ -124,10 +124,10 @@ export default async function AnalyticsPage({
   // still open. A failed read throws to the error screen — a drawer shown as
   // empty would be a wrong number to count to.
   const shifts = await todaysShiftViews(membership.restaurant.id, dayStart, dayEnd, now);
-  // Tips are shared after the close, often the next morning: every shift of
-  // the last two weeks, not only today's.
-  const [tipShifts, tipPeople] = await Promise.all([
-    readTipShifts(membership.restaurant.id, now), readTipPeople(membership.restaurant.id),
+  // Tips are shared after the close, often the next morning, or once a week or
+  // a month: never only today's.
+  const [tipGroups, tipPeople, tipPeriod] = await Promise.all([
+    readTipGroups(membership.restaurant.id, now), readTipPeople(membership.restaurant.id), readTipPeriod(membership.restaurant.id),
   ]);
   // In the owner's language: the day is words, and "martes 23 de septiembre"
   // above an English corte is a Spanish sentence on an English page.
@@ -220,7 +220,7 @@ export default async function AnalyticsPage({
       rated={rated}
       corte={corte}
       shifts={shifts}
-      tips={{ shifts: tipShifts, people: tipPeople }}
+      tips={{ groups: tipGroups, period: tipPeriod, people: tipPeople }}
       timeZone={timeZone}
       restaurantName={membership.restaurant.name}
       dayLabel={dayLabel}

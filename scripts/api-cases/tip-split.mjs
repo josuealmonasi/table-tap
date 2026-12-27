@@ -2,13 +2,13 @@ import { MARK } from "../api-fixtures.mjs";
 import { ask, checked } from "../api-retry-fixture.mjs";
 
 // Sharing a closed shift's tips. Each case owns a one-minute shift ten days ago
-// and the MX$10 tip taken in it, and removes both; the splits go with the shift.
+// and the MX$10 tip taken in it, and removes both, and the splits.
 export function tipSplitCases(fx) {
   const r = fx.restaurant.id;
   const pool = (f, state) => checked(f.admin.rpc("tip_pool_v1", { p_restaurant: r, p_shift: state.shift }));
   const splits = (f, state) => checked(f.admin.from("tip_splits")
-    .select("id, pool_cents, replaced_at, tip_split_shares(name, amount_cents)").eq("restaurant_id", r).eq("shift_id", state.shift));
-  const body = (state, over = {}) => ({ shiftId: state.shift, basis: "hours", poolCents: state.cents, replaces: null, ref: state.ref,
+    .select("id, pool_cents, replaced_at, tip_split_shares(name, amount_cents), tip_split_shifts!inner(shift_id)").eq("restaurant_id", r).eq("tip_split_shifts.shift_id", state.shift));
+  const body = (state, over = {}) => ({ shiftIds: [state.shift], period: "shift", basis: "hours", poolCents: state.cents, replaces: null, ref: state.ref,
     shares: [{ name: "Ana", units: 200 }, { name: "Luis", units: 100 }], ...over });
   const arrange = state => async f => {
     Object.assign(state, { shift: crypto.randomUUID(), payment: crypto.randomUUID(), ref: crypto.randomUUID() });
@@ -17,7 +17,11 @@ export function tipSplitCases(fx) {
       try { await checked(f.admin.from("payments").delete().eq("restaurant_id", r).eq("id", state.payment).is("account_id", null)); }
       finally {
         try { await checked(f.admin.from("user_logs").delete().eq("restaurant_id", r).eq("entity", "cash").eq("action", "tips_split").gte("created_at", fx.startedAt)); }
-        finally { await checked(f.admin.from("cash_shifts").delete().eq("restaurant_id", r).eq("id", state.shift)); }
+        finally {
+          const mine = await splits(f, state);
+          if (mine.length) await checked(f.admin.from("tip_splits").delete().eq("restaurant_id", r).in("id", mine.map(s => s.id)));
+          await checked(f.admin.from("cash_shifts").delete().eq("restaurant_id", r).eq("id", state.shift));
+        }
       }
     };
     try {
@@ -42,7 +46,7 @@ export function tipSplitCases(fx) {
           || `split ${JSON.stringify(split)}, more ${more.length}, pool ${shared.cents}`;
       } },
     { ...base(moved), as: "manager", name: "POST /api/tip-split (tips that moved since they were shown)",
-      body: () => body(moved, { poolCents: moved.cents - 1 }), expect: [409], expectError: /tips changed|propinas de este turno cambiaron/i,
+      body: () => body(moved, { poolCents: moved.cents - 1 }), expect: [409], expectError: /tips changed|propinas cambiaron/i,
       effect: async f => (await splits(f, moved)).length === 0 || "a split was written" },
     { ...base(replay), as: "manager", name: "POST /api/tip-split (the same request twice leaves one split)",
       arrange: async f => {

@@ -18,9 +18,9 @@ async function tipped(db, tenant, at, tip, { method = "card", bound = null } = {
 }
 
 const pool = (db, tenant, id) => value(db, "select tip_pool_v1($1, $2) as value", [tenant, id]);
-const save = (db, tenant, id, by, shares, cents, { basis = "equal", replaces = null, ref = randomUUID() } = {}) =>
-  value(db, "select save_tip_split_v1($1, $2, $3, 'manager@example.invalid', $4, $5, $6, $7, $8) as value",
-    [tenant, id, by, basis, JSON.stringify(shares), cents, replaces, ref]);
+const save = (db, tenant, id, by, shares, cents, { basis = "equal", replaces = null, ref = randomUUID(), period = "shift" } = {}) =>
+  value(db, "select save_tip_split_v1($1, $2, $9, $3, 'manager@example.invalid', $4, $5, $6, $7, $8) as value",
+    [tenant, [id].flat(), by, basis, JSON.stringify(shares), cents, replaces, ref, period]);
 const amounts = async (db, id) => (await db.query(
   "select name, amount_cents::int as cents from tip_split_shares where split_id = $1 order by position", [id])).rows;
 
@@ -105,9 +105,9 @@ export const tipSplitCases = [
     const hours = [{ user_id: waiter, units: 800 }, { user_id: cook, units: 450 }, { name: "Luis", units: 25 }];
     const redone = await save(db, tenant, id, manager, hours, 10000, { basis: "hours", replaces: done.id });
     assert.deepEqual((await amounts(db, redone.id)).map(s => s.cents), [6275, 3529, 196]);
-    assert.equal(await value(db, "select count(*)::int as value from tip_splits where shift_id = $1 and replaced_at is null", [id]), 1);
+    assert.equal(await value(db, "select count(*)::int as value from tip_split_shifts where shift_id = $1 and standing", [id]), 1);
 
-    const listed = await row(db, "select * from tip_shifts_v1($1, '2025-03-01')", [tenant]);
+    const listed = await row(db, "select * from tip_groups_v1($1, '2025-03-05')", [tenant]);
     assert.equal(listed.split.id, redone.id);
     assert.equal(listed.split.shares.length, 3);
 
@@ -126,5 +126,54 @@ export const tipSplitCases = [
     // Somebody who left keeps their line, by name.
     await db.query("delete from auth.users where id = $1", [cook]);
     assert.equal((await amounts(db, redone.id)).length, 3);
+  }],
+  ["tips are shared by shift, day, week or month, and never twice", async db => {
+    const { id: tenant } = await restaurant(db);
+    const manager = await login(db, tenant, "manager");
+    const waiter = await login(db, tenant, "waiter");
+    await db.query("update restaurants set timezone = 'America/Mexico_City' where id = $1", [tenant]);
+    // Mexico City is six hours behind: the second shift opens on Sunday night
+    // there, although it is already Monday in UTC.
+    const sunday = await shift(db, tenant, "2025-03-09T16:00:00Z", "2025-03-09T22:00:00Z");
+    const night = await shift(db, tenant, "2025-03-10T04:00:00Z", "2025-03-10T08:00:00Z");
+    const monday = await shift(db, tenant, "2025-03-10T16:00:00Z", "2025-03-10T22:00:00Z");
+    const tuesday = await shift(db, tenant, "2025-03-11T16:00:00Z", "2025-03-11T22:00:00Z");
+    for (const [at, tip] of [["2025-03-09T18:00:00Z", 1], ["2025-03-10T05:00:00Z", 2], ["2025-03-10T18:00:00Z", 4], ["2025-03-11T18:00:00Z", 8]]) await tipped(db, tenant, at, tip);
+    const groups = async period => {
+      await db.query("update restaurants set tip_period = $2 where id = $1", [tenant, period]);
+      return (await db.query("select shift_ids, period, current, pool, split from tip_groups_v1($1, '2025-03-12T18:00:00Z')", [tenant])).rows;
+    };
+    const cut = rows => rows.map(g => [g.shift_ids, g.pool.pool_cents]);
+    assert.deepEqual(cut(await groups("shift")), [[[tuesday], 800], [[monday], 400], [[night], 200], [[sunday], 100]]);
+    assert.deepEqual(cut(await groups("day")), [[[tuesday], 800], [[monday], 400], [[sunday, night], 300]]);
+    const weeks = await groups("week");
+    assert.deepEqual(cut(weeks), [[[monday, tuesday], 1200], [[sunday, night], 300]]);
+    assert.deepEqual(weeks.map(g => g.current), [true, false]);
+    assert.deepEqual(cut(await groups("month")), [[[sunday, night, monday, tuesday], 1500]]);
+
+    // The week shared stays shared, as a week, when the restaurant moves to months.
+    const people = [{ user_id: waiter }, { name: "Luis" }];
+    const week = await save(db, tenant, [sunday, night], manager, people, 300, { period: "week" });
+    assert.deepEqual((await amounts(db, week.id)).map(s => s.cents), [150, 150]);
+    const months = await groups("month");
+    assert.deepEqual(cut(months), [[[monday, tuesday], 1200], [[sunday, night], 300]]);
+    assert.deepEqual(months.map(g => [g.period, g.split?.id ?? null]), [["month", null], ["week", week.id]]);
+
+    // Neither the whole nor a part of it can be shared again.
+    for (const ids of [[night], [night, monday], [sunday, night]]) {
+      const cents = { 1: 200, 2: ids.includes(monday) ? 600 : 300 }[ids.length];
+      assert.equal((await save(db, tenant, ids, manager, people, cents, { period: "week" })).outcome, "changed");
+    }
+    // A correction covers the same shifts, no more and no fewer.
+    assert.equal((await save(db, tenant, [night], manager, people, 200, { period: "week", replaces: week.id })).outcome, "changed");
+    assert.equal((await save(db, tenant, [sunday, night, monday], manager, people, 700, { period: "week", replaces: week.id })).outcome, "changed");
+    const fixed = await save(db, tenant, [night, sunday], manager, people, 300, { period: "week", replaces: week.id });
+    assert.equal(fixed.outcome, "saved");
+    assert.equal(await value(db, "select count(*)::int as value from tip_split_shifts where shift_id = $1 and standing", [night]), 1);
+
+    await refused(db, "tip_split_refused:shift", () => save(db, tenant, [monday, monday], manager, people, 800, { period: "week" }));
+    await refused(db, "tip_split_refused:shift", () => save(db, tenant, [monday, tuesday], manager, people, 1200));
+    await refused(db, "tip_split_refused:shift", () => save(db, tenant, [monday, randomUUID()], manager, people, 400, { period: "week" }));
+    await refused(db, "tip_split_refused:shift", () => save(db, tenant, [monday], manager, people, 400, { period: "year" }));
   }],
 ];

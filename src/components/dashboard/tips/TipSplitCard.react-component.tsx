@@ -7,11 +7,13 @@ import { dateLocale, formatMoney } from "@/lib/format";
 import { formatDuration } from "@/lib/elapsed";
 import { escapeHtml } from "@/lib/html";
 import { SEP } from "@/lib/separator";
-import { splitIsStale, TIP_SPLIT_DAYS, type TipPerson, type TipShift } from "@/lib/tip-split";
+import { useSettings } from "@/hooks/useSettings";
+import { isTipPeriod, splitIsStale, TIP_PERIODS, tipDates, type TipGroup, type TipPeriod, type TipPerson } from "@/lib/tip-split";
 import TipSplitDialog from "./TipSplitDialog.react-component";
 
 interface TipSplitCardProps {
-  shifts: TipShift[];
+  groups: TipGroup[];
+  period: TipPeriod;
   people: TipPerson[];
   timeZone: string;
   restaurantName: string;
@@ -20,32 +22,32 @@ interface TipSplitCardProps {
 /** Shown before "see them all": about what a week of one shift a day fills. */
 const FIRST = 5;
 
-/** The last two weeks' shifts with tips: which are shared, among whom, and which still wait. */
-export default function TipSplitCard({ shifts, people, timeZone, restaurantName }: TipSplitCardProps) {
+/** The tips to share, per shift, day, week or month: which are shared, among whom, and which still wait. */
+export default function TipSplitCard({ groups, period, people, timeZone, restaurantName }: TipSplitCardProps) {
   const t = useT();
   const { locale } = useLocale();
   const router = useRouter();
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const editing = shifts.find(s => s.id === open) ?? null;
+  const { save, saving } = useSettings();
+  const editing = groups.find(s => s.id === open) ?? null;
   const money = (cents: number, currency: string) => formatMoney(cents / 100, currency);
-  const day = (iso: string) => new Date(iso).toLocaleString(dateLocale(locale), { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const time = (iso: string) => new Date(iso).toLocaleTimeString(dateLocale(locale), { timeZone, hour: "2-digit", minute: "2-digit" });
+  const dates = (g: TipGroup): string => tipDates(g, dateLocale(locale), timeZone);
 
   /** The sheet each person signs for their part. */
-  function print(shift: TipShift): void {
+  function print(group: TipGroup): void {
     const w = window.open("", "_blank", "width=720,height=900");
-    if (!w || !shift.split) return;
-    const rows = shift.split.shares.map(s =>
-      `<tr><td style="padding:10px 24px 10px 0">${escapeHtml(s.name)}</td><td style="text-align:right;padding-right:32px">${escapeHtml(money(s.amountCents, shift.pool.currency))}</td>` +
+    if (!w || !group.split) return;
+    const rows = group.split.shares.map(s =>
+      `<tr><td style="padding:10px 24px 10px 0">${escapeHtml(s.name)}</td><td style="text-align:right;padding-right:32px">${escapeHtml(money(s.amountCents, group.pool.currency))}</td>` +
       `<td style="border-bottom:1px solid #111113;width:220px"></td></tr>`).join("");
     w.document.write(
       `<!doctype html><title>${escapeHtml(t("tips.sheetTitle"))}</title><body style="font-family:system-ui,sans-serif;padding:28px;color:#111113">` +
       `<h1 style="margin:0;font-size:20px">${escapeHtml(t("tips.sheetTitle"))}</h1>` +
-      `<p style="margin:4px 0 18px;color:#70707a">${escapeHtml(restaurantName)}${SEP}${escapeHtml(day(shift.openedAt))}–${escapeHtml(time(shift.closedAt))}</p>` +
+      `<p style="margin:4px 0 18px;color:#70707a">${escapeHtml(restaurantName)}${SEP}${escapeHtml(dates(group))}</p>` +
       `<table style="font-size:14px;border-collapse:collapse"><tr><th></th><th></th><th style="font-weight:400;color:#70707a;text-align:left">${escapeHtml(t("tips.signed"))}</th></tr>${rows}` +
-      `<tr style="font-weight:700"><td style="padding-top:14px">${escapeHtml(t("tips.total"))}</td><td style="text-align:right;padding:14px 32px 0 0">${escapeHtml(money(shift.split.poolCents, shift.pool.currency))}</td><td></td></tr></table></body>`,
+      `<tr style="font-weight:700"><td style="padding-top:14px">${escapeHtml(t("tips.total"))}</td><td style="text-align:right;padding:14px 32px 0 0">${escapeHtml(money(group.split.poolCents, group.pool.currency))}</td><td></td></tr></table></body>`,
     );
     w.document.close();
     w.focus();
@@ -57,14 +59,21 @@ export default function TipSplitCard({ shifts, people, timeZone, restaurantName 
       <div className="tt-section-head">
         <h3 className="tt-serif tt-m-0">{t("tips.title")}</h3>
       </div>
-      <p className="tt-muted tt-text-13 tt-mt-0">{t("tips.hint", { days: TIP_SPLIT_DAYS })}</p>
+      <p className="tt-muted tt-text-13 tt-mt-0">{t("tips.hint")} {t(`tips.reach.${period}`)}</p>
+      <label className="tt-field tt-tips-period" htmlFor="tip-period">
+        {t("tips.period")}
+        <select id="tip-period" className="tt-input" value={period} disabled={saving}
+          onChange={e => { if (isTipPeriod(e.target.value)) void save({ tip_period: e.target.value }, "tips.periodSaved"); }}>
+          {TIP_PERIODS.map(p => <option key={p} value={p}>{t(`tips.per.${p}`)}</option>)}
+        </select>
+      </label>
       <div className="tt-shift-list">
-        {(all ? shifts : shifts.slice(0, FIRST)).map(s => (
+        {(all ? groups : groups.slice(0, FIRST)).map(s => (
           <div key={s.id} className="tt-shift">
             <div className="tt-cashbox-head">
               <span>
                 <strong>{money(s.pool.poolCents, s.pool.currency)}</strong>
-                <span className="tt-muted">{SEP}{day(s.openedAt)}–{time(s.closedAt)}</span>
+                <span className="tt-muted">{SEP}{dates(s)}{s.shiftIds.length > 1 && `${SEP}${t("tips.shifts", { n: s.shiftIds.length })}`}</span>
               </span>
               <div className="tt-cashbox-actions">
                 {s.split && (
@@ -78,14 +87,14 @@ export default function TipSplitCard({ shifts, people, timeZone, restaurantName 
               </div>
             </div>
             {!s.split ? (
-              <p className="tt-shift-why"><span className="tt-shift-flag">{t("tips.waiting")}</span></p>
+              <p className="tt-shift-why"><span className="tt-shift-flag">{t("tips.waiting")}</span>{s.current && <span className="tt-muted"> {t("tips.current")}</span>}</p>
             ) : (
               <p className="tt-shift-why tt-muted">{t("tips.doneBy", { who: s.split.createdBy, n: s.split.shares.length })}</p>
             )}
             {splitIsStale(s) && (
               <p className="tt-shift-why"><span className="tt-shift-flag">{t("tips.stale", { was: money(s.split!.poolCents, s.pool.currency), now: money(s.pool.poolCents, s.pool.currency) })}</span></p>
             )}
-            {s.pool.beforeCents > 0 && (
+            {s.shiftIds.length === 1 && s.pool.beforeCents > 0 && (
               <p className="tt-shift-why tt-muted">{t("tips.before", { amount: money(s.pool.beforeCents, s.pool.currency) })}</p>
             )}
             {s.split && shown === s.id && (
@@ -107,15 +116,15 @@ export default function TipSplitCard({ shifts, people, timeZone, restaurantName 
           </div>
         ))}
       </div>
-      {!all && shifts.length > FIRST && (
-        <button className="tt-btn tt-btn-ghost tt-btn-sm tt-mt-4" onClick={() => setAll(true)}>{t("tips.all", { n: shifts.length })}</button>
+      {!all && groups.length > FIRST && (
+        <button className="tt-btn tt-btn-ghost tt-btn-sm tt-mt-4" onClick={() => setAll(true)}>{t("tips.all", { n: groups.length })}</button>
       )}
       {editing && (
         <TipSplitDialog
           key={`${editing.id}:${editing.split?.id ?? ""}:${editing.pool.poolCents}`}
-          shift={editing}
+          group={editing}
           people={people}
-          last={shifts.find(s => s.split)?.split ?? null}
+          last={groups.find(s => s.split)?.split ?? null}
           onClose={() => setOpen(null)}
           onChanged={() => { setOpen(null); router.refresh(); }}
           onSaved={() => { setOpen(null); setShown(editing.id); router.refresh(); }}

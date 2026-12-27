@@ -1,5 +1,5 @@
 /**
- * Sharing a closed shift's tips among the people who worked it.
+ * Sharing the tips of closed shifts among the people who worked them.
  *
  * Pure. The database decides (`save_tip_split_v1`); this previews the same
  * figures while the manager is still choosing, and reads what they send.
@@ -15,8 +15,12 @@ export type TipBasis = (typeof TIP_BASES)[number];
 export const MAX_TIP_PEOPLE = 60;
 /** The longest name typed for somebody without a login. */
 export const MAX_TIP_NAME = 80;
-/** How far back a shift can still be shared, or its split corrected. */
-export const TIP_SPLIT_DAYS = 14;
+/** How the restaurant groups its shifts before sharing them (`restaurants.tip_period`). */
+export const TIP_PERIODS = ["shift", "day", "week", "month"] as const;
+export type TipPeriod = (typeof TIP_PERIODS)[number];
+export const isTipPeriod = (value: unknown): value is TipPeriod => TIP_PERIODS.some(p => p === value);
+/** Shifts one split may cover: the same ceiling the database enforces. */
+export const MAX_TIP_SHIFTS = 400;
 const MAX_UNITS = 100_000;
 
 export interface TipPool {
@@ -44,17 +48,22 @@ export interface TipSplit {
   shares: TipShare[];
 }
 
-/** A closed shift with tips, and how they were shared if they were. */
-export interface TipShift {
+/** The closed shifts shared together, their tips, and how they were shared if they were. */
+export interface TipGroup {
+  /** Its first shift: a shift is only ever in one group. */
   id: string;
+  shiftIds: string[];
+  period: TipPeriod;
+  /** Its day, week or month is still running: a shift closed later is shared apart. */
+  current: boolean;
   openedAt: string;
   closedAt: string;
   pool: TipPool;
   split: TipSplit | null;
 }
 
-/** One person's part of one shift, as they see it in their profile. */
-export interface MyTip { id: string; closedAt: string; currency: string; amountCents: number }
+/** One person's part of one split, as they see it in their profile. */
+export interface MyTip { id: string; period: TipPeriod; openedAt: string; closedAt: string; currency: string; amountCents: number }
 
 /** Somebody on the team who can take part. Owners never can. */
 export interface TipPerson {
@@ -112,6 +121,16 @@ export function tipSharesOf(raw: unknown): TipShareInput[] | null {
 }
 
 /** Tips that came or went after they were shared: the split no longer adds up to them. */
-export function splitIsStale(shift: TipShift): boolean {
-  return shift.split !== null && shift.split.poolCents !== shift.pool.poolCents;
+export function splitIsStale(group: TipGroup): boolean {
+  return group.split !== null && group.split.poolCents !== group.pool.poolCents;
+}
+
+/** The dates a split covers: a shift by its hours, a day by its date, the rest from first to last day. */
+export function tipDates(of: { period: TipPeriod; openedAt: string; closedAt: string }, dates: string, timeZone: string): string {
+  const day = new Intl.DateTimeFormat(dates, { timeZone, weekday: "short", day: "numeric", month: "short" });
+  const time = new Intl.DateTimeFormat(dates, { timeZone, hour: "2-digit", minute: "2-digit" });
+  const from = new Date(of.openedAt), to = new Date(of.closedAt);
+  if (of.period === "shift") return `${day.format(from)}, ${time.format(from)}–${time.format(to)}`;
+  if (of.period === "day" || day.format(from) === day.format(to)) return day.format(from);
+  return `${day.format(from)} – ${day.format(to)}`;
 }

@@ -2,10 +2,11 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { messagesFor, translate } from "@/lib/i18n";
-import { splitTips, tipSharesOf, unitsFrom, type TipShift } from "@/lib/tip-split";
+import { splitTips, tipDates, tipSharesOf, unitsFrom, type TipGroup, type TipPeriod } from "@/lib/tip-split";
 
 const es = (key: string, vars?: Record<string, string | number>): string => translate(messagesFor("es"), key, vars);
 vi.mock("@/lib/i18n/context", () => ({ useT: () => es, useLocale: () => ({ locale: "es" }) }));
+vi.mock("@/hooks/useSettings", () => ({ useSettings: () => ({ save: vi.fn(), saving: false }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 beforeEach(() => { vi.stubGlobal("React", React); });
 
@@ -43,15 +44,15 @@ describe("sharing tips", () => {
   });
 });
 
-const shift = (over: Partial<TipShift> = {}): TipShift => ({
-  id: "s1", openedAt: "2026-12-26T16:00:00Z", closedAt: "2026-12-27T02:00:00Z", split: null,
+const shift = (over: Partial<TipGroup> = {}): TipGroup => ({
+  id: "s1", shiftIds: ["s1"], period: "shift", current: false, openedAt: "2026-12-26T16:00:00Z", closedAt: "2026-12-27T02:00:00Z", split: null,
   pool: { currency: "MXN", cashCents: 6000, cardCents: 4000, beforeCents: 0, poolCents: 10000 }, ...over,
 });
 const split = { id: "t1", basis: "equal" as const, poolCents: 10000, createdBy: "gerente@example.test", createdAt: "2026-12-27T03:00:00Z",
   shares: [{ userId: null, name: "Ana", units: 100, amountCents: 10000 }] };
-const card = async (shifts: TipShift[]): Promise<string> => {
+const card = async (groups: TipGroup[]): Promise<string> => {
   const { default: TipSplitCard } = await import("@/components/dashboard/tips/TipSplitCard.react-component");
-  return renderToStaticMarkup(<TipSplitCard shifts={shifts} people={[]} timeZone="America/Mexico_City" restaurantName="Café" />);
+  return renderToStaticMarkup(<TipSplitCard groups={groups} period="shift" people={[]} timeZone="America/Mexico_City" restaurantName="Café" />);
 };
 
 it("asks for a shift to be shared, once, and again when its tips moved", async () => {
@@ -64,4 +65,20 @@ it("asks for a shift to be shared, once, and again when its tips moved", async (
   const moved = await card([shift({ split: { ...split, poolCents: 12000 } })]);
   expect(moved).toContain(es("tips.again"));
   expect(moved).toContain("120.00");
+});
+
+it("names the dates a split covers, in the restaurant's own time", () => {
+  // Two in the morning in UTC is still the evening before in Mexico City.
+  const of = (period: TipPeriod, openedAt: string, closedAt: string): string => tipDates({ period, openedAt, closedAt }, "en-US", "America/Mexico_City");
+  expect(of("shift", "2026-12-26T16:00:00Z", "2026-12-27T02:00:00Z")).toBe("Sat, Dec 26, 10:00 AM–08:00 PM");
+  expect(of("day", "2026-12-26T16:00:00Z", "2026-12-27T08:00:00Z")).toBe("Sat, Dec 26");
+  expect(of("week", "2026-12-21T16:00:00Z", "2026-12-27T02:00:00Z")).toBe("Mon, Dec 21 – Sat, Dec 26");
+  expect(of("week", "2026-12-26T16:00:00Z", "2026-12-27T02:00:00Z")).toBe("Sat, Dec 26");
+});
+
+it("says how many shifts share a week, and that the week is not over", async () => {
+  const week = await card([shift({ shiftIds: ["s1", "s2", "s3"], period: "week", current: true })]);
+  expect(week).toContain(es("tips.shifts", { n: 3 }));
+  expect(week).toContain(es("tips.current"));
+  expect(await card([shift()])).not.toContain(es("tips.current"));
 });

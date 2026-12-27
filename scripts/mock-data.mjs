@@ -1245,7 +1245,8 @@ async function seedDemo(pg, production) {
   // The presentation gets two months of these from mock-history; here, two days
   // give the tips of a real shift to share.
   if (!FEED_DEMO) await seedDailyShifts(pg, rid, 2);
-  // Every closed shift's tips, shared among its team: tip_splits and tip_split_shares.
+  // Every closed shift's tips, shared among its team: tip_splits, tip_split_shifts
+  // and tip_split_shares.
   await shareMockTips(pg, rid);
 
   // Nothing seeded may have happened later than now. Orders from the future

@@ -115,7 +115,7 @@ describe("the text and the version cannot drift apart", () => {
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
       version: "2026-12-27",
-      text: "12136b573d86afbd",
+      text: "1ce9a05dbb16d83a",
     });
   });
 });

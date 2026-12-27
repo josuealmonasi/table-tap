@@ -8,10 +8,10 @@ import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 import { formatMoney } from "@/lib/format";
 import { typedDecimal } from "@/lib/typed-decimal";
-import { MAX_TIP_NAME, MAX_TIP_PEOPLE, splitTips, TIP_BASES, unitsFrom, type TipBasis, type TipPerson, type TipShift, type TipSplit } from "@/lib/tip-split";
+import { MAX_TIP_NAME, MAX_TIP_PEOPLE, splitTips, TIP_BASES, unitsFrom, type TipBasis, type TipGroup, type TipPerson, type TipSplit } from "@/lib/tip-split";
 
 interface TipSplitDialogProps {
-  shift: TipShift;
+  group: TipGroup;
   people: TipPerson[];
   /** The restaurant's latest split: who worked last time is the best first guess. */
   last: TipSplit | null;
@@ -39,25 +39,25 @@ function firstLines(people: TipPerson[], from: TipSplit | null): Line[] {
   ];
 }
 
-/** Choosing who shares a shift's tips, and how, with each amount shown as it changes. */
-export default function TipSplitDialog({ shift, people, last, onClose, onSaved, onChanged }: TipSplitDialogProps) {
+/** Choosing who shares these tips, and how, with each amount shown as it changes. */
+export default function TipSplitDialog({ group, people, last, onClose, onSaved, onChanged }: TipSplitDialogProps) {
   const t = useT();
   const toast = useToast();
   const attempt = useRetryIntent();
   const inFlight = useRef(false);
-  const [basis, setBasis] = useState<TipBasis>((shift.split ?? last)?.basis ?? "equal");
-  const [lines, setLines] = useState<Line[]>(() => firstLines(people, shift.split ?? last));
+  const [basis, setBasis] = useState<TipBasis>((group.split ?? last)?.basis ?? "equal");
+  const [lines, setLines] = useState<Line[]>(() => firstLines(people, group.split ?? last));
   const [extra, setExtra] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = attempt.pending();
   const locked = busy || pending;
-  const money = (cents: number) => formatMoney(cents / 100, shift.pool.currency);
+  const money = (cents: number) => formatMoney(cents / 100, group.pool.currency);
 
   const chosen = lines.filter(l => l.on);
   const units = chosen.map(l => (basis === "equal" ? 100 : unitsFrom(typedDecimal(l.typed, 2))));
   const ready = chosen.length > 0 && chosen.length <= MAX_TIP_PEOPLE && units.every(u => u !== null);
-  const amounts = ready ? splitTips(shift.pool.poolCents, units as number[]) : [];
+  const amounts = ready ? splitTips(group.pool.poolCents, units as number[]) : [];
   const amountOf = new Map(chosen.map((l, i) => [l.key, amounts[i]]));
   const patch = (key: string, change: Partial<Line>) => setLines(all => all.map(l => (l.key === key ? { ...l, ...change } : l)));
 
@@ -79,7 +79,7 @@ export default function TipSplitDialog({ shift, people, last, onClose, onSaved, 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: attempt.body({
-          shiftId: shift.id, basis, poolCents: shift.pool.poolCents, replaces: shift.split?.id ?? null,
+          shiftIds: group.shiftIds, period: group.period, basis, poolCents: group.pool.poolCents, replaces: group.split?.id ?? null,
           shares: chosen.map((l, i) => (l.userId ? { userId: l.userId, units: units[i] } : { name: l.name, units: units[i] })),
         }),
       });
@@ -105,8 +105,8 @@ export default function TipSplitDialog({ shift, people, last, onClose, onSaved, 
     <Modal open onClose={onClose} maxWidth={520} title={t("tips.dialogTitle")}>
       <form className="tt-prodform" onSubmit={e => void save(e)}>
         <p className="tt-tips-pool">
-          <strong>{money(shift.pool.poolCents)}</strong>
-          <span className="tt-muted tt-text-13">{t("tips.made", { cash: money(shift.pool.cashCents), card: money(shift.pool.cardCents) })}</span>
+          <strong>{money(group.pool.poolCents)}</strong>
+          <span className="tt-muted tt-text-13">{t("tips.made", { cash: money(group.pool.cashCents), card: money(group.pool.cardCents) })}</span>
         </p>
         {attempt.unconfirmed() && <PendingAttempt message={t("pending.tips")} busy={busy} onDiscard={() => { if (!inFlight.current) attempt.clear(); }} />}
         <fieldset className="tt-tips-basis" disabled={locked}>
