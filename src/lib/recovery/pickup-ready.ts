@@ -89,6 +89,9 @@ export async function recoverPickupReady(context: RecoveryContext): Promise<Reco
   }
   const { error: purgeError } = await db.rpc("purge_pickup_contacts_v1");
   if (purgeError) { result.failed++; console.error("Pickup contact purge failed", purgeError.message); }
+  // The waitlist's names, on the same schedule: twelve hours and gone.
+  const { error: waitlistError } = await db.rpc("purge_waitlist_v1");
+  if (waitlistError) { result.failed++; console.error("Waitlist purge failed", waitlistError.message); }
 
   const { data: oldest, count, error: countError } = await db.from("pickup_ready_jobs")
     .select("next_attempt_at", { count: "exact" }).in("status", ["pending", "sending"])

@@ -54,6 +54,8 @@ const PAGES = {
   "/dashboard/facturas": { allow: MANAGES, marker: 'id="invoice-requests"' },
   // Support's one screen; every other page sends it here (backlog 114).
   "/dashboard/support": { allow: ["support"], marker: "En orden de llegada" },
+  // The kitchen opens it for the QR. Marked by its id: "Lista de espera" is a tab.
+  "/dashboard/waitlist": { allow: ALL, marker: 'id="waitlist-page"' },
   "/dashboard/held-sales": { allow: MANAGES, marker: "Las ventas recibidas aquí están a salvo" },
   "/dashboard": { allow: MANAGES, marker: "Pedidos entrantes en vivo" },
   // "Activos" rather than a column heading: the board only renders "En
@@ -158,6 +160,12 @@ const ROUTES = [
   { m: "PATCH", p: "/api/cash-drawer", body: {}, allow: MANAGES, passes: 400 },
   // Its shifts: opened, closed on a count, explained — by those who run it.
   { m: "POST", p: "/api/cash-shift", body: {}, allow: ["owner", "manager", "cashier"], passes: 400 },
+  // The waitlist: the whole team shows its QR, the floor runs the list. Every
+  // write probe is refused on its shape, before any group is touched.
+  { m: "GET", p: "/api/waitlist/board", allow: ALL },
+  { m: "POST", p: "/api/waitlist/board", body: {}, allow: SERVES, passes: 400 },
+  { m: "PATCH", p: "/api/waitlist/board", body: {}, allow: SERVES, passes: 400 },
+  { m: "DELETE", p: "/api/waitlist/board", body: {}, allow: SERVES, passes: 400 },
   // Tips: shared by an owner or manager, never by the people who receive them.
   { m: "POST", p: "/api/tip-split", body: {}, allow: MANAGES, passes: 400 },
   // Costs: owner and managers. Refused on shape — no unit, no id, no lines,

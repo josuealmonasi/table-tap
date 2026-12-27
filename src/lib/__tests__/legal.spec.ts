@@ -105,17 +105,19 @@ describe("the text and the version cannot drift apart", () => {
   // kept the version as a clarification.)
   // 2026-12-27: sharing tips records who took part, with what hours or points
   // and for how much, people without a login included.
+  // 2026-12-28: the waitlist asks a diner for a name and how many they are,
+  // kept twelve hours. A new collection, so every restaurant is asked again.
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-27",
+      version: "2026-12-28",
       text: "267c19b2c8edf333",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-27",
-      text: "1ce9a05dbb16d83a",
+      version: "2026-12-28",
+      text: "798a99d89c3c68d3",
     });
   });
 });

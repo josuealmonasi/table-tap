@@ -69,6 +69,8 @@ for (const table of [
   "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations",
   // Order ahead: who collects a pickup, its progress and the switch.
   "order_pickups", "order_pickup_private", "restaurant_pickup_settings", "pickup_ready_jobs",
+  // The waitlist: names, phones' token hashes and the key its QR carries.
+  "restaurant_waitlist_settings", "waitlist_entries",
   // Saldo: prepaid balances, their journal and who approved what. Server only.
   "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
   "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_lot_returns", "saldo_audit", "saldo_fundings", "saldo_refund_obligations", "saldo_quotes",

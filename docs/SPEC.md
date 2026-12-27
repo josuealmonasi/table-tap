@@ -5419,3 +5419,43 @@ new card is shown only to whoever approved it, for 15 minutes, and its code is
 never logged. `saldo_audit` keeps both people, the receipt and the reason. What
 waits for a second person counts in the Cuentas badge of everyone who may
 approve it.
+
+## Waitlist (2026-12-28)
+
+A group scans a QR at the door, gives a name and how many they are, and waits
+with the menu in hand. They can fill a cart but not order until staff sit them
+at a table. Off by default; an owner or a manager switches it on in Ajustes
+(`restaurant_waitlist_settings`, saved by `/api/settings`). Servicio, Casa and
+Grupo carry it (`plan_limits.allows_waitlist`).
+
+- **The QR** (`/r/<id>/waitlist?k=<key>`). By default the key changes every five
+  minutes and each member of the team shows it from Lista de espera, the kitchen
+  included; the key before the current one still works, so nobody loses their
+  place to a code that changed as they scanned. Printed instead, it is one fixed
+  key until a manager renews it, which stops the old paper. The secret behind
+  the changing key never leaves the database (`waitlist_key_v1`).
+- **The phone** (`/api/waitlist`) is known by the table credential it already
+  uses (`tt-table-member`), so it reads its own place and nobody else's: how many
+  groups are ahead, that its table is ready, or that it was given away. It never
+  promises minutes. It asks every ten seconds while the page is on screen; no
+  email or message is sent.
+- **The staff list** (`/dashboard/waitlist`, `/api/waitlist/board`) is for owner,
+  manager, waiter and cashier. Each table can say how many it seats
+  (`restaurant_tables.seats`, in Mesas), and the app offers each waiting group,
+  in turn, the smallest free table that holds it (`suggestTables`). Staff decide:
+  call the group (the table is held and the phone told), sit it down, pick
+  another table, or take it off ("No llegó" frees the table; the row shows how
+  long ago it was called, and nothing expires by itself). A group without a phone
+  is written down by hand.
+- **Sitting down** (`place_waitlist_v1`) opens the table's sitting with that one
+  phone admitted, and the phone goes to its table's page by itself. The rest of
+  the group scan the table's QR and are let in as always. A table with a party,
+  or held for another group, is refused by name.
+- **What is kept.** Name, party size, the credential's hash and who decided, for
+  twelve hours after joining; `purge_waitlist_v1` runs with the scheduled
+  recovery. A hundred groups at most. Switched off, nobody new joins and those
+  already in line can still be seated.
+
+Checked by `waitlist.spec.ts`, `waitlist-routes.spec.ts`,
+`waitlist-screens.react-component.spec.tsx`, `pnpm sql` (`waitlist.mjs`) and the
+API gate's walk from the door to the table (`api-cases/waitlist.mjs`).

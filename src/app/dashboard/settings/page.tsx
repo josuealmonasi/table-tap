@@ -12,6 +12,7 @@ import { pageOrigin } from "@/lib/page-origin";
 import { PICKUP_PREP_DEFAULT } from "@/lib/pickup-limits";
 import { saldoPilotAllows } from "@/lib/saldo/pilot";
 import { SALDO_CAP_KEYS } from "@/lib/saldo/caps";
+import { readWaitlistSettings, waitlistQr } from "@/lib/waitlist-server";
 import { SALDO_PILOT_CAPS, type SaldoSettings } from "@/lib/saldo/types";
 
 export const dynamic = "force-dynamic";
@@ -104,6 +105,16 @@ export default async function SettingsPage() {
     ? await pickupIntake(createAdminClient(), membership.restaurant.id)
     : null;
 
+  // The waitlist, in its own table as well. Its printed QR is drawn here; the
+  // one that changes is shown by the team, never from Settings.
+  const waitlist = await readWaitlistSettings(membership.restaurant.id);
+  const waitlistAllowed = plan ? can(plan.limits, "waitlist") : false;
+  const waitlistUnlocksWith = waitlistAllowed
+    ? "servicio"
+    : (cheapestWith(await allPlans(), "waitlist", plan?.limits)?.plan ?? "servicio");
+  const waitlistPrinted = waitlistAllowed && waitlist.enabled && waitlist.qrMode === "printed"
+    ? await waitlistQr(membership.restaurant.id, await pageOrigin()) : null;
+
   // Saldo: the owner's, shown in the pilot, or wherever it is still on so it
   // can be switched off. No row means off, with the pilot's limits.
   const saldoCanEnable = membership.role === "owner" && saldoPilotAllows(membership.restaurant.id)
@@ -137,6 +148,10 @@ export default async function SettingsPage() {
         pickupUnlocksWith={pickupUnlocksWith}
         pickupLink={`${await pageOrigin()}/r/${membership.restaurant.id}`}
         pickupIntake={pickupNow}
+        waitlist={waitlist}
+        waitlistAllowed={waitlistAllowed}
+        waitlistUnlocksWith={waitlistUnlocksWith}
+        waitlistQr={waitlistPrinted}
         saldo={saldo}
         saldoCanEnable={saldoCanEnable}
       />

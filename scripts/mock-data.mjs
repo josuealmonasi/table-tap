@@ -290,8 +290,8 @@ async function seedDemo(pg, production) {
   const tables = await bulkInsert(
     pg,
     "restaurant_tables",
-    ["restaurant_id", "label"],
-    Array.from({ length: 10 }, (_, i) => [rid, String(i + 1)]),
+    ["restaurant_id", "label", "seats"],
+    [2, 2, 4, 4, 4, 4, 4, 6, 6, 8].map((seats, i) => [rid, String(i + 1), seats]),
     "id, label",
   );
 
@@ -1248,6 +1248,20 @@ async function seedDemo(pg, production) {
   // Every closed shift's tips, shared among its team: tip_splits, tip_split_shifts
   // and tip_split_shares.
   await shareMockTips(pg, rid);
+
+  // The waitlist is on, with the QR that changes. In development three groups
+  // are in line; the presentation starts empty, since names are deleted after
+  // twelve hours (restaurant_waitlist_settings, waitlist_entries).
+  await pg.query("insert into restaurant_waitlist_settings (restaurant_id, enabled) values ($1, true)", [rid]);
+  if (!FEED_DEMO) {
+    await pg.query(
+      `insert into waitlist_entries (restaurant_id, token_hash, name, party_size, decided_by, created_at) values
+         ($1, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), 'Mariana Ríos', 4, null, now() - interval '25 minutes'),
+         ($1, null, 'Don Ernesto', 2, 'demo-waiter@tabletap.shop', now() - interval '14 minutes'),
+         ($1, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), 'Familia Castañeda', 12, null, now() - interval '6 minutes')`,
+      [rid],
+    );
+  }
 
   // Nothing seeded may have happened later than now. Orders from the future
   // filled the board and today's numbers for a morning before anybody saw

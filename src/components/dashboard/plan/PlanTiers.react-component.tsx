@@ -30,6 +30,7 @@ function includes(limits: PlanLimits, t: (k: string, v?: Record<string, string |
   if (limits.max_support) lines.push(t("plan.tier.support", { n: limits.max_support }));
   if (limits.allows_deferred_payment) lines.push(t("plan.tier.deferredPayment"));
   if (limits.allows_pickup) lines.push(t("plan.tier.pickup"));
+  if (limits.allows_waitlist) lines.push(t("plan.tier.waitlist"));
   if (limits.allows_menu_schedules) lines.push(t("plan.tier.schedules"));
   if (limits.allows_inventory) lines.push(t("plan.tier.inventory"));
   if (limits.allows_promotions) lines.push(t("plan.tier.promotions"));

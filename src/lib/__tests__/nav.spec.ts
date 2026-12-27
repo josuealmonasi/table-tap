@@ -16,7 +16,8 @@ describe("navItemsFor", () => {
   });
 
   it("the kitchen gets the orders board, and where it records waste", () => {
-    expect(hrefs("kitchen")).toEqual(["/dashboard/orders", "/dashboard/waste"]);
+    // The kitchen shows the waitlist's QR too; its page keeps the list itself from it.
+    expect(hrefs("kitchen")).toEqual(["/dashboard/orders", "/dashboard/waitlist", "/dashboard/waste"]);
   });
 
   it("gives waste to the team, and its costs to the owner and managers", () => {
@@ -27,7 +28,7 @@ describe("navItemsFor", () => {
       expect(hrefs(role)).not.toContain("/dashboard/waste");
       expect(hrefs(role)).toContain("/dashboard/costs");
     }
-    expect(navItemsFor("kitchen", f => f !== "costs").map(i => i.href)).toEqual(["/dashboard/orders"]);
+    expect(navItemsFor("kitchen", f => f !== "costs" && f !== "waitlist").map(i => i.href)).toEqual(["/dashboard/orders"]);
   });
 
   it("a waiter gets the board, open bills, and their own order screen", () => {
@@ -38,6 +39,7 @@ describe("navItemsFor", () => {
     expect(hrefs("waiter")).toEqual([
       "/dashboard/orders",
       "/dashboard/table-order",
+      "/dashboard/waitlist",
       "/dashboard/bills",
       "/dashboard/accounts",
       "/dashboard/waste",
@@ -68,7 +70,7 @@ describe("an area the tier does not include", () => {
     // Customer accounts stay on every tier: one opened on a paid plan still
     // owes after a move down, and its page collects it (opening is locked).
     // Held money also needs an upload surface after the till is locked.
-    expect(withoutPos("cashier")).toEqual(["/dashboard/orders", "/dashboard/bills", "/dashboard/held-sales", "/dashboard/accounts", "/dashboard/waste"]);
+    expect(withoutPos("cashier")).toEqual(["/dashboard/orders", "/dashboard/waitlist", "/dashboard/bills", "/dashboard/held-sales", "/dashboard/accounts", "/dashboard/waste"]);
   });
 
   it("never offers the till to a waiter or the kitchen", () => {
@@ -108,7 +110,7 @@ it("lists the areas in the order they are used: menus first, the books last", ()
   // first three had moved. The tab row, the drawer and the home tiles all read
   // this one order.
   expect(hrefs("owner")).toEqual([
-    "/dashboard", "/dashboard/orders", "/dashboard/pos", "/dashboard/table-order",
+    "/dashboard", "/dashboard/orders", "/dashboard/pos", "/dashboard/table-order", "/dashboard/waitlist",
     "/dashboard/bills", "/dashboard/held-sales", "/dashboard/accounts",
     "/dashboard/promotions", "/dashboard/loyalty", "/dashboard/tables",
     "/dashboard/staff", "/dashboard/settings", "/dashboard/plan",

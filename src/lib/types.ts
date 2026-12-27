@@ -188,6 +188,8 @@ export type RestaurantTable = {
    * key to every page view would let a stale QR learn the new one.
    */
   qrKey?: string;
+  /** How many people it seats; null or absent when nobody has said. */
+  seats?: number | null;
 };
 
 export type OrderStatus =

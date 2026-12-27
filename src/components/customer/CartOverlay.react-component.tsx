@@ -26,6 +26,7 @@ interface CartOverlayProps
     | "onChangeName"
     | "loading"
     | "orderAtRegister"
+    | "waiting"
     | "onEditItem"
     | "onCheckout"
     | "payLaterNeedsStaff"

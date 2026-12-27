@@ -8,6 +8,7 @@ import type { FiscalSettings } from "@/lib/fiscal-settings";
 import type { Restaurant } from "@/lib/types";
 import type { TipPeriod } from "@/lib/tip-split";
 import type { MenuSchedule } from "@/lib/menu-schedule";
+import type { WaitlistQrMode } from "@/lib/waitlist";
 
 /** The restaurant fields editable from Settings (server enforces per role). */
 export type SettingsInput = Pick<
@@ -46,6 +47,10 @@ export type SettingsInput = Pick<
   pickup_enabled: boolean;
   pickup_prep_minutes: number;
   pickup_hours: MenuSchedule | null;
+  /** The waitlist, saved in `restaurant_waitlist_settings`. `renew` makes a new printed QR. */
+  waitlist_enabled: boolean;
+  waitlist_qr_mode: WaitlistQrMode;
+  waitlist_renew: true;
 };
 
 /**

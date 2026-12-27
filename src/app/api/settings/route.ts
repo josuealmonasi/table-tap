@@ -16,6 +16,7 @@ import { isOwnStorageUrl } from "@/lib/images";
 import { isDinerCurrency } from "@/lib/diner-currency";
 import { repriceOpenService } from "@/lib/service-reprice";
 import { PICKUP_MANAGER_FIELDS, PICKUP_OWNER_FIELDS, savePickupSettings, takePickupFields } from "@/lib/pickup-settings";
+import { saveWaitlistSettings, takeWaitlistFields, WAITLIST_FIELDS } from "@/lib/waitlist-server";
 import { clampTicketTimes, DEFAULT_TICKET_LATE_MINUTES, DEFAULT_TICKET_WARN_MINUTES } from "@/lib/ticket-wait";
 
 export const runtime = "nodejs";
@@ -57,6 +58,8 @@ const OWNER_FIELDS = new Set([
   "support_limit",
   // Order ahead, saved in its own table (pickup-settings.ts).
   ...PICKUP_OWNER_FIELDS,
+  // The waitlist, in its own table too (waitlist-server.ts).
+  ...WAITLIST_FIELDS,
 ]);
 // A manager runs the floor, so they decide whether the floor is being told
 // about work waiting — the same reasoning that gives them the kill switch.
@@ -84,6 +87,8 @@ const MANAGER_FIELDS = new Set([
   "ticket_late_minutes",
   // Pickup on or off for the night, and how long it takes; not its hours.
   ...PICKUP_MANAGER_FIELDS,
+  // The line at the door is the floor's.
+  ...WAITLIST_FIELDS,
 ]);
 
 // POST /api/settings — owner or manager updates restaurant settings, with the
@@ -218,6 +223,11 @@ export async function POST(req: NextRequest) {
     const refused = await savePickupSettings(actor.restaurantId, actor.email, pickup);
     if (refused) return refused;
   }
+  const waitlist = takeWaitlistFields(update);
+  if (Object.keys(waitlist).length > 0) {
+    const refused = await saveWaitlistSettings(actor.restaurantId, actor.email, waitlist);
+    if (refused) return refused;
+  }
 
   // A saved RFC that already had a free trial elsewhere ends this one
   // (`one_trial_per_rfc`); the owner is told rather than finding Carta later.
@@ -247,7 +257,7 @@ export async function POST(req: NextRequest) {
           ? "resumed"
           : "paused"
         : "updated",
-    detail: Object.entries({ ...update, ...pickup })
+    detail: Object.entries({ ...update, ...pickup, ...waitlist })
       .map(([k, v]) => isFiscalField(k) ? k
         : `${k}: ${(typeof v === "string" && v.length > 30) || (typeof v === "object" && v !== null) ? "…" : v}`)
       .join(", "),

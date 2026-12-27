@@ -37,6 +37,7 @@ export default function MenuScreen({
   ratings,
   closedNow = false,
   orderAtRegister = false,
+  waiting = false,
   cartCount,
   cartTotal,
   onSelectItem,
@@ -64,6 +65,8 @@ export default function MenuScreen({
   closedNow?: boolean;
   /** Caja: the menu is to read, and the order is taken at the register. */
   orderAtRegister?: boolean;
+  /** Read from the waitlist: its own notice says when ordering opens. */
+  waiting?: boolean;
   cartCount: number;
   cartTotal: number;
   onSelectItem: (item: MenuItem) => void;
@@ -100,6 +103,7 @@ export default function MenuScreen({
         loyalty={loyalty}
         view={view}
         orderAtRegister={orderAtRegister}
+        waiting={waiting}
         billDue={billDue}
         onOpenBill={onOpenBill}
         trackIds={trackIds}

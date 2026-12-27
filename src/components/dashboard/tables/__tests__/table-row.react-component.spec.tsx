@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 
 it("a refused table rename keeps the draft and never confirms", async () => {
-  const props = { table: { id: "t", label: "7" }, qr: {}, status: { free: true }, currency: "MXN", onRename: vi.fn().mockResolvedValue(false), onDelete: vi.fn() } as unknown as Parameters<typeof TableRow>[0];
+  const props = { table: { id: "t", label: "7" }, qr: {}, status: { free: true }, currency: "MXN", onUpdate: vi.fn().mockResolvedValue(false), onDelete: vi.fn() } as unknown as Parameters<typeof TableRow>[0];
   state.values = [true, "8"];
   await field(TableRow(props), "tag", "form").onSubmit(event);
   resetHooks(); expect(field(TableRow(props), "open", true)).toBeDefined();

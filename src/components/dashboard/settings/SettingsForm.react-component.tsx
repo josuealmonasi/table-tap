@@ -26,6 +26,8 @@ import OrderingCard from "./OrderingCard.react-component";
 import FacturaCard from "./FacturaCard.react-component";
 import type { PickupRefusal } from "@/lib/checkout/pickup";
 import PickupCard, { type PickupSettingsView } from "./PickupCard.react-component";
+import type { WaitlistQr, WaitlistSettingsView } from "@/lib/waitlist";
+import WaitlistCard from "./WaitlistCard.react-component";
 import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard.react-component";
 import SaldoCard from "./SaldoCard.react-component";
 import type { SaldoSettings } from "@/lib/saldo/types";
@@ -62,6 +64,11 @@ interface SettingsFormProps {
   pickupLink?: string;
   /** Why no pickup can be taken right now; null when it can. */
   pickupIntake?: PickupRefusal | null;
+  /** The waitlist at the door; `waitlistQr` only while its QR is the printed one. */
+  waitlist?: WaitlistSettingsView;
+  waitlistAllowed?: boolean;
+  waitlistUnlocksWith?: string;
+  waitlistQr?: WaitlistQr | null;
   /** The owner's Saldo settings; absent outside the pilot while it is off. */
   saldo?: SaldoSettings;
   saldoCanEnable?: boolean;
@@ -86,6 +93,10 @@ export default function SettingsForm({
   pickupUnlocksWith = "servicio",
   pickupLink = "",
   pickupIntake = null,
+  waitlist,
+  waitlistAllowed = false,
+  waitlistUnlocksWith = "servicio",
+  waitlistQr = null,
   saldo,
   saldoCanEnable = false,
 }: SettingsFormProps) {
@@ -131,6 +142,18 @@ export default function SettingsForm({
               unlocksWith={pickupUnlocksWith}
               link={pickupLink}
               intake={pickupIntake}
+              saving={saving}
+              save={save}
+            />
+          )}
+          {waitlist && (
+            <WaitlistCard
+              settings={waitlist}
+              restaurantName={restaurant.name}
+              qr={waitlistQr}
+              allowed={waitlistAllowed}
+              unlocksWith={waitlistUnlocksWith}
+              isOwner={isOwner}
               saving={saving}
               save={save}
             />
