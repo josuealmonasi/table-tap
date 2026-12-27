@@ -3,6 +3,7 @@
 import { useTableMembership } from "@/hooks/useTableMembership";
 import PendingAttempt from "@/components/ui/PendingAttempt.react-component";
 import TableJoinNotice from "./table-join-notice.react-component";
+import WaitlistNotice from "./WaitlistNotice.react-component";
 import { useT } from "@/lib/i18n/context";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -60,6 +61,7 @@ export default function OrderingApp({
   ratings = {},
   closedNow = false,
   orderAtRegister = false,
+  waitlist = null,
   receipts = false,
   loyalty = null,
   trackOrder = null,
@@ -81,6 +83,8 @@ export default function OrderingApp({
   closedNow?: boolean;
   /** Caja: the menu is to read, and the order is taken at the register. */
   orderAtRegister?: boolean;
+  /** Waiting for a table: the menu is read, and ordering opens once seated. */
+  waitlist?: { key: string | null } | null;
   /** A receipt can be emailed — false when no mail provider is configured. */
   receipts?: boolean;
   /** The visit card, when this restaurant offers one right now. */
@@ -259,6 +263,7 @@ export default function OrderingApp({
           ratings={ratings}
           closedNow={closedNow}
           orderAtRegister={orderAtRegister}
+          waiting={Boolean(waitlist)}
           cartCount={cart.count}
           cartTotal={pricing.total}
           onSelectItem={item => openItem(item)}
@@ -277,6 +282,7 @@ export default function OrderingApp({
           // which offers it itself.
           notice={<>
             {frozen && <PendingAttempt message={t("pending.order")} />}
+            {waitlist && <WaitlistNotice restaurantId={restaurant.id} joinKey={waitlist.key} />}
             {table && <TableJoinNotice restaurantId={restaurant.id} tableId={table.id} {...membership} />}
             {tableLoyalty && paidNow && !receiptOpen && !tracking ? <LoyaltyOffer offer={tableLoyalty} /> : null}
           </>}
@@ -302,7 +308,8 @@ export default function OrderingApp({
             loading={loading}
             pendingOrder={frozen}
             onDiscardOrder={discard}
-            orderAtRegister={orderAtRegister}
+            orderAtRegister={orderAtRegister || Boolean(waitlist)}
+            waiting={Boolean(waitlist)}
             onEditItem={editLine}
             admissionBlocked={!canOrder}
             cardOnly={provisional}

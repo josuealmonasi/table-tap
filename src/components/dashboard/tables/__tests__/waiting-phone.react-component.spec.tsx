@@ -16,7 +16,7 @@ import PhoneRequest from "@/components/table-membership/phone-request.react-comp
 
 const row = (waiting: boolean) => renderToStaticMarkup(
   <TableRow table={{ id: "t", label: "1" } as never} qr={{ url: "u", svg: "" }} status={{ free: true, owed: 0, orders: 0 }}
-    currency="MXN" waiting={waiting} onRename={vi.fn()} onDelete={vi.fn()} />,
+    currency="MXN" waiting={waiting} onUpdate={vi.fn()} onDelete={vi.fn()} />,
 );
 
 it("a table with a phone waiting to join is not shown as free", () => {

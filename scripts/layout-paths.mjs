@@ -27,6 +27,7 @@ export const CREW = [
       "/dashboard/bills",
       "/dashboard/held-sales",
       "/dashboard/tables",
+      "/dashboard/waitlist",
       "/dashboard/analytics",
       // The longer periods have the longer figures: a month's takings pushed
       // the tiles off a phone while "today" measured clean.
@@ -60,6 +61,7 @@ export const CREW = [
       "/dashboard/bills",
       "/dashboard/held-sales",
       "/dashboard/tables",
+      "/dashboard/waitlist",
       "/dashboard/analytics",
       "/dashboard/costs",
       "/dashboard/costs?tab=stock",
@@ -74,9 +76,9 @@ export const CREW = [
       "/dashboard/profile",
     ],
   },
-  { role: "waiter", email: "demo-waiter@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/table-order", "/dashboard/bills", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
-  { role: "cashier", email: "demo-cashier@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/bills", "/dashboard/pos", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
-  { role: "kitchen", email: "demo-kitchen@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/waste", "/dashboard/profile"] },
+  { role: "waiter", email: "demo-waiter@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/table-order", "/dashboard/bills", "/dashboard/waitlist", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
+  { role: "cashier", email: "demo-cashier@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/bills", "/dashboard/pos", "/dashboard/waitlist", "/dashboard/accounts", "/dashboard/waste", "/dashboard/profile"] },
+  { role: "kitchen", email: "demo-kitchen@tabletap.shop", pages: ["/dashboard/orders", "/dashboard/waitlist", "/dashboard/waste", "/dashboard/profile"] },
   { role: "support", email: DEMO_SUPPORT_EMAIL, pages: ["/dashboard/support", "/dashboard/profile"] },
   // The platform admin runs the whole business from one screen and was in no
   // check at all: at 390px its five columns gave the name 31px, so every
@@ -179,6 +181,11 @@ export const DIALOGS = {
   "/dashboard/tables": [
     { name: "add table", text: "Agregar mesa" },
   ],
+  "/dashboard/waitlist": [
+    { name: "waitlist QR", text: "Mostrar QR" },
+    { name: "add a group", text: "Agregar grupo" },
+    { name: "pick a table", text: "Elegir mesa" },
+  ],
   // The till's sheets. «Cobrar en efectivo» does nothing on an empty sale, so
   // the sweep that clicks what is enabled never reached the charge. `prepare`
   // and `open` name steps in layout-visits.mjs (cross-review of batch 5);
@@ -227,6 +234,13 @@ export const DINER = [
   // It happened — a dish row is a div with role="button", not a <button>, so the
   // selector found nothing and nobody noticed.
   { name: "menu", expect: { es: "Llamar al mesero", en: "Call waiter" }, steps: [] },
+  // The QR at the door: a key of the right shape shows the form a group fills in.
+  {
+    name: "waitlist",
+    at: `/r/:restaurantId/waitlist?k=${"0".repeat(32)}`,
+    expect: { es: "Unirme a la lista", en: "Join the list" },
+    steps: [],
+  },
   // `escape` is how many dialogs Escape must leave open: only the topmost one
   // answers it, so the coupon closes and the cart under it stays (S24).
   {

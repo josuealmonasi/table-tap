@@ -54,13 +54,13 @@ it.each(failures)("5 / Q8: reorder refuses a missing or refused sibling: %j", as
 });
 it.each(failures)("5 / Q8: table 7→8 keeps the edit after zero rows or an explicit error: %j", async result => {
   const chain = query(result);
-  expect(await harness().render(() => useTables("r")).renameTable("table", "8")).toBe(false);
+  expect(await harness().render(() => useTables("r")).updateTable("table", { label: "8" })).toBe(false);
   expect(mocks.toast).toHaveBeenCalledWith("write.renameTable", "error"); expect(mocks.refresh).not.toHaveBeenCalled();
   if (!result.error) expect(chain.select).toHaveBeenCalledWith("id");
 });
 it("5 / Q8: table rename refreshes only after a returned id", async () => {
   query({ data: [{ id: "table" }], error: null });
-  expect(await harness().render(() => useTables("r")).renameTable("table", "8")).toBe(true);
+  expect(await harness().render(() => useTables("r")).updateTable("table", { label: "8" })).toBe(true);
   expect(mocks.refresh).toHaveBeenCalledOnce();
 });
 it.each(failures)("5 / Q8 + L7: zero-row or refused schedule and switches roll back by reading what is saved: %j", async result => {

@@ -1,3 +1,15 @@
+-- Waitlist.
+drop table if exists waitlist_entries cascade;
+drop table if exists restaurant_waitlist_settings cascade;
+drop function if exists public.waitlist_open_v1(uuid);
+drop function if exists public.waitlist_key_v1(uuid, timestamptz);
+drop function if exists public.waitlist_table_busy_v1(uuid, uuid);
+drop function if exists public.join_waitlist_v1(uuid, text, text, int, text, text);
+drop function if exists public.read_waitlist_phone_v1(uuid, text);
+drop function if exists public.waitlist_board_v1(uuid);
+drop function if exists public.place_waitlist_v1(uuid, uuid, uuid, boolean, text);
+drop function if exists public.close_waitlist_v1(uuid, text, uuid, text, text);
+drop function if exists public.purge_waitlist_v1();
 -- Tip split: who got what of a shift's tips.
 drop table if exists tip_split_shares cascade;
 drop table if exists tip_split_shifts cascade;

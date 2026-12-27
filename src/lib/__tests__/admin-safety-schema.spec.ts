@@ -179,6 +179,8 @@ const NOT_BOOKS: Record<string, string> = {
   pickup_ready_jobs: "whether a pickup's ready email went out; no contact, deleted with the pickup",
   wallet_passes: "a card's wallet pass token hash, deleted with the card",
   wallet_registrations: "iPhones registered for a pass's updates, deleted with the pass",
+  restaurant_waitlist_settings: "the waitlist switch and its QR key, not money",
+  waitlist_entries: "who waits for a table, purged twelve hours later anyway",
   saldo_settings: "the saldo switch and its caps, not money; who changed them is in saldo_audit",
 };
 

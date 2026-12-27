@@ -17,6 +17,7 @@ export type NavItem = {
     | "Analytics"
     | "Costs"
     | "Waste"
+    | "Waitlist"
     | "Promotions"
     | "Loyalty"
     | "Table"
@@ -92,6 +93,16 @@ export const NAV_ITEMS: NavItem[] = [
     titleKey: "nav.tableOrder",
     descKey: "nav.tableOrderDesc",
     feature: "waiterService",
+  },
+  {
+    // Who is waiting for a table. In the bar only where it is switched on: the
+    // layout drops the feature when it is off (see `waitlistOpen`).
+    href: "/dashboard/waitlist",
+    icon: "Waitlist",
+    titleKey: "nav.waitlist",
+    shortKey: "nav.waitlistShort",
+    descKey: "nav.waitlistDesc",
+    feature: "waitlist",
   },
   {
     href: "/dashboard/bills",
@@ -248,21 +259,21 @@ export function navItemsFor(
   // one asks for a discount on a table, the other collects at the till, and
   // both need the same screen to do it.
   if (role === "kitchen") {
-    return allowed(NAV_ITEMS.filter(i => ["/dashboard/orders", "/dashboard/waste"].includes(i.href)));
+    return allowed(NAV_ITEMS.filter(i => ["/dashboard/orders", "/dashboard/waitlist", "/dashboard/waste"].includes(i.href)));
   }
   // The till is the cashier's own screen; a waiter carries a card machine to a
   // table, which is a different job and a different screen.
   if (role === "cashier") {
     return allowed(
       NAV_ITEMS.filter(i =>
-        ["/dashboard/orders", "/dashboard/bills", "/dashboard/pos", "/dashboard/accounts", "/dashboard/waste", "/dashboard/held-sales"].includes(i.href),
+        ["/dashboard/orders", "/dashboard/bills", "/dashboard/pos", "/dashboard/waitlist", "/dashboard/accounts", "/dashboard/waste", "/dashboard/held-sales"].includes(i.href),
       ).map(i => i.href === "/dashboard/held-sales" ? { ...i, descKey: "recovery.uploadOnly" } : i),
     );
   }
   if (role === "waiter") {
     return allowed(
       NAV_ITEMS.filter(i =>
-        ["/dashboard/orders", "/dashboard/bills", "/dashboard/table-order", "/dashboard/accounts", "/dashboard/waste"].includes(i.href),
+        ["/dashboard/orders", "/dashboard/bills", "/dashboard/table-order", "/dashboard/waitlist", "/dashboard/accounts", "/dashboard/waste"].includes(i.href),
       ),
     );
   }
@@ -278,7 +289,7 @@ export function navItemsFor(
  */
 export const DASHBOARD_PAGES = [
   "accounts", "admin", "analytics", "bills", "costs", "facturas", "held-sales", "loyalty", "orders", "plan", "pos",
-  "profile", "promotions", "settings", "staff", "support", "table-order", "tables", "waste",
+  "profile", "promotions", "settings", "staff", "support", "table-order", "tables", "waitlist", "waste",
 ];
 
 /** The tab a path belongs to: the longest matching tab, a menu's page to Menús, a page without a tab to none. */

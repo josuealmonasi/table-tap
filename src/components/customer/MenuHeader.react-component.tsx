@@ -20,6 +20,7 @@ interface MenuHeaderProps {
   loyalty: LoyaltyOfferInfo | null;
   view: MenuViewState;
   orderAtRegister: boolean;
+  waiting?: boolean;
   billDue: boolean;
   onOpenBill?: () => void;
   trackIds?: string[];
@@ -42,6 +43,7 @@ export default function MenuHeader({
   loyalty,
   view,
   orderAtRegister,
+  waiting = false,
   billDue,
   onOpenBill,
   trackIds,
@@ -180,7 +182,7 @@ export default function MenuHeader({
                 : t("menu.trackOrder")}
             </button>
           ))}
-        {orderAtRegister ? (
+        {waiting ? null : orderAtRegister ? (
           <div className="tt-closed-banner" role="status">
             {t("menu.orderAtRegister")}
           </div>

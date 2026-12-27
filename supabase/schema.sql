@@ -27690,3 +27690,228 @@ begin
 end $$;
 revoke all on function public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid) to service_role;
+
+-- ============================================================================
+-- Waitlist (2026-12-28): a group scans a QR at the door, gives a name and how
+-- many they are, and waits with the menu in hand. Staff call them, then seat
+-- them at a table, and only that opens ordering, on that one phone.
+--
+-- Off by default. Servicio, Casa and Grupo carry it. The phone is known by the
+-- credential it already uses at a table (`table_session_members.token_hash`),
+-- so seating it is one row and nothing more to scan. Names live twelve hours.
+-- ============================================================================
+alter table plan_limits add column if not exists allows_waitlist boolean not null default false;
+update plan_limits set allows_waitlist = (plan in ('servicio', 'casa', 'grupo'))
+  where allows_waitlist is distinct from (plan in ('servicio', 'casa', 'grupo'));
+
+-- How many people a table seats, so the list can say who fits. Null: not told.
+alter table restaurant_tables add column if not exists seats int;
+alter table restaurant_tables drop constraint if exists restaurant_tables_seats_check;
+alter table restaurant_tables add constraint restaurant_tables_seats_check check (seats between 1 and 99);
+
+-- rotating: the code on a staff member's screen changes every five minutes.
+-- printed: one fixed key, until a manager renews it and the paper stops working.
+create table if not exists restaurant_waitlist_settings (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  enabled       boolean not null default false,
+  qr_mode       text not null default 'rotating' check (qr_mode in ('rotating', 'printed')),
+  qr_key        text not null default replace(gen_random_uuid()::text, '-', '') check (qr_key ~ '^[0-9a-f]{32}$'),
+  qr_secret     text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  updated_by    text check (updated_by is null or char_length(updated_by) between 1 and 320),
+  updated_at    timestamptz not null default now()
+);
+alter table restaurant_waitlist_settings enable row level security;
+revoke all on restaurant_waitlist_settings from anon, authenticated, public;
+grant all on restaurant_waitlist_settings to service_role;
+
+create table if not exists waitlist_entries (
+  id            uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  -- Empty for a group without a phone, added by staff.
+  token_hash    text check (token_hash is null or token_hash ~ '^[0-9a-f]{64}$'),
+  name          text not null check (char_length(name) between 1 and 60),
+  party_size    int not null check (party_size between 1 and 99),
+  status        text not null default 'waiting' check (status in ('waiting', 'called', 'seated', 'left', 'no_show', 'removed')),
+  created_at    timestamptz not null default clock_timestamp(),
+  called_at     timestamptz,
+  closed_at     timestamptz,
+  table_id      uuid references restaurant_tables(id) on delete set null,
+  session_id    uuid references table_sessions(id) on delete set null,
+  decided_by    text
+);
+create unique index if not exists waitlist_entries_one_place on waitlist_entries(restaurant_id, token_hash)
+  where status in ('waiting', 'called') and token_hash is not null;
+create unique index if not exists waitlist_entries_one_call on waitlist_entries(table_id) where status = 'called';
+create index if not exists waitlist_entries_restaurant_idx on waitlist_entries(restaurant_id, created_at);
+create index if not exists waitlist_entries_created_idx on waitlist_entries(created_at);
+create index if not exists waitlist_entries_session_idx on waitlist_entries(session_id) where session_id is not null;
+alter table waitlist_entries enable row level security;
+revoke all on waitlist_entries from anon, authenticated, public;
+grant all on waitlist_entries to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.waitlist_open_v1(p_restaurant uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.restaurant_waitlist_settings s
+    join public.plan_limits l on l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_waitlist
+    where s.restaurant_id = p_restaurant and s.enabled);
+$$;
+revoke all on function public.waitlist_open_v1(uuid) from public, anon, authenticated;
+grant execute on function public.waitlist_open_v1(uuid) to service_role;
+
+-- The key the QR carries at a moment. The secret never leaves the database.
+create or replace function public.waitlist_key_v1(p_restaurant uuid, p_at timestamptz)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('mode', s.qr_mode,
+    'key', case s.qr_mode when 'printed' then s.qr_key
+      else left(encode(sha256(convert_to(s.qr_secret || ':' || w.step, 'UTF8')), 'hex'), 32) end,
+    'expires_at', case s.qr_mode when 'rotating' then to_timestamp((w.step + 1) * 300) end)
+    from public.restaurant_waitlist_settings s
+    cross join lateral (select floor(extract(epoch from p_at) / 300)::bigint as step) w
+   where s.restaurant_id = p_restaurant;
+$$;
+revoke all on function public.waitlist_key_v1(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.waitlist_key_v1(uuid, timestamptz) to service_role;
+
+-- Whether a party has the table: a sitting with an order on it, or one opened
+-- in the last half hour. An older sitting nobody ordered at left long ago.
+create or replace function public.waitlist_table_busy_v1(p_restaurant uuid, p_table uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.table_sessions s
+    where s.restaurant_id = p_restaurant and s.table_id = p_table and s.closed_at is null
+      and (exists (select 1 from public.orders o where o.session_id = s.id and o.status = 'pending_payment')
+        or s.opened_at > clock_timestamp() - interval '8 hours'
+          and (s.opened_at > clock_timestamp() - interval '30 minutes'
+            or exists (select 1 from public.orders o where o.session_id = s.id and o.status <> 'cancelled'))));
+$$;
+revoke all on function public.waitlist_table_busy_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.waitlist_table_busy_v1(uuid, uuid) to service_role;
+
+-- A phone joins with the key its QR carried; staff add a group without one.
+-- The code before the current one still works, for whoever scanned it as it
+-- changed. A phone already on the list keeps its place.
+create or replace function public.join_waitlist_v1(
+  p_restaurant uuid, p_hash text, p_name text, p_party int, p_key text, p_staff text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('waitlist:' || p_restaurant::text, 0));
+  if not public.waitlist_open_v1(p_restaurant) then return jsonb_build_object('outcome', 'closed'); end if;
+  delete from public.waitlist_entries where restaurant_id = p_restaurant and created_at < clock_timestamp() - interval '12 hours';
+  if p_staff is null then
+    if p_hash is null then raise exception 'a phone joins with its credential'; end if;
+    select id into v_id from public.waitlist_entries
+      where restaurant_id = p_restaurant and token_hash = p_hash and status in ('waiting', 'called');
+    if found then return jsonb_build_object('outcome', 'joined', 'id', v_id); end if;
+    if p_key is null or p_key not in (public.waitlist_key_v1(p_restaurant, clock_timestamp())->>'key',
+      public.waitlist_key_v1(p_restaurant, clock_timestamp() - interval '5 minutes')->>'key') then
+      return jsonb_build_object('outcome', 'key');
+    end if;
+  end if;
+  if (select count(*) from public.waitlist_entries where restaurant_id = p_restaurant and status in ('waiting', 'called')) >= 100 then
+    return jsonb_build_object('outcome', 'full');
+  end if;
+  insert into public.waitlist_entries (restaurant_id, token_hash, name, party_size, decided_by)
+    values (p_restaurant, case when p_staff is null then p_hash end, p_name, p_party, p_staff) returning id into v_id;
+  return jsonb_build_object('outcome', 'joined', 'id', v_id);
+end $$;
+revoke all on function public.join_waitlist_v1(uuid, text, text, int, text, text) from public, anon, authenticated;
+grant execute on function public.join_waitlist_v1(uuid, text, text, int, text, text) to service_role;
+
+-- What one phone may know: its own place, and how many groups are before it.
+-- Null when it has none, left, or its sitting is over and it may join again.
+create or replace function public.read_waitlist_phone_v1(p_restaurant uuid, p_hash text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('status', e.status, 'name', e.name, 'party', e.party_size,
+      'table_id', e.table_id, 'table_label', t.label,
+      'ahead', (select count(*) from public.waitlist_entries w where w.restaurant_id = p_restaurant and w.status = 'waiting'
+        and w.created_at > clock_timestamp() - interval '12 hours' and (w.created_at, w.id) < (e.created_at, e.id)))
+    from (select * from public.waitlist_entries x where x.restaurant_id = p_restaurant and x.token_hash = p_hash
+        and x.created_at > clock_timestamp() - interval '12 hours' order by x.created_at desc, x.id limit 1) e
+    left join public.restaurant_tables t on t.id = e.table_id
+   where e.status in ('waiting', 'called')
+      or e.status = 'seated' and exists (select 1 from public.table_sessions s where s.id = e.session_id and s.closed_at is null)
+      or e.status in ('no_show', 'removed') and e.closed_at > clock_timestamp() - interval '30 minutes';
+$$;
+revoke all on function public.read_waitlist_phone_v1(uuid, text) from public, anon, authenticated;
+grant execute on function public.read_waitlist_phone_v1(uuid, text) to service_role;
+
+-- The floor's view: who waits, in order, and which tables are free. No credential.
+create or replace function public.waitlist_board_v1(p_restaurant uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'entries', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'name', e.name, 'party', e.party_size, 'status', e.status,
+        'created_at', e.created_at, 'called_at', e.called_at, 'table_id', e.table_id, 'phone', e.token_hash is not null)
+        order by e.created_at, e.id) from public.waitlist_entries e
+      where e.restaurant_id = p_restaurant and e.status in ('waiting', 'called')
+        and e.created_at > clock_timestamp() - interval '12 hours'), '[]'::jsonb),
+    'tables', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'label', t.label, 'seats', t.seats,
+        'busy', public.waitlist_table_busy_v1(p_restaurant, t.id)) order by t.label, t.id)
+      from public.restaurant_tables t where t.restaurant_id = p_restaurant), '[]'::jsonb));
+$$;
+revoke all on function public.waitlist_board_v1(uuid) from public, anon, authenticated;
+grant execute on function public.waitlist_board_v1(uuid) to service_role;
+
+-- Staff give a group a table: `p_seat` false holds it and tells their phone,
+-- true sits them down, which opens the table's sitting with that phone in it.
+-- A table with a party, or held for another group, is refused by name.
+create or replace function public.place_waitlist_v1(p_restaurant uuid, p_entry uuid, p_table uuid, p_seat boolean, p_staff text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_entry public.waitlist_entries; v_session uuid;
+begin
+  if nullif(btrim(p_staff), '') is null then raise exception 'staff only'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('waitlist:' || p_restaurant::text, 0));
+  -- The lock every opener of a sitting takes first.
+  perform 1 from public.restaurant_tables where id = p_table and restaurant_id = p_restaurant for no key update;
+  if not found then return 'table'; end if;
+  select * into v_entry from public.waitlist_entries
+    where id = p_entry and restaurant_id = p_restaurant and status in ('waiting', 'called') for update;
+  if not found then return 'gone'; end if;
+  if exists (select 1 from public.waitlist_entries where table_id = p_table and status = 'called' and id <> p_entry
+    and created_at > clock_timestamp() - interval '12 hours') then return 'held'; end if;
+  if public.waitlist_table_busy_v1(p_restaurant, p_table) then return 'busy'; end if;
+  if not p_seat then
+    update public.waitlist_entries set status = 'called', table_id = p_table, decided_by = p_staff,
+      called_at = case when status = 'called' then called_at else clock_timestamp() end where id = p_entry;
+    return 'ok';
+  end if;
+  update public.table_sessions set closed_at = clock_timestamp(), close_reason = 'expired'
+    where restaurant_id = p_restaurant and table_id = p_table and closed_at is null;
+  insert into public.table_sessions (restaurant_id, table_id) values (p_restaurant, p_table) returning id into v_session;
+  if v_entry.token_hash is not null then
+    insert into public.table_session_members (session_id, token_hash, status, decided_at, decided_by, seen_at, auto_approved)
+      values (v_session, v_entry.token_hash, 'approved', clock_timestamp(), p_staff, clock_timestamp(), false);
+  end if;
+  update public.waitlist_entries set status = 'seated', table_id = p_table, session_id = v_session, decided_by = p_staff,
+    closed_at = clock_timestamp() where id = p_entry;
+  return 'ok';
+end $$;
+revoke all on function public.place_waitlist_v1(uuid, uuid, uuid, boolean, text) from public, anon, authenticated;
+grant execute on function public.place_waitlist_v1(uuid, uuid, uuid, boolean, text) to service_role;
+
+-- Off the list: the phone leaves by its own credential, or staff take a group
+-- off by id (it never came, or it should not be there). A held table is freed.
+create or replace function public.close_waitlist_v1(p_restaurant uuid, p_hash text, p_entry uuid, p_outcome text, p_staff text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if (p_staff is null) <> (p_outcome = 'left') or p_outcome not in ('left', 'no_show', 'removed') then raise exception 'invalid close'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('waitlist:' || p_restaurant::text, 0));
+  update public.waitlist_entries set status = p_outcome, closed_at = clock_timestamp(), table_id = null, decided_by = p_staff
+    where restaurant_id = p_restaurant and status in ('waiting', 'called')
+      and case when p_staff is null then token_hash = p_hash else id = p_entry end;
+  return found;
+end $$;
+revoke all on function public.close_waitlist_v1(uuid, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.close_waitlist_v1(uuid, text, uuid, text, text) to service_role;
+
+-- The names go after twelve hours, seated or not (recovery schedule).
+create or replace function public.purge_waitlist_v1()
+returns int language plpgsql security definer set search_path = '' as $$
+declare v_count int;
+begin
+  delete from public.waitlist_entries where created_at < clock_timestamp() - interval '12 hours';
+  get diagnostics v_count = row_count;
+  return v_count;
+end $$;
+revoke all on function public.purge_waitlist_v1() from public, anon, authenticated;
+grant execute on function public.purge_waitlist_v1() to service_role;

@@ -65,16 +65,17 @@ export function useTables(restaurantId: string, onRefresh?: () => void) {
     } finally { setBusy(false); }
   }
 
-  const addTable = (label: string): Promise<boolean> =>
+  const addTable = (label: string, seats: number | null): Promise<boolean> =>
     run(
       "write.createTable",
-      supabase.from("restaurant_tables").insert({ restaurant_id: restaurantId, label }).select("id"),
+      supabase.from("restaurant_tables").insert({ restaurant_id: restaurantId, label, seats }).select("id"),
     );
 
-  const renameTable = (id: string, label: string): Promise<boolean> =>
+  /** Only what changed: a new label makes a new QR, and a seat count must not. */
+  const updateTable = (id: string, changes: { label?: string; seats?: number | null }): Promise<boolean> =>
     run(
       "write.renameTable",
-      supabase.from("restaurant_tables").update({ label }).eq("id", id).select("id"),
+      supabase.from("restaurant_tables").update(changes).eq("id", id).select("id"),
     );
 
   const deleteTable = (id: string): Promise<boolean> =>
@@ -84,5 +85,5 @@ export function useTables(restaurantId: string, onRefresh?: () => void) {
       "done.tableDeleted",
     );
 
-  return { busy, addTable, renameTable, deleteTable };
+  return { busy, addTable, updateTable, deleteTable };
 }
