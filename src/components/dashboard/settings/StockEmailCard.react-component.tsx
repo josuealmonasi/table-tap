@@ -185,6 +185,9 @@ export default function StockEmailCard({ productsAllowed, ingredientsAllowed }: 
             </li>;
           })}
         </ul>}
+        {recipients.some(r => r.status === "pending" && Date.parse(r.confirm_sent_at) >= Date.parse(inviteCutoff)) && (
+          <p className="tt-muted tt-text-13 tt-m-0">{t("stockEmail.pendingHint")}</p>
+        )}
         {canEdit && hasRoom && <form className="tt-add-section" onSubmit={add}>
           <input className="tt-input" type="email" required value={email} aria-label={t("stockEmail.address")}
             placeholder={t("stockEmail.address")} onChange={e => setEmail(e.target.value)} />

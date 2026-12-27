@@ -4126,6 +4126,10 @@ a.tt-btn {
   flex-direction: column;
   gap: var(--tt-space-2);
   align-items: center;
+  /* Its own width: left at 50%, it would shrink to half the screen. */
+  width: max-content;
+  max-width: min(480px, calc(100vw - 2 * var(--tt-space-4)));
+  /* Nothing in it to press, so a tap reaches what it covers. */
   pointer-events: none;
 }
 .tt-toast {
@@ -4135,7 +4139,6 @@ a.tt-btn {
   border-radius: var(--tt-radius-sm);
   font-size: 14px;
   border: 1px solid var(--tt-line);
-  pointer-events: auto;
   animation: tt-toast-in 0.15s ease-out;
 }
 .tt-toast-error {
