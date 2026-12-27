@@ -40,12 +40,12 @@ export default function PickupShare({ link, intake }: PickupShareProps): React.J
 
   return (
     <>
-      <p className={`tt-m-0 tt-text-13 ${intake ? "tt-muted" : "tt-save"}`}>
+      <p className={intake === "off" ? "tt-hint tt-hint-row" : `tt-m-0 tt-text-13 ${intake ? "tt-muted" : "tt-save"}`}>
         {t(`pickupSettings.${intake ? STATE[intake] : "openNow"}`)}
       </p>
       <div className="tt-field">
         <span className="tt-mod-label">{t("pickupSettings.link")}</span>
-        <a className="tt-qr-url" href={link} target="_blank" rel="noreferrer">{link}</a>
+        <a className="tt-qr-url tt-muted" href={link} target="_blank" rel="noreferrer">{link}</a>
         <span className="tt-muted tt-text-12">{t("pickupSettings.linkHint")}</span>
         <button type="button" className="tt-btn tt-btn-outline tt-btn-sm tt-self-start" onClick={() => void copy()}>
           {t("pickupSettings.copy")}
