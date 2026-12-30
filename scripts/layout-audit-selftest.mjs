@@ -203,6 +203,9 @@ export async function layoutAuditSelftest(browser) {
     // One planted specimen for every pre-existing fault kind.
     await check('squashed', 'squashed', '<div style="width:10px;white-space:nowrap">Squashed words</div>');
     await check('overlapping', 'overlapping', '<div>PLANTED ALPHA TEXT</div><div style="margin-top:-18px;margin-left:20px">PLANTED BETA TEXT</div>');
+    const questions = open => ['First', 'Second'].map(n => `<details ${open}><summary>${n} question</summary><p style="margin:0 0 -30px">${n} answer in words</p></details>`).join('');
+    await check('answers of closed questions', 'overlapping', questions(''), false);
+    await check('answers of open questions painted over', 'overlapping', questions('open'));
     await check('misaligned', 'misaligned', '<section class="tt-section" style="width:200px">First card</section><section class="tt-section" style="width:190px;margin-left:10px">Second card</section>');
     await check('wrapped', 'wrapped', '<div style="width:30px;overflow-wrap:anywhere">DISCOUNT</div>');
     await check('off-center', 'off-center', '<div style="display:flex"><span>Helpful label</span><input style="height:60px;width:100px"></div>');

@@ -351,6 +351,23 @@ its normalized mailbox keys. The job rechecks eligibility just before every
 Resend submission. Each accepted or uncertain batch keeps its claim, and a
 definitively refused batch stays pending for the original report day.
 
+## The start page
+
+`/` is the page for a restaurant that has no account yet: what TableTap does,
+seen working, what each plan costs, common questions and the way in. A signed-in
+visitor gets a link to their panel instead.
+
+- **Prices come from `plan_limits`**, through `allPlans()`, the rows the checkout
+  charges. The page and the panel's plan cards share `planIncludes`, so a plan
+  cannot promise one thing outside and another inside. Grupo is not on sale and
+  is left out. If the prices cannot be read, the page opens without them.
+- **The four recordings** in `public/start/` were filmed on the test database
+  with an invented restaurant: a phone order, the kitchen board, a cash sale and
+  the waitlist. They are silent, load and play only while on screen, can be
+  paused, and wait for a tap when the visitor asks for less motion. When one of
+  those screens changes its look, film it again.
+- `robots.txt` and `sitemap.xml` list the public pages only.
+
 ## The two ways in
 
 - **A table QR** → `/r/<restaurantId>/t/<tableId>?k=<qr_key>`. The order knows
