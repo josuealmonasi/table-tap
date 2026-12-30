@@ -49,7 +49,7 @@ export default async function PlanPage() {
     // opens an error is worse than no button.
     createAdminClient()
       .from("restaurants")
-      .select("stripe_customer_id, terms_version, terms_accepted_at, founding_number, subscribed_price")
+      .select("stripe_customer_id, terms_version, terms_accepted_at, founding_number, subscribed_price, subscribed_interval, stripe_subscription_id")
       .eq("id", membership.restaurant.id)
       .single(),
     // How many founding places have been taken.
@@ -75,6 +75,8 @@ export default async function PlanPage() {
         foundingNumber={billing.data?.founding_number ?? null}
         foundersTaken={founders.count ?? 0}
         subscribedPrice={billing.data?.subscribed_price ?? null}
+        subscribedInterval={billing.data?.subscribed_interval === "year" ? "year" : "month"}
+        hasSubscription={Boolean(billing.data?.stripe_subscription_id)}
       />
     </ConfirmProvider>
   );

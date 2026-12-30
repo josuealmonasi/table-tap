@@ -7,6 +7,7 @@ import { subscriptionOutcome, type BillingOutcome } from "@/lib/billing";
 import type Stripe from "stripe";
 import { PERIOD_GRACE_MS, stripeObjectId, subscriptionCoverage } from "@/lib/subscription-coverage";
 import type { PlanName } from "@/lib/plan";
+import { intervalPrice, priceInterval } from "@/lib/plan-interval";
 
 /**
  * What a subscription event means for the restaurant paying it.
@@ -139,6 +140,7 @@ export async function applySubscription(
         plan_status: outcome.status,
         stripe_subscription_id: latest.id,
         subscribed_price: !ended && typeof charged === "number" ? charged / 100 : null,
+        subscribed_interval: !ended && typeof charged === "number" ? priceInterval(item?.price?.recurring) ?? "month" : null,
         plan_ends_at: !ended && endsAt ? new Date(endsAt * 1000).toISOString() : null,
         // The paid period, renewing or not: recovery re-reads Stripe once it
         // has passed, in case the renewal or the cancellation never arrived.
@@ -226,7 +228,8 @@ async function paidFoundingPrice(
   sub: Stripe.Subscription,
   plan: string,
 ): Promise<boolean> {
-  const charged = sub.items?.data?.[0]?.price?.unit_amount;
+  const price = sub.items?.data?.[0]?.price;
+  const charged = price?.unit_amount;
   if (typeof charged !== "number") return false;
   const { data, error } = await db
     .from("plan_limits")
@@ -235,5 +238,6 @@ async function paidFoundingPrice(
     .maybeSingle();
   if (error) throw new Error(`Founding price lookup failed: ${error.message}`);
   const founding = (data as { monthly_price: number } | null)?.monthly_price;
-  return typeof founding === "number" && Math.round(founding * 100) === charged;
+  const interval = priceInterval(price?.recurring) ?? "month";
+  return typeof founding === "number" && Math.round(intervalPrice(founding, interval) * 100) === charged;
 }

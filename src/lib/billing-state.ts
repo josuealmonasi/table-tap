@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { BillingError } from "@/lib/billing-operation";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import type { OwnSubscription } from "@/lib/plan-interval";
 
 export const finishedSubscription = (status: string): boolean =>
   status === "canceled" || status === "incomplete_expired";
@@ -33,7 +34,7 @@ export async function restaurantBilling(
   { discover = false, allowClosing = false } = {},
 ) {
   const { data: restaurant, error } = await db.from("restaurants")
-    .select("name, stripe_customer_id, stripe_subscription_id, closing_at").eq("id", id).maybeSingle();
+    .select("name, stripe_customer_id, stripe_subscription_id, closing_at, plan, founding_number, subscribed_price, subscribed_interval").eq("id", id).maybeSingle();
   if (error) throw new Error(`Billing lookup failed: ${error.message}`);
   if (restaurant?.closing_at && !allowClosing) throw new BillingError("apiErr.restaurantClosing");
   const { data: record, error: recordError } = await db.from("restaurant_billing_operations")
@@ -77,5 +78,10 @@ export async function restaurantBilling(
   const snapshot: BillingSnapshot = { customers: [...customers], sessions: open.map(s => s.id), subscriptions: live.map(s => s.id) };
   const linkedSubscription = subscriptions.find(sub => sub.id === linked);
   const adminPlanCancellations = saved?.admin_plan_cancellations ?? [];
-  return { restaurant: owner, exists: !!restaurant, live, sessions: open, snapshot, linkedSubscription, adminPlanCancellations };
+  const own: OwnSubscription | null = restaurant?.stripe_subscription_id && restaurant.subscribed_price != null ? {
+    plan: restaurant.plan, price: Number(restaurant.subscribed_price),
+    interval: restaurant.subscribed_interval === "year" ? "year" : "month",
+    founder: restaurant.founding_number != null,
+  } : null;
+  return { restaurant: owner, exists: !!restaurant, live, sessions: open, snapshot, linkedSubscription, adminPlanCancellations, own };
 }

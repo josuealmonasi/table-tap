@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CheckIcon } from "@/components/ui/icons.react-component";
 import { formatMoney } from "@/lib/format";
 import { currentPrice, foundingOpen, slotsLeft } from "@/lib/founding";
+import { intervalPrice } from "@/lib/plan-interval";
 import { can, planLabel, type PlanLimits } from "@/lib/plan";
 import { planDescription } from "@/lib/plan-description";
 import { planIncludes } from "@/lib/plan-includes";
@@ -36,6 +37,11 @@ export default function PlanPrices({ t, plans, foundersTaken }: PlanPricesProps)
                 </>
               )}
             </div>
+            {plan.monthly_price > 0 && (
+              <p className="tt-tier-launch tt-save">
+                {t("landing.planYear", { price: formatMoney(intervalPrice(currentPrice(plan, foundersTaken), "year"), "MXN") })}
+              </p>
+            )}
             <ul className="tt-tier-costs">
               <li>{plan.order_fee > 0 ? t("plan.orderFee", { fee: formatMoney(plan.order_fee, "MXN") }) : t("plan.noOrderFee")}</li>
               {plan.fee_cap ? <li>{t("plan.feeCap", { cap: formatMoney(plan.fee_cap, "MXN") })}</li> : null}

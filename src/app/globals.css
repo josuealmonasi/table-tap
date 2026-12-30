@@ -7240,6 +7240,18 @@ a.tt-btn {
   background: var(--tt-danger);
 }
 
+/* By the month or by the year, above the prices it changes. */
+.tt-plan-interval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tt-space-2);
+  margin-bottom: var(--tt-space-4);
+}
+.tt-plan-interval-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tt-space-2);
+}
 /* One tier per row on a phone, two from 700px, all four side by side on a
    wide screen — a price list is read across, and four columns of one line
    each is unreadable on a narrow one. */

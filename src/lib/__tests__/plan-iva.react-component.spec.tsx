@@ -8,6 +8,7 @@ import { priceNoticeMail } from "@/lib/recovery/price-notice-mail";
 
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => async () => true }));
 vi.mock("@/components/ui/icons.react-component", () => ({ CheckIcon: () => null }));
 vi.stubGlobal("React", React);
 const { default: PlanTiers } = await import("@/components/dashboard/plan/PlanTiers.react-component");
@@ -30,8 +31,10 @@ it("says so in the terms and in the email about a new price", () => {
   const text = terms.clauses.flatMap(c => c.paragraphs).join("\n");
   expect(text).toContain("incluyen el Impuesto al Valor Agregado (IVA)");
   expect(text).not.toContain("no incluyen impuestos");
-  const mail = JSON.stringify(priceNoticeMail({ current: 899, next: 999, effectiveAt: "2027-02-01T00:00:00Z", link: "https://x.test" }));
+  const mail = JSON.stringify(priceNoticeMail({ current: 899, next: 999, interval: "month", effectiveAt: "2027-02-01T00:00:00Z", link: "https://x.test" }));
   expect(mail).toContain("IVA incluido");
+  const year = JSON.stringify(priceNoticeMail({ current: 8990, next: 9990, interval: "year", effectiveAt: "2027-02-01T00:00:00Z", link: "https://x.test" }));
+  expect(year).toMatch(/precio anual[\s\S]*IVA incluido/);
 });
 
 it("adds no tax on top when a plan is bought", () => {

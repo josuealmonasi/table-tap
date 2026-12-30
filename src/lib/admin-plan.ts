@@ -79,6 +79,7 @@ export async function moveRestaurantPlan(
       plan_ends_at: null,
       plan_period_ends_at: null,
       subscribed_price: null,
+      subscribed_interval: null,
       stripe_subscription_id: null,
       subscription_sync_revision: revision + 1,
       // A free move ends any emailed pay link for an earlier assignment.

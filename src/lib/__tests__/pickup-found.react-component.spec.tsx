@@ -8,6 +8,7 @@ import type { PlanLimits } from "@/lib/plan";
 const es = (key: string, vars?: Record<string, string | number>): string => translate(messagesFor("es"), key, vars);
 vi.mock("@/lib/i18n/context", () => ({ useT: () => es }));
 vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => async () => true }));
 beforeEach(() => { vi.stubGlobal("React", React); });
 
 const link = "https://tabletap.test/r/abc";

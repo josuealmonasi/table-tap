@@ -1834,11 +1834,14 @@ update plan_limits set
 -- order. Paying online already costs a restaurant more than its terminal, and
 -- our cut widened that gap. Carta keeps its fee: it is that plan's only
 -- income. Both now sell at their list price; subscribed founders keep theirs.
+-- Owner, 2026-12-30: Casa from 1,899 to 1,499 (and Caja to 299, below), after
+-- comparing what other systems charge in Mexico. A year is sold as ten months:
+-- src/lib/plan-interval.ts.
 update plan_limits set
   max_tables = 15, monthly_price = 899,  list_price = 899,
   order_fee = 0, fee_cap = 0 where plan = 'servicio';
 update plan_limits set
-  max_tables = 50, monthly_price = 1899, list_price = 1899,
+  max_tables = 50, monthly_price = 1499, list_price = 1499,
   order_fee = 0, fee_cap = 0 where plan = 'casa';
 update plan_limits set
   list_price = null, fee_cap = 0                      where plan = 'grupo';
@@ -1939,6 +1942,10 @@ alter table restaurants add column if not exists founding_number int;
 -- tell anyone who subscribed after a price rise that they pay less than we
 -- charge them.
 alter table restaurants add column if not exists subscribed_price numeric;
+-- How often Stripe charges subscribed_price. Null reads as monthly: rows synced
+-- before years were sold.
+alter table restaurants add column if not exists subscribed_interval text
+  check (subscribed_interval in ('month', 'year'));
 create unique index if not exists restaurants_founding_number_idx
   on restaurants(founding_number) where founding_number is not null;
 
@@ -3667,7 +3674,7 @@ insert into plan_limits (
   allows_promotions, allows_coupons, allows_staff_discounts,
   allows_menu_schedules, allows_inventory, allows_loyalty
 ) values (
-  'caja', 1, 399, 399, 0, 0,
+  'caja', 1, 299, 299, 0, 0,
   0, 5, 3, null,
   false, false, false,
   false, false, true,

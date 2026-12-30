@@ -126,6 +126,7 @@ export async function extendLocalPlan(
     plan_ends_at: null,
     stripe_subscription_id: null,
     subscribed_price: null,
+    subscribed_interval: null,
     plan_period_ends_at: null,
     subscription_sync_revision: restaurant.subscription_sync_revision + 1,
   }).eq("id", restaurantId).eq("subscription_sync_revision", restaurant.subscription_sync_revision).select("id");

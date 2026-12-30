@@ -76,6 +76,12 @@ export default function PlanLoading() {
           <div className="tt-section-head">
             <Skeleton width={70} height={19} />
           </div>
+          <div className="tt-plan-interval">
+            <div className="tt-plan-interval-row">
+              <Skeleton width={86} height={36} radius={999} />
+              <Skeleton width={186} height={36} radius={999} />
+            </div>
+          </div>
           {/* The catalogue is five fixed tiers, so the shimmer knows their
               shape rather than drawing identical guesses (see TIER_SHAPES).
               Four uniform cards once left this block 58px taller than what
