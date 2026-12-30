@@ -1371,6 +1371,8 @@ foundingLeftBody: "Subscribe now and keep this subscription price for as long as
     toYear: "Switch to yearly",
     toMonth: "Switch to monthly",
     changeTitle: "Change to {plan}?",
+    changeToYear: "Switch to yearly?",
+    changeToMonth: "Switch to monthly?",
     changeYes: "Yes, change",
     changeSame: "Today we settle the difference for the days left in your period on your card. After that you pay {price}. Any credit left over goes toward your next charges.",
     changeInterval: "Today we charge {price} to your card, minus what you haven't used of your current plan. Any credit left over goes toward your next charges.",

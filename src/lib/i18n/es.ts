@@ -1368,6 +1368,8 @@ foundingLeftBody: "Quien contrata ahora conserva este precio de suscripción mie
     toYear: "Cambiar a pago anual",
     toMonth: "Cambiar a pago mensual",
     changeTitle: "¿Cambiar a {plan}?",
+    changeToYear: "¿Cambiar a pago anual?",
+    changeToMonth: "¿Cambiar a pago mensual?",
     changeYes: "Sí, cambiar",
     changeSame: "Hoy ajustamos en tu tarjeta la diferencia por los días que quedan de tu periodo. Después pagas {price}. Si queda saldo a tu favor, se usa en tus siguientes cobros.",
     changeInterval: "Hoy cobramos {price} a tu tarjeta, menos lo que no has usado de tu plan actual. Si queda saldo a tu favor, se usa en tus siguientes cobros.",

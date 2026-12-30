@@ -63,7 +63,10 @@ export default function PlanTiers({
     if (!hasSubscription) return true;
     const message = trialing ? "plan.changeTrial" : interval === subscribedInterval ? "plan.changeSame" : "plan.changeInterval";
     return await confirm({
-      title: t("plan.changeTitle", { plan: planLabel(plan) }),
+      // Same plan, other interval: "Change to Casa?" would ask a Casa owner nothing.
+      title: plan === current && !trialing
+        ? t(interval === "year" ? "plan.changeToYear" : "plan.changeToMonth")
+        : t("plan.changeTitle", { plan: planLabel(plan) }),
       message: t(message, { price: `${formatMoney(price, "MXN")}${per}` }),
       confirmLabel: t("plan.changeYes"),
     });

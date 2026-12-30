@@ -7,12 +7,12 @@ import type { BillingInterval } from "@/lib/plan-interval";
 import { messagesFor, translate } from "@/lib/i18n";
 
 const t = (key: string, vars?: Record<string, string | number>) => translate(messagesFor("es"), key, vars);
-const confirm = vi.fn<(options: { message?: string }) => Promise<boolean>>(async () => true);
+const confirm = vi.fn<(options: { title?: string; message?: string }) => Promise<boolean>>(async () => true);
 const send = vi.fn<(url: string, init: { body: string }) => Promise<{ json: () => Promise<object> }>>(async () => ({ json: async () => ({}) }));
 vi.mock("@/lib/i18n/context", () => ({ useT: () => t }));
 vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({
-  useConfirm: () => (options: { message?: string }) => confirm(options),
+  useConfirm: () => (options: { title?: string; message?: string }) => confirm(options),
 }));
 import PlanTiers from "@/components/dashboard/plan/PlanTiers.react-component";
 
@@ -84,6 +84,7 @@ it("offers a founder their own price by the year, with today's beside it", async
   expect(card(0).textContent).toContain("6,990");
   expect(card(0).querySelector("s")?.textContent).toContain("8,990");
   await click(button(0));
+  expect(confirm.mock.calls[0][0].title).toBe("¿Cambiar a pago anual?");
   expect(sent()).toMatchObject({ plan: "servicio", shownCents: 699000, interval: "year" });
 });
 
