@@ -11,7 +11,7 @@ import { SITE_URL } from "@/lib/site";
 const ALSO = ["inventory", "costs", "loyalty", "facturas", "accounts", "report"] as const;
 const QUESTIONS = ["equipment", "fee", "terminal", "offline", "cancel"] as const;
 const PHONE = { width: 390, height: 780, phone: true };
-const SCREEN = { width: 1120, height: 700 };
+const SCREEN = { width: 1024, height: 640 };
 
 export async function generateMetadata(): Promise<Metadata> {
   const m = messagesFor(await getLocale());

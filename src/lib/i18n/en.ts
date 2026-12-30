@@ -3657,7 +3657,7 @@ votes: "Votes",
     tillClip: "The register builds a sale and charges it in cash.",
     waitTitle: "The line waits with the menu",
     waitBody: "When there is no table, the customer scans a QR and sees how many groups are ahead. Once they get a table, their phone opens it and they can order.",
-    waitClip: "Staff seat a group from the waitlist.",
+    waitClip: "A guest joins the waitlist, gets a table and the menu opens to order.",
     alsoTitle: "And what happens behind the counter",
     also: {
       inventory: { title: "Inventory and waste", body: "Stock goes down with each sale. You record waste and know what to buy." },

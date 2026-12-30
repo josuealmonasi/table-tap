@@ -3643,7 +3643,7 @@ votes: "Votos",
     tillClip: "La caja arma una venta y la cobra en efectivo.",
     waitTitle: "La fila espera viendo el menú",
     waitBody: "Cuando no hay mesa, el cliente escanea un QR y ve cuántos grupos van antes. Al darle su mesa, su teléfono la abre y ya puede pedir.",
-    waitClip: "El personal sienta a un grupo de la lista de espera.",
+    waitClip: "Un cliente se anota en la lista de espera, recibe su mesa y se le abre el menú para pedir.",
     alsoTitle: "Y lo que pasa detrás de la barra",
     also: {
       inventory: { title: "Inventario y merma", body: "Las existencias bajan con cada venta. Registras la merma y sabes qué comprar." },
