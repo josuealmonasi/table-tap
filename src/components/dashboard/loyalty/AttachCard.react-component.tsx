@@ -59,7 +59,7 @@ export default function AttachCard({ active, target, disabled = false, deviceCod
   const emailCode = target.preview ? selection?.code : card && ("code" in card ? card.code : null)
     || (attachedCode?.label === card?.suffix ? attachedCode?.code : null);
   return <fieldset disabled={busy || disabled} style={{ border: 0, padding: 0, margin: "var(--tt-space-3) 0", minWidth: 0 }}>
-    <legend>{t("loyaltyAttach.title")}</legend>
+    <legend className="tt-mod-label tt-attach-legend">{t("loyaltyAttach.title")}</legend>
     {card && <p role="status">{t("loyaltyAttach.attached", { code: card.suffix, progress: card.progress, goal: card.goal })}</p>}
     {deviceCode || useDeviceCard ? <button type="button" className="tt-btn tt-btn-outline" onClick={() => void attach(deviceCode ?? null)}>{t("loyaltyAttach.use")}</button>
       : card ? <button type="button" className="tt-btn tt-btn-ghost tt-btn-sm" onClick={() => void attach(null, true)}>{t("loyaltyAttach.remove")}</button>

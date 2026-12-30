@@ -4247,6 +4247,11 @@ a.tt-btn {
 .tt-field .tt-mod-label {
   margin-bottom: 0;
 }
+/* A legend takes no part in its fieldset's layout, so it carries its own gap. */
+.tt-attach-legend {
+  margin-bottom: var(--tt-space-2);
+  padding: 0;
+}
 
 /* The account credit dialog: field groups 16px apart, and the two preview
    lines read as one block under them. */
@@ -9411,7 +9416,7 @@ a.tt-user-plan:hover {
   overflow-wrap: anywhere;
 }
 .tt-place-identity {
-  padding: var(--tt-space-4) 0 96px; /* off-scale: room for the bottom bar */
+  padding: var(--tt-space-4) var(--tt-space-4) 96px; /* off-scale: room for the bottom bar */
   text-align: center;
 }
 .tt-place-identity a,

@@ -34,8 +34,8 @@ export default function AdmissionCodeForm({ restaurantId, tableId, onAdmitted }:
   }
 
   return (
-    <form className="tt-field" onSubmit={redeem}>
-      <label>
+    <form className="tt-field tt-mt-4" onSubmit={redeem}>
+      <label className="tt-field">
         <span className="tt-mod-label">{t("join.staffCode")}</span>
         <input className="tt-input" value={code} onChange={event => setCode(event.target.value)}
           maxLength={12} autoComplete="one-time-code" required pattern="[0-9a-fA-F]{12}" />
