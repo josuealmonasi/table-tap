@@ -11,12 +11,14 @@ export type SaldoLostCardStep = "freeze" | SaldoCardAction;
 interface SaldoLostCardDialogProps {
   step: SaldoLostCardStep;
   account: SaldoLostAccount;
+  /** The only owner or manager: they approve it themselves. */
+  alone: boolean;
   /** `changed` once the freeze or the request went through. */
   onClose: (changed: boolean) => void;
 }
 
 /** Says what the step does, and takes the reason the audit keeps. */
-export default function SaldoLostCardDialog({ step, account, onClose }: SaldoLostCardDialogProps) {
+export default function SaldoLostCardDialog({ step, account, alone, onClose }: SaldoLostCardDialogProps) {
   const t = useT();
   const toast = useToast();
   const [reason, setReason] = useState("");
@@ -40,7 +42,7 @@ export default function SaldoLostCardDialog({ step, account, onClose }: SaldoLos
       });
       const body = await res.json();
       if (res.ok) {
-        toast(t(step === "freeze" ? "saldoLost.frozenDone" : "saldoLost.askedDone"));
+        toast(t(step === "freeze" ? "saldoLost.frozenDone" : alone ? "saldoLost.askedAlone" : "saldoLost.askedDone"));
         onClose(true);
         return;
       }
@@ -54,7 +56,7 @@ export default function SaldoLostCardDialog({ step, account, onClose }: SaldoLos
   return (
     <Modal open onClose={() => { if (!busy) onClose(false); }} maxWidth={460} title={t(`saldoLost.${step}`)}>
       <form className="tt-saldo-spend" onSubmit={e => void submit(e)}>
-        <p>{t(`saldoLost.explain.${step}`)}</p>
+        <p>{t(alone ? `saldoLost.explainAlone.${step}` : `saldoLost.explain.${step}`)}</p>
         <label className="tt-field" htmlFor="saldo-lost-reason">
           {t("saldoLost.reason")}
           <textarea id="saldo-lost-reason" className="tt-input" rows={3} maxLength={500} value={reason} disabled={busy}

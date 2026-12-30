@@ -15,6 +15,7 @@ import { printableReceipt } from "@/lib/print-document";
 import { ticketPdfFile, ticketPdfResponse, ticketSite } from "@/lib/ticket-pdf-response";
 import { ticketHeaderLines, ticketPlace } from "@/lib/ticket-place";
 import { canReadOrderReceipt, canReadSlotReceipt } from "@/lib/receipt-access";
+import { readFacturaIntake } from "@/lib/facturas/intake";
 import { receiptFacturaUrl } from "@/lib/receipt-factura";
 import { canonicalReceiptId } from "@/lib/receipt-ids";
 
@@ -105,7 +106,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
   if (statusOnly) return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } });
   if (facturaOnly) {
-    return NextResponse.json({ facturaUrl: receiptFacturaUrl(source) }, { headers: { "Cache-Control": "private, no-store" } });
+    // Unreadable shows the link: the page it opens reads the setting again.
+    const intake = await readFacturaIntake(db, source.restaurantId).catch(() => null);
+    return NextResponse.json({ facturaUrl: receiptFacturaUrl(source, undefined, intake?.open) ?? null }, { headers: { "Cache-Control": "private, no-store" } });
   }
   // The room was counted before reading the receipt to discover its table.
   if (await isTableLimited(req, "receipt", source.tableId, 5, 60, onLimiterError)) {
@@ -147,7 +150,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const place = await ticketPlace(db, source.restaurantId, t).catch(() => null);
   const printedAt = new Date();
   const site = ticketSite(req.nextUrl.origin);
-  const facturaUrl = receiptFacturaUrl(source, site);
+  const facturaUrl = receiptFacturaUrl(source, site, place?.facturaRequests);
   const receipt = buildReceipt(source.orders, { ...where, header: place ? ticketHeaderLines(place) : [], facturaUrl }, t, source.payment, printedAt);
   // Slot receipts already have their immutable payment id. Order copies keep
   // the included adjustment ids: an empty list still names the original bill.

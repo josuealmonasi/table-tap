@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
 
   const { data: place } = await db
     .from("restaurants")
-    .select("name, timezone")
+    .select("name, timezone, factura_requests_enabled")
     .eq("id", actor.restaurantId)
     .maybeSingle();
 
@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
       name: place?.name ?? "TableTap",
       timeZone: (place?.timezone as string | null) ?? DEFAULT_TIME_ZONE,
       locale: locale === "en" ? "en-US" : "es-MX",
-      facturaUrl: paid ? receiptFacturaUrl(source, ticketSite(req.nextUrl.origin)) : undefined,
+      facturaUrl: paid ? receiptFacturaUrl(source, ticketSite(req.nextUrl.origin), place?.factura_requests_enabled) : undefined,
     },
     (key, vars) => translate(messages, key, vars),
     source.payment,

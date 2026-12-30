@@ -6,7 +6,9 @@ import { useToast } from "@/components/ui/Toast.react-component";
 import { useT } from "@/lib/i18n/context";
 import type { FiscalSettings } from "@/lib/fiscal-settings";
 import type { Restaurant } from "@/lib/types";
+import type { TipPeriod } from "@/lib/tip-split";
 import type { MenuSchedule } from "@/lib/menu-schedule";
+import type { WaitlistQrMode } from "@/lib/waitlist";
 
 /** The restaurant fields editable from Settings (server enforces per role). */
 export type SettingsInput = Pick<
@@ -29,6 +31,8 @@ export type SettingsInput = Pick<
   | "badges_enabled"
   | "deals_tab_enabled"
   | "split_enabled"
+  | "factura_requests_enabled"
+  | "factura_contact"
   | "low_stock_alerts_enabled"
   | "low_stock_threshold"
   | "ticket_warn_minutes"
@@ -38,9 +42,16 @@ export type SettingsInput = Pick<
   | "print_ticket_at_till"
 > & FiscalSettings & {
   /** Order ahead, saved in `restaurant_pickup_settings` (`pickup-settings.ts`). */
+  /** How often tips are shared; read on its own, never with the membership. */
+  tip_period: TipPeriod;
   pickup_enabled: boolean;
   pickup_prep_minutes: number;
   pickup_hours: MenuSchedule | null;
+  /** The waitlist, saved in `restaurant_waitlist_settings`. `renew` makes a new printed QR. */
+  waitlist_enabled: boolean;
+  waitlist_qr_mode: WaitlistQrMode;
+  waitlist_phone_seconds: number;
+  waitlist_renew: true;
 };
 
 /**

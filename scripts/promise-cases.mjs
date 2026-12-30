@@ -83,7 +83,7 @@ export const REFUSAL = {
 let usualDishId = null;
 async function usualStorage(admin, c) {
   const { data: menu } = await admin.from("menus").select("id")
-    .eq("restaurant_id", c.restaurantId).eq("name", "Main Menu").single();
+    .eq("restaurant_id", c.restaurantId).eq("name", "Menú principal").single();
   const { data: dish } = await admin.from("menu_items").select("id")
     .eq("menu_id", menu.id).eq("is_addon", false).eq("available", true)
     .order("name").limit(1).single();
@@ -99,7 +99,7 @@ const USUAL_TAB = /^\s*(lo de siempre|your usual)\s*$/i;
 const AUDIT_COMBO = "Audit combo";
 async function plantCombo(admin, c) {
   const { data: menu } = await admin.from("menus").select("id")
-    .eq("restaurant_id", c.restaurantId).eq("name", "Main Menu").single();
+    .eq("restaurant_id", c.restaurantId).eq("name", "Menú principal").single();
   const { data: dish } = await admin.from("menu_items").select("id, price")
     .eq("menu_id", menu.id).eq("is_addon", false).eq("available", true)
     .order("name").limit(1).single();
@@ -246,7 +246,7 @@ export const STATES = [
     // than assumed: a chip that opened nothing would leave the ladder unsaid.
     name: "a reward ladder · the menu",
     open: /^\s*(tarjeta de visitas|visit card)\s*$/i,
-    says: /(visitas|visits) = free coffee/i,
+    says: /(visitas|visits) = café gratis/i,
     keeps: /crear mi tarjeta|get my card/i,
   },
   {
@@ -271,7 +271,7 @@ export const STATES = [
     // the last, or a diner would never learn the coffee comes at four visits.
     name: "a reward ladder · a paid order",
     as: "tracker",
-    says: /4 (visitas|visits) = free coffee/i,
+    says: /4 (visitas|visits) = café gratis/i,
     keeps: /crear mi tarjeta|get my card/i,
   },
   {

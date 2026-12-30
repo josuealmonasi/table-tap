@@ -62,19 +62,22 @@ for (const table of [
   "plan_price_changes", "plan_price_notices", "platform_admins", "platform_admin_audit", "restaurant_admin_notes", "trial_rfcs", "webhook_heartbeats", "restaurant_accounting_records", "terms_acceptances", "rate_limits", "restaurant_tables",
   "icon_groups", "icon_group_items",
   "loyalty_programs", "loyalty_cards", "loyalty_visits", "loyalty_redemptions", "loyalty_adjustments", "ticket_email_outbox", "recovery_nonces", "recovery_runs", "cron_token_claims", "digest_recipients",
-  "stock_email_recipients", "stock_email_sends", "stock_email_deliveries", "order_takers",
+  "stock_email_recipients", "stock_email_sends", "stock_email_deliveries", "order_takers", "tip_splits", "tip_split_shifts", "tip_split_shares",
   // Wallet passes: token hashes and iPhones' push tokens, for the routes only.
   "wallet_passes", "wallet_registrations",
   // A customer's RFC and fiscal name, and the factura files: read only through the routes.
   "cfdi_requests", "cfdi_claims", "cfdi_request_private", "cfdi_files", "cfdi_events", "cfdi_purge_queue", "cfdi_upload_reservations",
   // Order ahead: who collects a pickup, its progress and the switch.
   "order_pickups", "order_pickup_private", "restaurant_pickup_settings", "pickup_ready_jobs",
+  // The waitlist: names, phones' token hashes and the key its QR carries.
+  "restaurant_waitlist_settings", "waitlist_entries",
   // Saldo: prepaid balances, their journal and who approved what. Server only.
   "saldo_settings", "saldo_accounts", "saldo_terms_acceptances", "saldo_load_reservations", "saldo_holds",
   "saldo_entries", "saldo_lots", "saldo_lot_draws", "saldo_lot_returns", "saldo_audit", "saldo_fundings", "saldo_refund_obligations", "saldo_quotes",
   "saldo_refunds", "saldo_refund_attempts", "saldo_refund_payouts", "saldo_clawbacks", "saldo_charge_reads", "saldo_card_requests",
   "pending_signups", "menu_stockouts", "daily_digest_recipients", "daily_digests_due",
   "daily_digest_mailboxes", "daily_digests_due_v2", "daily_digests_due_v3", "daily_digest_batches", "digest_staff_stops",
+  "weekly_report_preferences", "weekly_reports", "weekly_report_recipients", "weekly_report_candidates", "weekly_reports_due",
   // A customer's name and what they owe: read only through the routes.
   "customer_accounts", "account_checkouts", "account_movements", "diner_checkouts", "table_session_members", "table_admission_codes",
   // The drawer's shifts and what was taken out of it; the restaurant's costs.
@@ -221,7 +224,7 @@ if (signIn.error || !mine || !theirs) {
       await asUser.from(table).select("id").eq("restaurant_id", theirs.id).limit(1),
     );
   }
-  for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"],
+  for (const [table, key] of [["stock_email_recipients", "id"], ["stock_email_sends", "send_day"], ["stock_email_deliveries", "email_key"], ["order_takers", "order_id"], ["tip_splits", "id"], ["tip_split_shifts", "split_id"], ["tip_split_shares", "split_id"],
     ["cfdi_requests", "id"], ["cfdi_claims", "order_id"], ["cfdi_request_private", "rfc"], ["cfdi_files", "id"], ["cfdi_events", "id"], ["cfdi_purge_queue", "object_key"], ["cfdi_upload_reservations", "object_key"],
     ["order_pickups", "order_id"], ["order_pickup_private", "customer_name"], ["restaurant_pickup_settings", "enabled"], ["pickup_ready_jobs", "order_id"],
     ["wallet_passes", "apple_token_hash"], ["wallet_registrations", "push_token"]]) {

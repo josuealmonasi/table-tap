@@ -40,7 +40,7 @@ export async function renderTicketMail(
   const printedAt = new Date();
   const site = ticketSite();
   const receipt = buildReceipt(source.orders, {
-    ...where, header: ticketHeaderLines(issuer), facturaUrl: receiptFacturaUrl(source, site),
+    ...where, header: ticketHeaderLines(issuer), facturaUrl: receiptFacturaUrl(source, site, issuer.facturaRequests),
   }, t, source.payment, printedAt);
   const pdf = await ticketPdfFile(db, restaurantId, source, where, t, site, issuer, printedAt);
   const stop = new URL(`/tickets/stop?t=${stopSecret}`, site).toString();

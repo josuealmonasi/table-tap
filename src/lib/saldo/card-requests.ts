@@ -74,6 +74,11 @@ export async function pendingCardRequests(db: SaldoDb, restaurantId: string, use
   }));
 }
 
+/** Whether this login is the only owner or manager: then nobody else can approve what it asks. */
+export async function decidesAlone(db: SaldoDb, restaurantId: string, userId: string): Promise<boolean> {
+  return await row<boolean | null>(db.rpc("saldo_sole_owner_v1", { p_restaurant: restaurantId, p_user: userId }), "who may approve") === true;
+}
+
 export function requestCardChange(db: SaldoDb, restaurantId: string, actorId: string,
   ask: { accountId: string; action: SaldoCardAction; fundingId: string | null; reason: string }, clientKey: string):
   Promise<SaldoResult<{ id: string; status: string; replayed: boolean }>> {

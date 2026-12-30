@@ -4,6 +4,9 @@ import { closeCase, splitCases } from "./bills.mjs";
 import { changeCase, journalCases } from "./accounts.mjs";
 import { saleCases, auditCases } from "./offline.mjs";
 import { dayCase } from "./shifts.mjs";
+import { tipSplitCases } from "./tip-split.mjs";
+import { waitlistCases } from "./waitlist.mjs";
+import { weeklyReportCases } from "./weekly-report.mjs";
 import { cases as couponCases } from "./checkout.mjs";
 import { loyaltyCase, kitchenCases } from "./orders.mjs";
 import { cases as facturaCases } from "./facturas.mjs";
@@ -40,6 +43,9 @@ export const cases = [
   ...journalCases,
   ...auditCases,
   dayCase,
+  ...tipSplitCases,
+  ...waitlistCases,
+  ...weeklyReportCases,
   loyaltyCase,
   ...loyaltyCredentialCases,
   ...couponCases,

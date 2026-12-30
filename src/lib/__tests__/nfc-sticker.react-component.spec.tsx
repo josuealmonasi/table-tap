@@ -51,7 +51,7 @@ it.each(["?k=table-key_123", ""])("shows and copies the exact table QR URL (%s)"
             qr={{ url, svg }}
             status={{ free: true, owed: 0, orders: 0 }}
             currency="MXN"
-            onRename={vi.fn()}
+            onUpdate={vi.fn()}
             onDelete={vi.fn()}
           />
         </ConfirmProvider>

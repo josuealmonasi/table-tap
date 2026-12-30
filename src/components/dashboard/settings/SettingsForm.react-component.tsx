@@ -10,6 +10,7 @@ import type { Role } from "@/lib/membership";
 import { useSettings } from "@/hooks/useSettings";
 import { parseStockEmail } from "@/lib/stock-email/settings";
 import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
+import OwnTerminalCard from "./OwnTerminalCard.react-component";
 import PaymentsCard from "./PaymentsCard.react-component";
 import CoverCard from "./CoverCard.react-component";
 import InventoryCard from "./InventoryCard.react-component";
@@ -22,7 +23,11 @@ import LogoCard from "./LogoCard.react-component";
 import RestaurantCard from "./RestaurantCard.react-component";
 import TaxCard from "./TaxCard.react-component";
 import OrderingCard from "./OrderingCard.react-component";
+import FacturaCard from "./FacturaCard.react-component";
+import type { PickupRefusal } from "@/lib/checkout/pickup";
 import PickupCard, { type PickupSettingsView } from "./PickupCard.react-component";
+import type { WaitlistQr, WaitlistSettingsView } from "@/lib/waitlist";
+import WaitlistCard from "./WaitlistCard.react-component";
 import SupportLimitCard, { DEFAULT_SUPPORT_LIMIT } from "./SupportLimitCard.react-component";
 import SaldoCard from "./SaldoCard.react-component";
 import type { SaldoSettings } from "@/lib/saldo/types";
@@ -35,6 +40,10 @@ interface SettingsFormProps {
   deferredPayAllowed?: boolean;
   /** The cheapest plan with pay-later, when this one lacks it. */
   deferredPayUnlocksWith?: string | null;
+  /** Whether the plan has the register, for sales on the restaurant's own terminal. */
+  registerAllowed?: boolean;
+  /** The cheapest plan with the register, when this one lacks it. */
+  registerUnlocksWith?: string;
   /** Whether the plan includes counting stock. */
   inventoryAllowed?: boolean;
   costsAllowed?: boolean;
@@ -51,6 +60,15 @@ interface SettingsFormProps {
   pickupAllowed?: boolean;
   /** The cheapest plan with order ahead, when this one lacks it. */
   pickupUnlocksWith?: string;
+  /** The restaurant's general link, where customers order to collect. */
+  pickupLink?: string;
+  /** Why no pickup can be taken right now; null when it can. */
+  pickupIntake?: PickupRefusal | null;
+  /** The waitlist at the door; `waitlistQr` only while its QR is the printed one. */
+  waitlist?: WaitlistSettingsView;
+  waitlistAllowed?: boolean;
+  waitlistUnlocksWith?: string;
+  waitlistQr?: WaitlistQr | null;
   /** The owner's Saldo settings; absent outside the pilot while it is off. */
   saldo?: SaldoSettings;
   saldoCanEnable?: boolean;
@@ -63,6 +81,8 @@ export default function SettingsForm({
   fiscal,
   deferredPayAllowed = false,
   deferredPayUnlocksWith = null,
+  registerAllowed = false,
+  registerUnlocksWith = "caja",
   inventoryAllowed = false,
   costsAllowed = false,
   cardsEnabled = false,
@@ -71,6 +91,12 @@ export default function SettingsForm({
   pickup,
   pickupAllowed = false,
   pickupUnlocksWith = "servicio",
+  pickupLink = "",
+  pickupIntake = null,
+  waitlist,
+  waitlistAllowed = false,
+  waitlistUnlocksWith = "servicio",
+  waitlistQr = null,
   saldo,
   saldoCanEnable = false,
 }: SettingsFormProps) {
@@ -114,6 +140,20 @@ export default function SettingsForm({
               isOwner={isOwner}
               allowed={pickupAllowed}
               unlocksWith={pickupUnlocksWith}
+              link={pickupLink}
+              intake={pickupIntake}
+              saving={saving}
+              save={save}
+            />
+          )}
+          {waitlist && (
+            <WaitlistCard
+              settings={waitlist}
+              restaurantName={restaurant.name}
+              qr={waitlistQr}
+              allowed={waitlistAllowed}
+              unlocksWith={waitlistUnlocksWith}
+              isOwner={isOwner}
               saving={saving}
               save={save}
             />
@@ -153,6 +193,9 @@ export default function SettingsForm({
           )}
 
           <TaxCard restaurant={restaurant} saving={saving} save={save} />
+
+          <FacturaCard enabled={restaurant.factura_requests_enabled !== false} contact={restaurant.factura_contact ?? ""}
+            saving={saving} save={save} />
         </div>
 
         {isOwner && (
@@ -166,6 +209,7 @@ export default function SettingsForm({
               <LogoCard restaurant={restaurant} />
               <CoverCard restaurant={restaurant} />
               <PaymentsCard />
+              <OwnTerminalCard registerAllowed={registerAllowed} tablesAllowed={deferredPayAllowed} unlocksWith={registerUnlocksWith} />
               <DigestRecipientsCard />
             </div>
           </>

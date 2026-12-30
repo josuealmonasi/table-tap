@@ -584,15 +584,21 @@ dishes on a bill the restaurant has just cancelled.
   is `card_payments` being `active` — `src/lib/stripe-connect.ts`. It once
   still asked for the `recipient` configuration a destination charge needs,
   which Stripe then refused outright, so no restaurant could connect.
-- **The catalog, as confirmed by the owner on 2026-11-11** (production's
-  `plan_limits`; founder price first, list price once the 50 founder places
-  are gone):
+- **The catalog, as decided by the owner on 2026-12-22** (production's
+  `plan_limits`): only Carta pays per order. Servicio and Casa sell at their
+  list price; the 50 founder places still freeze the price paid on joining, so
+  earlier founders keep MX$699 / MX$1,499 and their own plan card shows it:
 
   | | Carta | Caja | Servicio | Casa | Grupo |
   |---|---|---|---|---|---|
-  | Month | free | MX$399 | MX$699 → 899 | MX$1,499 → 1,899 | from MX$3,499 (soon) |
-  | Per card order / monthly ceiling | MX$3 / MX$699 | — | MX$1.50 / MX$1,050 | MX$0.75 / MX$900 | — |
+  | Month | free | MX$399 | MX$899 | MX$1,899 | from MX$3,499 (soon) |
+  | Per card order / monthly ceiling | MX$3 / MX$699 | — | — | — | — |
   | Tables · staff · menus · dishes | 0 · 2 · 1 · 30 | 0 · 5 · 3 · ∞ | 15 · 10 · 3 · ∞ | 50 · ∞ · ∞ · ∞ | ∞ |
+
+  These prices, and Carta's per-order fee, **include IVA** (owner,
+  2026-12-25). The checkout charges exactly the listed number and adds no tax,
+  the plan screen and the price-change email say "IVA incluido", and clause 3
+  of the terms says the same; it used to say taxes were not included.
 
   The per-order fee never exceeds 5% of the order. Each tier carries one
   line on its card (`plan.desc.*`, es/en), the table count read from the row
@@ -1100,6 +1106,31 @@ dishes on a bill the restaurant has just cancelled.
   **Schema handoff:** `supabase/PROPOSAL-tips-out.sql` proposes the column and
   RPC changes; Claude must incorporate them into `schema.sql` and `drop.sql`
   and apply them before deploying the route's `p_purpose` argument.
+  **Tip split (2026-12-27, "Propinas del equipo", under the corte in
+  Analytics):** an owner or manager shares the tips of closed shifts equally, by
+  hours or by points. `restaurants.tip_period` says what is shared together: one
+  shift, or every shift opened on the same local day, week (from Monday) or
+  month. `tip_groups_v1` lists two weeks of shifts or days, five weeks or two
+  months. `tip_pool_v1` decides which
+  tips belong to a shift, cash and card, in its currency: a cash sale bound to
+  a shift is that shift's; any other payment goes to the first shift closed at
+  or after it, so a card tip taken between two shifts goes to the next one (at
+  most seven days before it opened; the first shift ever starts at its own
+  opening). A tip refunded comes out of the shift that took it.
+  `save_tip_split_v1` rereads the role, the pool and the standing split under
+  the money lock and answers `changed` (409) if any moved; it shares whole
+  cents by largest remainder, so the parts add up to the pool, and
+  `src/lib/tip-split.ts` previews with the same rule. A split names its
+  shifts (`tip_split_shifts`) and one stands per shift, so changing the period
+  shares nothing twice: what was shared stays, and the rest is grouped the new
+  way. A shift closed after its week was shared is a split of its own. A
+  correction covers the same shifts and keeps the old split (`replaced_at`). Tips
+  that change afterwards show the split as out of date. Owners cannot take part
+  (Ley Federal del Trabajo, art. 346); somebody without a login is named by
+  hand. The three `tip_split*` tables are server-only. Each person sees
+  only their own parts, in their profile ("Mis propinas"). It records what is
+  owed and moves no money: cash handed out is still a "Propinas pagadas"
+  withdrawal. The sheet prints with a line for each signature.
   Every shift freezes its currency at opening, and each
   movement keeps that shift's currency. Receipts and completed cash returns
   are summed only in that currency; labels and printed handovers use it too.
@@ -1398,8 +1429,9 @@ the same import fed a template kept in the copy (`menuImport.cafeCsv`), so it
 is in the owner's language and doubles as the file to download.
 
 The owner's home opens with "Para empezar" until it is done: a menu with
-dishes, tables, Stripe taking cards, and — optional — a printer and a team
-(`src/lib/setup-steps.ts`). Each step is read from what the restaurant has,
+dishes, tables, Stripe taking cards, and — optional — the restaurant's own card
+terminal ("Pagar al final" switched on, on plans that have it), a printer and a
+team (`src/lib/setup-steps.ts`). Each step is read from what the restaurant has,
 never ticked, and links to the screen that does it. The owner may hide it in
 their browser.
 
@@ -1857,6 +1889,14 @@ to know what should reach the bank and when.
   gross amount. A same-day void after sign-off carries the net return using
   that mark's fee rate without rewriting its original expected amount.
 
+- **Said where the owner decides** (2026-12-22): keeping their terminal costs
+  them nothing with us, and every place that sells paying online says so too:
+  the plan cards of every tier with the till, the start page, the setup list,
+  and Settings → "Tu propia terminal" beside the Stripe card, with the steps
+  to record those sales. Carta has no till, so there it names the plan that
+  does. Stripe stays a required step of the setup: diners choose, on the
+  bill, between paying online and at the table, by cash or card.
+
 Sending the amount to the terminal itself waits for a provider choice.
 
 ## Tickets on paper
@@ -1881,7 +1921,8 @@ DELETEs to confirm. Outbound HTTPS only — no port forwarding, no static IP, no
 agent installed on anybody's machine.
 
 That URL is the printer's whole credential; it cannot log in. So it is 32
-random bytes, it is in no column grant, only an owner or manager can mint one,
+random bytes, it is in no column grant, only an owner or manager can mint one
+(checked again under the lock that removing a login takes),
 and minting a new one revokes the old. Automatic printing is off until somebody
 turns it on, and a wrong URL is told the same "nothing waiting" a quiet counter
 hears.
@@ -2233,8 +2274,18 @@ re-arms the existing one, unclaimed and unprinted, back in the queue. Each copy
 has a fresh `delivery_token`, advertised as the CloudPRNT `jobToken`. GET must
 name that exact pending delivery; a missing, old or completed token never gets
 the next ticket. A successful DELETE closes only that token after it was
-fetched, so a late confirmation cannot close a reprint. Printers must support
+fetched, so a late confirmation cannot close a reprint. Two printers may share
+a link: a copy belongs for two minutes to the one that fetched it, known by the
+MAC address it sends (`claimed_by`), so the other takes the next ticket. If the
+holder reports a failure, or says nothing in that time, the other may take it.
+Printers must support
 echoing the advertised job token on GET and DELETE.
+
+Kitchen paper is only for an order the kitchen may cook: a cancelled order, or
+a card checkout still waiting for its payment, is never queued by a reprint,
+offered or handed over. The GET claims its copy under the order's row lock
+(`claim_kitchen_print_v1`), so a cancellation already saved prints nothing.
+Confirmations have their own rate-limit allowance, apart from polling.
 
 A failed DELETE keeps the ticket pending. After every three consecutive
 failures the ticket goes to the back of its restaurant's queue, allowing
@@ -3790,13 +3841,13 @@ invocation, including unchanged sales, payment and stock records. Set
 `CRON_SECRET` in the dev server environment for that authorized case. Cron
 setup follows [Vercel's authorization contract](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs).
 
-## Legal texts (13 Nov 2026, updated 19 Dec 2026)
+## Legal texts (13 Nov 2026, updated 29 Dec 2026)
 
 The terms and the privacy notice (`src/lib/legal/*.json`, version
-`2026-12-19`) were reviewed against the LFPDPPP of 20 March 2025 (authority:
+`2026-12-30`) were written against the LFPDPPP of 20 March 2025 (authority:
 Secretaría Anticorrupción y Buen Gobierno), the LFPC, the Código de Comercio and
 the Código Civil Federal. What they now say the app does: the restaurant is the
-merchant of record and bears chargebacks; our per-order fee is flat, capped at
+merchant of record and bears chargebacks; our per-order fee is only on Carta, flat, capped at
 5% of the food and never on the tip, returned in proportion on any refund and
 not on a chargeback; published prices are what is charged, IVA included; the
 restaurant is the data controller for diners, customer accounts and staff, and
@@ -3804,7 +3855,8 @@ TableTap the processor with Supabase (Oregon), Vercel (Portland), Resend and
 Stripe as sub-processors; the deletion archive is kept blocked for ten years
 and then deleted (`purge_expired_accounting_records`). Since 19 Dec they also
 cover factura requests (fiscal data and files deleted 90 days after the
-request is resolved), pickup contacts and Saldo. Placeholders for the legal identity are
+request is resolved), pickup contacts and Saldo, and since 29 Dec the shared
+tips, the waitlist (12 hours) and the weekly summary. Placeholders for the legal identity are
 listed in `docs/before-launch.md` §6. Gaps between these texts and the code are
 in `loop/reviews/legal-review-20261113.md` (tabletap-release checkout).
 
@@ -4358,11 +4410,22 @@ returns the restaurant name, printed folio, local settlement date, order
 total, currency, and whether the online window is open. Only the server
 signs tokens, which bind one restaurant and the receipt's ordered order ids.
 Both routes are rate limited and send private, non-cacheable responses.
+Manual requests and signed tickets have separate allowances per restaurant, so
+typed requests cannot use up what ticket holders need. The online window shown
+is the one `cfdi_submit_v1` applies: both read `cfdi_sale_month_v1`, and a
+purchase with no single ledger month stays open and goes to review.
 
 Paid receipts link to `/r/[restaurantId]/factura` from the diner receipt
 prompt, PDF, and email. The signed link resolves the purchase before showing
 fiscal fields. Split receipts and offline copies use manual intake, which
 accepts the receipt folio, local purchase date, total, and currency.
+
+Owners and managers can stop taking requests in Settings
+(`restaurants.factura_requests_enabled`, on by default). Off, no ticket carries
+the link, `/r/[restaurantId]/factura` tells the customer to ask the restaurant
+and shows `factura_contact` when set, and `POST /api/facturas/requests` refuses.
+Requests already received stay in the dashboard to be finished. The step
+history shows people by name, or by email when they have none.
 
 Data model (`supabase/schema.sql`, section "Facturas, PR 1 of 3"). Every table
 is server-only: RLS on, revoked from `anon` and `authenticated`, every child
@@ -4476,8 +4539,10 @@ search share a separate allowance. Refused API callers have an IP quota.
 The inbox filters requests by status and flags those requiring review. The
 detail shows fiscal identity while retained, the submitted reference,
 matched orders and the latest request events first. A staff member can search
-for settled orders using printed order or payment codes and select which
-orders to match. The match RPC checks the real purchase and the cutoff.
+for settled orders using whole printed order or payment codes and select which
+orders to match. The browser gets a reference that only works for that request,
+never an order's id, because the id also opens the customer's receipt and
+tracker (`src/lib/facturas/match.ts`). The match RPC checks the real purchase and the cutoff.
 Start, issue and reject use the transition RPC. Rejections require a reason.
 Issuing requires both validated documents, matched orders and a fiscal UUID
 that matches the stamp in the uploaded XML.
@@ -4610,7 +4675,10 @@ Customer and settings screens (PR 3; no schema).
   (saved when the field is left, 5–120) and edits the hours with the menu's
   `ScheduleDialog`; a manager sees the switch and the time, and the hours
   read-only (the route refuses `pickup_hours` from a manager with
-  `settingNotAllowed`). Off the tier the card shows `PlanLock` ("Pedir para
+  `settingNotAllowed`). While it is on, `PickupShare` says whether customers can
+  order right now, asked of `pickup_intake_v1` as checkout asks it (open, outside
+  the hours, orders paused, or hours or card payments missing), and shows the
+  restaurant's general link with a copy button. Off the tier the card shows `PlanLock` ("Pedir para
   recoger viene con …") and only a switch left on can be turned off. Every
   refusal (`pickupNeedsHours`, `pickupNeedsCard`, the plan) is the route's
   own message, and the switch goes back.
@@ -4637,10 +4705,17 @@ Customer and settings screens (PR 3; no schema).
   development mock seed enables all-day pickup with the default 20-minute
   preparation time. The demo has no card processor, so `pickup_intake_v1` still
   answers off; `layout`, `promises` and `api` lend it a fake account for the
-  checks that need intake open and take it back. Production mock seeding keeps
-  pickup off. Two paid, card-backed demo pickups (ready and picked up)
+  checks that need intake open and take it back. The presentation demo
+  (`FEED_DEMO`) also has pickup on, open for real through its kept Stripe link;
+  any other production seeding keeps it off. Two paid, card-backed demo pickups (ready and picked up)
   have obviously fake private contacts; the ready progress row is inserted
   before its private contact, so it cannot enqueue a demo ready email.
+
+- Found by owners (2026-12-27). Every plan with it lists "Pedidos para recoger,
+  pagados en línea" on its card, and "Para empezar" has an optional "Recibe
+  pedidos para recoger" step that opens the settings card. Like the terminal
+  step, it never brings a finished list back. It stays off for every restaurant
+  until its owner switches it on.
 
 Kitchen, handoff and no-shows (PR 4; section "Order ahead (pickup), PR 4 of 6").
 Production intake stays off through PR 5.
@@ -5348,8 +5423,14 @@ receipt number or terminal voucher (or by the card, if it was read).
 2. **Ask** (`POST /api/saldo/card/request`): the same card again, or a new one
    backed by that top-up. One pending request per balance (`saldo_card_requests`).
 3. **Decide** (`POST /api/saldo/card/decide`): a different owner or manager, from
-   their own login. SQL refuses the person who asked, who can only withdraw it. A
-   restaurant with a single owner or manager therefore cannot reissue a card.
+   their own login. SQL refuses the person who asked, who can only withdraw it.
+   The exception is a founding owner with no other owner or manager on the team
+   (`saldo_sole_owner_v1`): there is nobody to ask, so they approve their own
+   request, and `saldo_audit` shows the same person twice. It is in their list,
+   not in their badge.
+
+The receipt number is the proof, so the card's own page shows it only for an
+hour after a top-up, and never once the balance is frozen.
 
 Approving a new card replaces the code in the same transaction, so the old card
 and any phone that saved it stop working; the balance and its history stay. The
@@ -5357,3 +5438,80 @@ new card is shown only to whoever approved it, for 15 minutes, and its code is
 never logged. `saldo_audit` keeps both people, the receipt and the reason. What
 waits for a second person counts in the Cuentas badge of everyone who may
 approve it.
+
+## Waitlist (2026-12-28)
+
+A group scans a QR at the door, gives a name and how many they are, and waits
+with the menu in hand. They can fill a cart but not order until staff sit them
+at a table. Off by default; an owner or a manager switches it on in Ajustes
+(`restaurant_waitlist_settings`, saved by `/api/settings`). Servicio, Casa and
+Grupo carry it (`plan_limits.allows_waitlist`).
+
+- **The QR** (`/r/<id>/waitlist?k=<key>`). By default the key changes every five
+  minutes and each member of the team shows it from Lista de espera, the kitchen
+  included; the key before the current one still works, so nobody loses their
+  place to a code that changed as they scanned. Printed instead, it is one fixed
+  key until a manager renews it, which stops the old paper. The secret behind
+  the changing key never leaves the database (`waitlist_key_v1`).
+- **The phone** (`/api/waitlist`) is known by the table credential it already
+  uses (`tt-table-member`), so it reads its own place and nobody else's: how many
+  groups are ahead, that its table is ready, or that it was given away. It never
+  promises minutes. It asks every minute while the page is on screen, or at the
+  pace an owner or manager picks in Ajustes: 30 seconds to 5 minutes, in steps
+  of 30 (`restaurant_waitlist_settings.phone_seconds`). It also asks at once when
+  it is opened, reloaded or looked at again; an answer that never came is asked
+  for again in ten seconds. The staff list asks every ten seconds. No email or
+  message is sent.
+- **The staff list** (`/dashboard/waitlist`, `/api/waitlist/board`) is for owner,
+  manager, waiter and cashier. Each table can say how many it seats
+  (`restaurant_tables.seats`, in Mesas), and the app offers each waiting group,
+  in turn, the smallest free table that holds it (`suggestTables`). Staff decide:
+  call the group (the table is held and the phone told), sit it down, pick
+  another table, or take it off ("No llegó" frees the table; the row shows how
+  long ago it was called, and nothing expires by itself). A group without a phone
+  is written down by hand.
+- **Sitting down** (`place_waitlist_v1`) opens the table's sitting with that one
+  phone admitted, and the phone goes to its table's page by itself. The rest of
+  the group scan the table's QR and are let in as always. A table with a party,
+  or held for another group, is refused by name.
+- **What is kept.** Name, party size, the credential's hash and who decided, for
+  twelve hours after joining; `purge_waitlist_v1` runs with the scheduled
+  recovery. A hundred groups at most. Switched off, nobody new joins and those
+  already in line can still be seated.
+
+Checked by `waitlist.spec.ts`, `waitlist-routes.spec.ts`,
+`waitlist-screens.react-component.spec.tsx`, `pnpm sql` (`waitlist.mjs`) and the
+API gate's walk from the door to the table (`api-cases/waitlist.mjs`).
+
+## Weekly summary (2026-12-29)
+
+Every Monday from 08:00 in the restaurant's zone, an email about the week that
+just closed, Monday to Sunday. Owners receive it until they stop it; managers
+turn it on in Mi perfil ("Resumen semanal"). The choice is per restaurant
+(`weekly_report_preferences`), apart from the daily digest's, and the daily
+digest's outside addresses never receive it.
+
+- **What it says.** Sales and orders, against the week before. Then, by tier:
+  the visit card's week (customers who came back, first-time ones, rewards) with
+  `allows_loyalty`; the card terminal's deposits with `allows_pos` (each one
+  recorded that week that came up short, those due that week that nobody
+  recorded, or that all matched); products that leave at least 1% of their price
+  less because an ingredient rose, and those sold below cost, and what to buy, with `allows_costs`. An empty section is left
+  out. A restaurant that has never recorded a deposit is not told about it. No
+  sales that week, no email. Figures come from the same readers as Analíticas and
+  Costos (`weekly-figures.ts`); lists stop at six lines and say how many more.
+- **Once.** `queue_weekly_reports_v1` writes one row per person per week in
+  `weekly_reports`, on Monday from 08:00 or on Tuesday, never later. Each row is
+  claimed right before its own request. A refusal that may pass is retried up to
+  six times; an answer that was lost ends as `uncertain` and is never resent. A
+  report not sent in two days is dropped. Rows go after 90 days.
+- **Stopping it.** Every email carries a signed link and the one-click header
+  (`/weekly-report/stop`, `/api/weekly-report/stop`). It only ever turns that
+  person's own summary off, so it does not expire. The profile switch turns it
+  back on.
+- **Suspended or locked** restaurants receive none; an ended trial leaves only
+  the sales.
+
+Checked by `weekly-report.spec.ts`, `weekly-mail.spec.ts`,
+`weekly-report-stop.react-component.spec.tsx` and `pnpm sql`
+(`weekly-report.mjs`).

@@ -1813,8 +1813,7 @@ alter table plan_limits add column if not exists list_price numeric;
 -- Set so it bites on an exceptional month rather than on a normal one. At 600
 -- it was reached by 400 orders — thirteen a day, which nearly every working
 -- restaurant passes — so the ceiling was the usual state rather than a safety
--- net, and it gave away most of the fee on every busy account. Servicio now
--- reaches it at 700 orders and Casa at 1,200.
+-- net, and it gave away most of the fee on every busy account.
 alter table plan_limits add column if not exists fee_cap numeric;
 
 -- 25 tables covered nearly every full-service restaurant in Mexico, so nobody
@@ -1830,10 +1829,17 @@ alter table plan_limits add column if not exists fee_cap numeric;
 -- the honest thing is to stop charging and let the ladder make the argument.
 update plan_limits set
   list_price = 0,    fee_cap = 699                    where plan = 'carta';
+--
+-- Owner, 2026-12-22: Servicio and Casa pay a subscription and nothing per
+-- order. Paying online already costs a restaurant more than its terminal, and
+-- our cut widened that gap. Carta keeps its fee: it is that plan's only
+-- income. Both now sell at their list price; subscribed founders keep theirs.
 update plan_limits set
-  max_tables = 15,   list_price = 899,  fee_cap = 1050 where plan = 'servicio';
+  max_tables = 15, monthly_price = 899,  list_price = 899,
+  order_fee = 0, fee_cap = 0 where plan = 'servicio';
 update plan_limits set
-  max_tables = 50,   list_price = 1899, fee_cap = 900  where plan = 'casa';
+  max_tables = 50, monthly_price = 1899, list_price = 1899,
+  order_fee = 0, fee_cap = 0 where plan = 'casa';
 update plan_limits set
   list_price = null, fee_cap = 0                      where plan = 'grupo';
 
@@ -3359,6 +3365,14 @@ alter table restaurants add column if not exists auto_print_kitchen boolean not 
 -- as a reprint from Orders.
 alter table restaurants add column if not exists print_ticket_at_till boolean not null default false;
 
+-- Whether customers ask for their invoice (CFDI) on TableTap. Off, tickets
+-- carry no link and the page sends them to the restaurant, with this contact.
+alter table restaurants add column if not exists factura_requests_enabled boolean not null default true;
+alter table restaurants add column if not exists factura_contact text;
+alter table restaurants drop constraint if exists restaurants_factura_contact_check;
+alter table restaurants add constraint restaurants_factura_contact_check
+  check (factura_contact is null or char_length(factura_contact) between 1 and 160);
+
 -- Products that need no preparation: a bottled drink, a bag of coffee, a
 -- packaged snack. The cashier takes them off the shelf and puts them in the
 -- customer's hand, so there is nothing for a cook to make and nothing to wait
@@ -3399,6 +3413,8 @@ create table if not exists print_jobs (
 alter table print_jobs add column if not exists delivery_token uuid not null default gen_random_uuid();
 alter table print_jobs add column if not exists consecutive_failures integer not null default 0;
 alter table print_jobs add column if not exists claim_failure_recorded boolean not null default false;
+-- Which printer holds the claim: the MAC address it sends with every request.
+alter table print_jobs add column if not exists claimed_by text;
 create unique index if not exists print_jobs_delivery_token_once
   on print_jobs (delivery_token);
 
@@ -3417,12 +3433,13 @@ alter table print_jobs enable row level security;
 revoke all on print_jobs from anon, authenticated;
 
 -- Serialize reprints with cancellation at the order row. A fresh generation
--- keeps an old printer confirmation from closing the newly queued copy.
+-- keeps an old printer confirmation from closing the newly queued copy. A card
+-- checkout still waiting for its payment is not work for the kitchen either.
 create or replace function public.rearm_kitchen_print_v1(p_restaurant uuid, p_order uuid)
 returns boolean language plpgsql security invoker set search_path = '' as $$
 begin
   perform 1 from public.orders
-    where id = p_order and restaurant_id = p_restaurant and status <> 'cancelled'
+    where id = p_order and restaurant_id = p_restaurant and status not in ('cancelled', 'pending_payment')
     for update;
   if not found then return false; end if;
   if not exists (select 1 from public.restaurants where id = p_restaurant and print_token is not null) then
@@ -3455,6 +3472,28 @@ $$;
 revoke all on function public.rearm_kitchen_print_v2(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.rearm_kitchen_print_v2(uuid, uuid) to service_role;
 
+-- Hand one copy to the printer. The order row is locked first, as cancelling
+-- and reprinting do, so a cancellation already saved never reaches the paper.
+create or replace function public.claim_kitchen_print_v1(p_restaurant uuid, p_delivery uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare v_order uuid;
+begin
+  select j.order_id into v_order from public.print_jobs j
+    where j.restaurant_id = p_restaurant and j.delivery_token = p_delivery and j.printed_at is null;
+  if not found then return false; end if;
+  perform 1 from public.orders
+    where id = v_order and restaurant_id = p_restaurant and status not in ('cancelled', 'pending_payment')
+    for update;
+  if not found then return false; end if;
+  -- A reprint may have replaced this copy while the order was awaited.
+  update public.print_jobs set claimed_at = clock_timestamp(), claim_failure_recorded = false
+    where restaurant_id = p_restaurant and delivery_token = p_delivery and printed_at is null;
+  return found;
+end;
+$$;
+revoke all on function public.claim_kitchen_print_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.claim_kitchen_print_v1(uuid, uuid) to service_role;
+
 -- Count a failed fetch once. Keep the claim so a success from another printer
 -- that fetched this same copy can still close it.
 create or replace function public.record_print_failure_v1(p_restaurant uuid, p_delivery uuid)
@@ -3469,6 +3508,45 @@ returns void language sql security invoker set search_path = '' as $$
 $$;
 revoke all on function public.record_print_failure_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.record_print_failure_v1(uuid, uuid) to service_role;
+
+-- Two printers may share one link, and both used to be handed the same copy when
+-- they asked before either confirmed. A claim now belongs to the printer that
+-- made it for two minutes: another one is turned away, unless the holder said
+-- it could not print. After that anybody may take it, so a printer that died
+-- with a ticket never keeps it. A printer that sends no address is one more
+-- device, and a claim with no holder is free, as before.
+create or replace function public.claim_kitchen_print_v2(p_restaurant uuid, p_delivery uuid, p_device text)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare v_order uuid;
+begin
+  select j.order_id into v_order from public.print_jobs j
+    where j.restaurant_id = p_restaurant and j.delivery_token = p_delivery and j.printed_at is null;
+  if not found then return false; end if;
+  perform 1 from public.orders
+    where id = v_order and restaurant_id = p_restaurant and status not in ('cancelled', 'pending_payment')
+    for update;
+  if not found then return false; end if;
+  -- Both printers wait on that lock, so the second one reads the first's claim.
+  update public.print_jobs set claimed_at = clock_timestamp(), claimed_by = p_device, claim_failure_recorded = false
+    where restaurant_id = p_restaurant and delivery_token = p_delivery and printed_at is null
+      and (claimed_at is null or claimed_by is null or claimed_by is not distinct from p_device
+        or claim_failure_recorded or claimed_at < clock_timestamp() - interval '2 minutes');
+  return found;
+end;
+$$;
+revoke all on function public.claim_kitchen_print_v2(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.claim_kitchen_print_v2(uuid, uuid, text) to service_role;
+
+-- Only the printer holding the copy can say it failed. One that was turned away
+-- also reports an error, and must not free a ticket the other is printing.
+create or replace function public.record_print_failure_v2(p_restaurant uuid, p_delivery uuid, p_device text)
+returns void language sql security invoker set search_path = '' as $$
+  select public.record_print_failure_v1(p_restaurant, p_delivery) from public.print_jobs j
+  where j.restaurant_id = p_restaurant and j.delivery_token = p_delivery
+    and (j.claimed_by is null or j.claimed_by is not distinct from p_device);
+$$;
+revoke all on function public.record_print_failure_v2(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.record_print_failure_v2(uuid, uuid, text) to service_role;
 
 -- An order reaches the pass from several directions — a diner paying online, a
 -- table ordering to settle later, a cashier ringing a sale — and every one of
@@ -19599,6 +19677,22 @@ end;
 $$;
 revoke all on function public.discard_staff_invite_v1(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.discard_staff_invite_v1(uuid, uuid) to service_role;
+
+-- The printer's link is its whole credential, so a manager removed while asking
+-- for one must not be left holding it. The restaurant row is the lock removing
+-- a login takes: this waits for it, then reads who still belongs here.
+create or replace function public.issue_print_token_v1(p_restaurant uuid, p_actor uuid, p_token text)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+begin
+  perform 1 from public.restaurants where id = p_restaurant for no key update;
+  if not found or p_token is null or char_length(p_token) < 32 then return false; end if;
+  if coalesce(public.pickup_staff_role_v1(p_restaurant, p_actor), '') not in ('owner', 'manager') then return false; end if;
+  update public.restaurants set print_token = p_token where id = p_restaurant;
+  return found;
+end;
+$$;
+revoke all on function public.issue_print_token_v1(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.issue_print_token_v1(uuid, uuid, text) to service_role;
 -- Analytics and digest discovery recognize tab sales on collection. The two
 -- candidate paths use the existing restaurant/date indexes. A qualifying
 -- receipt from outside the window still rules out the order's creation day.
@@ -23820,9 +23914,15 @@ create table if not exists saldo_audit (
   constraint saldo_audit_account check ((action = 'configure') = (account_id is null)),
   -- Unfreezing and reissuing each need a second, different manager or owner.
   constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
-    or (approver_id is not null and approver_id <> actor_id and approver_role is not null)),
+    or (approver_id is not null and approver_role is not null
+      and (approver_id <> actor_id or (actor_role = 'owner' and approver_role = 'owner')))),
   constraint saldo_audit_reissue check (action <> 'reissue' or evidence_ref is not null)
 );
+-- An owner with nobody else to ask is both people (saldo_sole_owner_v1).
+alter table saldo_audit drop constraint if exists saldo_audit_second_person;
+alter table saldo_audit add constraint saldo_audit_second_person check (action not in ('unfreeze', 'reissue')
+  or (approver_id is not null and approver_role is not null
+    and (approver_id <> actor_id or (actor_role = 'owner' and approver_role = 'owner'))));
 create index if not exists saldo_audit_account on saldo_audit(account_id, created_at);
 
 -- Saldo, PR 3 of 6: how money comes in. A funding is one load's evidence and
@@ -24301,6 +24401,18 @@ begin
   return v_role;
 end $$;
 revoke all on function public.saldo_staff_role_v1(uuid, uuid, text[]) from public, anon, authenticated, service_role;
+
+-- The owner of a restaurant with no other owner or manager. Every decision on a
+-- lost card needs a second person; here there is none, and the customer's money
+-- would stay frozen for good. A manager never qualifies: there is an owner.
+create or replace function public.saldo_sole_owner_v1(p_restaurant uuid, p_user uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.restaurants r where r.id = p_restaurant and r.owner_id = p_user)
+    and not exists (select 1 from public.staff st where st.restaurant_id = p_restaurant
+      and st.role in ('owner', 'manager') and st.user_id is distinct from p_user);
+$$;
+revoke all on function public.saldo_sole_owner_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.saldo_sole_owner_v1(uuid, uuid) to service_role;
 
 -- A client key is the caller's idempotency key: 8 to 200 characters.
 create or replace function public.saldo_check_key_v1(p_client_key text)
@@ -24781,7 +24893,8 @@ begin
     return jsonb_build_object('account_id', v_audit.account_id, 'status',
       case when v_action = 'freeze' then 'frozen' else 'active' end, 'replayed', true);
   end if;
-  if not p_frozen and (p_actor is null or p_approver is null or p_actor = p_approver) then
+  if not p_frozen and (p_actor is null or p_approver is null
+      or (p_actor = p_approver and not public.saldo_sole_owner_v1(p_restaurant, p_actor))) then
     raise exception 'saldo_refused:same_approver';
   end if;
   v_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
@@ -24848,7 +24961,10 @@ begin
     return jsonb_build_object('account_id', v_audit.account_id, 'card_id', v_audit.detail->>'card_id',
       'code', v_code, 'replayed', true);
   end if;
-  if p_actor is null or p_approver is null or p_actor = p_approver then raise exception 'saldo_refused:same_approver'; end if;
+  if p_actor is null or p_approver is null
+      or (p_actor = p_approver and not public.saldo_sole_owner_v1(p_restaurant, p_actor)) then
+    raise exception 'saldo_refused:same_approver';
+  end if;
   v_actor_role := public.saldo_staff_role_v1(p_restaurant, p_actor, array['owner', 'manager']);
   v_approver_role := public.saldo_staff_role_v1(p_restaurant, p_approver, array['owner', 'manager']);
   if v_actor_role is null or v_approver_role is null then raise exception 'saldo_refused:role'; end if;
@@ -27241,6 +27357,11 @@ create table if not exists saldo_card_requests (
     and (decided_by is null) = (decided_at is null)),
   constraint saldo_card_requests_second_person check (status <> 'approved' or decided_by <> requested_by)
 );
+-- Approved by the owner who asked, there being nobody else (saldo_sole_owner_v1).
+alter table saldo_card_requests add column if not exists alone boolean not null default false;
+alter table saldo_card_requests drop constraint if exists saldo_card_requests_second_person;
+alter table saldo_card_requests add constraint saldo_card_requests_second_person
+  check (status <> 'approved' or alone = (decided_by = requested_by));
 create unique index if not exists saldo_card_requests_one_pending on saldo_card_requests (restaurant_id, account_id)
   where status = 'pending';
 alter table saldo_card_requests enable row level security;
@@ -27307,7 +27428,9 @@ begin
     raise exception 'saldo_refused:request_decided';
   end if;
   if p_approve then
-    if v_row.requested_by = p_actor then raise exception 'saldo_refused:same_approver'; end if;
+    if v_row.requested_by = p_actor and not public.saldo_sole_owner_v1(p_restaurant, p_actor) then
+      raise exception 'saldo_refused:same_approver';
+    end if;
     v_key := 'card-request:' || v_row.id;
     if v_row.action = 'reissue' then
       select 'Folio ' || f.folio into v_evidence from public.saldo_fundings f
@@ -27319,6 +27442,7 @@ begin
   end if;
   if v_row.status = 'pending' then
     update public.saldo_card_requests set status = case when p_approve then 'approved' else 'rejected' end,
+      alone = p_approve and v_row.requested_by = p_actor,
       decided_by = p_actor, decided_at = pg_catalog.clock_timestamp() where id = v_row.id;
   end if;
   return jsonb_build_object('id', v_row.id, 'action', v_row.action, 'status', case when p_approve then 'approved' else 'rejected' end,
@@ -27326,3 +27450,671 @@ begin
 end $$;
 revoke all on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) from public, anon, authenticated;
 grant execute on function public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean) to service_role;
+
+-- Tip split (2026-12-27): the tips of closed shifts, shared among the people who
+-- worked them. TableTap records what each person is owed; it moves no money.
+-- The restaurant shares them per shift, day, week or month (owner, 2026-12-27),
+-- and a split names the shifts it covers. One split stands per shift, so a
+-- change from days to weeks can share nothing twice; a correction replaces the
+-- split over the same shifts and keeps the old one.
+alter table restaurants add column if not exists tip_period text not null default 'shift';
+alter table restaurants drop constraint if exists restaurants_tip_period_check;
+alter table restaurants add constraint restaurants_tip_period_check check (tip_period in ('shift', 'day', 'week', 'month'));
+create table if not exists tip_splits (
+  id            uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  period        text not null check (period in ('shift', 'day', 'week', 'month')),
+  -- From the first shift's opening to the last one's close.
+  opened_at     timestamptz not null,
+  closed_at     timestamptz not null,
+  currency      text not null,
+  basis         text not null check (basis in ('equal', 'hours', 'points')),
+  pool_cents    bigint not null check (pool_cents > 0),
+  created_by    text not null,
+  created_at    timestamptz not null default now(),
+  request_ref   uuid not null,
+  replaced_at   timestamptz,
+  unique (restaurant_id, request_ref)
+);
+create index if not exists tip_splits_restaurant_idx on tip_splits(restaurant_id, closed_at desc) where replaced_at is null;
+alter table tip_splits enable row level security;
+revoke all on tip_splits from anon, authenticated, public;
+grant all on tip_splits to service_role;
+
+create table if not exists tip_split_shifts (
+  split_id uuid not null references tip_splits(id) on delete cascade,
+  shift_id uuid not null references cash_shifts(id) on delete cascade,
+  standing boolean not null,
+  primary key (split_id, shift_id)
+);
+create unique index if not exists tip_split_shifts_one_standing on tip_split_shifts(shift_id) where standing;
+create index if not exists tip_split_shifts_shift_idx on tip_split_shifts(shift_id);
+alter table tip_split_shifts enable row level security;
+revoke all on tip_split_shifts from anon, authenticated, public;
+grant all on tip_split_shifts to service_role;
+
+-- units: hundredths of an hour or a point, 100 each when shared equally. The
+-- name is a snapshot, so the record outlives a login; user_id is empty for
+-- somebody without one.
+create table if not exists tip_split_shares (
+  split_id     uuid not null references tip_splits(id) on delete cascade,
+  position     int not null check (position > 0),
+  user_id      uuid references auth.users(id) on delete set null,
+  name         text not null check (char_length(name) between 1 and 320),
+  units        int not null check (units between 1 and 100000),
+  amount_cents bigint not null check (amount_cents >= 0),
+  primary key (split_id, position)
+);
+create unique index if not exists tip_split_shares_person on tip_split_shares(split_id, user_id) where user_id is not null;
+create index if not exists tip_split_shares_user_idx on tip_split_shares(user_id) where user_id is not null;
+alter table tip_split_shares enable row level security;
+revoke all on tip_split_shares from anon, authenticated, public;
+grant all on tip_split_shares to service_role;
+
+-- The new tables too: Supabase's defaults hand every one of these out.
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- The tips that belong to a closed shift, in its currency, however they were
+-- paid. A cash sale bound to a shift is that shift's; every other payment
+-- belongs to the first shift closed at or after it, so a card tip taken
+-- between two shifts goes to the next one instead of to nobody. That reach
+-- stops seven days before the shift opened, and the first shift ever reaches
+-- back to its own opening. A tip given back comes out of the shift that took
+-- it, not out of the one working when it was returned.
+create or replace function public.tip_pool_v1(p_restaurant uuid, p_shift uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  with s as (
+    -- greatest() skips a null, so the first shift ever is told apart by hand.
+    select c.id, c.currency, c.opened_at, c.closed_at,
+      case when b.closed is null then c.opened_at - interval '1 microsecond'
+        else greatest(c.opened_at - interval '7 days', b.closed) end as since
+      from public.cash_shifts c
+      cross join lateral (select max(x.closed_at) as closed from public.cash_shifts x
+        where x.restaurant_id = p_restaurant and x.id <> c.id and x.closed_at <= c.opened_at) b
+     where c.restaurant_id = p_restaurant and c.id = p_shift and c.closed_at is not null
+  ), taken as (
+    select p.method, p.cash_shift_id is null and p.created_at < s.opened_at as before,
+      greatest(0, p.tip - coalesce((
+        select sum(ra.tip) from public.payment_allocations a
+          join public.refund_allocations ra on ra.restaurant_id = p_restaurant and ra.allocation_id = a.id
+          join public.refund_operations ro on ro.restaurant_id = p_restaurant and ro.id = ra.operation_id and ro.status = 'succeeded'
+         where a.restaurant_id = p_restaurant and a.payment_id = p.id), 0)) as tip
+      from s join public.payments p on p.restaurant_id = p_restaurant and p.currency = s.currency and p.tip > 0
+        and (p.cash_shift_id = s.id
+          or p.cash_shift_id is null and p.created_at > s.since and p.created_at <= s.closed_at)
+  )
+  select jsonb_build_object('currency', s.currency,
+    'cash_cents', (select coalesce(round(sum(t.tip) filter (where t.method = 'cash') * 100), 0)::bigint from taken t),
+    'card_cents', (select coalesce(round(sum(t.tip) filter (where t.method <> 'cash') * 100), 0)::bigint from taken t),
+    'before_cents', (select coalesce(round(sum(t.tip) filter (where t.before) * 100), 0)::bigint from taken t),
+    'pool_cents', (select coalesce(round(sum(t.tip) * 100), 0)::bigint from taken t))
+    from s;
+$$;
+revoke all on function public.tip_pool_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.tip_pool_v1(uuid, uuid) to service_role;
+
+-- Several shifts' tips added up, or null unless every one is a different closed
+-- shift of this restaurant and all of them count in one currency.
+create or replace function public.tip_pools_v1(p_restaurant uuid, p_shifts uuid[])
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select case when count(q.pool) = cardinality(p_shifts) and count(distinct q.pool->>'currency') = 1 then
+    jsonb_build_object('currency', min(q.pool->>'currency'),
+      'cash_cents', sum((q.pool->>'cash_cents')::bigint)::bigint, 'card_cents', sum((q.pool->>'card_cents')::bigint)::bigint,
+      'before_cents', sum((q.pool->>'before_cents')::bigint)::bigint, 'pool_cents', sum((q.pool->>'pool_cents')::bigint)::bigint) end
+    from (select distinct u.id from unnest(p_shifts) u(id)) d
+    cross join lateral (select public.tip_pool_v1(p_restaurant, d.id) as pool) q;
+$$;
+revoke all on function public.tip_pools_v1(uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.tip_pools_v1(uuid, uuid[]) to service_role;
+
+-- What there is to share, newest first: each split that stands, over its own
+-- shifts, and the shifts nobody has shared yet, grouped as the restaurant
+-- shares them now. A shift belongs to the local day it opened, and a week
+-- starts on Monday. Two weeks of shifts or days, five weeks, or two months,
+-- always from the start of one, so no group is cut short. `current` says the
+-- day, week or month is still running: a shift closed later is shared apart.
+create or replace function public.tip_groups_v1(p_restaurant uuid, p_now timestamptz)
+returns table (shift_ids uuid[], period text, current boolean, opened_at timestamptz, closed_at timestamptz, pool jsonb, split jsonb)
+language sql stable security definer set search_path = '' as $$
+  with r as (
+    select x.tip_period as period, coalesce(x.timezone, 'America/Mexico_City') as tz,
+      p_now at time zone coalesce(x.timezone, 'America/Mexico_City') as here
+      from public.restaurants x where x.id = p_restaurant
+  ), w as (
+    select r.*, (case r.period when 'month' then date_trunc('month', r.here) - interval '1 month'
+        when 'week' then date_trunc('week', r.here) - interval '4 weeks'
+        else date_trunc('day', r.here) - interval '14 days' end) at time zone r.tz as since from r
+  ), free as materialized (
+    select c.id, c.opened_at, c.closed_at, q.pool,
+      case w.period when 'shift' then c.id::text else date_trunc(w.period, c.opened_at at time zone w.tz)::text end as part,
+      w.period <> 'shift' and date_trunc(case w.period when 'shift' then 'day' else w.period end, c.opened_at at time zone w.tz)
+        = date_trunc(case w.period when 'shift' then 'day' else w.period end, w.here) as current
+      from w join public.cash_shifts c on c.restaurant_id = p_restaurant and c.closed_at is not null and c.opened_at >= w.since
+      cross join lateral (select public.tip_pool_v1(p_restaurant, c.id) as pool) q
+     where (q.pool->>'pool_cents')::bigint > 0
+       and not exists (select 1 from public.tip_split_shifts ts where ts.shift_id = c.id and ts.standing)
+  ), listed as (
+    select array_agg(f.id order by f.opened_at, f.id) as shift_ids, (select w.period from w) as period, bool_or(f.current) as current,
+      min(f.opened_at) as opened_at, max(f.closed_at) as closed_at,
+      jsonb_build_object('currency', f.pool->>'currency',
+        'cash_cents', sum((f.pool->>'cash_cents')::bigint)::bigint, 'card_cents', sum((f.pool->>'card_cents')::bigint)::bigint,
+        'before_cents', sum((f.pool->>'before_cents')::bigint)::bigint, 'pool_cents', sum((f.pool->>'pool_cents')::bigint)::bigint) as pool,
+      null::jsonb as split
+      from free f group by f.part, f.pool->>'currency'
+    union all
+    select m.shift_ids, t.period, false, t.opened_at, t.closed_at, public.tip_pools_v1(p_restaurant, m.shift_ids),
+      jsonb_build_object('id', t.id, 'basis', t.basis, 'pool_cents', t.pool_cents, 'created_by', t.created_by,
+        'created_at', t.created_at, 'shares', (select jsonb_agg(jsonb_build_object('user_id', h.user_id, 'name', h.name,
+          'units', h.units, 'amount_cents', h.amount_cents) order by h.position)
+          from public.tip_split_shares h where h.split_id = t.id))
+      from w join public.tip_splits t on t.restaurant_id = p_restaurant and t.replaced_at is null and t.closed_at >= w.since
+      cross join lateral (select array_agg(ts.shift_id order by c.opened_at, c.id) as shift_ids
+        from public.tip_split_shifts ts join public.cash_shifts c on c.id = ts.shift_id where ts.split_id = t.id) m
+     where m.shift_ids is not null
+  )
+  select l.shift_ids, l.period, l.current, l.opened_at, l.closed_at, l.pool, l.split from listed l
+   order by l.closed_at desc, l.shift_ids limit 100;
+$$;
+revoke all on function public.tip_groups_v1(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.tip_groups_v1(uuid, timestamptz) to service_role;
+
+-- Shares the tips of one or more closed shifts. Everything the manager saw is checked again
+-- under the money lock: their role, the pool, and the split they are replacing,
+-- which must cover these same shifts.
+-- Whole cents first, then one spare cent each by largest remainder, ties in the
+-- order given (src/lib/tip-split.ts previews with the same rule). Owners take no
+-- part in tips (Ley Federal del Trabajo, art. 346), so their logins are refused.
+create or replace function public.save_tip_split_v1(
+  p_restaurant uuid, p_shifts uuid[], p_period text, p_actor uuid, p_actor_email text, p_basis text,
+  p_shares jsonb, p_pool_cents bigint, p_replaces uuid, p_ref uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_done public.tip_splits; v_standing uuid[]; v_pool jsonb; v_cents bigint; v_units bigint; v_id uuid; v_count int;
+begin
+  perform public.lock_restaurant_money(p_restaurant);
+  if public.pickup_staff_role_v1(p_restaurant, p_actor) is null
+    or public.pickup_staff_role_v1(p_restaurant, p_actor) not in ('owner', 'manager') then raise exception 'tip_split_refused:role'; end if;
+  if p_ref is null or nullif(btrim(p_actor_email), '') is null then raise exception 'tip_split_refused:shares'; end if;
+  select * into v_done from public.tip_splits t where t.restaurant_id = p_restaurant and t.request_ref = p_ref;
+  if found then
+    if (select array_agg(ts.shift_id order by ts.shift_id) from public.tip_split_shifts ts where ts.split_id = v_done.id)
+      is distinct from (select array_agg(u.id order by u.id) from unnest(p_shifts) u(id)) then raise exception 'tip_split_refused:ref'; end if;
+    return jsonb_build_object('outcome', 'saved', 'id', v_done.id, 'replayed', true);
+  end if;
+  if p_period is null or p_period not in ('shift', 'day', 'week', 'month') or coalesce(cardinality(p_shifts), 0) not between 1 and 400
+    or p_period = 'shift' and cardinality(p_shifts) > 1 then raise exception 'tip_split_refused:shift'; end if;
+  v_pool := public.tip_pools_v1(p_restaurant, p_shifts);
+  if v_pool is null then raise exception 'tip_split_refused:shift'; end if;
+  v_cents := (v_pool->>'pool_cents')::bigint;
+  select array_agg(distinct ts.split_id) into v_standing from public.tip_split_shifts ts where ts.shift_id = any(p_shifts) and ts.standing;
+  if v_cents is distinct from p_pool_cents or v_cents <= 0
+    or v_standing is distinct from (case when p_replaces is not null then array[p_replaces] end)
+    or p_replaces is not null and cardinality(p_shifts) <>
+      (select count(*) from public.tip_split_shifts ts where ts.split_id = p_replaces) then
+    return jsonb_build_object('outcome', 'changed');
+  end if;
+  if p_basis is null or p_basis not in ('equal', 'hours', 'points') or p_shares is null
+    or jsonb_typeof(p_shares) <> 'array' or jsonb_array_length(p_shares) not between 1 and 60 then
+    raise exception 'tip_split_refused:shares';
+  end if;
+
+  insert into public.tip_splits (restaurant_id, period, opened_at, closed_at, currency, basis, pool_cents, created_by, created_at, request_ref)
+    select p_restaurant, p_period, min(c.opened_at), max(c.closed_at), v_pool->>'currency', p_basis, v_cents, p_actor_email,
+      pg_catalog.clock_timestamp(), p_ref from public.cash_shifts c where c.id = any(p_shifts)
+    returning id into v_id;
+  -- A login is named by the database, never by the request.
+  insert into public.tip_split_shares (split_id, position, user_id, name, units, amount_cents)
+    select v_id, e.n, st.user_id, coalesce(nullif(btrim(pr.full_name), ''), st.email, btrim(e.v->>'name')),
+      case when p_basis = 'equal' then 100 else (e.v->>'units')::int end, 0
+      from jsonb_array_elements(p_shares) with ordinality e(v, n)
+      left join public.staff st on st.restaurant_id = p_restaurant and st.user_id = (e.v->>'user_id')::uuid
+        and st.role not in ('owner', 'contador')
+      left join public.profiles pr on pr.user_id = st.user_id
+     where st.user_id is not null or (e.v->>'user_id') is null and char_length(btrim(coalesce(e.v->>'name', ''))) between 1 and 80;
+  get diagnostics v_count = row_count;
+  if v_count <> jsonb_array_length(p_shares) then raise exception 'tip_split_refused:person'; end if;
+
+  select sum(h.units) into v_units from public.tip_split_shares h where h.split_id = v_id;
+  with cut as (
+    select h.position, v_cents * h.units / v_units as cents, v_cents * h.units % v_units as rest
+      from public.tip_split_shares h where h.split_id = v_id
+  ), ranked as (
+    select c.*, row_number() over (order by c.rest desc, c.position) as place, v_cents - sum(c.cents) over () as spare from cut c
+  )
+  update public.tip_split_shares h set amount_cents = r.cents + case when r.place <= r.spare then 1 else 0 end
+    from ranked r where h.split_id = v_id and h.position = r.position;
+
+  update public.tip_splits set replaced_at = pg_catalog.clock_timestamp() where id = p_replaces;
+  update public.tip_split_shifts set standing = false where split_id = p_replaces;
+  insert into public.tip_split_shifts (split_id, shift_id, standing) select v_id, u.id, true from unnest(p_shifts) u(id);
+  return jsonb_build_object('outcome', 'saved', 'id', v_id, 'currency', v_pool->>'currency', 'replayed', false);
+end $$;
+revoke all on function public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid) to service_role;
+
+-- ============================================================================
+-- Waitlist (2026-12-28): a group scans a QR at the door, gives a name and how
+-- many they are, and waits with the menu in hand. Staff call them, then seat
+-- them at a table, and only that opens ordering, on that one phone.
+--
+-- Off by default. Servicio, Casa and Grupo carry it. The phone is known by the
+-- credential it already uses at a table (`table_session_members.token_hash`),
+-- so seating it is one row and nothing more to scan. Names live twelve hours.
+-- ============================================================================
+alter table plan_limits add column if not exists allows_waitlist boolean not null default false;
+update plan_limits set allows_waitlist = (plan in ('servicio', 'casa', 'grupo'))
+  where allows_waitlist is distinct from (plan in ('servicio', 'casa', 'grupo'));
+
+-- How many people a table seats, so the list can say who fits. Null: not told.
+alter table restaurant_tables add column if not exists seats int;
+alter table restaurant_tables drop constraint if exists restaurant_tables_seats_check;
+alter table restaurant_tables add constraint restaurant_tables_seats_check check (seats between 1 and 99);
+
+-- rotating: the code on a staff member's screen changes every five minutes.
+-- printed: one fixed key, until a manager renews it and the paper stops working.
+create table if not exists restaurant_waitlist_settings (
+  restaurant_id uuid primary key references restaurants(id) on delete cascade,
+  enabled       boolean not null default false,
+  qr_mode       text not null default 'rotating' check (qr_mode in ('rotating', 'printed')),
+  qr_key        text not null default replace(gen_random_uuid()::text, '-', '') check (qr_key ~ '^[0-9a-f]{32}$'),
+  qr_secret     text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  updated_by    text check (updated_by is null or char_length(updated_by) between 1 and 320),
+  updated_at    timestamptz not null default now()
+);
+-- Seconds between one look and the next of a waiting phone (owner or manager).
+alter table restaurant_waitlist_settings add column if not exists phone_seconds int not null default 60;
+alter table restaurant_waitlist_settings drop constraint if exists waitlist_phone_seconds_step;
+alter table restaurant_waitlist_settings add constraint waitlist_phone_seconds_step
+  check (phone_seconds between 30 and 300 and phone_seconds % 30 = 0);
+alter table restaurant_waitlist_settings enable row level security;
+revoke all on restaurant_waitlist_settings from anon, authenticated, public;
+grant all on restaurant_waitlist_settings to service_role;
+
+create table if not exists waitlist_entries (
+  id            uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  -- Empty for a group without a phone, added by staff.
+  token_hash    text check (token_hash is null or token_hash ~ '^[0-9a-f]{64}$'),
+  name          text not null check (char_length(name) between 1 and 60),
+  party_size    int not null check (party_size between 1 and 99),
+  status        text not null default 'waiting' check (status in ('waiting', 'called', 'seated', 'left', 'no_show', 'removed')),
+  created_at    timestamptz not null default clock_timestamp(),
+  called_at     timestamptz,
+  closed_at     timestamptz,
+  table_id      uuid references restaurant_tables(id) on delete set null,
+  session_id    uuid references table_sessions(id) on delete set null,
+  decided_by    text
+);
+create unique index if not exists waitlist_entries_one_place on waitlist_entries(restaurant_id, token_hash)
+  where status in ('waiting', 'called') and token_hash is not null;
+create unique index if not exists waitlist_entries_one_call on waitlist_entries(table_id) where status = 'called';
+create index if not exists waitlist_entries_restaurant_idx on waitlist_entries(restaurant_id, created_at);
+create index if not exists waitlist_entries_created_idx on waitlist_entries(created_at);
+create index if not exists waitlist_entries_session_idx on waitlist_entries(session_id) where session_id is not null;
+alter table waitlist_entries enable row level security;
+revoke all on waitlist_entries from anon, authenticated, public;
+grant all on waitlist_entries to service_role;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+create or replace function public.waitlist_open_v1(p_restaurant uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.restaurant_waitlist_settings s
+    join public.plan_limits l on l.plan = public.effective_restaurant_plan(p_restaurant) and l.allows_waitlist
+    where s.restaurant_id = p_restaurant and s.enabled);
+$$;
+revoke all on function public.waitlist_open_v1(uuid) from public, anon, authenticated;
+grant execute on function public.waitlist_open_v1(uuid) to service_role;
+
+-- The key the QR carries at a moment. The secret never leaves the database.
+create or replace function public.waitlist_key_v1(p_restaurant uuid, p_at timestamptz)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('mode', s.qr_mode,
+    'key', case s.qr_mode when 'printed' then s.qr_key
+      else left(encode(sha256(convert_to(s.qr_secret || ':' || w.step, 'UTF8')), 'hex'), 32) end,
+    'expires_at', case s.qr_mode when 'rotating' then to_timestamp((w.step + 1) * 300) end)
+    from public.restaurant_waitlist_settings s
+    cross join lateral (select floor(extract(epoch from p_at) / 300)::bigint as step) w
+   where s.restaurant_id = p_restaurant;
+$$;
+revoke all on function public.waitlist_key_v1(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.waitlist_key_v1(uuid, timestamptz) to service_role;
+
+-- Whether a party has the table: a sitting with an order on it, or one opened
+-- in the last half hour. An older sitting nobody ordered at left long ago.
+create or replace function public.waitlist_table_busy_v1(p_restaurant uuid, p_table uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.table_sessions s
+    where s.restaurant_id = p_restaurant and s.table_id = p_table and s.closed_at is null
+      and (exists (select 1 from public.orders o where o.session_id = s.id and o.status = 'pending_payment')
+        or s.opened_at > clock_timestamp() - interval '8 hours'
+          and (s.opened_at > clock_timestamp() - interval '30 minutes'
+            or exists (select 1 from public.orders o where o.session_id = s.id and o.status <> 'cancelled'))));
+$$;
+revoke all on function public.waitlist_table_busy_v1(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.waitlist_table_busy_v1(uuid, uuid) to service_role;
+
+-- A phone joins with the key its QR carried; staff add a group without one.
+-- The code before the current one still works, for whoever scanned it as it
+-- changed. A phone already on the list keeps its place.
+create or replace function public.join_waitlist_v1(
+  p_restaurant uuid, p_hash text, p_name text, p_party int, p_key text, p_staff text
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('waitlist:' || p_restaurant::text, 0));
+  if not public.waitlist_open_v1(p_restaurant) then return jsonb_build_object('outcome', 'closed'); end if;
+  delete from public.waitlist_entries where restaurant_id = p_restaurant and created_at < clock_timestamp() - interval '12 hours';
+  if p_staff is null then
+    if p_hash is null then raise exception 'a phone joins with its credential'; end if;
+    select id into v_id from public.waitlist_entries
+      where restaurant_id = p_restaurant and token_hash = p_hash and status in ('waiting', 'called');
+    if found then return jsonb_build_object('outcome', 'joined', 'id', v_id); end if;
+    if p_key is null or p_key not in (public.waitlist_key_v1(p_restaurant, clock_timestamp())->>'key',
+      public.waitlist_key_v1(p_restaurant, clock_timestamp() - interval '5 minutes')->>'key') then
+      return jsonb_build_object('outcome', 'key');
+    end if;
+  end if;
+  if (select count(*) from public.waitlist_entries where restaurant_id = p_restaurant and status in ('waiting', 'called')) >= 100 then
+    return jsonb_build_object('outcome', 'full');
+  end if;
+  insert into public.waitlist_entries (restaurant_id, token_hash, name, party_size, decided_by)
+    values (p_restaurant, case when p_staff is null then p_hash end, p_name, p_party, p_staff) returning id into v_id;
+  return jsonb_build_object('outcome', 'joined', 'id', v_id);
+end $$;
+revoke all on function public.join_waitlist_v1(uuid, text, text, int, text, text) from public, anon, authenticated;
+grant execute on function public.join_waitlist_v1(uuid, text, text, int, text, text) to service_role;
+
+-- What one phone may know: its own place, and how many groups are before it.
+-- Null when it has none, left, or its sitting is over and it may join again.
+create or replace function public.read_waitlist_phone_v1(p_restaurant uuid, p_hash text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('status', e.status, 'name', e.name, 'party', e.party_size,
+      'table_id', e.table_id, 'table_label', t.label,
+      'ahead', (select count(*) from public.waitlist_entries w where w.restaurant_id = p_restaurant and w.status = 'waiting'
+        and w.created_at > clock_timestamp() - interval '12 hours' and (w.created_at, w.id) < (e.created_at, e.id)))
+    from (select * from public.waitlist_entries x where x.restaurant_id = p_restaurant and x.token_hash = p_hash
+        and x.created_at > clock_timestamp() - interval '12 hours' order by x.created_at desc, x.id limit 1) e
+    left join public.restaurant_tables t on t.id = e.table_id
+   where e.status in ('waiting', 'called')
+      or e.status = 'seated' and exists (select 1 from public.table_sessions s where s.id = e.session_id and s.closed_at is null)
+      or e.status in ('no_show', 'removed') and e.closed_at > clock_timestamp() - interval '30 minutes';
+$$;
+revoke all on function public.read_waitlist_phone_v1(uuid, text) from public, anon, authenticated;
+grant execute on function public.read_waitlist_phone_v1(uuid, text) to service_role;
+
+-- The floor's view: who waits, in order, and which tables are free. No credential.
+create or replace function public.waitlist_board_v1(p_restaurant uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'entries', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'name', e.name, 'party', e.party_size, 'status', e.status,
+        'created_at', e.created_at, 'called_at', e.called_at, 'table_id', e.table_id, 'phone', e.token_hash is not null)
+        order by e.created_at, e.id) from public.waitlist_entries e
+      where e.restaurant_id = p_restaurant and e.status in ('waiting', 'called')
+        and e.created_at > clock_timestamp() - interval '12 hours'), '[]'::jsonb),
+    'tables', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'label', t.label, 'seats', t.seats,
+        'busy', public.waitlist_table_busy_v1(p_restaurant, t.id)) order by t.label, t.id)
+      from public.restaurant_tables t where t.restaurant_id = p_restaurant), '[]'::jsonb));
+$$;
+revoke all on function public.waitlist_board_v1(uuid) from public, anon, authenticated;
+grant execute on function public.waitlist_board_v1(uuid) to service_role;
+
+-- Staff give a group a table: `p_seat` false holds it and tells their phone,
+-- true sits them down, which opens the table's sitting with that phone in it.
+-- A table with a party, or held for another group, is refused by name.
+create or replace function public.place_waitlist_v1(p_restaurant uuid, p_entry uuid, p_table uuid, p_seat boolean, p_staff text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_entry public.waitlist_entries; v_session uuid;
+begin
+  if nullif(btrim(p_staff), '') is null then raise exception 'staff only'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('waitlist:' || p_restaurant::text, 0));
+  -- The lock every opener of a sitting takes first.
+  perform 1 from public.restaurant_tables where id = p_table and restaurant_id = p_restaurant for no key update;
+  if not found then return 'table'; end if;
+  select * into v_entry from public.waitlist_entries
+    where id = p_entry and restaurant_id = p_restaurant and status in ('waiting', 'called') for update;
+  if not found then return 'gone'; end if;
+  if exists (select 1 from public.waitlist_entries where table_id = p_table and status = 'called' and id <> p_entry
+    and created_at > clock_timestamp() - interval '12 hours') then return 'held'; end if;
+  if public.waitlist_table_busy_v1(p_restaurant, p_table) then return 'busy'; end if;
+  if not p_seat then
+    update public.waitlist_entries set status = 'called', table_id = p_table, decided_by = p_staff,
+      called_at = case when status = 'called' then called_at else clock_timestamp() end where id = p_entry;
+    return 'ok';
+  end if;
+  update public.table_sessions set closed_at = clock_timestamp(), close_reason = 'expired'
+    where restaurant_id = p_restaurant and table_id = p_table and closed_at is null;
+  insert into public.table_sessions (restaurant_id, table_id) values (p_restaurant, p_table) returning id into v_session;
+  if v_entry.token_hash is not null then
+    insert into public.table_session_members (session_id, token_hash, status, decided_at, decided_by, seen_at, auto_approved)
+      values (v_session, v_entry.token_hash, 'approved', clock_timestamp(), p_staff, clock_timestamp(), false);
+  end if;
+  update public.waitlist_entries set status = 'seated', table_id = p_table, session_id = v_session, decided_by = p_staff,
+    closed_at = clock_timestamp() where id = p_entry;
+  return 'ok';
+end $$;
+revoke all on function public.place_waitlist_v1(uuid, uuid, uuid, boolean, text) from public, anon, authenticated;
+grant execute on function public.place_waitlist_v1(uuid, uuid, uuid, boolean, text) to service_role;
+
+-- Off the list: the phone leaves by its own credential, or staff take a group
+-- off by id (it never came, or it should not be there). A held table is freed.
+create or replace function public.close_waitlist_v1(p_restaurant uuid, p_hash text, p_entry uuid, p_outcome text, p_staff text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if (p_staff is null) <> (p_outcome = 'left') or p_outcome not in ('left', 'no_show', 'removed') then raise exception 'invalid close'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('waitlist:' || p_restaurant::text, 0));
+  update public.waitlist_entries set status = p_outcome, closed_at = clock_timestamp(), table_id = null, decided_by = p_staff
+    where restaurant_id = p_restaurant and status in ('waiting', 'called')
+      and case when p_staff is null then token_hash = p_hash else id = p_entry end;
+  return found;
+end $$;
+revoke all on function public.close_waitlist_v1(uuid, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.close_waitlist_v1(uuid, text, uuid, text, text) to service_role;
+
+-- The names go after twelve hours, seated or not (recovery schedule).
+create or replace function public.purge_waitlist_v1()
+returns int language plpgsql security definer set search_path = '' as $$
+declare v_count int;
+begin
+  delete from public.waitlist_entries where created_at < clock_timestamp() - interval '12 hours';
+  get diagnostics v_count = row_count;
+  return v_count;
+end $$;
+revoke all on function public.purge_waitlist_v1() from public, anon, authenticated;
+grant execute on function public.purge_waitlist_v1() to service_role;
+
+-- ── The weekly report (2026-12-29) ──────────────────────────────────────────
+-- Every Monday from 08:00 in the restaurant's zone, one email about the week
+-- that just closed: who came back, deposits that came up short, dishes that
+-- leave less, what to buy. One row per person per week is what keeps a second
+-- run, or a second server, from sending it twice.
+
+-- Only a choice somebody made has a row. Without one an owner receives it and
+-- a manager does not.
+create table if not exists weekly_report_preferences (
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  enabled boolean not null,
+  updated_at timestamptz not null default now(),
+  primary key (restaurant_id, user_id)
+);
+alter table weekly_report_preferences enable row level security;
+revoke all on weekly_report_preferences from anon, authenticated, public, service_role;
+grant select on weekly_report_preferences to service_role;
+
+create table if not exists weekly_reports (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references restaurants(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  week_start date not null check (extract(isodow from week_start) = 1),
+  status text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'uncertain', 'failed', 'skipped')),
+  attempts int not null default 0 check (attempts >= 0),
+  next_attempt_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  finished_at timestamptz,
+  last_error text check (last_error is null or char_length(last_error) <= 200),
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, week_start, user_id)
+);
+create index if not exists weekly_reports_open on weekly_reports (next_attempt_at) where status in ('pending', 'sending');
+alter table weekly_reports enable row level security;
+revoke all on weekly_reports from anon, authenticated, public, service_role;
+grant select on weekly_reports to service_role;
+
+-- Reads the Auth table with the view owner's privileges: only the service role
+-- may read these confirmed addresses.
+create or replace view weekly_report_recipients as
+  with people as (
+    select r.id as restaurant_id, r.owner_id as user_id, true as is_owner
+      from public.restaurants r where r.owner_id is not null
+    union all
+    select s.restaurant_id, s.user_id, s.role = 'owner'
+      from public.staff s join public.restaurants r on r.id = s.restaurant_id
+      where s.role in ('owner', 'manager') and s.user_id is distinct from r.owner_id
+  )
+  select p.restaurant_id, p.user_id, p.is_owner, u.email, u.raw_user_meta_data->>'locale' as locale
+    from people p
+    join public.restaurants r on r.id = p.restaurant_id
+    join auth.users u on u.id = p.user_id
+    left join public.weekly_report_preferences w on w.restaurant_id = p.restaurant_id and w.user_id = p.user_id
+    where r.suspended_at is null and r.plan_status is distinct from 'locked'
+      and u.email_confirmed_at is not null and nullif(u.email, '') is not null
+      and coalesce(w.enabled, p.is_owner);
+revoke all on weekly_report_recipients from anon, authenticated, public, service_role;
+grant select on weekly_report_recipients to service_role;
+
+-- Whose report is due and not yet written down. Monday from 08:00 and all of
+-- Tuesday, so an outage does not lose the week and nobody gets it on a Friday.
+create or replace view weekly_report_candidates as
+  select p.restaurant_id, p.user_id, week.starts as week_start
+    from public.weekly_report_recipients p
+    join public.restaurants r on r.id = p.restaurant_id
+    cross join lateral (select now() at time zone r.timezone as local_now) clock
+    cross join lateral (select (date_trunc('week', clock.local_now) - interval '7 days')::date as starts) week
+    where (extract(isodow from clock.local_now) = 2
+        or (extract(isodow from clock.local_now) = 1 and clock.local_now::time >= time '08:00'))
+      and not exists (select 1 from public.weekly_reports w
+        where w.restaurant_id = p.restaurant_id and w.user_id = p.user_id and w.week_start = week.starts)
+      and exists (select 1 from public.analytics_sales_v1(r.id, r.currency,
+        week.starts::timestamp at time zone r.timezone, (week.starts + 7)::timestamp at time zone r.timezone));
+revoke all on weekly_report_candidates from anon, authenticated, public, service_role;
+grant select on weekly_report_candidates to service_role;
+
+-- What to send now, with the address as it is now rather than as it was queued.
+create or replace view weekly_reports_due as
+  select w.id, w.restaurant_id, w.user_id, w.week_start, w.created_at, p.email, p.is_owner, p.locale
+    from public.weekly_reports w
+    join public.weekly_report_recipients p on p.restaurant_id = w.restaurant_id and p.user_id = w.user_id
+    where w.status = 'pending' and w.next_attempt_at <= now();
+revoke all on weekly_reports_due from anon, authenticated, public, service_role;
+grant select on weekly_reports_due to service_role;
+
+-- For the five-minute schedule's quick look: is there anything to do?
+create or replace function public.weekly_reports_work_v1() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.weekly_reports w
+      where (w.status = 'pending' and w.next_attempt_at <= now())
+        or (w.status = 'sending' and w.claimed_at < now() - interval '10 minutes'))
+    or exists (select 1 from public.weekly_report_candidates);
+$$;
+revoke all on function public.weekly_reports_work_v1() from public, anon, authenticated;
+grant execute on function public.weekly_reports_work_v1() to service_role;
+
+-- Closes what can no longer be sent, then writes down who is due. A send whose
+-- server died has no known answer: it is never tried again, because a report
+-- missed is better than one received twice.
+create or replace function public.queue_weekly_reports_v1() returns int
+language plpgsql security definer set search_path = '' as $$
+declare v_count int;
+begin
+  update public.weekly_reports set status = 'uncertain', finished_at = clock_timestamp(), last_error = 'no answer'
+    where status = 'sending' and claimed_at < clock_timestamp() - interval '10 minutes';
+  update public.weekly_reports w set status = 'skipped', finished_at = clock_timestamp()
+    where w.status = 'pending' and not exists (select 1 from public.weekly_report_recipients p
+      where p.restaurant_id = w.restaurant_id and p.user_id = w.user_id);
+  update public.weekly_reports set status = 'failed', finished_at = clock_timestamp(), last_error = coalesce(last_error, 'too late')
+    where status = 'pending' and created_at < clock_timestamp() - interval '2 days';
+  delete from public.weekly_reports where created_at < clock_timestamp() - interval '90 days';
+  insert into public.weekly_reports (restaurant_id, user_id, week_start)
+    select c.restaurant_id, c.user_id, c.week_start from public.weekly_report_candidates c
+    on conflict (restaurant_id, week_start, user_id) do nothing;
+  get diagnostics v_count = row_count;
+  return v_count;
+end $$;
+revoke all on function public.queue_weekly_reports_v1() from public, anon, authenticated;
+grant execute on function public.queue_weekly_reports_v1() to service_role;
+
+-- Taken right before the request to the mail provider. Returns the attempt's
+-- number, or null when another run has it or the person stopped it meanwhile.
+create or replace function public.claim_weekly_report_v1(p_report uuid) returns int
+language plpgsql security definer set search_path = '' as $$
+declare v_attempt int;
+begin
+  update public.weekly_reports w set status = 'sending', attempts = w.attempts + 1, claimed_at = clock_timestamp()
+    where w.id = p_report and w.status = 'pending' and exists (select 1 from public.weekly_report_recipients p
+      where p.restaurant_id = w.restaurant_id and p.user_id = w.user_id)
+    returning w.attempts into v_attempt;
+  return v_attempt;
+end $$;
+revoke all on function public.claim_weekly_report_v1(uuid) from public, anon, authenticated;
+grant execute on function public.claim_weekly_report_v1(uuid) to service_role;
+
+-- 'retry' only after an outright refusal that may pass later; six at most.
+create or replace function public.finish_weekly_report_v1(p_report uuid, p_attempt int, p_outcome text, p_error text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_outcome is null or p_outcome not in ('sent', 'retry', 'failed', 'uncertain') then raise exception 'invalid outcome'; end if;
+  update public.weekly_reports w set
+    status = case when p_outcome <> 'retry' then p_outcome when w.attempts >= 6 then 'failed' else 'pending' end,
+    next_attempt_at = clock_timestamp() + make_interval(mins => 5 * (2 ^ least(w.attempts - 1, 5))::int),
+    finished_at = case when p_outcome = 'retry' and w.attempts < 6 then null else clock_timestamp() end,
+    last_error = pg_catalog.left(p_error, 200)
+    where w.id = p_report and w.status = 'sending' and w.attempts = p_attempt;
+  return found;
+end $$;
+revoke all on function public.finish_weekly_report_v1(uuid, int, text, text) from public, anon, authenticated;
+grant execute on function public.finish_weekly_report_v1(uuid, int, text, text) to service_role;
+
+-- Turning it on takes an owner or a manager of the place. Turning it off never
+-- needs more than the person: the link in an old email must always work.
+create or replace function public.set_weekly_report_v1(p_restaurant uuid, p_user uuid, p_enabled boolean)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_enabled is null then raise exception 'invalid preference'; end if;
+  perform 1 from public.restaurants r where r.id = p_restaurant and (not p_enabled or r.owner_id = p_user or exists (
+    select 1 from public.staff s where s.restaurant_id = r.id and s.user_id = p_user and s.role in ('owner', 'manager')
+  )) for share;
+  if not found then return false; end if;
+  perform 1 from auth.users u where u.id = p_user for key share;
+  if not found then return false; end if;
+  insert into public.weekly_report_preferences (restaurant_id, user_id, enabled) values (p_restaurant, p_user, p_enabled)
+    on conflict (restaurant_id, user_id) do update set enabled = excluded.enabled, updated_at = clock_timestamp();
+  return true;
+end $$;
+revoke all on function public.set_weekly_report_v1(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.set_weekly_report_v1(uuid, uuid, boolean) to service_role;
+
+-- The visit card's week: cards that came back (an earlier day on the same
+-- card), cards used for the first time, and rewards handed over.
+create or replace function public.weekly_regulars_v1(p_restaurant uuid, p_from date, p_to date)
+returns table (returning_cards int, new_cards int, rewards int)
+language sql stable security definer set search_path = '' as $$
+  with cards as (
+    select v.card_id, max(v.visit_day) as latest from public.loyalty_visits v
+      where v.restaurant_id = p_restaurant and v.visit_day >= p_from and v.visit_day < p_to
+      group by v.card_id
+  ), known as (
+    select exists (select 1 from public.loyalty_visits e
+      where e.card_id = c.card_id and e.restaurant_id = p_restaurant and e.visit_day < c.latest) as came_back
+    from cards c
+  )
+  select (select count(*) filter (where k.came_back)::int from known k),
+    (select count(*) filter (where not k.came_back)::int from known k),
+    (select count(*)::int from public.loyalty_redemptions x join public.restaurants r on r.id = x.restaurant_id
+      where x.restaurant_id = p_restaurant
+        and x.created_at >= p_from::timestamp at time zone r.timezone
+        and x.created_at < p_to::timestamp at time zone r.timezone);
+$$;
+revoke all on function public.weekly_regulars_v1(uuid, date, date) from public, anon, authenticated;
+grant execute on function public.weekly_regulars_v1(uuid, date, date) to service_role;
+
+-- Again after the last table, as every new one arrives with Supabase's defaults.
+revoke truncate, references, trigger on all tables in schema public from authenticated;

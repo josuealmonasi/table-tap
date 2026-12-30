@@ -3,11 +3,14 @@ import { canonicalUuid } from "@/lib/uuid";
 import type { ReceiptSource } from "@/lib/receipt-source";
 
 /** Only call with an authorized paid receipt. A part payment has its own
- * folio and amount, so its receipt opens manual intake. */
+ * folio and amount, so its receipt opens manual intake. `accepted` is the
+ * restaurant's `factura_requests_enabled`: false leaves the link out. */
 export function receiptFacturaUrl(
   receipt: Pick<ReceiptSource, "restaurantId" | "payment"> & { orders: ReadonlyArray<{ id: string }> },
-  site?: string,
+  site: string | undefined,
+  accepted: boolean | null | undefined,
 ): string | undefined {
+  if (accepted === false) return undefined;
   const restaurantId = canonicalUuid(receipt.restaurantId);
   if (!restaurantId) return undefined;
   const path = `/r/${restaurantId}/factura`;

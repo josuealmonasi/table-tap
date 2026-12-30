@@ -179,7 +179,8 @@ export function usePosCharge({ collector, collectorContext, cashShiftId, restaur
     const receiptHtml = details.noTicket ? undefined : offlineReceipt(
       { loyaltyLabel: sale.loyaltyLabel, posRef: sale.posRef, at: sale.at, lines: sale.items, charge: sale.charge, method: sale.method, currency: restaurant.currency },
       { name: restaurant.name, timeZone: restaurant.timezone ?? "America/Mexico_City", locale: dateLocale(locale),
-        facturaUrl: new URL(`/r/${restaurant.id}/factura`, window.location.origin).href }, t,
+        facturaUrl: restaurant.factura_requests_enabled === false ? undefined
+          : new URL(`/r/${restaurant.id}/factura`, window.location.origin).href }, t,
     );
     if (receiptHtml && paper) printReceipt(receiptHtml, paper);
     // Kept even when it printed: a blocked or jammed print must still leave

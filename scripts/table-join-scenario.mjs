@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
-/** Real phone cookies and an isolated table. No shared menu, setting or bill is changed. */
-export async function tableJoinScenario({ admin, base, restaurantId, dish }) {
+/** An isolated table, a sender from its own address, and the way to take both back. */
+export async function isolatedTable({ admin, base, restaurantId }) {
   const address = `join-${randomUUID()}`;
   const { data: table, error } = await admin.from("restaurant_tables")
     .insert({ restaurant_id: restaurantId, label: address }).select("id, label").single();
@@ -38,6 +38,12 @@ export async function tableJoinScenario({ admin, base, restaurantId, dish }) {
     await admin.from("rate_limits").delete().like("bucket", `%:${roomKey}`);
     await admin.from("rate_limits").delete().like("bucket", `%:${tableKey}`);
   };
+  return { table, address, send, cleanup };
+}
+
+/** Real phone cookies and an isolated table. No shared menu, setting or bill is changed. */
+export async function tableJoinScenario({ admin, base, restaurantId, dish }) {
+  const { table, address, send, cleanup } = await isolatedTable({ admin, base, restaurantId });
   const body = { restaurantId, tableId: table.id };
   const open = async cookie => {
     const hash = createHash("sha256").update(cookie.split("=")[1]).digest("hex");

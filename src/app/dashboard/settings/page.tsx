@@ -7,9 +7,12 @@ import { allPlans, getPlan } from "@/lib/plan-server";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog.react-component";
 import SettingsForm from "@/components/dashboard/settings/SettingsForm.react-component";
 import type { MenuSchedule } from "@/lib/menu-schedule";
+import { pickupIntake } from "@/lib/checkout/pickup";
+import { pageOrigin } from "@/lib/page-origin";
 import { PICKUP_PREP_DEFAULT } from "@/lib/pickup-limits";
 import { saldoPilotAllows } from "@/lib/saldo/pilot";
 import { SALDO_CAP_KEYS } from "@/lib/saldo/caps";
+import { readWaitlistSettings, waitlistQr } from "@/lib/waitlist-server";
 import { SALDO_PILOT_CAPS, type SaldoSettings } from "@/lib/saldo/types";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +32,12 @@ export default async function SettingsPage() {
   const deferredPayUnlocksWith = deferredPay
     ? null
     : (cheapestWith(await allPlans(), "deferredPayment", plan?.limits)?.plan ?? "servicio");
+
+  // The register is where a sale on the restaurant's own terminal is recorded.
+  const register = plan ? can(plan.limits, "pos") : false;
+  const registerUnlocksWith = register
+    ? "caja"
+    : (cheapestWith(await allPlans(), "pos", plan?.limits)?.plan ?? "caja");
 
   // Counting stock is a paid feature. Shown on every plan and switched off on
   // the free one, so the owner can see what upgrading buys them.
@@ -90,6 +99,21 @@ export default async function SettingsPage() {
     prepMinutes: Number(pickupRow.data?.prep_minutes) || PICKUP_PREP_DEFAULT,
     hours: (pickupRow.data?.hours as MenuSchedule | null | undefined) ?? null,
   };
+  // On is not open: asked of the same function checkout asks, so the card
+  // never says customers can order when the checkout would refuse them.
+  const pickupNow = pickup.enabled && pickupAllowed
+    ? await pickupIntake(createAdminClient(), membership.restaurant.id)
+    : null;
+
+  // The waitlist, in its own table as well. Its printed QR is drawn here; the
+  // one that changes is shown by the team, never from Settings.
+  const waitlist = await readWaitlistSettings(membership.restaurant.id);
+  const waitlistAllowed = plan ? can(plan.limits, "waitlist") : false;
+  const waitlistUnlocksWith = waitlistAllowed
+    ? "servicio"
+    : (cheapestWith(await allPlans(), "waitlist", plan?.limits)?.plan ?? "servicio");
+  const waitlistPrinted = waitlistAllowed && waitlist.enabled && waitlist.qrMode === "printed"
+    ? await waitlistQr(membership.restaurant.id, await pageOrigin()) : null;
 
   // Saldo: the owner's, shown in the pilot, or wherever it is still on so it
   // can be switched off. No row means off, with the pilot's limits.
@@ -112,6 +136,8 @@ export default async function SettingsPage() {
         {...(membership.role === "owner" ? { fiscal: fiscal ?? undefined } : {})}
         deferredPayAllowed={deferredPay}
         deferredPayUnlocksWith={deferredPayUnlocksWith}
+        registerAllowed={register}
+        registerUnlocksWith={registerUnlocksWith}
         inventoryAllowed={inventory}
         costsAllowed={plan ? can(plan.limits, "costs") : false}
         cardsEnabled={cardsEnabled}
@@ -120,6 +146,12 @@ export default async function SettingsPage() {
         pickup={pickup}
         pickupAllowed={pickupAllowed}
         pickupUnlocksWith={pickupUnlocksWith}
+        pickupLink={`${await pageOrigin()}/r/${membership.restaurant.id}`}
+        pickupIntake={pickupNow}
+        waitlist={waitlist}
+        waitlistAllowed={waitlistAllowed}
+        waitlistUnlocksWith={waitlistUnlocksWith}
+        waitlistQr={waitlistPrinted}
         saldo={saldo}
         saldoCanEnable={saldoCanEnable}
       />

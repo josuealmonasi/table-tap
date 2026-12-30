@@ -20,6 +20,7 @@ import { LocaleProvider } from "@/lib/i18n/context";
 import { getLocale } from "@/lib/i18n/server";
 import { NAV_FEATURES } from "@/lib/nav";
 import { getPlan } from "@/lib/plan-server";
+import { waitlistOpen } from "@/lib/waitlist-server";
 import { can, type PlanFeature } from "@/lib/plan";
 import ServiceWorkerRegistrar from "@/components/pwa/ServiceWorkerRegistrar.react-component";
 import { createClient } from "@/lib/supabase/server";
@@ -72,8 +73,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // Derived, not listed. This named "pos" and nothing else, so the next tiered
   // area added to the nav was filtered out of it by a line that had no idea the
   // area existed — the link simply never appeared, on a plan that includes it.
+  // The waitlist is a switch as well as a tier: off, it is a tab to nothing.
+  // A failed read shows the tab, and the page says what it could not read.
+  const waitlist = membership && plan && can(plan.limits, "waitlist")
+    ? await waitlistOpen(membership.restaurant.id).catch(() => true) : false;
   const features: PlanFeature[] = plan
-    ? NAV_FEATURES.filter(f => can(plan.limits, f))
+    ? NAV_FEATURES.filter(f => can(plan.limits, f) && (f !== "waitlist" || waitlist))
     : [];
 
   return (

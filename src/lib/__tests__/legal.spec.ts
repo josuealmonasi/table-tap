@@ -42,10 +42,18 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
-  // 2026-12-19, bumped from 2026-12-18 (#642): the legal review (identity, ARCO
-  // procedure, named providers, processor clause, IVA, CFDI, disputes,
-  // jurisdiction), plus factura requests and Saldo, which the notice never
-  // mentioned. New categories of data, so every restaurant is asked again.
+  // 2026-12-30, bumped from 2026-12-29 (#642): the full texts. Who TableTap is,
+  // the ARCO procedure, named providers, the processor clause, CFDI, disputes
+  // and jurisdiction, on top of everything added through 2026-12-29.
+  // 2026-12-25, bumped from 2026-12-22: the terms said plan prices exclude
+  // taxes while the checkout charged exactly the listed price. The owner decided
+  // IVA is included, for the plans and for Carta's per-order fee. What a price
+  // means is what somebody accepts, so every restaurant is asked again.
+  // 2026-12-22, bumped from 2026-12-18: only Carta pays TableTap per order now,
+  // and the notice says what a customer's invoice request holds (RFC, legal
+  // name, postal code, regime, CFDI use, optional email), who sees it and that
+  // it goes 90 days after the request is resolved. The invoice form was live
+  // before the notice named it. New category of data: everyone is asked again.
   // 2026-12-18, bumped from 2026-11-25.3: order ahead (pickup) collects the
   // collector's name, an optional email for the ready notice, an optional
   // phone and the order's language, kept apart from the order and deleted 30
@@ -98,17 +106,29 @@ describe("the text and the version cannot drift apart", () => {
   // new handling of data, so every restaurant is asked again. (The same day's
   // earlier change, naming more operations a staff email is recorded against,
   // kept the version as a clarification.)
+  // 2026-12-27: sharing tips records who took part, with what hours or points
+  // and for how much, people without a login included.
+  // 2026-12-28: the waitlist asks a diner for a name and how many they are,
+  // kept twelve hours. A new collection, so every restaurant is asked again.
+  // 2026-12-29: a weekly summary emailed to the owner, and to managers who ask.
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-19",
-      text: "0079899c38cc3af9",
+      version: "2026-12-30",
+      text: "2555f30465a92293",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-19",
-      text: "2b61bbab2eebc39d",
+      version: "2026-12-30",
+      text: "8d89d21ce6932eaf",
     });
   });
+});
+
+it("leaves none of our own details blank", () => {
+  // The two restaurant blanks belong to the model notice each restaurant fills.
+  const blanks = ["terms-es", "privacy-es"].flatMap(name =>
+    readFileSync(`src/lib/legal/${name}.json`, "utf8").match(/«\[[^\]]+\]»/g) ?? []);
+  expect([...new Set(blanks)].filter(blank => !blank.includes("RESTAURANTE"))).toEqual([]);
 });

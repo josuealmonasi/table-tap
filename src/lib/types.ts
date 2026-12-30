@@ -119,6 +119,10 @@ export type Restaurant = {
    * shows the waiter, who collects each one on the calculator.
    */
   split_enabled?: boolean;
+  /** Customers ask for their invoice here. On by default; off, tickets carry no link. */
+  factura_requests_enabled?: boolean;
+  /** Where a customer asks instead, shown on the invoice page. */
+  factura_contact?: string | null;
   /**
    * Whether the restaurant can take cards right now.
    *
@@ -184,6 +188,8 @@ export type RestaurantTable = {
    * key to every page view would let a stale QR learn the new one.
    */
   qrKey?: string;
+  /** How many people it seats; null or absent when nobody has said. */
+  seats?: number | null;
 };
 
 export type OrderStatus =

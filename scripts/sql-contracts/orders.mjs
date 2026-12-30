@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { login } from "./saldo-fixtures.mjs";
 import { actor, code, flush, order, refused, restaurant, row, sitting, value } from "./fixtures.mjs";
 
 export const loyaltyCase = ["attach_loyalty_card_v1", async db => {
@@ -58,5 +59,71 @@ export const kitchenCases = [
     await db.query("update orders set status = 'preparing' where id = $1", [pending]);
     await db.query("update orders set status = 'received' where id = $1", [pending]);
     assert.equal(await jobs(pending), 1);
+  }],
+  ["kitchen_paper_needs_a_live_paid_for_order", async db => {
+    const { id: tenant } = await restaurant(db, { print: true });
+    const { id: other } = await restaurant(db);
+    await db.query("update restaurants set print_token = $2 where id = $1", [tenant, `sql-${tenant}`]);
+    const set = (id, status) => db.query("update orders set status = $2 where id = $1", [id, status]);
+    const job = id => row(db, "select delivery_token, claimed_at, printed_at from print_jobs where order_id = $1", [id]);
+    const claim = (token, place = tenant) => value(db, "select claim_kitchen_print_v1($1, $2) as value", [place, token]);
+    const reprint = id => value(db, "select rearm_kitchen_print_v2($1, $2) as value", [tenant, id]);
+
+    const sale = await order(db, tenant, { status: "pending_payment" });
+    const cancelled = await order(db, tenant);
+    await db.query("insert into print_jobs (restaurant_id, order_id) values ($1, $2)", [tenant, sale]);
+    await set(cancelled, "cancelled");
+    for (const id of [sale, cancelled]) {
+      const { delivery_token: token } = await job(id);
+      assert.equal(await reprint(id), false);
+      assert.equal(await claim(token), false);
+      assert.deepEqual(await job(id), { delivery_token: token, claimed_at: null, printed_at: null });
+    }
+    const { delivery_token: first } = await job(sale);
+    await set(sale, "received");
+    assert.equal(await claim(first, other), false);
+    assert.equal(await claim(first), true);
+    assert.equal(await claim(first), true);
+    assert.equal(await reprint(sale), true);
+    assert.equal(await claim(first), false);
+    const { delivery_token: second } = await job(sale);
+    assert.equal(await claim(second), true);
+    await db.query("update print_jobs set printed_at = now() where order_id = $1", [sale]);
+    assert.equal(await claim(second), false);
+  }],
+  ["kitchen_paper_belongs_to_the_printer_that_took_it", async db => {
+    const { id: tenant } = await restaurant(db, { print: true });
+    await db.query("update restaurants set print_token = $2 where id = $1", [tenant, `sql-${tenant}`]);
+    const sale = await order(db, tenant);
+    const job = () => row(db, "select delivery_token, claimed_by, consecutive_failures from print_jobs where order_id = $1", [sale]);
+    const { delivery_token: token } = await job();
+    const claim = device => value(db, "select claim_kitchen_print_v2($1, $2, $3) as value", [tenant, token, device]);
+    const fail = device => db.query("select record_print_failure_v2($1, $2, $3)", [tenant, token, device]);
+    assert.deepEqual([await claim("one"), await claim("one"), await claim("two"), await claim(null)], [true, true, false, false]);
+    await fail("two");
+    assert.deepEqual([(await job()).consecutive_failures, await claim("two")], [0, false]);
+    await fail("one");
+    assert.deepEqual([(await job()).consecutive_failures, await claim("two")], [1, true]);
+    await db.query("update print_jobs set claimed_at = now() - interval '3 minutes' where order_id = $1", [sale]);
+    assert.equal(await claim("one"), true);
+    assert.equal((await job()).claimed_by, "one");
+  }],
+  ["a_removed_manager_gets_no_printer_link", async db => {
+    const { id: tenant } = await restaurant(db);
+    const owner = await login(db, tenant, "owner_id");
+    const [manager, cashier] = [await login(db, tenant, "manager"), await login(db, tenant, "cashier")];
+    const issue = (who, token) => value(db, "select issue_print_token_v1($1, $2, $3) as value", [tenant, who, token]);
+    const current = () => value(db, "select print_token as value from restaurants where id = $1", [tenant]);
+    const link = letter => letter.repeat(20) + tenant;
+    assert.equal(await issue(manager, link("a")), true);
+    assert.equal(await issue(cashier, link("b")), false);
+    assert.equal(await issue(owner, "short"), false);
+    const member = await value(db, "select id as value from staff where user_id = $1", [manager]);
+    const gone = await value(db, "select remove_staff_login_v1($1, $2, $3) as value", [tenant, owner, member]);
+    assert.equal(gone.outcome, "removed");
+    assert.equal(await issue(manager, link("c")), false);
+    assert.equal(await current(), link("a"));
+    assert.equal(await issue(owner, link("d")), true);
+    assert.equal(await current(), link("d"));
   }],
 ];

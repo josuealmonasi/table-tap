@@ -23,7 +23,7 @@ export async function recoverProduction(env = process.env, send = fetch) {
   if (answer?.skipped === "database_healthy" && answer.scheduler?.ok === true) return;
   let needsReview = 0;
   let unfinished = false;
-  for (const name of ["stock", "refunds", "fees", "subscriptions", "disputes", "accounting", "price_notices", "daily_digest", "checkouts"]) {
+  for (const name of ["stock", "refunds", "fees", "subscriptions", "disputes", "accounting", "price_notices", "daily_digest", "weekly_report", "checkouts"]) {
     const job = answer?.jobs?.[name];
     const reviewCount = job?.needs_review;
     if (Number.isSafeInteger(reviewCount) && reviewCount > 0) needsReview += reviewCount;

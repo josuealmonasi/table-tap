@@ -49,6 +49,7 @@ import { saldoLoadCases } from "./api-cases/saldo-loads.mjs";
 import { saldoSpendCases } from "./api-cases/saldo-spend.mjs";
 import { saldoRefundCases } from "./api-cases/saldo-refunds.mjs";
 import { saldoSettingsCases } from "./api-cases/saldo-settings.mjs";
+import { waitlistCases } from "./api-cases/waitlist.mjs";
 import { saldoLostCardCases } from "./api-cases/saldo-lost-card.mjs";
 
 export function cases(fx) {
@@ -111,5 +112,6 @@ export function cases(fx) {
     ...saldoRefundCases(),
     ...saldoSettingsCases(),
     ...saldoLostCardCases(),
+    ...waitlistCases(fx),
   ];
 }

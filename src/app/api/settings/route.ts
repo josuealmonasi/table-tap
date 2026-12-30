@@ -1,4 +1,6 @@
+import { isTipPeriod } from "@/lib/tip-split";
 import { FISCAL_KEYS, isFiscalField, normalizeFiscalSettings } from "@/lib/fiscal-settings";
+import { FACTURA_CONTACT_MAX } from "@/lib/facturas/intake";
 import { isTicketFont } from "@/lib/ticket-font-ids";
 import { invalidatePublicMenu } from "@/lib/public-menu-cache";
 import { NextRequest, NextResponse } from "next/server";
@@ -14,6 +16,7 @@ import { isOwnStorageUrl } from "@/lib/images";
 import { isDinerCurrency } from "@/lib/diner-currency";
 import { repriceOpenService } from "@/lib/service-reprice";
 import { PICKUP_MANAGER_FIELDS, PICKUP_OWNER_FIELDS, savePickupSettings, takePickupFields } from "@/lib/pickup-settings";
+import { saveWaitlistSettings, takeWaitlistFields, WAITLIST_FIELDS } from "@/lib/waitlist-server";
 import { clampTicketTimes, DEFAULT_TICKET_LATE_MINUTES, DEFAULT_TICKET_WARN_MINUTES } from "@/lib/ticket-wait";
 
 export const runtime = "nodejs";
@@ -42,16 +45,21 @@ const OWNER_FIELDS = new Set([
   "badges_enabled",
   "deals_tab_enabled",
   "split_enabled",
+  "factura_requests_enabled",
+  "factura_contact",
   "low_stock_alerts_enabled",
   "low_stock_threshold",
   "auto_print_kitchen",
   "print_ticket_at_till",
   "ticket_warn_minutes",
   "ticket_late_minutes",
+  "tip_period",
   // What Support may decide alone: the owner's call, never a manager's.
   "support_limit",
   // Order ahead, saved in its own table (pickup-settings.ts).
   ...PICKUP_OWNER_FIELDS,
+  // The waitlist, in its own table too (waitlist-server.ts).
+  ...WAITLIST_FIELDS,
 ]);
 // A manager runs the floor, so they decide whether the floor is being told
 // about work waiting — the same reasoning that gives them the kill switch.
@@ -66,6 +74,10 @@ const MANAGER_FIELDS = new Set([
   // How a table settles up is the floor's business, and the manager is who the
   // floor asks when a party wants it turned off for the night.
   "split_enabled",
+  "factura_requests_enabled",
+  "factura_contact",
+  // Whoever shares the tips decides how often.
+  "tip_period",
   // A manager runs the floor, and the kitchen printer is floor equipment.
   "auto_print_kitchen",
   // The till's paper is floor equipment too.
@@ -75,6 +87,8 @@ const MANAGER_FIELDS = new Set([
   "ticket_late_minutes",
   // Pickup on or off for the night, and how long it takes; not its hours.
   ...PICKUP_MANAGER_FIELDS,
+  // The line at the door is the floor's.
+  ...WAITLIST_FIELDS,
 ]);
 
 // POST /api/settings — owner or manager updates restaurant settings, with the
@@ -120,6 +134,19 @@ export async function POST(req: NextRequest) {
   const fiscalError = normalizeFiscalSettings(update);
   if (fiscalError) return await apiError(fiscalError, 400);
   if ("ticket_font" in update && !isTicketFont(update.ticket_font)) return await apiError("apiErr.invalidRequest", 400);
+
+  if ("tip_period" in update && !isTipPeriod(update.tip_period)) return await apiError("apiErr.invalidRequest", 400);
+
+  if ("factura_requests_enabled" in update && typeof update.factura_requests_enabled !== "boolean") {
+    return await apiError("apiErr.invalidRequest", 400);
+  }
+  if ("factura_contact" in update) {
+    const contact = typeof update.factura_contact === "string" ? update.factura_contact.trim() : update.factura_contact;
+    if (contact !== null && (typeof contact !== "string" || [...contact].length > FACTURA_CONTACT_MAX || contact.includes("\0"))) {
+      return await apiError("apiErr.invalidRequest", 400);
+    }
+    update.factura_contact = contact || null;
+  }
 
   // Letting the food out before it is paid for comes with the plan. Checked
   // when switching it on and not off: someone downgrading has to be able to
@@ -196,6 +223,11 @@ export async function POST(req: NextRequest) {
     const refused = await savePickupSettings(actor.restaurantId, actor.email, pickup);
     if (refused) return refused;
   }
+  const waitlist = takeWaitlistFields(update);
+  if (Object.keys(waitlist).length > 0) {
+    const refused = await saveWaitlistSettings(actor.restaurantId, actor.email, waitlist);
+    if (refused) return refused;
+  }
 
   // A saved RFC that already had a free trial elsewhere ends this one
   // (`one_trial_per_rfc`); the owner is told rather than finding Carta later.
@@ -225,7 +257,7 @@ export async function POST(req: NextRequest) {
           ? "resumed"
           : "paused"
         : "updated",
-    detail: Object.entries({ ...update, ...pickup })
+    detail: Object.entries({ ...update, ...pickup, ...waitlist })
       .map(([k, v]) => isFiscalField(k) ? k
         : `${k}: ${(typeof v === "string" && v.length > 30) || (typeof v === "object" && v !== null) ? "…" : v}`)
       .join(", "),

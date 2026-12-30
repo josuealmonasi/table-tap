@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast.react-component";
 import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 import QrCard, { type QrTarget } from "./QrCard.react-component";
+import SeatsField, { seatsValue } from "./SeatsField.react-component";
 import TableRow from "./TableRow.react-component";
 import { statusFor, type TableStatus } from "@/lib/table-status";
 import { SearchIcon } from "@/components/ui/icons.react-component";
@@ -54,8 +55,9 @@ export default function TablesPanel({
   const t = useT();
   const toast = useToast();
   const { statusMap, refresh } = useLiveTableStatuses(restaurantId, statuses);
-  const { busy, addTable, renameTable, deleteTable } = useTables(restaurantId, refresh);
+  const { busy, addTable, updateTable, deleteTable } = useTables(restaurantId, refresh);
   const [newLabel, setNewLabel] = useState("");
+  const [newSeats, setNewSeats] = useState("");
   // A phone waiting at a table used to show only on the Orders board, so a
   // manager on this page saw the table as free and nobody let the diner in.
   const phones = usePendingPhones(restaurantId, tablesAllowed);
@@ -68,8 +70,9 @@ export default function TablesPanel({
     // Only claim it worked if it did. This used to confirm and close on the
     // way past, so a refused write — a plan ceiling, a dropped connection —
     // told the owner the table was added and threw away what they had typed.
-    if (!(await addTable(label))) return false;
+    if (!(await addTable(label, seatsValue(newSeats)))) return false;
     setNewLabel("");
+    setNewSeats("");
     toast(t("done.tableAdded"));
     return true;
   }
@@ -87,6 +90,7 @@ export default function TablesPanel({
         value={newLabel}
         onChange={e => setNewLabel(e.target.value)}
       />
+      <SeatsField value={newSeats} onChange={setNewSeats} />
       <div className="tt-prodform-actions">
         <button
           className="tt-btn tt-btn-primary tt-btn-sm"
@@ -217,7 +221,7 @@ export default function TablesPanel({
                     status={statusFor(statusMap, table.id)}
                     waiting={waitingTables.has(table.id)}
                     currency={currency}
-                    onRename={renameTable}
+                    onUpdate={updateTable}
                     onDelete={deleteTable}
                   />
                 ))}

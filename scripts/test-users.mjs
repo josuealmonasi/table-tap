@@ -278,7 +278,7 @@ export async function seedTeamLogins(pgClient) {
 }
 
 /**
- * Ensures each restaurant has two example menus ("Main Menu", "Weekend Brunch")
+ * Ensures each restaurant has two example menus (the main one and a weekend brunch)
  * and fills each with a randomized catalog (≥20 dishes + ≥10 extras, random
  * popular/available flags and product↔extra links) via populateMenu(). Both the
  * menu-existence check and the population are idempotent, so re-running
@@ -289,8 +289,8 @@ export async function seedTeamLogins(pgClient) {
  */
 async function ensureMenus(pg, rid) {
   const wanted = [
-    { name: "Main Menu", sort: 0 },
-    { name: "Weekend Brunch", sort: 1 },
+    { name: "Menú principal", was: "Main Menu", sort: 0 },
+    { name: "Brunch de fin de semana", was: "Weekend Brunch", sort: 1 },
   ];
 
   const { rows: existing } = await pg.query(
@@ -298,8 +298,9 @@ async function ensureMenus(pg, rid) {
     [rid],
   );
   const names = new Set(existing.map(m => m.name));
-  for (const { name, sort } of wanted) {
-    if (!names.has(name)) {
+  for (const { name, was, sort } of wanted) {
+    // Seeded before the names were in Spanish: it is the same menu.
+    if (!names.has(name) && !names.has(was)) {
       await pg.query(
         "insert into menus (restaurant_id, name, active, sort_order) values ($1, $2, true, $3)",
         [rid, name, sort],

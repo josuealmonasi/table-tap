@@ -7,6 +7,8 @@ import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast.react-component";
 import QrCard, { type QrTarget } from "./QrCard.react-component";
 import { DeleteIcon, EditIcon } from "@/components/ui/icons.react-component";
+import { SEP } from "@/lib/separator";
+import SeatsField, { seatsValue } from "./SeatsField.react-component";
 import { Modal } from "@/components/ui/Modal.react-component";
 import { formatMoney } from "@/lib/format";
 import type { TableStatus } from "@/lib/table-status";
@@ -20,8 +22,8 @@ interface TableRowProps {
   /** A phone is waiting for staff to let it in, so the table is not free. */
   waiting?: boolean;
   currency: string;
-  /** A refused rename keeps the draft open. */
-  onRename: (id: string, label: string) => Promise<boolean>;
+  /** A refused change keeps the draft open. */
+  onUpdate: (id: string, changes: { label?: string; seats?: number | null }) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
 }
 
@@ -32,13 +34,16 @@ export default function TableRow({
   status,
   waiting = false,
   currency,
-  onRename,
+  onUpdate,
   onDelete,
 }: TableRowProps) {
   const t = useT();
   const toast = useToast();
   const [renaming, setRenaming] = useState(false);
   const [value, setValue] = useState(table.label);
+  const savedSeats = table.seats ? String(table.seats) : "";
+  const [seats, setSeats] = useState(savedSeats);
+  const seatsChanged = seatsValue(seats) !== seatsValue(savedSeats);
   const confirm = useConfirm();
 
   async function remove(): Promise<void> {
@@ -64,7 +69,7 @@ export default function TableRow({
       </div>
       <QrCard
         title={t("dash.tableN", { label: table.label })}
-        subtitle={t("dash.orderTagged")}
+        subtitle={table.seats ? `${t("waitlist.seats", { n: table.seats })}${SEP}${t("dash.orderTagged")}` : t("dash.orderTagged")}
         qr={qr}
         downloadName={`table-${table.label}`}
         showNfc
@@ -74,6 +79,7 @@ export default function TableRow({
           open={renaming}
           onClose={() => {
             setValue(table.label);
+            setSeats(savedSeats);
             setRenaming(false);
           }}
           maxWidth={460}
@@ -84,9 +90,10 @@ export default function TableRow({
             onSubmit={async e => {
               e.preventDefault();
               const label = value.trim();
-              if (label && label !== table.label) {
-                if (!(await onRename(table.id, label))) return;
-                toast(t("done.tableRenamed"));
+              const renamed = label !== "" && label !== table.label;
+              if (renamed || seatsChanged) {
+                if (!(await onUpdate(table.id, { ...(renamed ? { label } : {}), ...(seatsChanged ? { seats: seatsValue(seats) } : {}) }))) return;
+                toast(t(renamed ? "done.tableRenamed" : "done.tableSeats"));
               }
               setRenaming(false);
             }}
@@ -97,11 +104,12 @@ export default function TableRow({
               onChange={e => setValue(e.target.value)}
               autoFocus
             />
+            <SeatsField value={seats} onChange={setSeats} />
             <div className="tt-prodform-actions">
               <button
                 className="tt-btn tt-btn-primary tt-btn-sm"
                 type="submit"
-                disabled={!value.trim() || value.trim() === table.label}
+                disabled={!value.trim() || (value.trim() === table.label && !seatsChanged)}
               >
                 {t("dash.saveShort")}
               </button>
@@ -110,6 +118,7 @@ export default function TableRow({
                 className="tt-btn tt-btn-ghost tt-btn-sm"
                 onClick={() => {
                   setValue(table.label);
+                  setSeats(savedSeats);
                   setRenaming(false);
                 }}
               >

@@ -78,6 +78,14 @@ export function facturasCases() {
         return !error && data?.order_id === f.cfdiCase.orderId && genericAck(d)
           && replay.ok && genericAck(await replay.json()) || "ticket was not claimed or replay exposed details";
       } },
+    { ...base, name: "POST /api/facturas/requests (restaurant takes invoices elsewhere)", path: REQUESTS, expect: [409],
+      arrange: async f => {
+        const cleanup = await arrange(f);
+        const { error } = await f.admin.from("restaurants").update({ factura_requests_enabled: false }).eq("id", f.cfdiCase.restaurantId);
+        if (error) { await cleanup(); throw error; }
+        return cleanup;
+      },
+      body: ticketBody, expectError: /no longer takes invoice requests here/ },
     { ...base, name: "POST /api/facturas/requests (wrong restaurant)", path: REQUESTS, expect: [400],
       body: f => ({ ...fiscal, source: "ticket", restaurantId: f.restaurant.id,
         ticketToken: ticketToken(randomUUID(), [randomUUID()]) }),

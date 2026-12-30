@@ -230,7 +230,7 @@ export async function setup(env, base) {
     };
   };
   // A menu that is serving RIGHT NOW: active, and on no schedule. The demo has
-  // a "Weekend Brunch" menu that only serves Saturday and Sunday mornings, and
+  // a "Brunch de fin de semana" menu that only serves Saturday and Sunday mornings, and
   // whichever dish sorts first happened to be on it — so every route that
   // orders food answered "no longer available" and the suite failed on a
   // Tuesday for a reason that had nothing to do with the code. Which dish that
@@ -352,6 +352,20 @@ export async function setup(env, base) {
     return async () => {
       await admin.from("restaurants").update(accountToRestore(was)).eq("id", restaurant.id);
     };
+  };
+
+  // Only Carta charges per order, and the demo is on Casa: a fee is lent to its
+  // plan so the reservation is still exercised, and taken back afterwards.
+  const withOrderFee = async (fee = 0.75, cap = 900) => {
+    const { data: at } = await admin.from("restaurants").select("plan").eq("id", restaurant.id).single();
+    const { data: was, error } = await admin.from("plan_limits").select("order_fee, fee_cap").eq("plan", at.plan).single();
+    if (error) throw error;
+    const put = async values => {
+      const { error: failed } = await admin.from("plan_limits").update(values).eq("plan", at.plan);
+      if (failed) throw failed;
+    };
+    await put({ order_fee: fee, fee_cap: cap });
+    return () => put(was);
   };
 
   // A table with an unpaid bill and nothing else going on, for the cases that
@@ -606,6 +620,7 @@ export async function setup(env, base) {
     linePrice: Number(line.price),
     tableBillOrder,
     withCardReader,
+    withOrderFee,
     addCleanup: cleanup => cleanups.push(cleanup),
     cleanups,
     withStock,

@@ -34,8 +34,10 @@ import { seedAllocations } from "./mock-allocations.mjs";
 import { seedTerminal } from "./mock-terminal.mjs";
 import { legacyTerminalTimes } from "./mock-terminal-times.mjs";
 import { finalizeMockCashShift } from "./mock-cash-shift.mjs";
-import { bulkInsert, randInt, sample } from "./menu-catalog.mjs";
+import { bulkInsert, randInt, sample, shuffle } from "./menu-catalog.mjs";
 import { loginSecret } from "./login-secrets.mjs";
+import { seedDailyShifts } from "./mock-history.mjs";
+import { shareMockTips } from "./mock-tips.mjs";
 import { resetDemoUser } from "./mock-logins.mjs";
 import { DEMO_SUPPORT_EMAIL } from "./demo-support-login.mjs";
 
@@ -54,14 +56,14 @@ export const DEMO_RESTAURANT = "Demo Bistro";
 // Read when the seeder runs, after its caller loaded the env file: production's
 // demo logins can carry a password of their own (feed-demo).
 export const demoPassword = () => loginSecret("DEMO_PASSWORD");
-export const DEMO_OWNER = { email: "demo@tabletap.shop", name: "Diego Owner" };
+export const DEMO_OWNER = { email: "demo@tabletap.shop", name: "Diego Ramírez" };
 export const DEMO_TEAM = [
-  { email: "demo-manager@tabletap.shop", role: "manager", name: "María Manager" },
-  { email: "demo-waiter@tabletap.shop", role: "waiter", name: "Walter Waiter" },
-  { email: "demo-cashier@tabletap.shop", role: "cashier", name: "Carmen Cashier" },
-  { email: "demo-kitchen@tabletap.shop", role: "kitchen", name: "Carlos Kitchen" },
+  { email: "demo-manager@tabletap.shop", role: "manager", name: "María Torres" },
+  { email: "demo-waiter@tabletap.shop", role: "waiter", name: "Andrés Molina" },
+  { email: "demo-cashier@tabletap.shop", role: "cashier", name: "Carmen Ruiz" },
+  { email: "demo-kitchen@tabletap.shop", role: "kitchen", name: "Carlos Vega" },
   // Support decides discounts and refunds up to the owner's limit (backlog 112–114).
-  { email: DEMO_SUPPORT_EMAIL, role: "support", name: "Sofía Soporte" },
+  { email: DEMO_SUPPORT_EMAIL, role: "support", name: "Sofía Luna" },
 ];
 const DEMO_EMAILS = [DEMO_OWNER.email, ...DEMO_TEAM.map(t => t.email)];
 
@@ -247,10 +249,21 @@ async function seedDemo(pg, production) {
     // without it the demo opened on the terms modal after every rebuild.
     `insert into restaurants (name, tagline, logo, currency, service_pct, service_enabled, accepting_orders, owner_id, plan, plan_status, allow_pay_later, print_token, auto_print_kitchen,
                               terms_version, terms_accepted_at, terms_accepted_email)
-     values ($1, 'Fresh plates, fast service', '🍽️', 'MXN', 0, false, true, $2, 'casa', 'active', true, $3, true, $4, now(), $5) returning id`,
+     values ($1, 'Cocina fresca, servicio rápido', '🍽️', 'MXN', 0, false, true, $2, 'casa', 'active', true, $3, true, $4, now(), $5) returning id`,
     [DEMO_RESTAURANT, ownerId, randomBytes(32).toString("base64url"), TERMS_VERSION, DEMO_OWNER.email],
   );
   const rid = rest.id;
+
+  // Everything a ticket can print about its issuer, so the demo's looks like a
+  // real one. All of it is invented: the RFC's check digit is wrong on purpose
+  // and the street does not exist, so nobody's data is on a demo ticket.
+  await pg.query(
+    `update restaurants set legal_name = 'Demo Bistro Ficticio, S.A. de C.V.', rfc = 'DBF010101AA0', tax_regime = '601',
+            address_street = 'Calle de la Demostración', address_ext_number = '123', address_int_number = '4',
+            address_postal_code = '06000', address_colonia = 'Centro', address_municipality = 'Cuauhtémoc',
+            address_state = 'Ciudad de México', ticket_phone = '55 0000 0000', factura_contact = 'facturas@demo-bistro.example'
+      where id = $1`, [rid],
+  );
 
   // Hand the connected account back to the restaurant that owns it.
   if (keptStripe) {
@@ -261,11 +274,12 @@ async function seedDemo(pg, production) {
     console.log(`  Stripe link kept: ${keptStripe.stripe_account_id}`);
   }
 
-  // Pickup is switched on only in the development seed; production seeding
-  // leaves it off. The demo has no card processor, so intake still answers
-  // "off": a gate that needs it open lends a fake account for that check and
-  // takes it back (scripts/lent-stripe-account.mjs says why it must not stay).
-  if (!production) {
+  // Pickup is on in the development seed and in the presentation demo, whose
+  // kept Stripe link opens intake for real. The development demo has no card
+  // processor, so intake still answers "off": a gate that needs it open lends
+  // a fake account for that check and takes it back
+  // (scripts/lent-stripe-account.mjs says why it must not stay).
+  if (!production || FEED_DEMO) {
     await pg.query(
       `insert into restaurant_pickup_settings (restaurant_id, enabled, prep_minutes, hours)
        values ($1, true, 20, $2)`,
@@ -276,8 +290,8 @@ async function seedDemo(pg, production) {
   const tables = await bulkInsert(
     pg,
     "restaurant_tables",
-    ["restaurant_id", "label"],
-    Array.from({ length: 10 }, (_, i) => [rid, String(i + 1)]),
+    ["restaurant_id", "label", "seats"],
+    [2, 2, 4, 4, 4, 4, 4, 6, 6, 8].map((seats, i) => [rid, String(i + 1), seats]),
     "id, label",
   );
 
@@ -293,8 +307,8 @@ async function seedDemo(pg, production) {
     rules: [{ days: [0, 6], allDay: false, start: "09:00", end: "14:00" }],
   };
   for (const [name, sort, schedule] of [
-    ["Main Menu", 0, null],
-    ["Weekend Brunch", 1, BRUNCH_HOURS],
+    ["Menú principal", 0, null],
+    ["Brunch de fin de semana", 1, BRUNCH_HOURS],
   ]) {
     const {
       rows: [m],
@@ -310,11 +324,11 @@ async function seedDemo(pg, production) {
     STABLE_DISHES,
     [rid],
   );
-  const spice = { label: "Spice level", type: "single", options: ["Mild", "Medium", "Hot"] };
-  const size = { label: "Size", type: "single", options: ["Regular", "Large (+$2)"] };
-  const milk = { label: "Milk", type: "multi", options: ["Oat", "Soy", "Almond"] };
+  const spice = { label: "Nivel de picante", type: "single", options: ["Suave", "Medio", "Picante"] };
+  const size = { label: "Tamaño", type: "single", options: ["Regular", "Grande"] };
+  const milk = { label: "Leche", type: "multi", options: ["Avena", "Soya", "Almendra"] };
   for (const p of sample(allProducts, Math.min(6, allProducts.length))) {
-    const mods = /coffee|latte|tea|drink/i.test(p.name)
+    const mods = /latte|^té /i.test(p.name)
       ? [size, milk]
       : [spice];
     await pg.query("update menu_items set modifiers = $2 where id = $1", [
@@ -327,11 +341,11 @@ async function seedDemo(pg, production) {
   // shows the badges and the customer filter.
   const dietaryFor = name => {
     const tags = [];
-    if (/salad|edamame|veg|tofu|buddha|rice/i.test(name)) tags.push("vegetarian");
-    if (/salad|edamame|buddha|veg|lemonade|tea|water/i.test(name)) tags.push("vegan");
-    if (/salad|rice|edamame|steak|salmon|fries/i.test(name)) tags.push("gluten_free");
-    if (/wing|curry|taco|nacho|ramen/i.test(name)) tags.push("spicy");
-    if (/salmon|calamari|prawn|fish|sushi|shrimp/i.test(name)) tags.push("seafood");
+    if (/ensalada|edamame|vegetariano|arroz/i.test(name)) tags.push("vegetarian");
+    if (/ensalada|edamame|vegetariano|limonada|^té |^agua /i.test(name)) tags.push("vegan");
+    if (/ensalada|arroz|edamame|rib eye|salmón|papas a la francesa/i.test(name)) tags.push("gluten_free");
+    if (/alitas|curry|taco|nacho|ramen/i.test(name)) tags.push("spicy");
+    if (/salmón|calamar|pescado/i.test(name)) tags.push("seafood");
     return [...new Set(tags)];
   };
   for (const p of allProducts) {
@@ -391,7 +405,7 @@ async function seedDemo(pg, production) {
 
   // ── Orders: menu with extras + modifiers for realistic line items ──
   const { rows: products } = await pg.query(
-    `select p.id, p.name, p.emoji, p.price, p.modifiers, c.station,
+    `select p.id, p.name, p.emoji, p.price, p.modifiers, c.station, c.name as section, m.sort_order as menu_order,
        coalesce(
          json_agg(json_build_object('id', a.id, 'name', a.name, 'emoji', a.emoji, 'price', a.price) order by a.name)
            filter (where a.id is not null), '[]'
@@ -402,7 +416,7 @@ async function seedDemo(pg, production) {
      left join menu_items a on a.id = ia.addon_id
      left join menus m on m.id = p.menu_id
      where p.restaurant_id = $1 and not p.is_addon and p.available
-     group by p.id, c.station, c.sort_order, m.sort_order
+     group by p.id, c.station, c.name, c.sort_order, m.sort_order
      order by m.sort_order, c.sort_order, p.sort_order, p.name`,
     [rid],
   );
@@ -518,7 +532,7 @@ async function seedDemo(pg, production) {
   // the tracker and order history show the resolved state. Contacts are fake
   // and live only in the server-only private table. Their payments come from
   // the ledger step below, which writes one for every paid order.
-  if (!production) {
+  if (!production || FEED_DEMO) {
     const pickupDish = products[0];
     const pickupLines = [{ itemId: pickupDish.id, name: pickupDish.name, price: Number(pickupDish.price),
       qty: 1, mods: {}, extras: [] }];
@@ -832,7 +846,14 @@ async function seedDemo(pg, production) {
     ],
   );
 
-  const forPromo = sample(products, 5);
+  // Each offer gets dishes its name describes, from the main menu when it can:
+  // one built from the brunch is off the menu on every weekday. Five different
+  // dishes, whatever the draw left out of a section.
+  const forPromo = [];
+  for (const section of ["Platos fuertes", "Guarniciones", "Bebidas", "Bebidas", "Postres"]) {
+    const free = shuffle(products).filter(p => !forPromo.some(q => q.name === p.name)).sort((a, b) => a.menu_order - b.menu_order);
+    forPromo.push(free.find(p => p.section === section) ?? free[0]);
+  }
   const {
     rows: [combo],
   } = await pg.query(
@@ -1148,11 +1169,10 @@ async function seedDemo(pg, production) {
   // unprinted ticket is a demo with a red badge nobody can clear.
   //
   // Matched against the names this seeder actually writes, and checked: the
-  // first attempt looked for "agua" and "refresco", found nothing in a menu
-  // that says Craft Beer and House Red Wine, and quietly seeded a demo with
-  // the feature switched off everywhere.
-  const shelfItems = products.filter(p =>
-    /beer|wine|cerveza|vino|agua|water|soda|refresco|bottled/i.test(p.name),
+  // first attempt looked for words the menu did not use, found nothing, and
+  // quietly seeded a demo with the feature switched off everywhere.
+  const shelfItems = allProducts.filter(p =>
+    /cerveza|vino|^agua /i.test(p.name),
   );
   if (shelfItems.length > 0) {
     await pg.query("update menu_items set skips_kitchen = true where id = any($1)", [
@@ -1186,7 +1206,9 @@ async function seedDemo(pg, production) {
   await seedAccounts(pg, rid);
   await seedFacturas(pg, rid);
   await pg.query("select set_config('tabletap.allocation_origin', '', false)");
-  await seedAllocations(pg, rid);
+  // A gate fixture: an order with no dishes, charged and cancelled. In front of
+  // a restaurant owner it is only a mystery MX$25.
+  if (!FEED_DEMO) await seedAllocations(pg, rid);
   await seedOffline(pg, rid);
   await seedResolvedOffline(pg, rid);
   // Deposits from the restaurant's own card terminal, and voucher numbers.
@@ -1220,6 +1242,27 @@ async function seedDemo(pg, production) {
     [rid],
   );
 
+  // The presentation gets two months of these from mock-history; here, two days
+  // give the tips of a real shift to share.
+  if (!FEED_DEMO) await seedDailyShifts(pg, rid, 2);
+  // Every closed shift's tips, shared among its team: tip_splits, tip_split_shifts
+  // and tip_split_shares.
+  await shareMockTips(pg, rid);
+
+  // The waitlist is on, with the QR that changes. In development three groups
+  // are in line; the presentation starts empty, since names are deleted after
+  // twelve hours (restaurant_waitlist_settings, waitlist_entries).
+  await pg.query("insert into restaurant_waitlist_settings (restaurant_id, enabled) values ($1, true)", [rid]);
+  if (!FEED_DEMO) {
+    await pg.query(
+      `insert into waitlist_entries (restaurant_id, token_hash, name, party_size, decided_by, created_at) values
+         ($1, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), 'Mariana Ríos', 4, null, now() - interval '25 minutes'),
+         ($1, null, 'Don Ernesto', 2, 'demo-waiter@tabletap.shop', now() - interval '14 minutes'),
+         ($1, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), 'Familia Castañeda', 12, null, now() - interval '6 minutes')`,
+      [rid],
+    );
+  }
+
   // Nothing seeded may have happened later than now. Orders from the future
   // filled the board and today's numbers for a morning before anybody saw
   // them; a seed that does it again stops here instead.
@@ -1230,6 +1273,14 @@ async function seedDemo(pg, production) {
     [rid],
   );
   if (Number(ahead.n) > 0) throw new Error(`the demo seed wrote ${ahead.n} row(s) dated after now`);
+
+  // The presentation charges IVA, already inside its prices as in Mexico: no
+  // total moves, and its tickets carry the "IVA incluido" line. The gates' seed
+  // stays at 0, the rate their figures were written for.
+  if (FEED_DEMO) {
+    await pg.query("update restaurants set tax_pct = 16, tax_show_breakdown = true where id = $1", [rid]);
+    await pg.query("update orders set tax_pct = 16 where restaurant_id = $1", [rid]);
+  }
 
   return {
     restaurantId: rid,

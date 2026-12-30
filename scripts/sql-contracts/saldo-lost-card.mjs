@@ -88,4 +88,28 @@ export const saldoLostCardCases = [
     await refused(db, "saldo_refused:role", () => decide(db, f, asked.id, two));
     assert.equal(await status(db, f), "frozen");
   }],
+  ["saldo_lost_card_a_lone_owner_decides_alone", async db => {
+    const f = await desk(db);
+    const alone = () => value(db, "select saldo_sole_owner_v1($1, $2) as value", [f.tenant, f.owner]);
+    await onlineLoad(db, f, 10000);
+    const funding = await value(db, "select id as value from saldo_fundings where account_id = $1 and status = 'credited'", [f.card.id]);
+    await freeze(db, f, f.owner);
+    const first = await ask(db, f, f.owner, "unfreeze", null);
+    // With a manager on the team, there is somebody to ask; a cashier is not one.
+    assert.equal(await alone(), false);
+    await refused(db, "saldo_refused:same_approver", () => decide(db, f, first.id, f.owner));
+    await db.query("delete from staff where restaurant_id = $1", [f.tenant]);
+    const cashier = await login(db, f.tenant, "cashier");
+    assert.equal(await alone(), true);
+    assert.equal(await value(db, "select saldo_sole_owner_v1($1, $2) as value", [f.tenant, cashier]), false);
+    await refused(db, "saldo_refused:role", () => decide(db, f, first.id, cashier));
+    assert.equal((await decide(db, f, first.id, f.owner)).status, "approved");
+    assert.equal(await status(db, f), "active");
+    await freeze(db, f, f.owner);
+    const second = await ask(db, f, f.owner, "reissue", funding);
+    assert.match((await decide(db, f, second.id, f.owner)).code, /^[0-9A-F]{32}$/);
+    assert.equal(await status(db, f), "active");
+    assert.equal(await value(db, `select count(*)::int as value from saldo_audit where account_id = $1
+      and actor_id = $2 and approver_id = $2`, [f.card.id, f.owner]), 2);
+  }],
 ];

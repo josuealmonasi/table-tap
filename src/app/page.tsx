@@ -17,6 +17,7 @@ export default async function Home() {
               {t("landing.login")}
             </Link>
           </div>
+          <p className="tt-landing-terminal">{t("landing.ownTerminal")}</p>
           <p className="tt-muted tt-landing-hint">
             {t("landing.qrHint")}{" "}
             <code>/r/&lt;restaurantId&gt;/t/&lt;tableId&gt;</code>

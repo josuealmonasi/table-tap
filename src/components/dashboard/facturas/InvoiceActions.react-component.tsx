@@ -4,21 +4,23 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent } from "react";
 import { useLocale, useT } from "@/lib/i18n/context";
 import { SEP } from "@/lib/separator";
-import { orderCode } from "@/lib/order-code";
 import { dateLocale, formatTicketTotal } from "@/lib/format";
 import type { CfdiFileKind } from "@/lib/facturas/files";
-import type { InvoiceOrder, InvoiceStatus } from "@/lib/facturas/reads";
+import type { InvoiceCandidate } from "@/lib/facturas/match";
+import type { InvoiceStatus } from "@/lib/facturas/reads";
 
 interface Props {
   requestId: string;
   status: InvoiceStatus;
   files: CfdiFileKind[];
   hasOrders: boolean;
-  candidates: InvoiceOrder[];
+  candidates: InvoiceCandidate[];
+  /** The search that found the candidates: the server finds them again by it. */
+  codes: string;
   zone: string;
 }
 
-export default function InvoiceActions({ requestId, status, files, hasOrders, candidates, zone }: Props) {
+export default function InvoiceActions({ requestId, status, files, hasOrders, candidates, codes, zone }: Props) {
   const t = useT();
   const { locale } = useLocale();
   const date = new Intl.DateTimeFormat(dateLocale(locale), { timeZone: zone, dateStyle: "medium", timeStyle: "short" });
@@ -63,12 +65,12 @@ export default function InvoiceActions({ requestId, status, files, hasOrders, ca
 
   function match(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    const orderIds = new FormData(event.currentTarget).getAll("orderId");
-    if (!orderIds.length || orderIds.length > 50) {
+    const refs = new FormData(event.currentTarget).getAll("ref");
+    if (!refs.length || refs.length > 50) {
       setFeedback({ error: true, text: t("facturasStaff.selectOrders") });
       return;
     }
-    void submit("match", JSON.stringify({ requestId, orderIds }));
+    void submit("match", JSON.stringify({ requestId, codes, refs }));
   }
 
   function upload(event: FormEvent<HTMLFormElement>): void {
@@ -91,10 +93,10 @@ export default function InvoiceActions({ requestId, status, files, hasOrders, ca
       {!hasOrders && candidates.length > 0 && <form onSubmit={match} className="tt-facturas-stack">
         <fieldset className="tt-facturas-checklist" disabled={busy}>
           <legend>{t("facturasStaff.selectOrders")}</legend>
-          {candidates.map(order => <label key={order.id} className="tt-facturas-choice">
-            <input type="checkbox" name="orderId" value={order.id} />
-            <span>{orderCode(order.id)}{SEP}{formatTicketTotal(order.total, order.currency)}<br />
-              {date.format(new Date(order.offline_at ?? order.created_at))}</span>
+          {candidates.map(order => <label key={order.ref} className="tt-facturas-choice">
+            <input type="checkbox" name="ref" value={order.ref} />
+            <span>{order.code}{SEP}{formatTicketTotal(order.total, order.currency)}<br />
+              {date.format(new Date(order.soldAt))}</span>
           </label>)}
         </fieldset>
         <button className="tt-btn tt-btn-outline" type="submit" disabled={busy}>{t("facturasStaff.match")}</button>

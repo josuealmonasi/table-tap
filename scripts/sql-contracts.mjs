@@ -72,12 +72,25 @@ async function runCase(pool, test) {
   }
 }
 
+/**
+ * `--part=2/3` runs every third case from the second: each case owns its own
+ * restaurants and is rolled back, so the parts can run at the same time.
+ */
+function chosen() {
+  const asked = process.argv.find(arg => arg.startsWith("--part="));
+  if (!asked) return cases;
+  const [, part, of] = /^--part=([1-9])\/([1-9])$/.exec(asked) ?? [];
+  if (!part || Number(part) > Number(of)) throw new Error("--part takes n/total, e.g. --part=1/3");
+  return cases.filter((_, i) => i % Number(of) === Number(part) - 1);
+}
+
 async function main() {
   process.loadEnvFile(fileURLToPath(new URL("../.env.development.local", import.meta.url)));
   const pool = new pg.Pool(developmentConnection());
+  const mine = chosen();
   let failed = 0;
   try {
-    for (const [name, test] of cases) {
+    for (const [name, test] of mine) {
       try {
         await runCase(pool, test);
         console.log(`ok   ${name}`);
@@ -89,8 +102,8 @@ async function main() {
   } finally {
     await pool.end();
   }
-  console.log(`SQL contracts: ${cases.length - failed} passed, ${failed} failed (${cases.length} cases)`);
-  if (failed || cases.length === 0) process.exitCode = 1;
+  console.log(`SQL contracts: ${mine.length - failed} passed, ${failed} failed (${mine.length} cases)`);
+  if (failed || mine.length === 0) process.exitCode = 1;
 }
 
 try {

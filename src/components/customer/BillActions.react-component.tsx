@@ -93,6 +93,8 @@ export default function BillActions({
       >
         {busy ? t("bill.calling") : t("bill.payAtTable")}
       </button>
+      {/* Beside "pay online", the second button read as "cash only". */}
+      {!alone && <p className="tt-muted tt-text-center tt-text-12 tt-m-0">{t("bill.payAtTableHint")}</p>}
     </div>
   );
 }

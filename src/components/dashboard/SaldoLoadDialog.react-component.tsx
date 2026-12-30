@@ -37,6 +37,9 @@ export default function SaldoLoadDialog({ terms, onClose }: SaldoLoadDialogProps
   const ready = code !== null && cents !== null && cents >= 100 && accepted && (rail === "cash" || (ref.length >= 4 && ref.length <= 100));
   // What was sent cannot be edited while nobody knows whether it went through.
   const fixed = busy || unanswered;
+  // Sent again and turned away before anyone looked for the first try: sending
+  // it once more may never answer, so the cashier can leave and check instead.
+  const stuck = unanswered && !busy && refusal !== null;
   const money = (value: number): string => formatMoney(value / 100, "MXN");
 
   function submit(e: React.FormEvent): void {
@@ -102,10 +105,13 @@ export default function SaldoLoadDialog({ terms, onClose }: SaldoLoadDialogProps
           <span>{t("saldoLoad.accepted")}</span>
         </label>
         {refusal && <p role="alert" className="tt-field-error">{refusal}</p>}
-        {unanswered && !busy && <p role="alert" className="tt-field-error">{t("saldoLoad.unanswered")}</p>}
+        {unanswered && !busy && <p role="alert" className="tt-field-error">{t(stuck ? "saldoLoad.checkFirst" : "saldoLoad.unanswered")}</p>}
         <button type="submit" className="tt-btn tt-btn-primary tt-btn-lg tt-w-full" disabled={busy || (!unanswered && !ready)}>
           {busy ? t("common.loading") : unanswered ? t("saldoLoad.again") : t("saldoLoad.give", { amount: money(cents ?? 0) })}
         </button>
+        {stuck && (
+          <button type="button" className="tt-btn tt-btn-outline tt-btn-lg tt-w-full" onClick={() => onClose(true)}>{t("saldoLoad.leave")}</button>
+        )}
       </form>
     </Modal>
   );

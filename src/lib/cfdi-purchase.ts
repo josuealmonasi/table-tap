@@ -28,19 +28,22 @@ export async function readCfdiPurchase(db: Database, ticket: CfdiTicket, now = n
   if (restaurant.error || purchases.error || !purchases.data) throw new Error("Could not read the CFDI purchase");
   const orders = purchases.data;
   if (!restaurant.data || orders.length !== orderIds.length) return { status: "not_found" } as const;
-  if (orders.some(o => !o.paid || o.written_off || o.status === "cancelled" || o.status === "pending_payment")) {
+  if (orders.some(o => !o.paid || o.written_off || !(Number(o.total) > 0) || o.status === "cancelled" || o.status === "pending_payment")) {
     return { status: "not_settled" } as const;
   }
 
-  // Keep the cutoff in step with cfdi_submit_v1. The RPC rechecks it under lock.
-  const [allocations, payments] = await Promise.all([
+  const zone = restaurant.data.timezone ?? DEFAULT_TIME_ZONE;
+  // The cutoff is cfdi_submit_v1's own month: null means it is taken for review, never closed.
+  const [allocations, payments, month] = await Promise.all([
     everyRow<AllocationTime>((from, to) => db.from("payment_allocations")
       .select("order_id, payment:payments!payment_allocations_restaurant_id_payment_id_fkey(created_at)")
       .eq("restaurant_id", restaurantId).in("order_id", orderIds).order("id").range(from, to)
       .returns<AllocationTime[]>(), "CFDI allocation dates"),
     everyRow<PaymentTime>((from, to) => db.from("payments").select("order_id, created_at")
       .eq("restaurant_id", restaurantId).in("order_id", orderIds).order("id").range(from, to), "CFDI payment dates"),
+    db.rpc("cfdi_sale_month_v1", { p_restaurant: restaurantId, p_orders: orderIds, p_zone: zone }),
   ]);
+  if (month.error) throw new Error("Could not read the CFDI sale month");
   const allocated = latestByOrder(allocations.map(a => ({ order_id: a.order_id, created_at: a.payment.created_at })));
   const direct = latestByOrder(payments);
   const settledAt = Math.min(...orders.map(o =>
@@ -51,9 +54,8 @@ export async function readCfdiPurchase(db: Database, ticket: CfdiTicket, now = n
     throw new Error("Inconsistent CFDI purchase");
   }
 
-  const zone = restaurant.data.timezone ?? DEFAULT_TIME_ZONE;
   const purchaseDate = localDayKey(new Date(settledAt), zone);
-  const intakeOpen = localDayKey(now, zone).slice(0, 7) <= purchaseDate.slice(0, 7);
+  const intakeOpen = month.data === null || localDayKey(now, zone).slice(0, 7) <= String(month.data).slice(0, 7);
   return { status: "resolved", purchase: {
     restaurantName: restaurant.data.name, folio: orderCode(orderIds[0]),
     purchaseDate, total: cents / 100, currency, intakeOpen,

@@ -21,3 +21,14 @@ it("keeps the current paid tier marked without another purchase button", () => {
   expect(html).toContain('disabled=""');
   expect(html).not.toContain("plan.choose");
 });
+// 2026-12-22: the catalogue went from 1,499 to 1,899. A founder's own card has to
+// read what Stripe charges them, and nobody else's may.
+it("shows a founder the price they pay on their own plan, beside today's", () => {
+  const casa = { plan: "casa", monthly_price: 1899, list_price: 1899, order_fee: 0, max_tables: 50, max_staff: null } as PlanLimits;
+  const card = (founder: number | null, paid: number | null, current: "casa" | "servicio" = "casa") => renderToStaticMarkup(
+    <PlanTiers current={current} catalog={[casa]} currency="MXN" foundingNumber={founder} foundersTaken={3} subscribedPrice={paid} />);
+  expect(card(2, 1499)).toMatch(/1,499[\s\S]*<s>[^<]*1,899[\s\S]*plan\.foundingLocked/);
+  expect(card(null, null)).not.toContain("<s>");
+  expect(card(2, 699, "servicio")).not.toContain("699");
+  expect(card(2, 1499)).toContain("plan.noOrderFee");
+});

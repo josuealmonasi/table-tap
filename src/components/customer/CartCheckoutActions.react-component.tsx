@@ -10,6 +10,8 @@ interface CartCheckoutActionsProps {
   acceptingOrders: boolean;
   /** Caja: the order is taken at the register. */
   orderAtRegister: boolean;
+  /** On the waitlist: the list is kept for when they have a table. */
+  waiting?: boolean;
   canCheckout: boolean;
   loading: boolean;
   onCheckout: (payLater: boolean) => void;
@@ -29,6 +31,7 @@ export default function CartCheckoutActions({
   pay,
   acceptingOrders,
   orderAtRegister,
+  waiting = false,
   canCheckout,
   loading,
   onCheckout,
@@ -39,7 +42,7 @@ export default function CartCheckoutActions({
     <div className="tt-cart-actions">
       {orderAtRegister ? (
         <p className="tt-cart-register-note" role="status">
-          {t("cart.orderAtRegister")}
+          {t(waiting ? "waitlist.cartNote" : "cart.orderAtRegister")}
         </p>
       ) : (
         <>

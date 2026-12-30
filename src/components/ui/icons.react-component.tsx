@@ -68,6 +68,7 @@ import { X } from "@phosphor-icons/react/dist/ssr/X";
 import { Warning } from "@phosphor-icons/react/dist/ssr/Warning";
 import { Clock } from "@phosphor-icons/react/dist/ssr/Clock";
 import { Coins } from "@phosphor-icons/react/dist/ssr/Coins";
+import { Queue } from "@phosphor-icons/react/dist/ssr/Queue";
 import { Recycle } from "@phosphor-icons/react/dist/ssr/Recycle";
 import { NotePencil } from "@phosphor-icons/react/dist/ssr/NotePencil";
 import { CloudArrowUp } from "@phosphor-icons/react/dist/ssr/CloudArrowUp";
@@ -125,6 +126,8 @@ export const OrdersIcon = ClipboardText;
 export const AnalyticsIcon = ChartBar;
 export const CostsIcon = Coins;
 export const WasteIcon = Recycle;
+/** The line at the door. */
+export const WaitlistIcon = Queue;
 export const PromotionsIcon = Gift;
 /** The visit card: a stamp per visit. */
 export const LoyaltyIcon = Stamp;
@@ -170,6 +173,7 @@ export const NAV_ICONS = {
   Analytics: AnalyticsIcon,
   Costs: CostsIcon,
   Waste: WasteIcon,
+  Waitlist: WaitlistIcon,
   Promotions: PromotionsIcon,
   Loyalty: LoyaltyIcon,
   Table: TableIcon,

@@ -3,7 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import InvoiceDetail from "@/components/dashboard/facturas/InvoiceDetail.react-component";
 import { currentUser } from "@/lib/current-user";
 import { FACTURAS_PATH } from "@/lib/facturas-access";
-import { findInvoiceOrders, readInvoiceDetail, readInvoiceInbox, STATUSES } from "@/lib/facturas/reads";
+import { invoiceCandidates } from "@/lib/facturas/match";
+import { readInvoiceDetail, readInvoiceInbox, STATUSES } from "@/lib/facturas/reads";
 import { actingFacturasStaff, facturasStaffLimited } from "@/lib/facturas/staff";
 import { dateLocale } from "@/lib/format";
 import { messagesFor, translate } from "@/lib/i18n";
@@ -43,7 +44,7 @@ export default async function FacturasPage({ searchParams }: Props) {
   const query = canSearch
     ? (typeof params.codes === "string" ? params.codes : detail.request.folio ?? "").trim().slice(0, 180)
     : "";
-  const candidates = query ? await findInvoiceOrders(staff, query) : [];
+  const candidates = detail && query ? await invoiceCandidates(staff, detail.request.id, query) : [];
 
   return <div className="tt-dash">
     <div className="tt-facturas-shell">
@@ -69,6 +70,7 @@ export default async function FacturasPage({ searchParams }: Props) {
         </nav>
         <section className="tt-section tt-facturas-stack">
           <h2 id="invoice-requests">{t("facturasStaff.inbox")}</h2>
+          {staff.restaurant.factura_requests_enabled === false && <p className="tt-muted">{t("facturasStaff.intakeOff")}</p>}
           {inbox.requests.length ? <ul className="tt-facturas-list">
             {inbox.requests.map(row => <li key={row.id}>
               <Link className="tt-facturas-item" href={`${pageUrl}&request=${row.id}`} prefetch={false}>

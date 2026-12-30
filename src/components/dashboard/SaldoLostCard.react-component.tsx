@@ -11,13 +11,15 @@ import { SEP } from "@/lib/separator";
 
 interface SaldoLostCardProps {
   requests: SaldoCardRequest[];
+  /** The only owner or manager here: approves their own requests. */
+  alone: boolean;
   timeZone: string;
 }
 
 const PROOFS: SaldoProof[] = ["folio", "terminal", "code"];
 
 /** A lost card: find its balance, freeze it, and ask a second person for what comes next. */
-export default function SaldoLostCard({ requests, timeZone }: SaldoLostCardProps) {
+export default function SaldoLostCard({ requests, alone, timeZone }: SaldoLostCardProps) {
   const t = useT();
   const { locale } = useLocale();
   const router = useRouter();
@@ -55,7 +57,7 @@ export default function SaldoLostCard({ requests, timeZone }: SaldoLostCardProps
         <h3 className="tt-serif tt-m-0">{t("saldoLost.title")}</h3>
         <span className="tt-muted tt-text-12">{t("saldoLost.intro")}</span>
       </div>
-      <SaldoCardRequests requests={requests} when={when} />
+      <SaldoCardRequests requests={requests} alone={alone} when={when} />
       <form className="tt-saldo-spend" onSubmit={e => { e.preventDefault(); if (value.trim()) void find(); }}>
         <label className="tt-field" htmlFor="saldo-lost-proof">
           {t("saldoLost.proof")}
@@ -98,7 +100,7 @@ export default function SaldoLostCard({ requests, timeZone }: SaldoLostCardProps
         </div>
       )}
       {account && step && (
-        <SaldoLostCardDialog step={step} account={account}
+        <SaldoLostCardDialog step={step} account={account} alone={alone}
           onClose={changed => {
             setStep(null);
             if (changed) { void find(); router.refresh(); }

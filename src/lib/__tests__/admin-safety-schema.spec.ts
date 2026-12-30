@@ -158,9 +158,14 @@ const NOT_BOOKS: Record<string, string> = {
   waste_entries: "stock written off, not money collected or owed",
   restaurant_admin_notes: "the platform team's support notes, not money collected or owed",
   digest_staff_stops: "mailbox opt-outs for the daily digest",
+  weekly_report_preferences: "each person's own choice about the weekly email",
+  weekly_reports: "email delivery state for the weekly report",
   daily_digest_batches: "email delivery state for the daily digest",
   stock_email_recipients: "inventory mail contact addresses deleted with the restaurant",
   stock_email_sends: "inventory mail delivery bookkeeping deleted with the restaurant",
+  tip_splits: "how each shift's tips were shared; deleted with the restaurant",
+  tip_split_shifts: "which shifts a split covers; deleted with it",
+  tip_split_shares: "each person's part of a split; deleted with it",
   order_takers: "who rang each order, for the ticket; deleted with the restaurant",
   stock_email_deliveries: "accepted inventory mail addresses deleted with the restaurant",
   digest_recipients: "outside contact addresses for the daily digest; deleted with the restaurant (privacy notice)",
@@ -176,6 +181,8 @@ const NOT_BOOKS: Record<string, string> = {
   pickup_ready_jobs: "whether a pickup's ready email went out; no contact, deleted with the pickup",
   wallet_passes: "a card's wallet pass token hash, deleted with the card",
   wallet_registrations: "iPhones registered for a pass's updates, deleted with the pass",
+  restaurant_waitlist_settings: "the waitlist switch and its QR key, not money",
+  waitlist_entries: "who waits for a table, purged twelve hours later anyway",
   saldo_settings: "the saldo switch and its caps, not money; who changed them is in saldo_audit",
 };
 

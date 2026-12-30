@@ -1,7 +1,8 @@
-import { orderCodeRange, paymentCodeRange } from "@/lib/order-code";
+import { LEGACY_ORDER_CODE_LENGTH, ORDER_CODE_LENGTH, orderCodeHex, orderCodeRange, paymentCodeRange } from "@/lib/order-code";
 import { ordersForPaymentCode } from "@/lib/payment-code-orders";
 import { everyRow } from "@/lib/paged";
 import type { CfdiFileKind } from "./files";
+import { invoiceActorNames } from "./actors";
 import type { FacturasStaff } from "./staff";
 
 export const STATUSES = ["new", "in_progress", "issued", "rejected"] as const;
@@ -57,7 +58,8 @@ export async function readInvoiceInbox({ db, restaurant }: FacturasStaff, status
   return { requests: (data ?? []).slice(0, INBOX_SIZE), hasNext: (data?.length ?? 0) > INBOX_SIZE };
 }
 
-export async function readInvoiceDetail({ db, restaurant }: FacturasStaff, requestId: string) {
+export async function readInvoiceDetail(staff: FacturasStaff, requestId: string) {
+  const { db, restaurant } = staff;
   const { data: request, error } = await db.from("cfdi_requests").select(REQUEST_FIELDS)
     .eq("restaurant_id", restaurant.id).eq("id", requestId).maybeSingle<InvoiceRequest>();
   if (error) throw new Error("Could not read the invoice request");
@@ -74,10 +76,13 @@ export async function readInvoiceDetail({ db, restaurant }: FacturasStaff, reque
   ]);
   if (identity.error || claims.error || files.error) throw new Error("Could not read the invoice details");
   const ids = (claims.data ?? []).map(row => row.order_id);
-  const orders = ids.length === 0 ? [] : await readOrdersById(db, restaurant.id, ids);
+  const [orders, actors] = await Promise.all([
+    ids.length === 0 ? [] : readOrdersById(db, restaurant.id, ids),
+    invoiceActorNames(staff, events.map(event => event.actor)),
+  ]);
   // Open requests with a legacy upload need a new validation before issuance.
   const documents = (files.data ?? []).filter(file => request.status !== "in_progress" || file.object_key.split("/").length === 4);
-  return { request, identity: identity.data, orders, files: documents.map(file => file.kind), events };
+  return { request, identity: identity.data, orders, files: documents.map(file => file.kind), events, actors };
 }
 
 async function readOrdersById(db: FacturasStaff["db"], restaurantId: string, ids: string[]): Promise<InvoiceOrder[]> {
@@ -100,7 +105,9 @@ export async function findInvoiceOrders({ db, restaurant }: FacturasStaff, query
       if (error) throw new Error("Could not search invoice orders");
       return data ?? [];
     }
-    const order = orderCodeRange(code);
+    // A whole printed code only: one or two characters would list the month's sales.
+    const length = orderCodeHex(code)?.length ?? 0;
+    const order = length === LEGACY_ORDER_CODE_LENGTH || length >= ORDER_CODE_LENGTH ? orderCodeRange(code) : null;
     if (!order) return [];
     const { data, error } = await settledOrders().gte("id", order.from).lte("id", order.to).returns<InvoiceOrder[]>();
     if (error) throw new Error("Could not search invoice orders");

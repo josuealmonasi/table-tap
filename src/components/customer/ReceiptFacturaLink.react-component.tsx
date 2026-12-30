@@ -19,7 +19,9 @@ export default function ReceiptFacturaLink({ restaurantId, orderIds, paymentId }
     const manual = `/r/${restaurantId}/factura`;
     void requestReceipt({ orderIds: orderKey ? orderKey.split(",") : [], paymentId },
       { signal: controller.signal, factura: true }).then(({ data }) => {
-      if (!controller.signal.aborted) setHref(typeof data.facturaUrl === "string" ? data.facturaUrl : manual);
+      if (controller.signal.aborted) return;
+      // Null is the restaurant's answer: it takes invoice requests elsewhere.
+      setHref(data.facturaUrl === null ? undefined : typeof data.facturaUrl === "string" ? data.facturaUrl : manual);
     }).catch(() => {
       if (!controller.signal.aborted) setHref(manual);
     });

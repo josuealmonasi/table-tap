@@ -65,6 +65,8 @@ export interface PlanLimits {
    * (`restaurant_pickup_settings`, off by default).
    */
   allows_pickup?: boolean;
+  /** A waitlist at the door (`restaurant_waitlist_settings`, off by default). */
+  allows_waitlist?: boolean;
   /**
    * Saldo: a prepaid balance on the loyalty card, spent only here. Servicio,
    * Casa and Grupo. Off until the owner switches it on (`saldo_settings`).
@@ -92,6 +94,7 @@ export type PlanFeature =
   | "openAccounts"
   | "costs"
   | "pickup"
+  | "waitlist"
   | "saldo";
 
 const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
@@ -110,6 +113,7 @@ const FEATURE_COLUMN: Record<PlanFeature, keyof PlanLimits> = {
   openAccounts: "allows_open_accounts",
   costs: "allows_costs",
   pickup: "allows_pickup",
+  waitlist: "allows_waitlist",
   saldo: "allows_saldo",
 };
 

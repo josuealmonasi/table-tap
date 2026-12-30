@@ -42,8 +42,8 @@ const CATALOG: PlanLimits[] = [
   {
     plan: "servicio",
     rank: 1,
-    monthly_price: 699,
-    order_fee: 1.5,
+    monthly_price: 899,
+    order_fee: 0,
     max_tables: 25,
     max_staff: 10,
     max_menus: 3,
@@ -56,8 +56,8 @@ const CATALOG: PlanLimits[] = [
   {
     plan: "casa",
     rank: 2,
-    monthly_price: 1499,
-    order_fee: 0.75,
+    monthly_price: 1899,
+    order_fee: 0,
     max_tables: null,
     max_staff: null,
     max_menus: null,
@@ -72,6 +72,8 @@ const CATALOG: PlanLimits[] = [
 const carta = CATALOG[0];
 const servicio = CATALOG[1];
 const casa = CATALOG[2];
+// No paid tier charges per order now; the arithmetic still has to hold for one that did.
+const paidFee: PlanLimits = { ...servicio, order_fee: 1.5 };
 
 describe("what a tier includes", () => {
   it("keeps dine-in behind the paid tiers", () => {
@@ -119,22 +121,21 @@ describe("billing health", () => {
 });
 
 describe("the platform's cut", () => {
-  it("is the tier's flat fee on an ordinary order", () => {
+  it("is Carta's flat fee on an ordinary order, and nothing on a paid tier", () => {
     const table = 30_000; // MX$300
     expect(orderFeeCents(carta, table)).toBe(300);
-    expect(orderFeeCents(servicio, table)).toBe(150);
-    expect(orderFeeCents(casa, table)).toBe(75);
+    expect(orderFeeCents(servicio, table)).toBe(0);
+    expect(orderFeeCents(casa, table)).toBe(0);
   });
 
   it("never takes more than a twentieth of a small order", () => {
     // MX$3 off a MX$20 coffee is a share of the coffee, not a fee.
     expect(orderFeeCents(carta, 2000)).toBe(100);
     expect(orderFeeCents(carta, 500)).toBe(25);
-    // The full fee from MX$60 on Carta, MX$30 on Servicio, MX$15 on Casa.
+    // The full fee from MX$60 on Carta.
     expect(orderFeeCents(carta, 6000)).toBe(300);
     expect(orderFeeCents(carta, 5999)).toBe(299);
-    expect(orderFeeCents(servicio, 3000)).toBe(150);
-    expect(orderFeeCents(casa, 1500)).toBe(75);
+    expect(orderFeeCents(paidFee, 3000)).toBe(150);
   });
 
   it("is capped on the food, so a tip can't raise what we take", () => {
@@ -147,9 +148,9 @@ describe("the platform's cut", () => {
   });
 
   it("charges nothing when the tier includes it, or when there is nothing to charge", () => {
-    expect(orderFeeCents({ ...casa, order_fee: 0 }, 30_000)).toBe(0);
-    expect(orderFeeCents(casa, 0)).toBe(0);
-    expect(orderFeeCents(casa, -100)).toBe(0);
+    expect(orderFeeCents(casa, 30_000)).toBe(0);
+    expect(orderFeeCents(carta, 0)).toBe(0);
+    expect(orderFeeCents(carta, -100)).toBe(0);
   });
 });
 
@@ -190,7 +191,7 @@ describe("what to offer next", () => {
 });
 
 describe("the monthly ceiling on our own fee", () => {
-  const capped = { ...servicio, fee_cap: 600 };
+  const capped = { ...paidFee, fee_cap: 600 };
   const table = 30_000; // MX$300
 
   it("charges the flat fee while there is room under it", () => {
@@ -209,17 +210,15 @@ describe("the monthly ceiling on our own fee", () => {
   });
 
   it("keeps charging where a tier has no ceiling", () => {
-    expect(orderFeeCents({ ...servicio, fee_cap: null }, table, 999_999)).toBe(150);
+    expect(orderFeeCents({ ...paidFee, fee_cap: null }, table, 999_999)).toBe(150);
   });
 
   it("never lets the free tier outprice a paid one", () => {
     // Carta was uncapped at MX$3 an order, which made the FREE tier the most
-    // expensive plan we sold: a thousand orders billed MX$3,000, against a
-    // Servicio ceiling of MX$1,749 and a Casa ceiling of MX$2,399. The
-    // restaurant paying it had thirty dishes and no tables. A free tier that
-    // punishes the restaurants doing well on it loses them instead of
-    // converting them, so its ceiling is one Servicio subscription: past that
-    // they are paying Servicio money and should simply be sold Servicio.
+    // expensive plan we sold: a thousand orders billed MX$3,000, more than any
+    // subscription. The restaurant paying it had thirty dishes and no tables.
+    // A free tier that punishes the restaurants doing well on it loses them
+    // instead of converting them, so its ceiling stays under Servicio's price.
     const month = (limits: PlanLimits, orders: number): number => {
       let taken = 0;
       for (let i = 0; i < orders; i++) taken += orderFeeCents(limits, 30_000, taken);
@@ -228,7 +227,7 @@ describe("the monthly ceiling on our own fee", () => {
     const busy = 1000;
     expect(month(carta, busy)).toBeLessThanOrEqual(69_900);
     // And below what a Servicio restaurant pays all in, at the same volume.
-    expect(month(carta, busy)).toBeLessThan(69_900 + month(servicio, busy));
+    expect(month(carta, busy)).toBeLessThan(servicio.monthly_price * 100 + month(servicio, busy));
   });
 });
 

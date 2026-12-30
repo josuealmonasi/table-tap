@@ -1,3 +1,34 @@
+-- Waitlist.
+drop view if exists weekly_reports_due;
+drop view if exists weekly_report_candidates;
+drop view if exists weekly_report_recipients;
+drop table if exists weekly_reports cascade;
+drop table if exists weekly_report_preferences cascade;
+drop table if exists waitlist_entries cascade;
+drop table if exists restaurant_waitlist_settings cascade;
+drop function if exists public.weekly_reports_work_v1();
+drop function if exists public.queue_weekly_reports_v1();
+drop function if exists public.claim_weekly_report_v1(uuid);
+drop function if exists public.finish_weekly_report_v1(uuid, int, text, text);
+drop function if exists public.set_weekly_report_v1(uuid, uuid, boolean);
+drop function if exists public.weekly_regulars_v1(uuid, date, date);
+drop function if exists public.waitlist_open_v1(uuid);
+drop function if exists public.waitlist_key_v1(uuid, timestamptz);
+drop function if exists public.waitlist_table_busy_v1(uuid, uuid);
+drop function if exists public.join_waitlist_v1(uuid, text, text, int, text, text);
+drop function if exists public.read_waitlist_phone_v1(uuid, text);
+drop function if exists public.waitlist_board_v1(uuid);
+drop function if exists public.place_waitlist_v1(uuid, uuid, uuid, boolean, text);
+drop function if exists public.close_waitlist_v1(uuid, text, uuid, text, text);
+drop function if exists public.purge_waitlist_v1();
+-- Tip split: who got what of a shift's tips.
+drop table if exists tip_split_shares cascade;
+drop table if exists tip_split_shifts cascade;
+drop table if exists tip_splits cascade;
+drop function if exists public.save_tip_split_v1(uuid, uuid[], text, uuid, text, text, jsonb, bigint, uuid, uuid);
+drop function if exists public.tip_groups_v1(uuid, timestamptz);
+drop function if exists public.tip_pools_v1(uuid, uuid[]);
+drop function if exists public.tip_pool_v1(uuid, uuid);
 -- Saldo, PR 5c: disputes of a top-up, and refunds made in Stripe's dashboard.
 drop table if exists saldo_card_requests cascade;
 drop function if exists public.saldo_decide_card_request_v1(uuid, uuid, uuid, boolean);
@@ -113,6 +144,7 @@ drop function if exists public.saldo_balance_v1(uuid, uuid);
 drop function if exists public.saldo_check_credential_v1(public.saldo_accounts, text);
 drop function if exists public.saldo_entry_result_v1(public.saldo_entries, boolean);
 drop function if exists public.saldo_check_key_v1(text);
+drop function if exists public.saldo_sole_owner_v1(uuid, uuid);
 drop function if exists public.saldo_staff_role_v1(uuid, uuid, text[]);
 drop function if exists public.saldo_available_v1(uuid);
 drop function if exists public.saldo_block_delete_v1();
@@ -445,6 +477,10 @@ drop trigger if exists loyalty_card_digest on public.loyalty_cards;
 -- Dropping the cards also drops their per-card stop-token index.
 drop table if exists loyalty_cards       cascade;
 drop table if exists loyalty_programs    cascade;
+drop function if exists public.claim_kitchen_print_v1(uuid, uuid);
+drop function if exists public.claim_kitchen_print_v2(uuid, uuid, text);
+drop function if exists public.record_print_failure_v2(uuid, uuid, text);
+drop function if exists public.issue_print_token_v1(uuid, uuid, text);
 drop function if exists public.record_print_failure_v1(uuid, uuid);
 drop function if exists public.rearm_kitchen_print_v2(uuid, uuid);
 drop function if exists public.rearm_kitchen_print_v1(uuid, uuid) cascade;

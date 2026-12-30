@@ -56,6 +56,8 @@ interface CartScreenProps {
    * cashier, and offers no button that would be refused.
    */
   orderAtRegister?: boolean;
+  /** On the waitlist: ordering opens at their table. */
+  waiting?: boolean;
   onChangeNote: (note: string) => void;
   /** Counter orders only — the name the cashier calls out. */
   customerName?: string;
@@ -109,6 +111,7 @@ export default function CartScreen({
   loading,
   canCheckout,
   orderAtRegister = false,
+  waiting = false,
   onChangeNote,
   customerName = "",
   onChangeName,
@@ -303,6 +306,7 @@ export default function CartScreen({
               pay={pay}
               acceptingOrders={restaurant.accepting_orders}
               orderAtRegister={orderAtRegister}
+              waiting={waiting}
               canCheckout={ready}
               loading={loading}
               onCheckout={onCheckout}

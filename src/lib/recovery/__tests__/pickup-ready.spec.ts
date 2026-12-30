@@ -18,6 +18,7 @@ function fakeDb(claimed: ClaimedPickupNotice[]) {
     if (name === "claim_pickup_ready_jobs_v1") return { data: claimed, error: null };
     if (name === "finish_pickup_ready_job_v1") return { data: "ok", error: null };
     if (name === "purge_pickup_contacts_v1") return { data: 0, error: null };
+    if (name === "purge_waitlist_v1") return { data: 0, error: null };
     throw new Error(`unexpected rpc ${name}`);
   });
   const q = { select: () => q, in: () => q, order: () => q,
@@ -92,6 +93,7 @@ describe("pickup ready worker", () => {
     await result;
     expect(db.rpc).not.toHaveBeenCalledWith("claim_pickup_ready_jobs_v1", expect.anything());
     expect(db.rpc).toHaveBeenCalledWith("purge_pickup_contacts_v1");
+    expect(db.rpc).toHaveBeenCalledWith("purge_waitlist_v1");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

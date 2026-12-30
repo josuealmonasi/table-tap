@@ -8,15 +8,19 @@ export interface CardSaldo {
   frozen: boolean;
   /** A new top-up would be accepted here now. */
   canTopUp: boolean;
-  /** The receipt number staff ask for if the card is lost. */
+  /** The receipt number staff ask for if the card is lost; only just after the top-up. */
   lastTopup: { folio: number; amountCents: number } | null;
 }
 
+/** Time to write the number down, and too short for whoever finds the card later. */
+const FOLIO_SHOWN_MS = 60 * 60_000;
+
 /**
  * Null where there is nothing to show: no balance, and no way to make one. A
- * balance outlives the switch, so it shows with Saldo off. Once the account is
- * frozen the receipt number is kept back: whoever holds a lost card must not
- * learn from it what proves the balance is theirs.
+ * balance outlives the switch, so it shows with Saldo off. The receipt number
+ * proves whose the balance is once a card is lost, so the card shows it for an
+ * hour after the top-up and never once frozen: whoever finds the card must not
+ * read on it the proof that it is theirs.
  */
 export async function cardSaldo(db: SaldoDb, restaurantId: string, cardId: string): Promise<CardSaldo | null> {
   const [available, venue, account] = await Promise.all([
@@ -31,12 +35,13 @@ export async function cardSaldo(db: SaldoDb, restaurantId: string, cardId: strin
   const frozen = account.data.status === "frozen";
   const [balance, last] = await Promise.all([
     readBalance(db, restaurantId, account.data.id),
-    db.from("saldo_fundings").select("folio, amount_cents").eq("restaurant_id", restaurantId).eq("account_id", account.data.id)
+    db.from("saldo_fundings").select("folio, amount_cents, credited_at").eq("restaurant_id", restaurantId).eq("account_id", account.data.id)
       .eq("status", "credited").order("credited_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   if (!balance.ok || last.error) throw new Error("Could not read the card's balance");
+  const fresh = last.data !== null && Date.now() - Date.parse(last.data.credited_at as string) < FOLIO_SHOWN_MS;
   return {
     availableCents: Number(balance.data.available_cents), frozen, canTopUp: available && takesCards && !frozen,
-    lastTopup: last.data && !frozen ? { folio: Number(last.data.folio), amountCents: Number(last.data.amount_cents) } : null,
+    lastTopup: last.data && fresh && !frozen ? { folio: Number(last.data.folio), amountCents: Number(last.data.amount_cents) } : null,
   };
 }

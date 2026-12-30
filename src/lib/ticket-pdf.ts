@@ -41,6 +41,8 @@ export interface TicketPlace {
   logo?: Buffer | null;
   /** The owner's typeface (ticket-font-ids.ts); Archivo when unset. */
   font?: string | null;
+  /** False when the restaurant takes invoice requests elsewhere: the ticket has no link. */
+  facturaRequests?: boolean;
 }
 
 export interface TicketLoyalty {

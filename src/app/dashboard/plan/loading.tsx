@@ -12,11 +12,11 @@ import Breadcrumb from "@/components/layout/Breadcrumb.react-component";
 // order: Carta, Caja, Servicio, Casa, Grupo. Change a tier's flags and this
 // moves with it.
 const TIER_SHAPES = [
-  { lines: 2, button: false },
-  { lines: 7, button: true },
-  { lines: 7, button: true },
-  { lines: 10, button: true },
-  { lines: 10, button: false },
+  { lines: 3, button: false },
+  { lines: 8, button: true },
+  { lines: 9, button: true },
+  { lines: 13, button: true },
+  { lines: 13, button: false },
 ];
 
 export default function PlanLoading() {
@@ -39,7 +39,10 @@ export default function PlanLoading() {
           </div>
           <div className="tt-plan-now">
             <Skeleton width={110} height={28} />
-            <Skeleton width={104} height={26} />
+            <div>
+              <Skeleton width={104} height={26} />
+              <Skeleton width={72} height={16} />
+            </div>
           </div>
           <div className="tt-plan-state">
             <Skeleton width={150} height={16} />
@@ -83,7 +86,11 @@ export default function PlanLoading() {
                 <div className="tt-tier-head">
                   <Skeleton width={82} height={21} />
                 </div>
-                <Skeleton width={112} height={26} />
+                {/* Every paid tier says its IVA is included, under the price. */}
+                <div>
+                  <Skeleton width={112} height={26} />
+                  {i > 0 && <Skeleton width={72} height={16} />}
+                </div>
                 <Skeleton width={128} height={15} />
                 <div className="tt-tier-list">
                   {Array.from({ length: shape.lines }).map((_, j) => (

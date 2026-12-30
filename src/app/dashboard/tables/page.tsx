@@ -1,5 +1,5 @@
 import { unwrap } from "@/lib/ordering-data";
-import { headers } from "next/headers";
+import { pageOrigin } from "@/lib/page-origin";
 import { createClient } from "@/lib/supabase/server";
 import { requireManager } from "@/lib/page-guard";
 import { qrSvg } from "@/lib/qr";
@@ -38,11 +38,7 @@ export default async function TablesPage() {
   const tableList = (tables as (RestaurantTable & { qr_key?: string | null })[]) ?? [];
 
   // Absolute base URL so scanned QRs reach the deployed site (dev: localhost).
-  const h = await headers();
-  const host = h.get("host") ?? "localhost:3000";
-  const proto =
-    h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  const origin = `${proto}://${host}`;
+  const origin = await pageOrigin();
 
   const fastFoodUrl = `${origin}/r/${r.id}`;
   const fastFood = { url: fastFoodUrl, svg: await qrSvg(fastFoodUrl) };

@@ -10213,3 +10213,45 @@ which is safe. But a retry turned away before the server looked for the first on
 press sent a new top-up on top of one that may have gone through. Now only a
 refusal given after that look-up ends the retry. Found in review, with Saldo off
 everywhere. Caught by `saldo-load.react-component.spec.tsx`.
+
+## Kitchen paper for an order nobody had paid for (2026-12-20)
+
+"Print in kitchen" refused a cancelled order but accepted a card checkout still
+waiting for its payment, so the kitchen could cook it. A cancellation saved just
+after the printer read the order still came out, because the read and the claim
+were separate steps. And a printer's confirmations shared its polling allowance:
+one turned away left a printed ticket in the queue, to print again. Reprinting,
+offering and claiming now refuse both states, the claim under the order's lock
+(`claim_kitchen_print_v1`), and confirmations have an allowance of their own.
+Found by a review on 2026-12-01 whose findings were never picked up. Caught by
+`cloudprnt-delivery.spec.ts` and the `pnpm sql` case
+`kitchen_paper_needs_a_live_paid_for_order`.
+
+## An invoice fix that was written and never shipped (2026-12-20)
+
+The last review of Facturas before launch listed faults whose fix was committed
+in a temporary folder, and the folder was cleared before anyone pushed it. The
+accountant's search accepted part of a code, so `ORD-3` listed unrelated sales,
+and the page carried the orders' ids, which also open a customer's receipt and
+tracker. Typed requests shared the signed tickets' allowance and could use it
+up. And a MX$0 order, or a purchase paid across two months, was told one thing
+on opening the link and another on sending the form. Caught by
+`cfdi-staff.react-component.spec.tsx`, `cfdi-requests.spec.ts` and
+`cfdi-resolve.spec.ts`.
+
+## Six small faults that had been written down and left (2026-12-27)
+
+Reviews had listed these as low and nobody had fixed them. Two printers on one
+link that asked at the same moment both printed the ticket: a copy now belongs to
+the printer that fetched it. A manager removed while asking for a new printer
+link could be left holding the only live one: the role is read again under the
+lock the removal takes. A top-up whose answer was lost, then refused for a reason
+that would not go away, locked the till's dialog until a reload: it can now be
+closed, saying to check the balance first. The card's page always showed the
+receipt number that proves whose a lost card is, to whoever had found it: now for
+one hour after the top-up. And an owner with no other owner or manager could
+freeze a lost card but never replace it. Caught by `cloudprnt-delivery.spec.ts`,
+`saldo-load.react-component.spec.tsx`, `card-balance.spec.ts` and the `pnpm sql`
+cases `kitchen_paper_belongs_to_the_printer_that_took_it`,
+`a_removed_manager_gets_no_printer_link` and
+`saldo_lost_card_a_lone_owner_decides_alone`.
