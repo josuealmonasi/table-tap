@@ -19,6 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const description = translate(m, "landing.metaDescription");
   return {
     title, description, metadataBase: new URL(SITE_URL), alternates: { canonical: "/" },
+    icons: { icon: "/icons/icon-192.png" }, twitter: { card: "summary_large_image" },
     openGraph: { title, description, url: "/", siteName: "TableTap", type: "website", images: [{ url: "/start/share.jpg", width: 1200, height: 630 }] },
   };
 }
