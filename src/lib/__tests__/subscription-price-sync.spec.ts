@@ -102,3 +102,16 @@ it("restores the mapped tier after the Price is registered", async () => {
     expect.objectContaining({ plan: "servicio", plan_status: "active", subscription_sync_revision: 2 }),
   ]);
 });
+
+it("stores a yearly charge as yearly, and honours the founding price when the last place was lost", async () => {
+  retrieve.mockResolvedValue({ ...subscription, items: { data: [{ price: { id: "price_casa", unit_amount: 1499000, recurring: { interval: "year", interval_count: 1 } } }] } });
+  readPrice.mockImplementation((table: string) => ({ data: table === "plan_limits" ? { monthly_price: 1499 } : { plan: "casa" }, error: null }));
+  claimFounder.mockResolvedValueOnce({ data: null, error: null });
+  await applySubscription(subscription);
+  expect(patches[0]).toMatchObject({ plan: "casa", subscribed_price: 14990, subscribed_interval: "year" });
+  expect(claimFounder).toHaveBeenCalledTimes(2);
+});
+it("stores a monthly charge as monthly", async () => {
+  await applySubscription(subscription);
+  expect(patches[0]).toMatchObject({ subscribed_price: 1499, subscribed_interval: "month" });
+});

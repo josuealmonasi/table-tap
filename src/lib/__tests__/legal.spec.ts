@@ -108,16 +108,17 @@ describe("the text and the version cannot drift apart", () => {
   // 2026-12-28: the waitlist asks a diner for a name and how many they are,
   // kept twelve hours. A new collection, so every restaurant is asked again.
   // 2026-12-29: a weekly summary emailed to the owner, and to managers who ask.
+  // 2026-12-30: plans can be paid by the year, up front and renewing yearly.
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-29",
-      text: "267c19b2c8edf333",
+      version: "2026-12-30",
+      text: "da51be44f4181046",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-29",
+      version: "2026-12-30",
       text: "0eb2f40073633412",
     });
   });

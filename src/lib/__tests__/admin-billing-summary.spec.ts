@@ -25,6 +25,11 @@ describe("how a restaurant pays, as the admin list says it", () => {
     expect(s.text).toMatch(/^Stripe · .*1,899.*\/mes · renueva el 12 dic/);
   });
 
+  it("a yearly subscription: a price a year, not a month", () => {
+    const s = line({ stripe_subscription_id: "sub_1", subscribed_price: 14990, subscribed_interval: "year", plan_period_ends_at: "2027-12-12T18:00:00Z" });
+    expect(s.text).toMatch(/^Stripe · .*14,990.*\/año · renueva el 12 dic/);
+  });
+
   it("a cancelled subscription still running: the day it ends, as a warning", () => {
     expect(line({ stripe_subscription_id: "sub_1", subscribed_price: 1899, plan_ends_at: "2026-12-12T18:00:00Z" }))
       .toEqual({ text: "Stripe · cancelado, activo hasta el 12 dic", tone: "warn" });

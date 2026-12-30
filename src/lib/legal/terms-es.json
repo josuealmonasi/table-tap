@@ -22,8 +22,9 @@
       "paragraphs": [
         "Los planes, sus límites y sus precios están publicados en el panel, en la sección Plan. Ahí aparecen en todo momento el precio vigente y, en el plan que la tiene, la comisión por pedido pagado con tarjeta y su tope mensual.",
         "Comisión por pedido: únicamente el plan gratuito, Carta, paga a TableTap una comisión por cada pedido pagado con tarjeta a través de la plataforma. Los planes de paga no pagan comisión por pedido a TableTap. La comisión que Stripe cobra por procesar cada pago es independiente y aplica en todos los planes que reciben pagos en línea.",
+        "Los planes de paga pueden contratarse por mes o por año. El pago anual equivale a diez mensualidades del precio vigente, cubre doce meses, se cobra en una sola exhibición por adelantado y se renueva cada año, salvo que cancele antes de la fecha de renovación. El precio anual se muestra antes de contratar.",
         "Los precios pueden modificarse. Si cambia el precio de su plan, se le notificará por correo electrónico con al menos 30 días naturales de anticipación, y el cambio surtirá efecto hasta su siguiente periodo de facturación. Si no está de acuerdo, podrá cancelar antes de esa fecha sin penalización alguna. Lo anterior no aplica a los precios de fundador, que no se incrementan.",
-        "Precio de fundador: los primeros restaurantes que contratan un plan de paga conservan el precio con el que ingresaron mientras mantengan ese plan, aun cuando posteriormente se incrementen los precios de lista. Si cambia de plan, o si cancela y contrata nuevamente, aplicará el precio vigente en ese momento. El panel indica si su restaurante cuenta con este beneficio.",
+        "Precio de fundador: los primeros restaurantes que contratan un plan de paga conservan el precio con el que ingresaron mientras mantengan ese plan, ya sea que lo paguen por mes o por año, aun cuando posteriormente se incrementen los precios de lista. Si cambia de plan, o si cancela y contrata nuevamente, aplicará el precio vigente en ese momento. El panel indica si su restaurante cuenta con este beneficio.",
         "Los precios de los planes y la comisión por pedido de TableTap están expresados en pesos mexicanos e incluyen el Impuesto al Valor Agregado (IVA). Las comisiones que cobra Stripe son independientes y se rigen por sus propias tarifas.",
         "La caja del mostrador está incluida únicamente en los planes de pago. Al no procesarse esos cobros a través de nuestra plataforma, no generan comisión por pedido y su costo está cubierto por la suscripción."
       ]
@@ -39,8 +40,9 @@
     {
       "title": "5. Cobros, cancelación y devoluciones",
       "paragraphs": [
-        "La suscripción se cobra por adelantado cada mes. En el plan Carta, la comisión por pedido se genera sobre los pedidos pagados con tarjeta a través de la plataforma, con el tope mensual publicado en el plan.",
+        "La suscripción se cobra por adelantado, cada mes o cada año según la forma de pago que elija. En el plan Carta, la comisión por pedido se genera sobre los pedidos pagados con tarjeta a través de la plataforma, con el tope mensual publicado en el plan.",
         "Puede cancelar en cualquier momento desde la sección Plan. La cancelación surte efecto al concluir el periodo ya pagado: el servicio se conserva hasta esa fecha y posteriormente el restaurante pasa al plan gratuito.",
+        "Si cambia de plan o de forma de pago, la parte no utilizada del periodo ya pagado se descuenta del nuevo cobro. Si queda un saldo a su favor, se aplica a sus siguientes cobros.",
         "Los periodos ya pagados no son reembolsables, salvo que la legislación aplicable lo exija o que el cobro se haya originado en un error nuestro, supuesto en el cual será corregido.",
         "Si un cobro no se completa, se le notificará y se reintentará. De no resolverse, el panel podrá quedar en modo de solo lectura. El menú de sus comensales continuará operando: no se interrumpe el servicio a las personas que se encuentran en su restaurante por una controversia de cobranza con usted."
       ]

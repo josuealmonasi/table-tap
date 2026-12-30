@@ -121,7 +121,7 @@ it("sends the new price to an owner without a subscription", async () => {
 
 it("writes both languages and escapes the plan link in HTML", async () => {
   const { priceNoticeMail } = await import("../price-notice-mail");
-  const input = { current: 699, next: 900, effectiveAt: "2027-01-01T06:00:00Z", link: "https://tabletap.shop/dashboard/plan?a=1&b=2" };
+  const input = { current: 699, next: 900, interval: "month" as const, effectiveAt: "2027-01-01T06:00:00Z", link: "https://tabletap.shop/dashboard/plan?a=1&b=2" };
   const es = priceNoticeMail(input); const en = priceNoticeMail(input, "en");
   expect(es.text).toContain("primera factura"); expect(en.text).toContain("first bill");
   for (const mail of [es, en]) {
@@ -134,4 +134,12 @@ it("bounds the provider call within the recovery deadline", async () => {
   const { recoverPriceNotices } = await import("../price-notices");
   const f = fixture(1); await recoverPriceNotices(f.context);
   expect(send.mock.calls[0][0].signal).toBeInstanceOf(AbortSignal);
+});
+
+it("tells a yearly subscriber the yearly amounts", async () => {
+  const { recoverPriceNotices } = await import("../price-notices");
+  const f = fixture(1);
+  f.client.subscriptions.retrieve.mockResolvedValue({ items: { data: [{ price: { unit_amount: 699000, currency: "mxn", recurring: { interval: "year", interval_count: 1 } } }] } });
+  expect(await recoverPriceNotices(f.context)).toMatchObject({ done: 1, failed: 0 });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/precio anual actual es [^ ]*6,990[\s\S]*9,000/) }));
 });

@@ -608,7 +608,8 @@ dishes on a bill the restaurant has just cancelled.
 
   | | Carta | Caja | Servicio | Casa | Grupo |
   |---|---|---|---|---|---|
-  | Month | free | MX$399 | MX$899 | MX$1,899 | from MX$3,499 (soon) |
+  | Month | free | MX$299 | MX$899 | MX$1,499 | from MX$3,499 (soon) |
+  | Year (ten months) | — | MX$2,990 | MX$8,990 | MX$14,990 | — |
   | Per card order / monthly ceiling | MX$3 / MX$699 | — | — | — | — |
   | Tables · staff · menus · dishes | 0 · 2 · 1 · 30 | 0 · 5 · 3 · ∞ | 15 · 10 · 3 · ∞ | 50 · ∞ · ∞ · ∞ | ∞ |
 
@@ -617,12 +618,23 @@ dishes on a bill the restaurant has just cancelled.
   the plan screen and the price-change email say "IVA incluido", and clause 3
   of the terms says the same; it used to say taxes were not included.
 
+  On 2026-12-30 the owner lowered Caja (was MX$399) and Casa (was MX$1,899)
+  after comparing prices in Mexico, and added paying by the year. A year is ten
+  months of the same price (`src/lib/plan-interval.ts`), charged up front and
+  renewing yearly. The Plan screen offers both; an emailed tier link and the
+  admin's own moves stay monthly. A founder's year is ten of the months they
+  already pay, because it is the same plan. Changing plan or interval credits
+  the unused time through Stripe, and the screen asks first, since the saved
+  card is charged at once. `restaurants.subscribed_interval` says which one
+  Stripe bills. An announced price change is emailed and scheduled in the
+  subscriber's own interval, from their first renewal after the notice.
+
   The per-order fee never exceeds 5% of the order. Each tier carries one
   line on its card (`plan.desc.*`, es/en), the table count read from the row
   through `planDescription` so a changed limit cannot leave the copy behind
   (`plan-description.spec.ts`). The first seed in `schema.sql` still says 25
   tables for Servicio; a later update sets the 15 production has.
-- **Plans** (`plan_limits`): `carta` free, `caja` MX$399, `servicio`, `casa`,
+- **Plans** (`plan_limits`): `carta` free, `caja` MX$299, `servicio`, `casa`,
   `grupo`. Each row carries the ceilings (tables, staff, menus, items) and the
   feature flags: dine-in, menu schedules, deferred payment, promotions,
   coupons, staff discounts, inventory, the counter till, waiter service, the

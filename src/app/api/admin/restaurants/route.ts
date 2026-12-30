@@ -108,7 +108,7 @@ async function movePlan(req: NextRequest, audit: AdminAuditContext) {
     audit.resultFacts.canceled_subscriptions = answer.canceledSubscriptions.join(",");
   }
   const { data: billingState, error } = await db.from("restaurants")
-    .select("plan, plan_status, stripe_subscription_id, subscribed_price, trial_ends_at, plan_ends_at, plan_period_ends_at, suspended_at, suspended_reason, closing_at")
+    .select("plan, plan_status, stripe_subscription_id, subscribed_price, subscribed_interval, trial_ends_at, plan_ends_at, plan_period_ends_at, suspended_at, suspended_reason, closing_at")
     .eq("id", body.id).maybeSingle();
   if (error) console.error("admin plan status read failed", body.id, error.message);
   return NextResponse.json({ ...answer, billingState });

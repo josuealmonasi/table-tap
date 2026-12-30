@@ -90,6 +90,13 @@ it("prices each plan from the rows it is given", () => {
   expect([...host.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(["/signup", "/signup"]);
 });
 
+it("offers the year as ten months, and only on the plans that cost something", () => {
+  render(<PlanPrices t={t} plans={[plan({ plan: "carta", monthly_price: 0, order_fee: 3 }), plan({ monthly_price: 899 })]} foundersTaken={3} />);
+  const [carta, servicio] = [...host.querySelectorAll(".tt-tier")].map(card => card.textContent ?? "");
+  expect(servicio).toMatch(/8,990[^ ]* al año: 2 meses gratis/);
+  expect(carta).not.toContain("al año");
+});
+
 it("keeps the plan that is not on sale out of the price list", () => {
   expect(page).toContain('plan.plan !== "grupo"');
 });

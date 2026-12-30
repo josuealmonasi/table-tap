@@ -13,6 +13,7 @@ import PlanUsage, { type PlanUsageCounts } from "./PlanUsage.react-component";
 import PlanTiers from "./PlanTiers.react-component";
 import PlanDocuments from "./PlanDocuments.react-component";
 import { planDescription } from "@/lib/plan-description";
+import type { BillingInterval } from "@/lib/plan-interval";
 
 /** The tone of the status line: neutral while healthy, loud when money stopped. */
 const TONE: Record<PlanStatus, string> = {
@@ -33,6 +34,8 @@ export default function PlanPanel({
   foundingNumber,
   foundersTaken,
   subscribedPrice,
+  subscribedInterval,
+  hasSubscription,
 }: {
   plan: RestaurantPlan;
   catalog: PlanLimits[];
@@ -49,6 +52,9 @@ export default function PlanPanel({
   foundersTaken: number;
   /** What Stripe charges them, once there is a subscription. */
   subscribedPrice: number | null;
+  subscribedInterval: BillingInterval;
+  /** Stripe is billing them now. */
+  hasSubscription: boolean;
 }) {
   // What this restaurant pays. It falls back to the catalogue price only while
   // there is no subscription — during the free trial, for instance.
@@ -147,7 +153,7 @@ export default function PlanPanel({
               </strong>
               {paidPrice > 0 && (
                 <>
-                  <span>{t("plan.perMonth")}</span>
+                  <span>{t(subscribedPrice !== null && subscribedInterval === "year" ? "plan.perYear" : "plan.perMonth")}</span>
                   <span className="tt-tier-vat">{t("plan.vatIncluded")}</span>
                 </>
               )}
@@ -218,6 +224,8 @@ export default function PlanPanel({
           foundingNumber={foundingNumber}
           foundersTaken={foundersTaken}
           subscribedPrice={subscribedPrice}
+          subscribedInterval={subscribedInterval}
+          hasSubscription={hasSubscription}
         />
         <PlanDocuments acceptedVersion={acceptedVersion} acceptedAt={acceptedAt} />
       </div>

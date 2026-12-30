@@ -6,7 +6,10 @@ import { isSelfServe } from "@/lib/billing";
 import { can, launchSaving, planLabel, type PlanLimits, type PlanName } from "@/lib/plan";
 import { useT } from "@/lib/i18n/context";
 import { useToast } from "@/components/ui/Toast.react-component";
+import { useConfirm } from "@/components/ui/ConfirmDialog.react-component";
 import { currentPrice, foundingOpen, slotsLeft } from "@/lib/founding";
+import { intervalPrice, monthlyOffer, YEAR_IN_MONTHS, type BillingInterval, type OwnSubscription } from "@/lib/plan-interval";
+import IntervalChoice from "./IntervalChoice.react-component";
 import { CheckIcon } from "@/components/ui/icons.react-component";
 import { planDescription } from "@/lib/plan-description";
 import { planIncludes } from "@/lib/plan-includes";
@@ -26,6 +29,8 @@ export default function PlanTiers({
   foundingNumber,
   foundersTaken,
   subscribedPrice = null,
+  subscribedInterval = "month",
+  hasSubscription = false,
 }: {
   catalog: PlanLimits[];
   current: PlanName;
@@ -35,23 +40,48 @@ export default function PlanTiers({
   foundersTaken: number;
   /** What Stripe charges them on their own plan, once there is a subscription. */
   subscribedPrice?: number | null;
+  subscribedInterval?: BillingInterval;
+  /** Stripe is billing them now, so a choice here charges the saved card. */
+  hasSubscription?: boolean;
 }) {
   const t = useT();
   const toast = useToast();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState<PlanName | null>(null);
+  const [interval, chooseInterval] = useState<BillingInterval>(subscribedInterval);
 
   const isFounder = foundingNumber !== null;
   const left = slotsLeft(foundersTaken);
   const stillOpen = foundingOpen(foundersTaken);
+  const own: OwnSubscription | null = hasSubscription && subscribedPrice !== null
+    ? { plan: current, price: subscribedPrice, interval: subscribedInterval, founder: isFounder }
+    : null;
+  const per = t(interval === "year" ? "plan.perYear" : "plan.perMonth");
 
-  async function subscribe(plan: PlanName, shownCents: number): Promise<void> {
+  /** Checkout shows the amount before charging. A subscriber's saved card is charged at once, so ask here. */
+  async function agrees(plan: PlanName, price: number): Promise<boolean> {
+    if (!hasSubscription) return true;
+    const message = trialing ? "plan.changeTrial" : interval === subscribedInterval ? "plan.changeSame" : "plan.changeInterval";
+    return await confirm({
+      // Same plan, other interval: "Change to Casa?" would ask a Casa owner nothing.
+      title: plan === current && !trialing
+        ? t(interval === "year" ? "plan.changeToYear" : "plan.changeToMonth")
+        : t("plan.changeTitle", { plan: planLabel(plan) }),
+      message: t(message, { price: `${formatMoney(price, "MXN")}${per}` }),
+      confirmLabel: t("plan.changeYes"),
+    });
+  }
+
+  async function subscribe(plan: PlanName, price: number): Promise<void> {
+    if (!(await agrees(plan, price))) return;
+    const shownCents = Math.round(price * 100);
     setBusy(plan);
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The price shown: founding or regular. The server refuses if it changed (E3).
-        body: JSON.stringify({ plan, founding: stillOpen, shownCents }),
+        body: JSON.stringify({ plan, founding: stillOpen, shownCents, interval }),
       });
       const data = await res.json();
       // Stripe's own page takes it from here — the card never touches this app.
@@ -92,13 +122,20 @@ export default function PlanTiers({
         </p>
       ) : null}
 
+      <IntervalChoice interval={interval} onChange={chooseInterval} />
+
       <div className="tt-tier-grid">
         {catalog.map(tier => {
           const isCurrent = tier.plan === current;
-          const price = currentPrice(tier, foundersTaken);
+          // Grupo is a conversation, so it only ever quotes its month.
+          const cadence: BillingInterval = isSelfServe(tier.plan) ? interval : "month";
+          const listed = intervalPrice(currentPrice(tier, foundersTaken), cadence);
+          const price = intervalPrice(monthlyOffer(tier, foundersTaken, own), cadence);
+          const onThis = isCurrent && !trialing && (!hasSubscription || subscribedInterval === cadence);
+          const saving = cadence === "year" ? price / YEAR_IN_MONTHS * 12 - price : 0;
           // Their own plan reads what they pay: a founder's price stays put
           // when the catalogue's rises.
-          const shown = isCurrent && !trialing && subscribedPrice !== null ? subscribedPrice : price;
+          const shown = onThis && subscribedPrice !== null && subscribedInterval === cadence ? subscribedPrice : price;
           return (
             <div
               key={tier.plan}
@@ -129,7 +166,7 @@ export default function PlanTiers({
                   : formatMoney(shown, "MXN")}
                 {tier.monthly_price > 0 && (
                   <>
-                    <span className="tt-tier-per">{t("plan.perMonth")}</span>
+                    <span className="tt-tier-per">{t(cadence === "year" ? "plan.perYear" : "plan.perMonth")}</span>
                     {/* The checkout charges exactly this number, so any IVA is
                         already inside it. The terms say the same. */}
                     <span className="tt-tier-vat">{t("plan.vatIncluded")}</span>
@@ -137,18 +174,20 @@ export default function PlanTiers({
                 )}
               </div>
 
+              {saving > 0 && <p className="tt-tier-launch tt-save">{t("plan.yearSaving", { saving: formatMoney(saving, "MXN") })}</p>}
+
               {/* What it will cost once the founding places run out, struck
                   through beside what is paid today. The strike-through says
                   something true: it is the price for whoever arrives next, not
                   a number invented to make the one above look cheap. */}
-              {isCurrent && isFounder && shown < price ? (
+              {isCurrent && isFounder && shown < listed ? (
                 <p className="tt-tier-launch">
-                  <s>{formatMoney(price, "MXN")}</s>{" "}
+                  <s>{formatMoney(listed, "MXN")}</s>{" "}
                   <span className="tt-save">{t("plan.foundingLocked")}</span>
                 </p>
               ) : stillOpen && launchSaving(tier) > 0 && (
                 <p className="tt-tier-launch">
-                  <s>{formatMoney(tier.list_price ?? 0, "MXN")}</s>{" "}
+                  <s>{formatMoney(intervalPrice(tier.list_price ?? 0, cadence), "MXN")}</s>{" "}
                   <span className="tt-save">
                     {isFounder ? t("plan.foundingLocked") : t("plan.foundingPrice")}
                   </span>
@@ -184,7 +223,7 @@ export default function PlanTiers({
                 ))}
               </ul>
 
-              {isCurrent && !trialing ? (
+              {onThis ? (
                 <button className="tt-btn tt-btn-ghost" disabled>
                   {t("plan.current")}
                 </button>
@@ -192,9 +231,9 @@ export default function PlanTiers({
                 <button
                   className="tt-btn tt-btn-primary"
                   disabled={busy !== null}
-                  onClick={() => subscribe(tier.plan, Math.round(price * 100))}
+                  onClick={() => subscribe(tier.plan, price)}
                 >
-                  {busy === tier.plan ? t("plan.opening") : t("plan.choose")}
+                  {t(busy === tier.plan ? "plan.opening" : !isCurrent || trialing ? "plan.choose" : interval === "year" ? "plan.toYear" : "plan.toMonth")}
                 </button>
               ) : (
                 // Carta is what a lapsed subscription lands on rather than

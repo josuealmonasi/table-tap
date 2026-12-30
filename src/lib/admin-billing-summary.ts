@@ -6,8 +6,10 @@ export interface RestaurantBilling {
   plan: string;
   plan_status: PlanStatus;
   stripe_subscription_id: string | null;
-  /** Monthly pesos Stripe charges, or null when nothing is billed. */
+  /** Pesos Stripe charges each `subscribed_interval`, or null when nothing is billed. */
   subscribed_price: number | null;
+  /** Null, like "month", is a monthly charge. */
+  subscribed_interval?: string | null;
   trial_ends_at: string | null;
   /** Set once a subscription is cancelled: the last day it was paid for. */
   plan_ends_at: string | null;
@@ -48,7 +50,7 @@ export function billingSummary(r: RestaurantBilling, t: T, locale: string): { te
       return { text: t("adminBilling.stripeTrial", { date: day(trialEnd) }), tone: "ok" };
     }
     const renews = r.plan_period_ends_at ? day(r.plan_period_ends_at) : null;
-    if (price && renews) return { text: t("adminBilling.paying", { price, date: renews }), tone: "ok" };
+    if (price && renews) return { text: t(r.subscribed_interval === "year" ? "adminBilling.payingYear" : "adminBilling.paying", { price, date: renews }), tone: "ok" };
     return { text: t("adminBilling.payingNoDate"), tone: "ok" };
   }
   // No subscription: a trial (the app's own, or a tier assigned with a payment

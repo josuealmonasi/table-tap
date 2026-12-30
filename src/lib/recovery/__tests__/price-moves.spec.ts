@@ -72,8 +72,9 @@ beforeEach(() => {
 
 describe("the renewal the new price starts at", () => {
   it("is the first period end on or after the later of the date and 30 days of notice", () => {
-    expect(moveBoundary(sec("2026-12-05T00:00:00Z"), new Date("2026-12-01T00:00:00Z"))).toBe(sec("2026-12-05T00:00:00Z"));
-    expect(moveBoundary(sec("2026-12-05T00:00:00Z"), new Date("2027-01-20T00:00:00Z"))).toBe(sec("2027-02-05T00:00:00Z"));
+    expect(moveBoundary(sec("2026-12-05T00:00:00Z"), new Date("2026-12-01T00:00:00Z"), "month")).toBe(sec("2026-12-05T00:00:00Z"));
+    expect(moveBoundary(sec("2026-12-05T00:00:00Z"), new Date("2027-01-20T00:00:00Z"), "month")).toBe(sec("2027-02-05T00:00:00Z"));
+    expect(moveBoundary(sec("2026-12-05T00:00:00Z"), new Date("2027-01-20T00:00:00Z"), "year")).toBe(sec("2027-12-05T00:00:00Z"));
   });
 });
 
@@ -91,16 +92,26 @@ describe("moving a notified subscriber", () => {
     expect(state.updates.at(-1)).toMatchObject({ stripe_schedule_id: "sched_1", moves_at: "2027-01-05T00:00:00.000Z" });
   });
 
-  it("skips, and records why, a subscription set to end or not monthly", async () => {
+  it("skips, and records why, a subscription set to end or on an interval we do not sell", async () => {
     state.rows = [notice("2026-11-18T00:00:00Z", "2026-12-01T00:00:00Z")];
     sub = subscription({ cancel_at_period_end: true });
     await recoverPriceMoves(ctx());
     expect(state.updates.at(-1)).toEqual({ move_skipped: "cancels" });
     move.move_skipped = null;
-    sub = subscription({ items: { data: [{ current_period_end: 0, price: { id: "p", currency: "mxn", product: "x", recurring: { interval: "year", interval_count: 1 } } }] } });
+    sub = subscription({ items: { data: [{ current_period_end: 0, price: { id: "p", currency: "mxn", product: "x", recurring: { interval: "month", interval_count: 3 } } }] } });
     await recoverPriceMoves(ctx());
     expect(state.updates.at(-1)).toEqual({ move_skipped: "not_monthly" });
     expect(calls.schedule).toBeUndefined();
+  });
+
+  it("moves a yearly subscriber to ten of the new months, at their yearly renewal", async () => {
+    state.rows = [notice("2026-11-18T00:00:00Z", "2026-12-01T00:00:00Z")];
+    sub = subscription({ items: { data: [{ current_period_end: sec("2027-06-05T00:00:00Z"),
+      price: { id: "price_old", currency: "mxn", product: "prod_casa", recurring: { interval: "year", interval_count: 1 } } }] } });
+    await recoverPriceMoves(ctx());
+    expect(state.results).toEqual([true]);
+    expect(calls.price).toMatchObject({ unit_amount: 2999000, recurring: { interval: "year" } });
+    expect((calls.schedule!.phases as Record<string, unknown>[])[0]).toMatchObject({ end_date: sec("2027-06-05T00:00:00Z") });
   });
 
   it("retries an overdue subscription on a later run instead of skipping it for good", async () => {

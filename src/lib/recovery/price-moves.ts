@@ -4,6 +4,7 @@ import { savePriceMove, type PriceMoveKey, type ScheduleAttempt } from "@/lib/bi
 import { stripeObjectId } from "@/lib/subscription-coverage";
 import { registerSubscriptionPrice, subscriptionPlan } from "@/lib/subscription-price";
 import type { PlanName } from "@/lib/plan";
+import { intervalPrice, priceInterval, type BillingInterval } from "@/lib/plan-interval";
 import { runBatch, type PendingItem, type RecoveryContext, type Snapshot } from "./job";
 
 /** An owner is told at least this long before the new price is billed. */
@@ -11,12 +12,15 @@ export const NOTICE_DAYS = 30;
 
 /**
  * The renewal the new price starts at: the first period end on or after
- * `notBefore`, stepping a month at a time from the current one. Stripe bills
+ * `notBefore`, stepping one billing interval at a time from the current one. Stripe bills
  * the new phase exactly there, so nothing depends on when this job runs.
  */
-export function moveBoundary(periodEndSeconds: number, notBefore: Date): number {
+export function moveBoundary(periodEndSeconds: number, notBefore: Date, interval: BillingInterval): number {
   const boundary = new Date(periodEndSeconds * 1000);
-  while (boundary.getTime() < notBefore.getTime()) boundary.setUTCMonth(boundary.getUTCMonth() + 1);
+  while (boundary.getTime() < notBefore.getTime()) {
+    if (interval === "year") boundary.setUTCFullYear(boundary.getUTCFullYear() + 1);
+    else boundary.setUTCMonth(boundary.getUTCMonth() + 1);
+  }
   return Math.floor(boundary.getTime() / 1000);
 }
 
@@ -66,7 +70,8 @@ export async function recoverPriceMoves(context: RecoveryContext) {
     }
     const item = sub.items.data.length === 1 ? sub.items.data[0] : null;
     if (sub.cancel_at_period_end || sub.cancel_at) return await skip("cancels");
-    if (!item || item.price.recurring?.interval !== "month" || item.price.recurring.interval_count !== 1 || item.price.currency !== "mxn") {
+    const interval = priceInterval(item?.price.recurring);
+    if (!item || !interval || item.price.currency !== "mxn") {
       return await skip("not_monthly");
     }
     const change = row.plan_price_changes;
@@ -111,12 +116,12 @@ export async function recoverPriceMoves(context: RecoveryContext) {
     let boundary = schedule.metadata?.tabletap_price_move === attempt.id ? Number(schedule.metadata.tabletap_move_at) : 0;
     if (!boundary) {
       const notBefore = new Date(Math.max(Date.parse(change.effective_at), Date.parse(row.sent_at) + NOTICE_DAYS * 86_400_000));
-      boundary = moveBoundary(item.current_period_end, notBefore);
-      const cents = Math.round(Number(change.new_monthly_price) * 100);
+      boundary = moveBoundary(item.current_period_end, notBefore, interval);
+      const cents = Math.round(intervalPrice(Number(change.new_monthly_price), interval) * 100);
       const product = stripeObjectId(item.price.product);
       if (!product) throw new Error("price move product unavailable");
       const price = await operation.write(() => client.prices.create(
-        { currency: "mxn", unit_amount: cents, recurring: { interval: "month" }, product },
+        { currency: "mxn", unit_amount: cents, recurring: { interval }, product },
         { idempotencyKey: `price-move-price-${row.change_id}-${product}-${cents}` },
       ));
       await registerSubscriptionPrice(price.id, change.plan as PlanName);

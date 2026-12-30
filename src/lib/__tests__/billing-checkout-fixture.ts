@@ -80,8 +80,8 @@ const { POST } = await import("@/app/api/billing/checkout/route");
 const { GET } = await import("@/app/api/billing/assigned/route");
 const ID = "6f1c2c1e-1111-4111-8111-111111111111";
 const get = () => GET(new NextRequest(`https://tabletap.test/api/billing/assigned?plan=casa&a=${ID}`));
-const post = (plan = "casa", founding = true, shownCents = plan === "servicio" ? 69900 : founding ? 149900 : 189900) => POST(new NextRequest("https://tabletap.test/api/billing/checkout", {
-  method: "POST", body: JSON.stringify({ plan, founding, shownCents }),
+const post = (plan = "casa", founding = true, shownCents = plan === "servicio" ? 69900 : founding ? 149900 : 189900, interval?: unknown) => POST(new NextRequest("https://tabletap.test/api/billing/checkout", {
+  method: "POST", body: JSON.stringify({ plan, founding, shownCents, interval }),
 }));
 const openCheckout = (overrides: object = {}) => ({
   id: "cs_old", mode: "subscription", currency: "mxn", url: "https://checkout/old", metadata: { plan: "casa" }, ...overrides,

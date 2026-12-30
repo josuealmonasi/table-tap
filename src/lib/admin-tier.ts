@@ -12,6 +12,7 @@ import { BILLING_CURRENCY, checkoutPrice } from "@/lib/billing-price";
 import { subscriptionPlan } from "@/lib/subscription-price";
 import { applySubscription } from "@/lib/subscription-sync";
 import { foundersTaken, allPlans } from "@/lib/plan-server";
+import { currentPrice } from "@/lib/founding";
 import { assignComplimentaryPlan, extendLocalPlan, extendStripePlan } from "@/lib/admin-plan-billing";
 import { planExtensionDate } from "@/lib/admin-plan-date";
 import { sendMail } from "@/lib/mail";
@@ -175,8 +176,7 @@ async function rebill(
     if (changingPrice) {
       // Classic later credits the current price even if it was never billed.
       if (subscription.billing_mode?.type !== "flexible") throw new BillingError("apiErr.tierFlexibleBillingRequired");
-      const line = await checkoutPrice(limits, await foundersTaken());
-      if (!line.price) throw new Error("Tier price has no Stripe Price");
+      const line = await checkoutPrice(limits, currentPrice(limits, await foundersTaken()), "month");
       change.items = [{ id: item.id, price: line.price, quantity: 1 }];
       change.metadata = { restaurant_id: restaurantId, plan: limits.plan };
     }

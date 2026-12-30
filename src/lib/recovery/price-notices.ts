@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sendMail } from "@/lib/mail";
 import { runBatch, type PendingItem, type RecoveryContext, type Snapshot } from "./job";
 import { priceNoticeMail } from "./price-notice-mail";
+import { intervalPrice, priceInterval, type BillingInterval } from "@/lib/plan-interval";
 
 interface NoticeBody { to: string; subject: string; text: string; html: string }
 interface Notice extends PendingItem {
@@ -19,20 +20,22 @@ async function noticeBody(context: RecoveryContext, row: Notice, owner: string):
   const { data, error } = await context.db.auth.admin.getUserById(owner);
   if (error || !data.user?.email) throw new Error("owner email unavailable");
   let current: number | undefined;
+  let interval: BillingInterval = "month";
   const subscription = row.restaurants.stripe_subscription_id;
   if (subscription) {
     const sub = await context.client.subscriptions.retrieve(subscription);
     const price = sub.items.data.length === 1 ? sub.items.data[0].price : null;
-    if (!price || price.currency !== "mxn" || price.recurring?.interval !== "month"
-      || price.recurring.interval_count !== 1 || price.unit_amount == null) {
+    const billed = priceInterval(price?.recurring);
+    if (!price || !billed || price.currency !== "mxn" || price.unit_amount == null) {
       throw new Error("subscription price unavailable");
     }
+    interval = billed;
     current = price.unit_amount / 100;
   }
   const link = `${(process.env.NEXT_PUBLIC_SITE_URL ?? "https://tabletap.shop").replace(/\/$/, "")}/dashboard/plan`;
   return {
     to: data.user.email,
-    ...priceNoticeMail({ current, next: row.plan_price_changes.new_monthly_price,
+    ...priceNoticeMail({ current, interval, next: intervalPrice(Number(row.plan_price_changes.new_monthly_price), interval),
       effectiveAt: row.plan_price_changes.effective_at, link }),
   };
 }

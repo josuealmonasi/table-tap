@@ -101,7 +101,7 @@ const { data: rcols, error: rerr } = await anon
   .limit(1);
 if (rerr || !rcols?.length) bad("cannot read the public restaurant columns it needs");
 else ok("reads only the public restaurant columns");
-for (const col of ["founding_number", "subscribed_price", "stripe_account_id", "owner_id"]) {
+for (const col of ["founding_number", "subscribed_price", "subscribed_interval", "stripe_account_id", "owner_id"]) {
   const { error } = await anon.from("restaurants").select(col).limit(1);
   if (error) ok(`cannot read restaurants.${col}`);
   else bad(`can read restaurants.${col}`);

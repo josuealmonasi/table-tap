@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PlanLimits } from "@/lib/plan";
 vi.mock("@/lib/i18n/context", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/components/ui/Toast.react-component", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/ConfirmDialog.react-component", () => ({ useConfirm: () => async () => true }));
 vi.stubGlobal("React", React);
 vi.mock("@/components/ui/icons.react-component", () => ({ CheckIcon: () => null }));
 const { default: PlanTiers } = await import("@/components/dashboard/plan/PlanTiers.react-component");
