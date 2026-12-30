@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n/context";
 import { membershipRead } from "@/lib/membership-read";
 import { pollAfterSettle } from "@/lib/poll-after-settle";
-import { WAITLIST_POLL_MS, type WaitlistPlace } from "@/lib/waitlist";
+import { WAITLIST_PHONE_POLL_MS, type WaitlistPlace } from "@/lib/waitlist";
 
 interface Answer { open: boolean; place: WaitlistPlace | null }
 
@@ -24,7 +24,7 @@ export function useWaitlistPlace(restaurantId: string) {
         const next = await membershipRead<Answer>(`/api/waitlist?restaurantId=${restaurantId}`, { signal });
         if (active) { setAnswer(next); setUnread(false); }
       } catch { if (active) setUnread(true); /* The last place read stays on screen. */ }
-    }, WAITLIST_POLL_MS, { pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true });
+    }, WAITLIST_PHONE_POLL_MS, { pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true });
     return () => { active = false; poll.stop(); };
   }, [restaurantId, revision]);
 

@@ -5437,8 +5437,9 @@ Grupo carry it (`plan_limits.allows_waitlist`).
 - **The phone** (`/api/waitlist`) is known by the table credential it already
   uses (`tt-table-member`), so it reads its own place and nobody else's: how many
   groups are ahead, that its table is ready, or that it was given away. It never
-  promises minutes. It asks every ten seconds while the page is on screen; no
-  email or message is sent.
+  promises minutes. It asks every minute while the page is on screen, and at
+  once when the page is looked at again; the staff list asks every ten seconds.
+  No email or message is sent.
 - **The staff list** (`/dashboard/waitlist`, `/api/waitlist/board`) is for owner,
   manager, waiter and cashier. Each table can say how many it seats
   (`restaurant_tables.seats`, in Mesas), and the app offers each waiting group,

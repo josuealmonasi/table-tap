@@ -2,8 +2,10 @@
 
 export const WAITLIST_NAME_MAX = 60;
 export const WAITLIST_PARTY_MAX = 99;
-/** How often a waiting phone and the staff list ask again. */
+/** How often the staff list asks again, and the pace the phones' request limit is sized for. */
 export const WAITLIST_POLL_MS = 10_000;
+/** How often a waiting phone asks for its place (owner, 2026-12-29); it also asks when the page is looked at again. */
+export const WAITLIST_PHONE_POLL_MS = 60_000;
 /** 32 hex characters: the shape of both the printed key and a rotating one. */
 export const WAITLIST_KEY = /^[0-9a-f]{32}$/;
 
