@@ -42,6 +42,9 @@ describe("the text and the version cannot drift apart", () => {
       .digest("hex")
       .slice(0, 16);
 
+  // 2026-12-30, bumped from 2026-12-29 (#642): the full texts. Who TableTap is,
+  // the ARCO procedure, named providers, the processor clause, CFDI, disputes
+  // and jurisdiction, on top of everything added through 2026-12-29.
   // 2026-12-25, bumped from 2026-12-22: the terms said plan prices exclude
   // taxes while the checkout charged exactly the listed price. The owner decided
   // IVA is included, for the plans and for Carta's per-order fee. What a price
@@ -110,15 +113,22 @@ describe("the text and the version cannot drift apart", () => {
   // 2026-12-29: a weekly summary emailed to the owner, and to managers who ask.
   it("has terms that match the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("terms-es") }).toEqual({
-      version: "2026-12-29",
-      text: "267c19b2c8edf333",
+      version: "2026-12-30",
+      text: "2555f30465a92293",
     });
   });
 
   it("has a privacy notice that matches the version in force", () => {
     expect({ version: TERMS_VERSION, text: fingerprint("privacy-es") }).toEqual({
-      version: "2026-12-29",
-      text: "0eb2f40073633412",
+      version: "2026-12-30",
+      text: "8d89d21ce6932eaf",
     });
   });
+});
+
+it("leaves none of our own details blank", () => {
+  // The two restaurant blanks belong to the model notice each restaurant fills.
+  const blanks = ["terms-es", "privacy-es"].flatMap(name =>
+    readFileSync(`src/lib/legal/${name}.json`, "utf8").match(/«\[[^\]]+\]»/g) ?? []);
+  expect([...new Set(blanks)].filter(blank => !blank.includes("RESTAURANTE"))).toEqual([]);
 });

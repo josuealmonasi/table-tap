@@ -3841,6 +3841,25 @@ invocation, including unchanged sales, payment and stock records. Set
 `CRON_SECRET` in the dev server environment for that authorized case. Cron
 setup follows [Vercel's authorization contract](https://vercel.com/docs/cron-jobs/manage-cron-jobs#securing-cron-jobs).
 
+## Legal texts (13 Nov 2026, updated 29 Dec 2026)
+
+The terms and the privacy notice (`src/lib/legal/*.json`, version
+`2026-12-30`) were written against the LFPDPPP of 20 March 2025 (authority:
+Secretaría Anticorrupción y Buen Gobierno), the LFPC, the Código de Comercio and
+the Código Civil Federal. What they now say the app does: the restaurant is the
+merchant of record and bears chargebacks; our per-order fee is only on Carta, flat, capped at
+5% of the food and never on the tip, returned in proportion on any refund and
+not on a chargeback; published prices are what is charged, IVA included; the
+restaurant is the data controller for diners, customer accounts and staff, and
+TableTap the processor with Supabase (Oregon), Vercel (Portland), Resend and
+Stripe as sub-processors; the deletion archive is kept blocked for ten years
+and then deleted (`purge_expired_accounting_records`). Since 19 Dec they also
+cover factura requests (fiscal data and files deleted 90 days after the
+request is resolved), pickup contacts and Saldo, and since 29 Dec the shared
+tips, the waitlist (12 hours) and the weekly summary. Placeholders for the legal identity are
+listed in `docs/before-launch.md` §6. Gaps between these texts and the code are
+in `loop/reviews/legal-review-20261113.md` (tabletap-release checkout).
+
 ## Owner email verification and review fixes (9 Nov 2026)
 
 Owner terms acceptance records the restaurant, user, email, version, time,
