@@ -4,9 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n/context";
 import { membershipRead } from "@/lib/membership-read";
 import { pollAfterSettle } from "@/lib/poll-after-settle";
-import { WAITLIST_POLL_MS, type WaitlistPlace } from "@/lib/waitlist";
+import { isWaitlistPhoneSeconds, WAITLIST_PHONE_DEFAULT, WAITLIST_POLL_MS, type WaitlistPlace } from "@/lib/waitlist";
 
-interface Answer { open: boolean; place: WaitlistPlace | null }
+interface Answer { open: boolean; place: WaitlistPlace | null; everySeconds?: number }
 
 /** This phone's place in line, kept current while the page is on screen. */
 export function useWaitlistPlace(restaurantId: string) {
@@ -19,12 +19,18 @@ export function useWaitlistPlace(restaurantId: string) {
 
   useEffect(() => {
     let active = true;
+    let missed = false;
+    let seconds = WAITLIST_PHONE_DEFAULT;
     const poll = pollAfterSettle(async signal => {
       try {
         const next = await membershipRead<Answer>(`/api/waitlist?restaurantId=${restaurantId}`, { signal });
+        missed = false;
+        if (isWaitlistPhoneSeconds(next.everySeconds)) seconds = next.everySeconds;
         if (active) { setAnswer(next); setUnread(false); }
-      } catch { if (active) setUnread(true); /* The last place read stays on screen. */ }
-    }, WAITLIST_POLL_MS, { pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true });
+      } catch { missed = true; if (active) setUnread(true); /* The last place read stays on screen. */ }
+    // The restaurant sets the pace; an answer that never came is asked for again sooner.
+    }, WAITLIST_POLL_MS, { pauseWhenHidden: true, refreshOnVisible: true, cancelOnStop: true },
+    () => missed ? WAITLIST_POLL_MS : seconds * 1000);
     return () => { active = false; poll.stop(); };
   }, [restaurantId, revision]);
 

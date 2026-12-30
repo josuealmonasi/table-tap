@@ -6,7 +6,7 @@ import { clientKey, forTheRoom, isRateLimited } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hashMemberToken, keepMemberToken, memberHash, memberToken, newMemberToken } from "@/lib/table-member-cookie";
 import { cleanPartySize, cleanWaitlistName, WAITLIST_KEY, WAITLIST_POLL_MS } from "@/lib/waitlist";
-import { readWaitlistPlace, waitlistOpen } from "@/lib/waitlist-server";
+import { readWaitlistPlace, waitlistPhoneSeconds, waitlistOpen } from "@/lib/waitlist-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -26,8 +26,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const restaurantId = req.nextUrl.searchParams.get("restaurantId");
   if (!valid(restaurantId)) return await apiError("apiErr.invalidRequest", 400);
   try {
-    const [open, place] = await Promise.all([waitlistOpen(restaurantId), readWaitlistPlace(restaurantId, memberHash(req))]);
-    return NextResponse.json({ open, place }, { headers: { "Cache-Control": "no-store" } });
+    const [open, place, everySeconds] = await Promise.all([
+      waitlistOpen(restaurantId), readWaitlistPlace(restaurantId, memberHash(req)), waitlistPhoneSeconds(restaurantId),
+    ]);
+    return NextResponse.json({ open, place, everySeconds }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("waitlist place not read:", error);
     return await apiError("apiErr.waitlistRead", 503);

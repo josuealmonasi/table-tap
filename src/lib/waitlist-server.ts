@@ -4,11 +4,11 @@ import { planBlocks } from "@/lib/plan-guard";
 import { qrSvg } from "@/lib/qr";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
-  isWaitlistQrMode, type WaitlistBoard, type WaitlistPlace, type WaitlistQr, type WaitlistSettingsView,
+  isWaitlistPhoneSeconds, isWaitlistQrMode, WAITLIST_PHONE_DEFAULT, type WaitlistBoard, type WaitlistPlace, type WaitlistQr, type WaitlistSettingsView,
 } from "@/lib/waitlist";
 
 /** Settings fields that live in `restaurant_waitlist_settings`; owner and manager both. */
-export const WAITLIST_FIELDS = ["waitlist_enabled", "waitlist_qr_mode", "waitlist_renew"] as const;
+export const WAITLIST_FIELDS = ["waitlist_enabled", "waitlist_qr_mode", "waitlist_phone_seconds", "waitlist_renew"] as const;
 
 /** Moves the waitlist's fields out of a settings body; the rest belongs elsewhere. */
 export function takeWaitlistFields(update: Record<string, unknown>): Record<string, unknown> {
@@ -38,6 +38,10 @@ export async function saveWaitlistSettings(
     if (!isWaitlistQrMode(fields.waitlist_qr_mode)) return await apiError("apiErr.invalidRequest", 400);
     row.qr_mode = fields.waitlist_qr_mode;
   }
+  if ("waitlist_phone_seconds" in fields) {
+    if (!isWaitlistPhoneSeconds(fields.waitlist_phone_seconds)) return await apiError("apiErr.invalidRequest", 400);
+    row.phone_seconds = fields.waitlist_phone_seconds;
+  }
   if ("waitlist_renew" in fields) {
     if (fields.waitlist_renew !== true) return await apiError("apiErr.invalidRequest", 400);
     row.qr_key = crypto.randomUUID().replaceAll("-", "");
@@ -57,9 +61,24 @@ export async function saveWaitlistSettings(
 /** A failed read throws: shown as off, a list with people on it would look closed. */
 export async function readWaitlistSettings(restaurantId: string): Promise<WaitlistSettingsView> {
   const { data, error } = await createAdminClient().from("restaurant_waitlist_settings")
-    .select("enabled, qr_mode").eq("restaurant_id", restaurantId).maybeSingle();
+    .select("enabled, qr_mode, phone_seconds").eq("restaurant_id", restaurantId).maybeSingle();
   if (error) throw new Error(`Could not read the waitlist settings: ${error.message}`);
-  return { enabled: data?.enabled === true, qrMode: isWaitlistQrMode(data?.qr_mode) ? data.qr_mode : "rotating" };
+  return {
+    enabled: data?.enabled === true,
+    qrMode: isWaitlistQrMode(data?.qr_mode) ? data.qr_mode : "rotating",
+    phoneSeconds: isWaitlistPhoneSeconds(data?.phone_seconds) ? data.phone_seconds : WAITLIST_PHONE_DEFAULT,
+  };
+}
+
+/** How long a waiting phone waits before it asks again. Unread, the usual pace:
+ * a group must not lose sight of its place over it. */
+export async function waitlistPhoneSeconds(restaurantId: string): Promise<number> {
+  try {
+    return (await readWaitlistSettings(restaurantId)).phoneSeconds;
+  } catch (error) {
+    console.error("waitlist pace not read:", error);
+    return WAITLIST_PHONE_DEFAULT;
+  }
 }
 
 /** Switched on, on a tier that carries it. */

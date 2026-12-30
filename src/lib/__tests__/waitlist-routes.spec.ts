@@ -5,7 +5,7 @@ import { hashMemberToken, MEMBER_COOKIE, newMemberToken } from "@/lib/table-memb
 const s = vi.hoisted(() => ({
   role: "waiter" as string | null, answers: {} as Record<string, unknown>, calls: [] as [string, Record<string, unknown>][],
 }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async (name: string, args: Record<string, unknown>) => {
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { phone_seconds: 90 }, error: null }) }) }) }), rpc: async (name: string, args: Record<string, unknown>) => {
   s.calls.push([name, args]);
   const data = s.answers[name];
   return data instanceof Error ? { data: null, error: { message: data.message } } : { data: data ?? null, error: null };
@@ -58,7 +58,7 @@ describe("a phone at the door", () => {
     expect(called("join_waitlist_v1")).toMatchObject([{ p_key: null }]);
   });
   it("answers only about the phone that asks, and gives the table once seated", async () => {
-    expect(await (await phone.GET(ask("GET", undefined, {}, `?restaurantId=${R}`))).json()).toEqual({ open: true, place: null });
+    expect(await (await phone.GET(ask("GET", undefined, {}, `?restaurantId=${R}`))).json()).toEqual({ open: true, place: null, everySeconds: 90 });
     expect(called("read_waitlist_phone_v1")).toEqual([]);
     const token = newMemberToken();
     const mine = { cookie: `${MEMBER_COOKIE}=${token}` };

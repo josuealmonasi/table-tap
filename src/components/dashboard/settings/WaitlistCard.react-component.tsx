@@ -7,7 +7,7 @@ import QrCard from "@/components/dashboard/tables/QrCard.react-component";
 import { useConfirm } from "@/components/ui/ConfirmDialog.react-component";
 import type { SettingsInput } from "@/hooks/useSettings";
 import { useT } from "@/lib/i18n/context";
-import { WAITLIST_QR_MODES, type WaitlistQr, type WaitlistQrMode, type WaitlistSettingsView } from "@/lib/waitlist";
+import { WAITLIST_PHONE_SECONDS, WAITLIST_QR_MODES, type WaitlistQr, type WaitlistQrMode, type WaitlistSettingsView } from "@/lib/waitlist";
 import SettingsToggle from "./SettingsToggle.react-component";
 
 interface WaitlistCardProps {
@@ -28,6 +28,7 @@ export default function WaitlistCard({ settings, restaurantName, qr, allowed, un
   const confirm = useConfirm();
   const [enabled, setEnabled] = useState(settings.enabled);
   const [mode, setMode] = useState(settings.qrMode);
+  const [seconds, setSeconds] = useState(settings.phoneSeconds);
 
   async function toggle(next: boolean): Promise<void> {
     setEnabled(next);
@@ -37,6 +38,17 @@ export default function WaitlistCard({ settings, restaurantName, qr, allowed, un
     const before = mode;
     setMode(next);
     if (!(await save({ waitlist_qr_mode: next }))) setMode(before);
+  }
+  async function pace(next: number): Promise<void> {
+    const before = seconds;
+    setSeconds(next);
+    if (!(await save({ waitlist_phone_seconds: next }))) setSeconds(before);
+  }
+  function paceLabel(value: number): string {
+    const n = Math.floor(value / 60);
+    if (n === 0) return t("waitlist.paceSeconds", { s: value });
+    if (value % 60 > 0) return t(n === 1 ? "waitlist.paceMinuteHalf" : "waitlist.paceMinutesHalf", { n });
+    return t(n === 1 ? "waitlist.paceMinute" : "waitlist.paceMinutes", { n });
   }
   async function renew(): Promise<void> {
     if (await confirm({ title: t("waitlist.renewTitle"), message: t("waitlist.renewMsg"), confirmLabel: t("waitlist.renew"), danger: true })) {
@@ -82,6 +94,13 @@ export default function WaitlistCard({ settings, restaurantName, qr, allowed, un
                   <button type="button" className="tt-btn tt-btn-outline tt-btn-sm tt-self-start" disabled={saving} onClick={() => void renew()}>{t("waitlist.renew")}</button>
                 </>
               )}
+              <label className="tt-field">
+                <span className="tt-mod-label">{t("waitlist.pace")}</span>
+                <select className="tt-input" value={seconds} disabled={saving} onChange={e => void pace(Number(e.target.value))}>
+                  {WAITLIST_PHONE_SECONDS.map(value => <option key={value} value={value}>{paceLabel(value)}</option>)}
+                </select>
+                <span className="tt-muted tt-text-12">{t("waitlist.paceHint")}</span>
+              </label>
               <Link className="tt-btn tt-btn-outline tt-btn-sm tt-self-start" href="/dashboard/waitlist">{t("waitlist.goList")}</Link>
             </>
           )}

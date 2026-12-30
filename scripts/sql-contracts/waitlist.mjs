@@ -153,4 +153,16 @@ export const waitlistCases = [
     await value(db, "select purge_waitlist_v1() as value", []);
     assert.equal(await value(db, "select count(*)::int as value from waitlist_entries where restaurant_id = $1", [tenant]), 0);
   }],
+  ["a waiting phone looks every minute until somebody picks another step", async db => {
+    const { id: tenant } = await restaurant(db);
+    await switchOn(db, tenant);
+    const set = seconds => db.query("update restaurant_waitlist_settings set phone_seconds = $2 where restaurant_id = $1", [tenant, seconds]);
+    assert.equal(await value(db, "select phone_seconds as value from restaurant_waitlist_settings where restaurant_id = $1", [tenant]), 60);
+    for (const good of [30, 90, 300]) await set(good);
+    for (const bad of [0, 10, 45, 330]) {
+      await db.query("savepoint step");
+      await assert.rejects(set(bad), { code: "23514" });
+      await db.query("rollback to savepoint step");
+    }
+  }],
 ];
