@@ -3463,6 +3463,16 @@ a.tt-btn {
   padding-top: var(--tt-space-6);
   padding-bottom: var(--tt-space-7);
 }
+.tt-start-band > .tt-start-row,
+.tt-start-band + .tt-start-row {
+  padding-top: var(--tt-space-7);
+}
+.tt-start .tt-founding {
+  margin-bottom: var(--tt-space-4);
+}
+.tt-start .tt-tier-list {
+  margin-bottom: var(--tt-space-4);
+}
 .tt-start-copy {
   max-width: 34em;
   min-width: 0;
