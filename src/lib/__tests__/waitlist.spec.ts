@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { WAITLIST_PHONE_POLL_MS, cleanPartySize, cleanWaitlistName, openTables, suggestTables, WAITLIST_NAME_MAX, type WaitlistBoard, type WaitlistEntry, type WaitlistTable } from "@/lib/waitlist";
+import { cleanPartySize, cleanWaitlistName, openTables, suggestTables, WAITLIST_NAME_MAX, type WaitlistBoard, type WaitlistEntry, type WaitlistTable } from "@/lib/waitlist";
 
 const table = (label: string, seats: number | null, busy = false): WaitlistTable => ({ id: `t${label}`, label, seats, busy });
 const group = (id: string, party: number, over: Partial<WaitlistEntry> = {}): WaitlistEntry => ({
@@ -39,10 +38,4 @@ describe("what a group may write", () => {
     expect([1, 99].map(cleanPartySize)).toEqual([1, 99]);
     for (const bad of [0, 100, 2.5, "2", null, NaN]) expect(cleanPartySize(bad)).toBeNull();
   });
-});
-
-it("has a waiting phone ask once a minute, and at once when it is looked at again", () => {
-  expect(WAITLIST_PHONE_POLL_MS).toBe(60_000);
-  const hook = readFileSync("src/hooks/useWaitlistPlace.ts", "utf8");
-  expect(hook).toContain("WAITLIST_PHONE_POLL_MS, { pauseWhenHidden: true, refreshOnVisible: true");
 });

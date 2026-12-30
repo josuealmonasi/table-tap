@@ -50,6 +50,7 @@ export type SettingsInput = Pick<
   /** The waitlist, saved in `restaurant_waitlist_settings`. `renew` makes a new printed QR. */
   waitlist_enabled: boolean;
   waitlist_qr_mode: WaitlistQrMode;
+  waitlist_phone_seconds: number;
   waitlist_renew: true;
 };
 

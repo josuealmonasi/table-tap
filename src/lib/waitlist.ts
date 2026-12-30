@@ -4,8 +4,11 @@ export const WAITLIST_NAME_MAX = 60;
 export const WAITLIST_PARTY_MAX = 99;
 /** How often the staff list asks again, and the pace the phones' request limit is sized for. */
 export const WAITLIST_POLL_MS = 10_000;
-/** How often a waiting phone asks for its place (owner, 2026-12-29); it also asks when the page is looked at again. */
-export const WAITLIST_PHONE_POLL_MS = 60_000;
+/** How often a waiting phone may ask for its place, in seconds: the restaurant picks one in Settings. */
+export const WAITLIST_PHONE_SECONDS = [30, 60, 90, 120, 150, 180, 210, 240, 270, 300] as const;
+export const WAITLIST_PHONE_DEFAULT = 60;
+export const isWaitlistPhoneSeconds = (value: unknown): value is number =>
+  (WAITLIST_PHONE_SECONDS as readonly unknown[]).includes(value);
 /** 32 hex characters: the shape of both the printed key and a rotating one. */
 export const WAITLIST_KEY = /^[0-9a-f]{32}$/;
 
@@ -18,6 +21,8 @@ export const isWaitlistQrMode = (value: unknown): value is WaitlistQrMode =>
 export interface WaitlistSettingsView {
   enabled: boolean;
   qrMode: WaitlistQrMode;
+  /** Seconds between one look and the next of a waiting phone. */
+  phoneSeconds: number;
 }
 
 /** A QR that puts a phone on the list. `expiresAt` only for the code that changes. */

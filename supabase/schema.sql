@@ -27720,6 +27720,11 @@ create table if not exists restaurant_waitlist_settings (
   updated_by    text check (updated_by is null or char_length(updated_by) between 1 and 320),
   updated_at    timestamptz not null default now()
 );
+-- Seconds between one look and the next of a waiting phone (owner or manager).
+alter table restaurant_waitlist_settings add column if not exists phone_seconds int not null default 60;
+alter table restaurant_waitlist_settings drop constraint if exists waitlist_phone_seconds_step;
+alter table restaurant_waitlist_settings add constraint waitlist_phone_seconds_step
+  check (phone_seconds between 30 and 300 and phone_seconds % 30 = 0);
 alter table restaurant_waitlist_settings enable row level security;
 revoke all on restaurant_waitlist_settings from anon, authenticated, public;
 grant all on restaurant_waitlist_settings to service_role;
