@@ -26,6 +26,9 @@ export const AUDIT = `(() => {
   const vis = el => {
     const s = getComputedStyle(el);
     if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return false;
+    // The answer inside a closed <details> keeps its rectangles and paints
+    // nothing: the browser skips it, so nobody can read it over its neighbour.
+    if (el.checkVisibility?.() === false) return false;
     // Height only. Requiring width > 0 here is how the first version of this
     // file managed to pass on the very bug it was written for: a box squashed
     // to zero width still paints its text, and filtering it out as "invisible"
