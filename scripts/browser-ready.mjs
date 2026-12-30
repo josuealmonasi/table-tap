@@ -65,7 +65,7 @@ export function contentFor(url) {
   if (/^\/r\/[^/]+\/factura$/.test(path)) return ".tt-landing";
   if (path.startsWith("/r/")) return ".tt-root";
   if (path.startsWith("/order/")) return ".tt-root, .tt-track";
-  if (path === "/") return ".tt-landing";
+  if (path === "/") return ".tt-start";
   // Printed cards carry the code in the fragment (#c=), which never reaches
   // the server; old ?c= links are redirected to the same page.
   if (path === "/rewards") {

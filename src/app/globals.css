@@ -3425,7 +3425,7 @@ a.tt-btn {
   margin-top: var(--tt-space-5);
 }
 
-/* ── landing ── */
+/* ── landing: one card in the middle of the page (the invoice screens) ── */
 .tt-landing {
   min-height: 100vh;
   display: flex;
@@ -3434,22 +3434,174 @@ a.tt-btn {
   padding: var(--tt-space-5);
   background: var(--tt-paper);
 }
-.tt-landing-inner {
-  max-width: 480px;
-  margin: 0 auto;
-  text-align: center;
-}
-.tt-landing-title {
-  font-size: 48px;
-  margin: var(--tt-space-2) 0;
-}
-.tt-landing-sub {
-  color: var(--tt-muted);
-  font-size: 17px;
+
+/* ── start page ── */
+.tt-start {
+  background: var(--tt-paper);
+  font-size: 16px;
   line-height: 1.6;
 }
-.tt-landing-actions {
+.tt-start p {
+  margin: 0;
+}
+.tt-start-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tt-space-4);
+  padding-top: var(--tt-space-4);
+  padding-bottom: var(--tt-space-4);
+}
+.tt-start-brand {
+  font-size: 20px;
+}
+.tt-start-hero,
+.tt-start-row {
+  display: grid;
+  gap: var(--tt-space-6);
+  align-items: center;
+  padding-top: var(--tt-space-6);
+  padding-bottom: var(--tt-space-7);
+}
+.tt-start-copy {
+  max-width: 34em;
+  min-width: 0;
+}
+.tt-start .tt-start-title {
+  margin: 0 0 var(--tt-space-4);
+  font-size: clamp(34px, 5.2vw, 56px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.tt-start .tt-start-h2 {
+  margin: 0 0 var(--tt-space-3);
+  font-size: clamp(24px, 3vw, 34px);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.tt-start .tt-start-next {
+  margin-top: var(--tt-space-6);
+}
+.tt-start-lead {
+  color: var(--tt-ink-2);
+  font-size: 18px;
+}
+.tt-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tt-space-3);
   margin-top: var(--tt-space-5);
+}
+.tt-start .tt-start-note {
+  margin-top: var(--tt-space-4);
+  font-size: 14px;
+}
+.tt-start-band {
+  background: var(--tt-surface);
+}
+.tt-start-block {
+  padding-top: var(--tt-space-7);
+  padding-bottom: var(--tt-space-7);
+}
+.tt-start-block .tt-start-lead {
+  margin-bottom: var(--tt-space-5);
+}
+.tt-start-also {
+  display: grid;
+  gap: var(--tt-space-5);
+  margin: var(--tt-space-5) 0 0;
+}
+.tt-start-also dt {
+  font-weight: 700;
+}
+.tt-start-also dd {
+  margin: var(--tt-space-1) 0 0;
+  color: var(--tt-ink-2);
+  font-size: 15px;
+}
+.tt-start-faq {
+  max-width: 46em;
+  border-top: 1px solid var(--tt-line);
+}
+.tt-start-faq details {
+  border-bottom: 1px solid var(--tt-line);
+}
+.tt-start-faq summary {
+  padding: var(--tt-space-4) 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tt-start-faq details p {
+  padding-bottom: var(--tt-space-4);
+  color: var(--tt-ink-2);
+}
+.tt-start-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tt-space-5);
+  padding-top: var(--tt-space-7);
+  padding-bottom: var(--tt-space-7);
+}
+/* A recording of the app, in the shape of the device it was made on. */
+.tt-clip {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--tt-line);
+  border-radius: var(--tt-radius);
+  background: var(--tt-surface);
+}
+.tt-clip video {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.tt-clip-phone {
+  justify-self: center;
+  max-width: 300px;
+  border: 8px solid var(--tt-ink);
+  border-radius: 36px;
+}
+.tt-clip-toggle {
+  position: absolute;
+  right: var(--tt-space-3);
+  bottom: var(--tt-space-3);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tt-ink) 78%, transparent);
+  color: var(--tt-white);
+  cursor: pointer;
+}
+@media (min-width: 700px) {
+  .tt-start-also {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 900px) {
+  .tt-start-hero,
+  .tt-start-row-phone {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: var(--tt-space-8);
+  }
+  .tt-start-row:not(.tt-start-row-phone) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: var(--tt-space-7);
+  }
+  .tt-start-row-flip:not(.tt-start-row-phone) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .tt-start-row-flip .tt-start-copy {
+    order: 2;
+  }
 }
 
 /* ── responsive ── */
@@ -9431,14 +9583,6 @@ a.tt-user-plan:hover {
   padding: var(--tt-space-7);
   font-family: system-ui;
 }
-.tt-landing-emoji {
-  font-size: 48px;
-}
-.tt-landing-terminal {
-  margin: var(--tt-space-5) 0 0;
-  font-size: 15px;
-  line-height: 1.5;
-}
 .tt-terminal-steps {
   display: grid;
   gap: var(--tt-space-2);
@@ -9446,10 +9590,6 @@ a.tt-user-plan:hover {
   padding-left: var(--tt-space-5);
   font-size: 14px;
   line-height: 1.5;
-}
-.tt-landing-hint {
-  font-size: 13px;
-  margin-top: var(--tt-space-5);
 }
 .tt-statement-title {
   margin: var(--tt-space-1) 0 var(--tt-space-2);
